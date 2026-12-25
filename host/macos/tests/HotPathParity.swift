@@ -161,6 +161,7 @@ struct ExactSceneSlop {
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
+  var disabled_styled: UInt32 = 0
 }
 
 struct ExactSceneSite {
@@ -659,6 +660,7 @@ func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macHasPointerTarget(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacPointerTarget(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
+func syncMacLeafPad(_ v: NSView, _ s: Snapshot, _ id: UInt32, _ n: ExactSceneNode) {}
 func appDialogRowsChanged(_ r: Revision) -> Bool { !r.dialogs.isEmpty }
 func appRemovesDialog(_ row: ExactSceneRemoval) -> Bool { row.table == SceneTable.sheet.rawValue }
 func isExternallyHostedAppDialog(_ h: SessionView, _ id: UInt32) -> Bool { false }
@@ -746,7 +748,7 @@ func isClosedAppDialog(_ h: SessionView, _ id: UInt32, _ s: Snapshot) -> Bool {
 }
 func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> ExactSceneEffect? { nil }
 func configureMacGlyphTextView(
-  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?
+  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?, _ pointerNone: Bool
 ) -> Bool { false }
 func configureMacImageView(
   _ v: NSView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, _ h: SessionView, _ i: String?

@@ -605,3 +605,61 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     }
     publish(&format!("column overflow=\"hidden\" {blur}")).unwrap();
 }
+
+#[test]
+fn static_documents_carry_only_their_rendered_control_paint() {
+    let source = include_str!("../tests/routes/static-control-paint.contract");
+    let (_temp, mut request) = regressions_tests::fixture(source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let count = |s: &[u8]| s.windows(7).filter(|w| *w == b":hover{").count();
+    let files = &site.files;
+    assert_eq!(
+        (
+            count(&files["index.html"]),
+            count(&files["links/index.html"])
+        ),
+        (0, 2)
+    );
+}
+
+/// A script can show a control that the document does not hold yet, in another arm or on the route
+/// that a link opens. Its rules have to be on the page already.
+#[test]
+fn scripted_documents_carry_the_paint_of_controls_shown_later() {
+    let source = include_str!("../tests/routes/static-control-paint.contract")
+        .replace(" activate=never", "")
+        .replace(
+            "  view:\n    column:\n",
+            "  state open = false\n  action show:\n    open = true\n  view:\n    column:\n      button \"Show\" press=show\n      if open:\n        link href=\"/links\" class=Card:\n          text \"All links\"\n",
+        );
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert_eq!(html.matches(":hover{").count(), 3);
+}
+
+#[test]
+fn seeded_read_only_window_link_needs_no_command_queue() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    link "Home" href="/" window="new"
+"#,
+    )
+    .unwrap();
+    let plan = plan::Plan::new(&compiled);
+    // Keep an openWindow command in the selection even though this script has no handlers.
+    plan.facts.commands.get_or_init(|| {
+        let mut selection = crate::commands::Selection::default();
+        selection.open_window = true;
+        selection
+    });
+    let mut page = projection::Page::default();
+    routes::script(&plan, &mut page, &mut census::Census::default()).unwrap();
+    assert!(page.activation.contains("function routeOpenWindow("));
+    assert!(!page.activation.contains("browserCommands"));
+}

@@ -19,19 +19,11 @@ fn extends_state_key(plan: &Plan) -> bool {
         .regions
         .iter()
         .filter(|r| r.kind == RegionKind::Each)
-        .map(|r| r.arm);
-    let fills = plan
-        .component_use_frames
-        .iter()
-        .filter(|frame| frame.slot_arm.is_some())
-        .map(|frame| plan.component_use(frame.use_id))
-        .filter(|u| plan.keyed_fills().contains(&u.def))
-        .map(|u| plan.caller_arm(u));
-    lists.chain(fills).any(|arm| {
-        plan.lexical_arms(arm)
-            .last()
-            .is_some_and(|(root, _)| owners.contains(root))
-    })
+        .flat_map(|r| plan.lexical_arms(r.arm))
+        .map(|(arm, _)| arm);
+    lists
+        .chain(plan.keyed_fill_arms())
+        .any(|arm| owners.contains(&arm))
 }
 
 pub(crate) struct InstancePaths {
@@ -163,6 +155,11 @@ pub(crate) fn instances(
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);
     head.push_str(&select_template(&runtime, "route-locals", locals));
+    head.push_str(&crate::visit_inputs::runtime(
+        plan,
+        own,
+        !own || slots.ordinary,
+    )?);
     let commit = commit_body(plan, routed);
     if snapshot {
         *tail = kept::wire(std::mem::take(tail), commit, own)?;

@@ -22,8 +22,8 @@ const cases={
   // Two `every(100)` instances woken late at 450 ms keep the page clock's beat, as inline does.
   wake:[`component Use\n  props\n    label: string\n  state n = 0\n  action tick\n    n = n + 1\n  task beat mount\n    every(100, tick)\n  view\n    text \`\${label} \${n}\` testId=label\n`,
     ['wake(450)','advance(450)','read()','advance(500)','read()'],'["a 4","a 5"]'],
-  // A new key re-arms `after(ms)` with the delay the turn wrote, and a zero delay refuses the turn.
-  rekey:[`component Use\n  props\n    label: string\n  state key = 0\n  state ms = 100\n  state rings = 0\n  action ring\n    rings = rings + 1\n  action later\n    key = 1\n    ms = 250\n  action never\n    key = 2\n    ms = 0\n  task t key=key\n    after(ms, ring)\n  view\n    column\n      button "later" press=later testId=\`\${label}-later\`\n      button "never" press=never testId=\`\${label}-never\`\n      text \`\${label} \${key} \${rings}\` testId=label\n`,
+  // A new key re-arms `after(ms)` with the delay the turn wrote, and a delay above the maximum refuses the turn.
+  rekey:[`component Use\n  props\n    label: string\n  state key = 0\n  state ms = 100\n  state rings = 0\n  action ring\n    rings = rings + 1\n  action later\n    key = 1\n    ms = 250\n  action never\n    key = 2\n    ms = 4294967296\n  task t key=key\n    after(ms, ring)\n  view\n    column\n      button "later" press=later testId=\`\${label}-later\`\n      button "never" press=never testId=\`\${label}-never\`\n      text \`\${label} \${key} \${rings}\` testId=label\n`,
     ['advance(30)','press("a-later")','advance(60)','press("a-never")','read()','advance(279)','read()','advance(280)','read()'],'["a 1 0","a 1 0","a 1 1"]'],
   // `every(frame)` follows presented frames, and a retired page stops every task.
   frames:[`component Use\n  props\n    label: string\n  state frames = 0\n  state beats = 0\n  action spin\n    frames = frames + 1\n  action beat\n    beats = beats + 1\n  task f mount\n    every(frame, spin)\n  task b mount\n    every(100, beat)\n  view\n    text \`\${label} \${frames} \${beats}\` testId=label\n`,

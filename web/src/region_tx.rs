@@ -499,6 +499,7 @@ fn split_tx(
             )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
+            outcome.file_mask |= rows.file_mask;
             if rows.has_artwork() {
                 artwork.insert(name.clone());
             }
@@ -507,7 +508,11 @@ fn split_tx(
             if facts.expr_finite.get() && !common_bound.contains("finite") {
                 crate::expr::Helper::Finite.require(&selected_plan);
             }
-            helpers.push_str(&facts.expr_helpers.get().definitions(false, false)?);
+            helpers.push_str(&facts.expr_helpers.get().definitions(
+                &selected_plan,
+                false,
+                false,
+            )?);
             let derives: String = facts
                 .derive_functions
                 .borrow()

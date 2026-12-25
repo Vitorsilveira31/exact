@@ -180,13 +180,12 @@ pub(super) fn transition<const DATA: bool>(
             let Value::Number(ms) = run(&delay, p, scope).map_err(ActionError::Trap)? else {
                 return Err(ActionError::TaskInterval);
             };
-            if !ms.is_finite()
-                || !(1.0..=u32::MAX as f64).contains(&ms)
-                || ms != crate::vocab::float::floor(ms)
-            {
+            // Rounding up keeps a timer from firing early (LLP 1172.013 step 7).
+            let whole = crate::vocab::float::ceil(ms).max(1.0);
+            if !ms.is_finite() || whole > u32::MAX as f64 {
                 return Err(ActionError::TaskInterval);
             }
-            ms
+            whole
         } else {
             interval
         };
@@ -366,6 +365,47 @@ pub(super) struct Instance {
 
 /// Each mounted instance's timers, by timer index and instance address.
 pub(super) type Instances = BTreeMap<(usize, Rc<str>), Instance>;
+
+/// The instances of the mounted region and of each of its windows, as `change` leaves
+/// them, or as they stand.
+pub(super) fn instance_lives<'a, const SELECT: u32>(
+    state: &'a State,
+    change: Option<&'a RegionChange>,
+) -> Vec<&'a exact_core::keyed::instances::Instances<Value>> {
+    let Some(region) = state.region.as_ref() else {
+        return Vec::new();
+    };
+    let (outer, windows) = match change {
+        Some(RegionChange::WithWindows(change)) if const { SELECT & crate::WINDOWS != 0 } => {
+            let (outer, windows) = change
+                .downcast_ref::<(Option<RegionChange>, list::forest::Changes)>()
+                .expect("window changes");
+            (outer.as_ref(), Some(windows))
+        }
+        other => (other, None),
+    };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+pub(super) fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a exact_core::keyed::instances::Instances<Value>> {
+    let mut live = vec![match outer {
+        Some(RegionChange::Whole { live, .. }) => live,
+        Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
+            .and_then(|(kept, _)| (kept.fns.staged)(patch.as_ref()))
+            .unwrap_or(&region.live),
+        _ => &region.live,
+    }];
+    if const { SELECT & crate::WINDOWS != 0 } {
+        if let Some(lists) = region.windows() {
+            live.extend(lists.lives(windows));
+        }
+    }
+    live
+}
 
 /// Arm each mounted framed instance's timers at boot, as [`init`] arms the root's.
 pub(super) fn boot_instances<const DATA: bool, const SELECT: u32>(

@@ -58,6 +58,7 @@ impl StyleSite {
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
+            style.system_line = p.system_line;
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
@@ -277,7 +278,7 @@ impl StyleSite {
             if insets_read != 0 {
                 style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
             }
-            if style.grid_columns().is_some() {
+            if style.grid_columns().is_some() || style.grid_rows().is_some() {
                 style.named |= column.tracks_body();
                 style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
             }
@@ -347,6 +348,11 @@ impl ComputedStyle {
 mod tests;
 
 impl ComputedStyle {
+    /// Whether each two boxes of this column have the distance that SwiftUI gives them.
+    pub fn system_gap(&self) -> bool {
+        super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
+    }
+
     /// A single scrolling axis takes precedence over the layout of the children.
     pub fn horizontal_scroll(&self) -> bool {
         // Layout computes visible (0) opposite hidden (1) as auto (3).
@@ -366,8 +372,21 @@ impl ComputedStyle {
     }
 
     pub fn grid_columns(&self) -> Option<u32> {
-        match self.extension(StylePropId::GRID_COLUMNS) {
-            Some(StyleValue::GridColumns(id)) => Some(id),
+        self.grid_tracks(StylePropId::GRID_COLUMNS)
+    }
+
+    #[inline]
+    pub fn grid_rows(&self) -> Option<u32> {
+        if cfg!(exact_grid_rows) {
+            self.grid_tracks(StylePropId::GRID_ROWS)
+        } else {
+            None
+        }
+    }
+
+    fn grid_tracks(&self, axis: StylePropId) -> Option<u32> {
+        match self.extension(axis) {
+            Some(StyleValue::GridTracks(id)) => Some(id),
             _ => None,
         }
     }

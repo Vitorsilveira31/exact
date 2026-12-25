@@ -46,7 +46,7 @@ impl Hooks {
         };
         let bound_val = pick(self.unbound_text, "value!==undefined&&");
         let persisted = when(self.persisted_text);
-        let reload = persisted(if self.atoms {
+        let reload = persisted(if self.upgrades {
             "const upgrades=r._draftEdits?.upgrades,edited=r._draftEdits?.();\
              if(upgrades)for(const [field,n]of upgrades)if(edited.has(field))edited.add(n);"
         } else {

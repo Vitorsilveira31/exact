@@ -208,7 +208,7 @@ component Bell:
     ms = 250
   action never:
     key = 2
-    ms = 0
+    ms = 4294967296
   task t key=key:
     after(ms, ring)
   view:
@@ -232,7 +232,7 @@ component Bell:
     }
     assert_eq!(seen[0], seen[1], "shared and inline differ");
     assert_eq!(seen[1][0].1, Some(100.), "b's first deadline comes first");
-    assert!(!seen[1][1].0, "a zero delay refuses the turn");
+    assert!(!seen[1][1].0, "a delay above the maximum refuses the turn");
     assert_eq!(
         seen[1][2].2[0].as_deref(),
         Some("a 1 1"),
@@ -376,7 +376,7 @@ fn a_keyed_task_needs_one_supported_frame() {
 #[test]
 fn a_constant_delay_is_checked_at_the_keyed_childs_task() {
     let source = KEYED_CARD
-        .replace("id == \"invalid\" ? 0 : 1000", "100 + 200")
+        .replace("id == \"invalid\" ? 4294967296 : 1000", "100 + 200")
         .replace("check when id == \"invalid\"", "check when !revealed");
     let runner = boot(contract::compile(&source).unwrap()).unwrap();
     assert_eq!(runner.timer_due_ms(), Some(300.));

@@ -6,7 +6,9 @@ use super::{
     checks::{self, check_view, infer_owned_state_initializers},
     err, infer, record_source, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
 };
+mod captures;
 mod derives;
+use captures::{reads_state, revisit_initializers, share_captures, state_scope, untyped_capture};
 
 use crate::calls::{Handlers, CAPTURE};
 pub(super) use contract_syntax::first_free;
@@ -340,8 +342,9 @@ pub(crate) fn check_component_expanded(
         let mut params = Vec::with_capacity(a.params.len());
         for p in &a.params {
             params.push(match &p.ty {
-                Some(t) => sink.keep(shapes.resolve_value_with(t, || {
-                    format!("parameter `{}` of action `{}`", p.name, a.name)
+                Some(t) => sink.keep(shapes.resolve_value_with(t, || match a.is_authored() {
+                    true => format!("parameter `{}` of action `{}`", p.name, a.name),
+                    false => format!("parameter {} of `{}`", params.len() + 1, shown(&a.name)),
                 })),
                 None => (inferred.get(ai))
                     .and_then(|action| action.get(params.len()))
@@ -1048,29 +1051,14 @@ fn refine_element_handlers(
                             if !counted {
                                 continue;
                             }
-                            let param = &c.actions[ai].params[last].name;
-                            let keep = match (&ty, &declared) {
-                                (Ty::String, Ty::Number) => format!(
-                                    ", and read the number with `match parseNumber({param})`"
-                                ),
-                                (Ty::String, Ty::Bool) if payload_control == Some("radio") => {
-                                    format!(
-                                        " (it is the radio's `value`): a radio's `change` runs only when it becomes checked, so it needs no `if {param}`"
-                                    )
-                                }
-                                (Ty::Bool, _) => format!(
-                                    ": whether the control is now on, so `if {param}` keeps a guard on a deselection"
-                                ),
-                                _ => String::new(),
-                            };
-                            return err(
-                                "type-handler-payload",
-                                format!(
-                                    "declare `{param}: {ty}` in `{}`{keep}: `{}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`",
-                                    c.actions[ai].name, a.name
-                                ),
-                                a.span,
+                            let message = crate::payload::payload_type_message(
+                                &a.name,
+                                payload_control,
+                                &c.actions[ai],
+                                last,
+                                (&ty, &declared),
                             );
+                            return err("type-handler-payload", message, a.span);
                         };
                         ct.actions[ai][last] = if bounded { declared } else { unified };
                     }
@@ -1178,143 +1166,17 @@ fn refine_let(
     refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)
 }
 
-/// Siblings that read the same capture share its type (LLP 1089 D7).
-fn share_captures(c: &Component, ct: &mut ComponentTypes) {
-    let mut typed: BTreeMap<&str, Ty> = BTreeMap::new();
-    for (a, params) in c.actions.iter().zip(&ct.actions) {
-        for (p, t) in a.params.iter().zip(params) {
-            if p.name.starts_with(CAPTURE) && t.is_complete() {
-                typed.entry(&p.name).or_insert_with(|| t.clone());
-            }
-        }
-    }
-    if typed.is_empty() {
-        return;
-    }
-    for (a, params) in c.actions.iter().zip(&mut ct.actions) {
-        for (p, t) in a.params.iter().zip(params) {
-            if let Some(u) = typed.get(p.name.as_str()).and_then(|known| t.unify(known)) {
-                *t = u;
-            }
-        }
-    }
-}
-
-/// The refusal of a hidden capture nothing typed: no action of its use is
-/// bound or called. It names the prop's binding (`tell=note`) and the
-/// action that calls the prop, never the capture, which no author wrote.
-fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
-    let found = (c.actions.iter()).find_map(|a| Some((a, handed_on(&a.body, capture)?)));
-    let message = match found {
-        Some((a, (callee, _))) => {
-            let (caller, callee) = (shown(&a.name), shown(callee));
-            format!("cannot infer the type of what `{callee}` carries from this binding into `{caller}`, which calls it: bind `{caller}` to a handler or call it from one")
-        }
-        None => "cannot infer the type of what this action prop was curried with: bind the action that calls it to a handler or call it from one".into(),
-    };
-    let span = found.map_or(declared, |(_, (_, binding))| binding);
-    TypeError::new("type-cannot-infer", message, span)
-}
-
-/// The call in `body` that hands `capture` on, as its callee and the
-/// binding of the prop it calls through.
-fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
-    body.iter().find_map(|s| match s {
-        Stmt::Call {
-            action,
-            args,
-            binding,
-            body,
-            ..
-        } => binding
-            .filter(|_| (args.iter()).any(|x| matches!(x, Expr::Ident(n, _) if n == capture)))
-            .map(|at| (action.as_str(), at))
-            .or_else(|| handed_on(body, capture)),
-        Stmt::If {
-            then, otherwise, ..
-        } => handed_on(then, capture).or_else(|| handed_on(otherwise, capture)),
-        Stmt::Match { some, none, .. } => {
-            handed_on(&some.1, capture).or_else(|| handed_on(none, capture))
-        }
-        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| handed_on(&arm.body, capture)),
-        Stmt::Let { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Command { .. }
-        | Stmt::Send { .. }
-        | Stmt::Refresh { .. }
-        | Stmt::More { .. }
-        | Stmt::Retry { .. } => None,
-    })
-}
-
-/// The first name in `e` the component declares: state a placeholder's
-/// arguments may not read (LLP 1048.003 D6).
-fn reads_state(e: &Expr, scope: &Scope) -> Option<(String, Span)> {
-    first_free(e, &|_, _| false, &mut |name| scope.lookup(name).is_some())
-}
-
-fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
-    let mut scope = Scope::default();
-    let mut names: Vec<(String, Ref, Ty)> = c
-        .props
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()))
-        .collect();
-    for (j, p) in c.injects.iter().enumerate() {
-        let i = c.props.len() + j;
-        names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
-    }
-    scope.push(names);
-    scope
-}
-
-/// An empty list or option can get its type from a write. Replay later
-/// initializers in dependency order so copies and calls see the new type.
-fn revisit_initializers(
-    c: &Component,
-    ct: &mut ComponentTypes,
-    types: &Types,
-    owners: Option<&[Owner]>,
-    sink: &mut Sink,
-) {
-    let mut scope = state_scope(c, ct);
-    for (i, state) in c.states.iter().enumerate() {
-        let root = owners
-            .and_then(|owners| owners.get(i))
-            .is_none_or(|owner| *owner == Owner::Root);
-        if i > 0 && root && ct.slots[i] != Ty::Unknown {
-            match state_type(state, &scope, &types.shapes) {
-                Ok(ty) => {
-                    if let Some(unified) =
-                        super::fits(&ct.slots[i], &ty, &state.expr, &scope, &types.shapes)
-                    {
-                        ct.slots[i] = unified;
-                    } else {
-                        sink.push(TypeError::new(
-                            "type-state-initializer",
-                            format!(
-                                "the initializer of `{}` has type {ty}, but its writes require {}",
-                                state.name, ct.slots[i]
-                            ),
-                            state.expr.span(),
-                        ));
-                    }
-                }
-                Err(error) => sink.push(error),
-            }
-        }
-        scope.push_name((state.name.clone(), Ref::Slot(i as u32), ct.slots[i].clone()));
-    }
-}
-
 /// A state's initializer's type. A declared type (`state n: number = …`,
 /// LLP 1116.015 D2) is checked here, where a refusal can name the state.
 pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     let Expr::Typed(value, declared, _) = &s.expr else {
-        // An initializer proves its own length, without constraining future writes.
         return infer(&s.expr, scope, shapes).map(without_inferred_maxima);
     };
+    // A substituted input bounds the initial value alone. Later writes
+    // are constrained by a list maximum declared on the state itself.
+    if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
+        return Ok(without_inferred_maxima(input.clone()));
+    }
     let declared = shapes.resolve_value_with(declared, || format!("state `{}`", s.name))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {

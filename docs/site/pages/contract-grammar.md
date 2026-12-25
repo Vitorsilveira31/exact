@@ -247,6 +247,7 @@ source-line = ( "url" STRING
               | "pointer" STRING
               | "refusal" ( STRING | "none" )
               | "live"
+              | "timeout" ( NUMBER | "none" )
               | "next" ( "link" | "from" STRING "query" STRING )
               | "max-pages" NUMBER ) NL ;
 ```
@@ -262,6 +263,7 @@ source-line = ( "url" STRING
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
 | `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
+| `timeout 20000` | [Ends a request](contract.md#limit-how-long-a-request-may-take) that takes longer than this many milliseconds, at least 100. Use `timeout none` to clear the limit set by an `api`. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
@@ -367,6 +369,9 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
+  On the web, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
+  The web drops hits blocked by the browser or beyond the limits of 32 playing and 256 waiting. Android, iOS and macOS refuse these commands.
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
@@ -451,10 +456,12 @@ component Edit(id: number):
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`). If it has a query named `next`, that query receives the refused address and must be a `string` (`route-guard-next-type`). Guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
-- A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer.
+- A guard sees the state at the end of an action. An action can sign the user in and open the guarded screen, in either order. A guard that reads `top(nav)` sees the screen that opens.
+- While a guard waits for an answer, the `pending` screen shows in place of the `outlet`. A view without an `outlet` shows it in place of everything inside its root element, but only while the guard of the open screen waits.
+- A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer. The browser hides a guarded screen until the guard is asked, but shows it when JavaScript is off.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
-Run `exact check web` for your routes. For example, a screen can pass a query parameter to a resource, but the web refuses a [resource that reads the screen’s own state](#restrictions-on-the-web).
+Run `exact check web` for your routes.
 
 A route line takes these fields:
 
@@ -583,7 +590,7 @@ component Choice(label: string, chosen: action(string)):
     button(label, press=chosen(label))
 ```
 
-- Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
+- Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. The only default of an `action` prop is `noop`, an action that does nothing, as in `closed: action(string) = noop`. With this default, a bare `action` means `action()`, which takes no arguments. An `event` and an injected action take no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` (or `event chosen(string)`) declare one prop each, on their own lines. An `event` is a prop that takes an action.
 - `style: sizing?` lets a use set the component's size with `style=[Name]`. The component writes `style=[style]` once, on its one outer element. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
 - `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
@@ -608,7 +615,7 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
-`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, or an option or list of those (`type-persist-type`).
+`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
 ### Resources and mutations
 
@@ -690,8 +697,8 @@ component App:
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
 | `keep` | Keeps the last answer while a new one is on its way. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
-| `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight. |
-| `refreshes a, b` | Asks these resources again after a reply. |
+| `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
+| `refreshes a, b` | Asks these resources again after a reply or a failure. |
 | `then act` | Calls the action after a success. `parallel` excludes it. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 
@@ -732,8 +739,8 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes.
-- `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts.
+- `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
+- `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts. A computed delay rounds up to a whole millisecond, and one below 1 runs as 1 does. One that is not finite or is above the maximum refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
@@ -830,7 +837,7 @@ component App:
 - `tag#name` sets the element's `id`.
 - In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` and `multiple` (on `input`), and `document` (on `scroll`) stand for `true`.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
-- On macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a root state. Give each list its own list of keys or optional list of keys.
+- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a root state. Give each list its own list of keys or optional list of keys.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -929,6 +936,7 @@ binding    = NAME | "_" ;
 ```
 
 - An arrow function is only an argument, as in `xs.map(x => x * 2)`. It cannot be stored.
+- Use `Array.from(text).length <= 500` for a 500-scalar limit. It counts Unicode scalars in the original spelling. For example, `𠮷` counts as one scalar and two UTF-16 code units. `text.length` counts code units. Only the single-string form followed by `.length` is supported.
 - A named argument uses `=`: `Book(title="Dune", rating=4)`. A `:` there is refused (`syntax-named-argument`).
 - `?` alone is a typed hole. The compiler reports the type it expects there and the names that fit (`type-hole`).
 
@@ -1058,7 +1066,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
@@ -1103,7 +1111,6 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 The web compiler selects a script for the page’s actions and [state-bound attributes](controls.md#state-bound-attributes-on-the-web). If it cannot translate an expression or action, `exact check web` points to it with `web.static-required`.
 
 - An action cannot send and assign the same mutation. Move the assignment to a separate action.
-- A route screen’s `resource` cannot read the screen’s own state. Pass a query parameter or filter the results locally.
 - Expressions that run in the browser cannot call `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
 
 ### Compile limits
@@ -1201,7 +1208,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `audio` | A sound with playback events. | Web and standalone iOS apps. On iOS, omit `controls`. For background audio, include `"audio"` in `host.ios.backgroundModes` and set `audio_session` to `"playback"` or `"playback-mix"`. |
+| `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android has no playback events. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS `"playback-mix"` also works. |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
@@ -1352,7 +1359,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control or a hidden mark | | `MouseEvent` | All five. Web, iOS and macOS supply the [local point and click count](motion.md#locate-a-press). Android also supplies the count. On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
+| `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
@@ -1419,7 +1426,7 @@ Android accepts these events and does not send them.
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS and macOS send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
@@ -1428,7 +1435,7 @@ Android accepts these events and does not send them.
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
 
-On the web, `characterRange` says which character of a `text` the pointer is on:
+On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
 ```contract
 component App:
@@ -1441,7 +1448,7 @@ component App:
       text `${start}`
 ```
 
-`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
+`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. iOS and macOS measure it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
 
 For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
@@ -1553,7 +1560,7 @@ The fields of each record, in order, with each field's Contract type.
 | Record | Fields |
 | --- | --- |
 | `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number`, `offsetX: number`, `offsetY: number` |
-| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web only](#pointer)) |
+| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
@@ -1614,7 +1621,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `focus(id)` | Focuses an element. | All five |
-| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux |
+| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five |
 | `selectText(id)` | Selects a field's text. | Web, iOS, macOS, Linux |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
@@ -1651,8 +1658,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
-| `close()` | Closes the window. | iOS, macOS, Android, Linux |
-| `hideWindow()` | Hides the window. | macOS |
+| `close()` | Closes the window. | iOS, macOS, Android, Linux, Windows |
+| `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. | macOS, Windows |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
 | `exitFullscreen()` | Leaves full screen for the app's element on the web or the window on macOS. | Web, macOS |
 
@@ -1668,7 +1675,7 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS. The web shares `text` without `html` and refuses `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html` and refuse `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
@@ -1701,11 +1708,11 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time. | iOS on an `audio` |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes (requires at least one of `gain=`, `playbackRate=` or `pan=`) and stops sounds. | None yet |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates

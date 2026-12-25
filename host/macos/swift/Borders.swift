@@ -75,11 +75,17 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   ) {
     if target.backgroundColor !== bg && target.backgroundColor != bg { target.backgroundColor = bg }
     if target.cornerRadius != radius { target.cornerRadius = radius }
-    // Drawn into an image, a continuous curve leaves a line at each end of a pill.
-    let curve = radius * 2 < min(target.bounds.width, target.bounds.height) ? curve : .circular
-    if radius > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
     if target.borderWidth != width { target.borderWidth = width }
     if target.borderColor !== border && target.borderColor != border { target.borderColor = border }
+    fitCurve(target, curve)
+  }
+
+  // A continuous corner reaches 1.53 radii along each edge. Drawn into an image where two do not
+  // fit, its border leaves a straight line outside the curve.
+  static func fitCurve(_ target: CALayer, _ curve: CALayerCornerCurve = .continuous) {
+    let reach = target.cornerRadius * (target.borderWidth > 0 ? 3.06 : 2)
+    let curve = reach < min(target.bounds.width, target.bounds.height) ? curve : .circular
+    if reach > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
   }
 
   @discardableResult

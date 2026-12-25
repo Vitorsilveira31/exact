@@ -740,6 +740,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
     let datasets = core::cell::OnceCell::new();
+    let mut shared = exact_core_eval::Shared::default();
     for &id in order {
         let mut bindings = Vec::new();
         let node = p.node(id);
@@ -780,12 +781,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             let patched = const { DATA && SELECT & crate::PAGINATED != 0 }
                 && append::lengths(p, &p.code_at(b.expr), &mut body, image.deriving);
             image.questions = Some(&questions);
+            image.shared = core::mem::take(&mut shared);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
             };
             let patched_body = patched.then(|| alloc::rc::Rc::<[Step]>::from(body));
             journal.append(&mut image.turn.journal);
+            shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
@@ -959,7 +962,13 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
             state.split_saved_styles.requests = Some(Default::default());
         }
-        if !p.route_splits.is_empty() || state.split_saved_styles.requests.is_some() {
+        if let Some(slot) = p.router {
+            // A guard can have redirected the launch.
+            let router = state
+                .graph
+                .slots
+                .get(slot.0 as usize)
+                .map(|s| s.value.clone());
             splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {

@@ -1,6 +1,7 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
+private func offerDefaultFocus(_: some UIView) {}
 private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
@@ -164,6 +165,8 @@ extension SessionView {
     let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
+      // The frame can refuse a part of itself, so only an earlier refusal ends here.
+      clearFailure()
       try loadVectorsIfNeeded()
       #if CANVAS
         if canvasFrame.drawingOnly, let snapshot {
@@ -176,12 +179,10 @@ extension SessionView {
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
-        clearFailure()
         notifyCanvasPublished()
       #else
         autofocus = try withHatchApply(self) { try apply(revision) }
         guard hatchSessionAlive(self, session) else { return }
-        clearFailure()
         #if CAPTURED_SHOWN && !ALERTS && !HREFS && !FIELD_KEYS && !HOVER
           if let raw = exact_session_shown_identity(session) {
             snapshot?.authority = ShownAuthority(raw)
@@ -339,6 +340,7 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
+      if accepted { offerDefaultFocus(self) }
       let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES

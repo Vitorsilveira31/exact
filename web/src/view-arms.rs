@@ -303,6 +303,8 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_select
                 .slots
                 .iter()
                 .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+            // Each copy of repeated children finds the state around them by its key.
+            || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
     }
 }
 

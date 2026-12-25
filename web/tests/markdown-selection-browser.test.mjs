@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {site} from './adoption/sites.mjs';
 
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
 
@@ -315,6 +316,262 @@ component App:
       expect(await quote()).toBe(start+'/'+end+' '+article.slice(start,end));
     }
   }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('Markdown block handle moves whole source ranges with one Undo',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-handles-')),out=join(app,'site');
+  const title='# Weekly review',note='Two runs failed on Tuesday.',plan='Onboarding plan';
+  const source=[title,note,plan].join('\n\n');
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'}}));
+    const file=join(app,'app.contract'),code=`component App:
+  state body = ${JSON.stringify(source)}
+  view:
+    column:
+      textarea aria-label="Draft" markup="markdown" bind=body width=420 height=224 overflow="auto" -exact-block-handles=true
+      text body testId="out"
+`;
+    writeFileSync(file,code);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    for(const host of ['ios','android','macos','linux','windows']){
+      const check=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
+      expect(check.exitCode).toBe(1);
+      expect(check.stdout.toString()).toContain('Remove `-exact-block-handles`');
+    }
+    server=site(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    const field=page.getByLabel('Draft'),button=page.getByRole('button',{name:'Move block',exact:true});
+    const up=page.getByRole('menuitem',{name:'Move block up'}),down=page.getByRole('menuitem',{name:'Move block down'});
+    const selected=()=>field.evaluate(n=>n.value.slice(n.selectionStart,n.selectionEnd));
+    const model=()=>page.getByTestId('out').textContent();
+    await field.getByText('Weekly review',{exact:true}).waitFor();
+    await field.getByText(note,{exact:true}).hover();
+    expect(await button.isVisible()).toBe(true);
+    expect(await button.getAttribute('aria-expanded')).toBe('false');
+    await field.focus();
+    await field.evaluate(n=>n.setSelectionRange(0,0));
+    await button.waitFor();
+    expect(await button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(await field.locator('button').count()).toBe(0);
+    await field.getByText(plan,{exact:true}).hover();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect(await up.isDisabled()).toBe(true);
+    expect(await selected()).toBe(title);
+    await page.keyboard.press('Escape');
+    expect(await button.evaluate(n=>n===document.activeElement)).toBe(true);
+    await page.evaluate(()=>window.addEventListener('keydown',e=>window.prevented=e.defaultPrevented,{once:true}));
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(()=>window.prevented)).toBe(false);
+    const hover=async offset=>{
+      const [x,y]=await field.evaluate((n,i)=>{
+        const rect=n.createValueRange(i,i+1).getBoundingClientRect();
+        return [rect.left+1,rect.top+rect.height/2];
+      },offset);
+      await page.mouse.move(x,y);
+      return y;
+    };
+    await field.evaluate(n=>n.dir='rtl');
+    await hover(source.indexOf(note));
+    expect((await button.boundingBox()).x).toBeGreaterThan(380);
+    await field.evaluate(n=>n.dir='ltr');
+    await button.click();
+    expect(await selected()).toBe(note);
+    for(const [key,item] of [['ArrowDown',down],['ArrowUp',up],['End',down],['Home',up]]){
+      await page.keyboard.press(key);
+      expect(await item.evaluate(n=>n===document.activeElement),key).toBe(true);
+    }
+    await page.keyboard.press('Enter');
+    expect(await model()).toBe([note,title,plan].join('\n\n'));
+    expect(await page.getByRole('status').textContent()).toBe('Moved above Weekly review');
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
+    const drag=async cancel=>{
+      const y=await hover(source.indexOf(plan));
+      const handle=await button.boundingBox();
+      expect(Math.abs(handle.y+handle.height/2-y)).toBeLessThan(3);
+      const gap=await field.evaluate((n,i)=>n.createValueRange(i,i+1).getBoundingClientRect().top-6,source.indexOf(note));
+      await page.mouse.move(handle.x+10,handle.y+10);
+      await page.mouse.down();
+      await page.mouse.move(cancel==='outside'?490:80,gap,{steps:5});
+      if(!cancel){
+        const lift=page.locator(':popover-open [aria-hidden=true]').filter({hasText:plan});
+        expect((await lift.boundingBox()).x).toBeGreaterThan(80);
+        const line=page.locator(':popover-open [aria-hidden=true]:empty');
+        expect(Math.abs((await line.boundingBox()).y-gap)).toBeLessThan(8);
+      }
+      if(cancel==='escape')await page.keyboard.press('Escape');
+      await page.mouse.up();
+    };
+    await field.evaluate(n=>{
+      n.edits=0;
+      n.addEventListener('input',()=>n.edits++);
+    });
+    for(const cancel of ['escape','outside']){
+      await drag(cancel);
+      expect(await model()).toBe(source);
+      expect(await field.evaluate(n=>n.edits)).toBe(0);
+    }
+    await drag();
+    expect(await model()).toBe([title,plan,note].join('\n\n'));
+    expect(await field.evaluate(n=>n.edits)).toBe(1);
+    expect(await selected()).toBe(plan);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect(await up.isVisible()).toBe(true);
+    await button.click();
+    expect(await button.getAttribute('aria-expanded')).toBe('false');
+    await field.focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
+    await hover(3);
+    // Undo can report its restored selection after the next pointer movement.
+    await field.dispatchEvent('selectionchange');
+    await button.click();
+    expect(await selected()).toBe(title);
+    await down.click();
+    expect(await model()).toBe([note,title,plan].join('\n\n'));
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
+    await field.dispatchEvent('compositionstart',{data:'あ'});
+    await hover(source.indexOf(plan));
+    expect(await button.isVisible()).toBe(false);
+    await field.dispatchEvent('compositionend',{data:''});
+    expect(await model()).toBe(source);
+    const paste=async text=>{
+      await field.evaluate((n,s)=>{
+        n.select();
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',s);
+        n.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+      },text);
+    };
+    for(const block of ['- one\n- two','> first\n> second','```\ncode\n```']){
+      await paste(title+'\n\n'+block);
+      await hover(title.length+2+block.indexOf('\n')+1);
+      await button.click();
+      expect(await selected()).toBe(block);
+      expect(await down.isDisabled()).toBe(true);
+      await up.click();
+      expect(await model()).toBe(block+'\n\n'+title);
+      await page.keyboard.press('ControlOrMeta+z');
+      expect(await model()).toBe(title+'\n\n'+block);
+    }
+    const rows=[title,...Array.from({length:18},(_,i)=>'Entry '+i)];
+    await paste(rows.join('\n\n'));
+    await field.evaluate(n=>{n.scrollTop=0;n.setSelectionRange(0,0)});
+    await button.waitFor();
+    const scrollTo=y=>field.evaluate((n,y)=>new Promise(resolve=>{
+      n.addEventListener('scroll',()=>resolve(),{once:true});
+      n.scrollTop=y;
+    }),y);
+    await scrollTo(300);
+    expect(await button.isVisible()).toBe(false);
+    await scrollTo(0);
+    expect(await button.isVisible()).toBe(true);
+    await button.hover();
+    await page.mouse.down();
+    for(const y of [220,4,220]){
+      await page.mouse.move(70,y);
+      await page.waitForFunction(top=>{
+        const n=document.querySelector('[aria-label=Draft]');
+        return top?n.scrollTop===0:n.scrollTop+n.clientHeight>=n.scrollHeight;
+      },y===4);
+    }
+    await page.mouse.up();
+    expect(await model()).toBe([...rows.slice(1),title].join('\n\n'));
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(rows.join('\n\n'));
+    const mobile=await browser.newPage({isMobile:true,hasTouch:true});
+    await mobile.goto(server.url);
+    const draft=mobile.getByLabel('Draft');
+    await draft.getByText('Weekly review',{exact:true}).waitFor();
+    const [x,y]=await draft.evaluate(n=>{
+      const box=n.createValueRange(3,4).getBoundingClientRect();
+      return [box.left+1,box.top+4];
+    });
+    await mobile.touchscreen.tap(x,y);
+    await mobile.touchscreen.tap(x,y);
+    expect(await mobile.evaluate(()=>getSelection().toString())).toBe('Weekly');
+    expect(await mobile.getByRole('button',{name:'Move block'}).count()).toBe(0);
+    expect(await draft.evaluate(n=>n.value)).toBe(source);
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('a release page adopts Markdown handles with static, responsive and live padding',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-gutter-')),out=join(app,'site');
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'}}));
+    const draft='markup="markdown" bind=body -exact-block-handles=true';
+    writeFileSync(join(app,'app.contract'),`type VP = { width: number, pointer: string }
+component App:
+  resource vp = exactViewport() as shape VP
+  state body = "# Weekly review\\nOnboarding plan"
+  state inset = 7
+  action widen:
+    inset = 37
+  view:
+    column:
+      textarea aria-label="Draft" ${draft} padding=36
+      textarea aria-label="Notes" ${draft} padding-left=8 padding-right=40
+      textarea aria-label="Plan" ${draft} padding-inline-start=6
+      textarea aria-label="Locked" ${draft} readonly=true
+      textarea aria-label="Disabled" ${draft} disabled=true
+      textarea aria-label="Limited" ${draft} padding-left=(vp.width >= 600 ? 16 : 42) maxlength=31
+      textarea aria-label="Pointer" ${draft} padding-inline-start=(vp.pointer == "coarse" ? 48 : 12)
+      textarea aria-label="Live" ${draft} padding-right=(inset + 1)
+      button "Widen" press=widen
+      for i in range(48) key=i:
+        text i.toString()
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage({viewport:{width:800,height:640}});
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    const field=page.getByLabel('Draft');
+    await field.getByText('Weekly review',{exact:true}).waitFor();
+    const padding=()=>page.getByRole('textbox').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).paddingInlineStart));
+    expect(await padding()).toEqual(['36px','28px','28px','0px','0px','28px','28px','28px']);
+    const limited=page.getByLabel('Limited');
+    await limited.focus();
+    await limited.evaluate(n=>n.setSelectionRange(3,3));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    // Swapping the heading and paragraph needs one more newline.
+    expect(await page.getByRole('menuitem',{name:'Move block down'}).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:540,height:640});
+    expect(await limited.evaluate(n=>getComputedStyle(n).paddingLeft)).toBe('42px');
+    await page.evaluate(()=>document.documentElement.dir='rtl');
+    expect(await padding()).toEqual(['36px','40px','28px','0px','0px','28px','28px','28px']);
+    await page.getByRole('button',{name:'Widen'}).click();
+    expect(await page.getByLabel('Live').evaluate(n=>getComputedStyle(n).paddingRight)).toBe('38px');
+    await field.focus();
+    await field.evaluate(n=>n.setSelectionRange(3,3));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    expect(await field.evaluate(n=>n.value)).toBe('Onboarding plan\n\n# Weekly review');
+  }finally{
+    server?.close();
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
   }

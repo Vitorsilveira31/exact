@@ -211,7 +211,7 @@ fn admit_baked_stack(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     Err(crate::diagnostic::refusal(crate::diagnostic::STATIC, why, fix).into())
 }
 
-pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
+pub(crate) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
     let Some(ty) = plan.route_entry_type() else {
         return false;
     };
@@ -287,6 +287,13 @@ pub(super) fn needs_router(plan: &Plan, timers: &[usize], stack_views: &BTreeSet
             .iter()
             .any(|&code| crate::url_inputs::reads(plan, code, false).is_some())
     {
+        return true;
+    }
+    // The projection knows only the fragment that the page opened with. The full entry follows it,
+    // but it brings every view, which these documents leave out.
+    let apart = !plan.facts.route_options.separate.is_empty()
+        || crate::static_pages::has_static_pages(plan);
+    if !apart && reads_entry_fragment(plan, codes.clone()) {
         return true;
     }
     let ops = active::walk(plan, codes);

@@ -42,6 +42,7 @@ exact-engine-carrier = { path = "../../engine/carrier", optional = true }
 exact-engine-api = { path = "../../engine/api" }
 exact-image-api = { path = "../../engine/api/images", optional = true }
 exact-plan = { path = "../../plan" }
+exact-plan-observe = { path = "../../plan/observe", optional = true }
 exact-vector = { path = "../../vector", optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
@@ -100,6 +101,7 @@ exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
+exact-plan-observe = { path = "../../plan/observe" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
@@ -129,6 +131,8 @@ glass = ["smooth-pictures"]
 smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme.
 web-links = ["exact-core-engine/web-links"]
+# `hideWindow()` and a bare `focus()` for an app that runs on without its window.
+kept-window = ["place", "exact-core-engine/kept-window"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
 # Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
@@ -138,6 +142,7 @@ paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
+status-item = ["artwork"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).
@@ -196,7 +201,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["dep:accesskit", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["dep:accesskit", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).

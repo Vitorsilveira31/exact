@@ -21,7 +21,10 @@ pub(crate) mod days;
 mod helper_tests;
 #[path = "expr_math_tests.rs"]
 mod math;
+mod scalar_tests;
 use helper_tests::{helper_rows, unused};
+
+const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -51,7 +54,7 @@ fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()
         .with(Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     let script = r#"
 const check = (validate, size) => {
@@ -475,6 +478,11 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
     (F(Stdlib::Sqrt), Ty::N, "sqrt(r.n)"),
+    (F(Stdlib::Cbrt), Ty::N, "cbrt(r.n)"),
+    (F(Stdlib::Atan2), Ty::N, "atan2(r.m, r.n)"),
+    (F(Stdlib::Exp), Ty::N, "exp(r.n)"),
+    (F(Stdlib::Log), Ty::N, "log(r.n)"),
+    (F(Stdlib::Pow), Ty::N, "pow(r.n, r.m)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -515,7 +523,19 @@ fn lowered(math: bool) -> Vec<(usize, Of, String)> {
     CASES
         .iter()
         .enumerate()
-        .filter(|(_, (of, ..))| matches!(of, F(Stdlib::Sin | Stdlib::Cos | Stdlib::Sqrt)) == math)
+        .filter(|(_, (of, ..))| {
+            matches!(
+                of,
+                F(Stdlib::Sin
+                    | Stdlib::Cos
+                    | Stdlib::Sqrt
+                    | Stdlib::Cbrt
+                    | Stdlib::Atan2
+                    | Stdlib::Exp
+                    | Stdlib::Log
+                    | Stdlib::Pow)
+            ) == math
+        })
         .filter(|(_, (of, ..))| matches!(of.disposition(), Disposition::Lowered(_)))
         .map(|(i, (of, ty, e))| (i, *of, ty.present(e)))
         .collect()
@@ -624,6 +644,10 @@ impl StyledPlatform for Mono {
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
+    engine_texts(&mut open_engine(source), ids)
+}
+
+fn open_engine(source: &str) -> exact_core_engine::CoreEngine {
     use exact_core_engine::{CoreEngine, HostInputs};
     let plan = contract::compile(source).unwrap();
     let mut engine = CoreEngine::new(
@@ -653,6 +677,10 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
             },
         );
     }
+    engine
+}
+
+fn engine_texts(engine: &mut impl Engine, ids: &[String]) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for id in ids {
         let text = match engine.sync(Question::Find {
@@ -771,6 +799,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(SCALARS);
     add(&days::calendar().0);
     add(days::CALENDAR_ADD);
     add(&days::source());
@@ -928,7 +957,9 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "scalars": scalar_tests::cases(),
         "math": math::cases(),
+        "colors": math::colors(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
         "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
@@ -1410,7 +1441,9 @@ if (check((n, f) => [f(0, 0)])) throw Error('accepted a skipped check');
 if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 "#;
     for helpers in [limited.union(mapped), mapped.union(limited)] {
-        let source = helpers.definitions(false, false).unwrap();
+        let source = helpers
+            .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
+            .unwrap();
         assert!(std::process::Command::new("bun")
             .args(["-e", &format!("{source}{probe}")])
             .status()

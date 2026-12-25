@@ -255,6 +255,7 @@ fn walked(
     collection: bool,
 ) -> Result<Receipt, Refusal> {
     let tests = authored::read(app).map_err(Refusal::NoApp)?;
+    let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)
@@ -303,9 +304,7 @@ fn walked(
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
-            Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
-                worker(source.to_owned(), args.to_vec())
-            }))),
+            Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
                 World::new(Some(Box::new(Process::start(starts())?)))
@@ -380,7 +379,11 @@ fn walked(
             Outcome::Unknown {
                 obligation: format!("a build for the target platform that runs {sources}"),
             },
-            "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`".into(),
+            if streams {
+                "the walk left these calls waiting. Use `answer events` for streams and `answer call` for single replies in authored tests."
+            } else {
+                "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`"
+            }.into(),
         ));
     }
     let engine = match options.built {
@@ -398,6 +401,9 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if streams {
+        world.push("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`".into());
+    }
     if collection {
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }

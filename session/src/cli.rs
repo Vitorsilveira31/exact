@@ -1035,16 +1035,7 @@ pub fn inspect(request: &Request) -> Outcome {
             "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens,
             "place": inspected.place, "component": inspected.component, "chain": inspected.chain, "styles": inspected.styles,
         });
-        if let Some(instance) = inspected.instance {
-            let _ = writeln!(
-                shown,
-                "Instance at {}:{}:{}",
-                instance["file"].as_str().expect("instance has a file"),
-                instance["line"],
-                instance["col"],
-            );
-            result["instance"] = instance;
-        }
+        inspected.details(&mut shown, &mut result);
         if let Some(geometry) = geometry {
             result["geometry"] = json!(geometry);
             if !r.flag("json") {

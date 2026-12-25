@@ -96,19 +96,20 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
-    if crate::expr::Helper::Custom.needed(plan) {
+    let custom = crate::expr::Helper::Custom.needed(plan);
+    let marked = census.sdui_document && crate::expr::dataset::has_custom_properties(plan);
+    if custom || marked {
         let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
-        let ordinary = if census.sdui_document {
-            "$sduiStyle(node,value,hostStyles[site]);"
+        let mut writer = String::new();
+        if custom {
+            writer.push_str("if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else ");
+        }
+        writer.push_str(if marked {
+            "{node.removeAttribute('data-exact-style');$sduiStyle(node,value,hostStyles[site]);}"
         } else {
             bind
-        };
-        runtime.patch(
-            bind,
-            &format!(
-                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
-            ),
-        )?;
+        });
+        runtime.patch(bind, &writer)?;
         runtime.patch(
             "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
             "hostReturnStyle(node);",
@@ -473,7 +474,7 @@ pub(super) fn transaction_with_requests(
     let source = crate::routes::select_template(source, "hydrate", keep_headers);
     if DELIVERY_MARKERS
         .iter()
-        .any(|marker| source.matches(marker).count() != 32)
+        .any(|marker| source.matches(marker).count() != 31)
     {
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
@@ -767,6 +768,7 @@ pub(super) fn trim(
             runtime
         })
     } else {
+        let runtime = crate::turn_work::report(plan, runtime)?;
         // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
         const RELEASE_PAIRS: &[(&str, &str)] = &[
             (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),
@@ -799,11 +801,86 @@ pub(super) fn trim(
     }
 }
 
+/// Notes which sources of the guards have answered (`routeSettled`), before a turn asks the guards.
+///
+/// After a sign-out, here (`routeFenceNext`) or in another window, no answer counts, not even one that
+/// is on its way. Every source is requested again (`routeAsk`), at once or `later`, since a request
+/// could reach the server before the one that signs out (`routeCalls`). This window waits for its
+/// calls and tells the others when one has ended (`routeFenceEnd`). Any of them can be the one that
+/// signs out, so only the end of the last one ends the waiting (`routeWaiting`). Until then a window
+/// also asks after five seconds, when the visitor needs the answer, and for the last time after a
+/// minute. A request that the app itself makes in a later turn counts. If the answer is a failure,
+/// the source starts anew.
+fn note_answers(plan: &Plan, fence: bool, forgets: bool) -> Checked<String> {
+    let sources = crate::resource::sources::guard_sources(plan);
+    if sources.is_empty() {
+        return Ok(String::new());
+    }
+    let (mut first, mut failed) = (String::new(), "row.failed".to_owned());
+    for &id in &sources {
+        let row = &plan.resources[id as usize];
+        // The account states its own error, and a sign-out clears it.
+        if plan.str(row.source) == "exactAccount" {
+            failed += &format!("&&i!=={id}");
+            continue;
+        }
+        let value = exact_plan_analysis::resource_placeholder(plan, row, &[], false)
+            .ok_or("a guard's source has no first value")?;
+        first += &format!("{id}:{},", crate::resource::sources::value(&value)?);
+    }
+    // `current` compares with the arguments of the last answer, which no longer counts either.
+    let current = &crate::resource::sources::failures(plan).current;
+    let forget = pick(
+        sources.iter().any(|&id| current.contains(&(id as usize))),
+        "source.answered=null;",
+    );
+    let sources = crate::resource::comma(sources.iter());
+    let mut note = String::new();
+    if crate::routes::fence_calls(plan) {
+        let told = pick(crate::routes::refusable_tabs(plan), "routeRefused=true;");
+        note.push_str(&format!(
+            "if(routeFenceNext)routeAsk=routeRuns().length?'later':'now';\
+else if(routeCalls.length){{const runs=routeRuns(),left=routeCalls.filter(c=>runs.includes(c));\
+if(left.length<routeCalls.length){{routeCalls=left;routeAsk='now';saved.ended=true;{told}}}}}"
+        ));
+    } else {
+        note.push_if(fence, "if(routeFenceNext)routeAsk='now';");
+    }
+    // The visitor opens a page with a guard and needs the answer.
+    note.push_str("if(routeWaiting&&!routeAsk&&published&&published.stack.at(-1)[0]!==routeTop()[0]&&nav.stack.some(e=>routeGuards.has(e[1])))routeAsk='now';");
+    // An answer from before can still be in the browser's storage for the next window.
+    note.push_if(forgets, "saved.forget=routeAsk;");
+    // Beside a keyed resource a guard's own source has one member. `gates` hands on the member's
+    // answer, but only after the guards.
+    let (row, hand_on) = if crate::resource::sources::keyed(plan) {
+        (
+            "source.members?familyRows(source)[0]:source",
+            "source.value=row.value;",
+        )
+    } else {
+        ("source", "")
+    };
+    Ok(note
+        + &format!(
+            "routeSettled=new Set([{sources}].filter(i=>{{\
+const source=resources[i],row={row};\
+if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';forced[source.waits?'delete':'add'](i);return false;}}\
+if(forced.has(i))source.waits=false;\
+else if(!source.waits&&row?.enabled&&!row.pending){{\
+if(source.fenced&&{failed}){{row.value=({{{first}}})[i];{forget}}}\
+source.fenced=false;{hand_on}return true;}}\
+return routeSettled.has(i);}}));routeAsk=null;"
+        ))
+}
+
 /// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
-pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
+/// What cannot be undone waits for the commit. A `keep` source of a guard `forgets` its stored answer.
+pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str, String); 6]> {
     let guards = !plan.route_guards.is_empty();
-    let settled = guards && plan.route_hold_slot().is_some();
+    let settled = crate::resource::sources::guards_wait(plan);
     let fence = guards && crate::routes::operations(plan).reset;
+    let calls = crate::routes::fence_calls(plan);
+    let refused = fence && crate::routes::refusable_tabs(plan);
     // A field can cancel an outer reset. Compare each tentative router
     // with the last published one before guards read its generation.
     let retained = if crate::routes::expanded(plan) {
@@ -812,26 +889,62 @@ pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
         "nav.stack.some(e=>e[0]<next)"
     };
     let mut enforce = String::new();
-    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}"));
+    // A field takes back the reset of the turn around it, which has dropped the answers.
+    let asks = !crate::resource::sources::guard_sources(plan).is_empty();
+    let again = pick(asks, "if(saved.fence)routeAsk='now';");
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    // The guards read the browser's facts of this turn.
+    enforce.push_if(
+        crate::resource::sources::guards_read(plan),
+        "platformReplay();",
+    );
+    if settled {
+        enforce.push_str(&note_answers(plan, fence, forgets)?);
+    }
     enforce.push_if(guards, "routeGuardEnforce();");
-    let code = |on, code: &str| pick(on, code).to_owned();
-    [
+    // A guard can refuse a tab and start a reset itself.
+    enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
+    let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
+    Ok([
         ("/*guard.enforce*/", enforce),
         (
-            "/*guard.settled*/",
-            code(settled, "routeSettled.add(entry.resource);"),
+            "/*guard.commit*/",
+            pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
+                + pick(forgets, "if(saved.forget)keptDrop();"),
         ),
-        ("/*guard.save*/", code(fence, "fence:routeFenceNext,")),
+        (
+            "/*guard.save*/",
+            code([
+                (fence, "fence:routeFenceNext,"),
+                (calls, "calls:routeCalls,"),
+                (refused, "refused:routeRefused,"),
+            ]),
+        ),
         (
             "/*guard.restore*/",
-            code(fence, "routeFenceNext=saved.fence;"),
+            code([
+                (fence, "routeFenceNext=saved.fence;"),
+                (calls, "routeCalls=saved.calls;"),
+                (refused, "routeRefused=saved.refused;"),
+            ]),
         ),
-        ("/*hold.save*/", code(settled, "holding:routeHolding,")),
+        (
+            "/*hold.save*/",
+            pick(
+                settled,
+                "holding:routeHolding,settled:routeSettled,ask:routeAsk,",
+            )
+            .to_owned(),
+        ),
         (
             "/*hold.restore*/",
-            code(settled, "routeHolding=saved.holding;"),
+            pick(
+                settled,
+                "routeHolding=saved.holding;routeSettled=saved.settled;routeAsk=saved.ask;",
+            )
+            .to_owned(),
         ),
-    ]
+    ])
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.
@@ -956,7 +1069,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     }
     let (mut out, mut body, has_body) = (
         format!(
-            "args=>({{method:{},url:{}",
+            "args=>({{{}method:{},url:{}",
+            crate::resource::sources::limit(plan, f),
             quote(plan.str(f.method)),
             quote(plan.str(f.url))
         ),
@@ -964,9 +1078,10 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         !plan.str(f.body).is_empty(),
     );
     for (i, (name, _)) in plan.fetch_parts(f.params).enumerate() {
+        plan.facts.route_encode.set(true);
         let _ = write!(
             out,
-            ".replaceAll({},encode(args[{i}]))",
+            ".replaceAll({},urlEncode(args[{i}]))",
             quote(&format!("{{{name}}}"))
         );
         if has_body {

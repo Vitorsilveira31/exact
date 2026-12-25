@@ -44,6 +44,8 @@ pub(crate) struct Census {
     pub(crate) region_view_code: String,
     pub(crate) row_markup: Option<std::rc::Rc<crate::markup::row::Bake>>,
     pub(crate) row_tables: BTreeSet<u32>,
+    /// The panes whose content the script leaves out until their visit is on top.
+    pub(crate) covered: BTreeSet<usize>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
@@ -89,7 +91,7 @@ pub(crate) struct Census {
     pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
-    pub(crate) unmapped_images: BTreeSet<(String, usize)>,
+    pub(crate) image_requests: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
     pub fragment_mode: Option<String>,
@@ -173,10 +175,11 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     decorative_images: BTreeMap<usize, bool>,
-    unmapped_images: BTreeSet<(String, usize)>,
+    image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
+    covered: BTreeSet<usize>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
@@ -309,10 +312,11 @@ impl Census {
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
             decorative_images: self.decorative_images,
-            unmapped_images: self.unmapped_images,
+            image_requests: self.image_requests,
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
+            covered: self.covered,
             #[cfg(test)]
             thread: std::thread::current().id(),
             #[cfg(test)]
@@ -335,7 +339,7 @@ impl Census {
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
-        self.unmapped_images.extend(other.unmapped_images);
+        self.image_requests.extend(other.image_requests);
         for (site, hidden) in other.decorative_images {
             self.record_image(site, hidden);
         }
@@ -346,6 +350,7 @@ impl Census {
             self.emitted.entry(k).or_default().extend(classes);
         }
         self.row_tables.extend(other.row_tables);
+        self.covered.extend(other.covered);
         #[cfg(test)]
         {
             let work = &self.publication_work;

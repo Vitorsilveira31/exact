@@ -140,10 +140,18 @@ exact release android --store-input "${out:?}/shop-module" \
 
 Keep `app.aab`, `symbols.zip`, the R8 mapping when present, and
 `receipt.json` together. Save `result.store.receipt_sha256` separately.
+Current Android worker inputs include matching native debug metadata. The
+publisher also embeds these symbols and any R8 mapping in the AAB for
+[automatic Play upload](https://developer.android.com/build/include-native-symbols);
+they are not installed with the APK. Expect an AAB several times larger to
+upload, while the APKs that Play makes from it keep their size. Older
+approved worker inputs still export their native symbols separately.
+Rebuild to include them in the AAB.
 For a game, `symbols.zip` contains both the host and renderer libraries.
 The receipt identifies their builds in `native` and `surface`, respectively.
-Native symbols and mappings can reveal implementation details. Give them
-only to the intended diagnostics service. Test the actual splits from
+Native symbols and mappings can reveal implementation details. Give them,
+and an AAB that holds them, only to the store and the intended diagnostics
+service. Test the actual splits from
 [bundletool](https://developer.android.com/tools/bundletool) on a device.
 A local export cannot prove acceptance by Play.
 
@@ -269,9 +277,16 @@ unlocked and the [Apple WWDR G3 intermediate](https://developer.apple.com/help/a
 is available.
 
 For an `ios` input, check `keychain-access-groups` in `input.json`.
-An empty list leaves the entitlement out of the signature. If the app
-requests its own group, the profile must allow that group or the team's
-wildcard. If the field is missing, rebuild and approve a fresh input.
+An empty list leaves the entitlement out of the signature. If the field
+is missing, rebuild and approve a fresh input.
+
+To share Keychain items between apps on one team, include the same group
+in each app's `host.ios.keychainGroups`, for example `["org.example.signin"]`.
+Leave out the App ID prefix. Check that the signing request lists the
+app's own group first, then each remaining group once in declaration
+order. The profile must allow each group explicitly or through the team's
+wildcard. The publisher checks the signed list in the archive and the
+exported app, including an imported `ios-archive` with declared groups.
 
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to

@@ -130,9 +130,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         .replace("/*added*/", pick(live, ADDED))
         // The session adopts the page's boxes by their places, so it may not find a script there.
         + pick(live && !page.adopts, "document.currentScript.remove();");
-    let other = page.has_inline_script;
-    page.run_once(&script);
-    (page.has_inline_script, page.measures_bar) = (other, true);
+    page.run_fixed(&script);
 }
 
 /// A box that is always fixed to the window. It takes no space beside the page.
@@ -425,7 +423,7 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
     }
     if crate::routes::split::selected(plan) || crate::routes::split::sheet_selector(plan).is_some()
     {
-        return refuse(site, "a site with `navigationSplit` or `navigationDetent` shows two visits at once, and the window can scroll only one: write `document=false`");
+        return refuse(site, "a `modal` route, `navigationSplit` or `navigationDetent` can show two visits at once. The window can scroll only one. Write `document=false` to scroll each box");
     }
     let bar = header(plan, site, node);
     if let Some(at) = bar.filter(|&at| placed(at, &[Order])) {

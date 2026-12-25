@@ -20,12 +20,15 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : HapticActivity() {
+open class ExactActivity : AudioActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) window.setBackgroundDrawable(null)
+        if (!activityDestroyed) {
+            window.setBackgroundDrawable(null)
+            canvasView.becomeGround()
+        }
         releaseShown()
     }
 
@@ -198,8 +201,9 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
-                        drainOwner()
+                    if (h != 0L) {
+                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        if (changed || APP_SCHEME) drainOwner()
                     }
                 }
             }
@@ -385,9 +389,14 @@ open class ExactActivity : HapticActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
+        if (EXACT_AUDIO) bindAudio(videoHost.stories, preloadCache::rewriteOrigin)
+        scene.videoTailHook = { buf ->
+            videoHost.applyTail(buf)
+            if (EXACT_AUDIO) applyAudio(buf)
+        }
         scene.videoClearHook = { hardReset ->
             if (hardReset) videoHost.resetAll() else videoHost.clear()
+            if (EXACT_AUDIO && hardReset) clearAudio()
             if (WEB_FRAMES) scene.frames?.clear(hardReset)
         }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
@@ -820,9 +829,8 @@ open class ExactActivity : HapticActivity() {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    if (Native.syncAuthFence(h)) {
-                        drainOwner()
-                    }
+                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
             }
@@ -1093,7 +1101,7 @@ open class ExactActivity : HapticActivity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             httpCoordinator.tracker.noteInitialHttp()
-            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
+            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -1342,32 +1350,27 @@ open class ExactActivity : HapticActivity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun dispatchHttp(
-        id: Long,
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ) {
+    private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
             owner.execute {
                 if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
             }
         }
-        val preloaded = preloadCache.take(method, url, headers, body)
-        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+        val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+        val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
             HTTP_PRIORITY_NORMAL
         } else {
             HTTP_PRIORITY_HIGH
         }
         httpCoordinator.dispatch(
-            id = id,
-            method = method,
-            url = preloadCache.rewriteOrigin(url),
-            headers = headers,
-            body = body,
+            id = r.id,
+            method = r.method,
+            url = preloadCache.rewriteOrigin(r.url),
+            headers = r.headers,
+            body = r.body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
+            limitMs = r.limitMs,
             scheduleOwner = scheduleOnOwner,
             preload = preloaded,
             onAfterReply = { drainOwner() },

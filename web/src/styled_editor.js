@@ -177,13 +177,13 @@ function styledEditor(){
       n.ariaReadOnly=String(n.readOnly);n.ariaDisabled=String(n.disabled);
     },
     refresh(){if(!composing){read();draw()}},
-/*atoms{*/    rewrite(text,a,b){
+/*upgrade{*/    rewrite(text,a,b){
       typing=before=null;
       value=text;start=a;end=b;
       if(a===b)back=false;
       draw();
     },
-/*}else{*//*}atoms*/    replace(text,a,b){
+/*}else{*//*}upgrade*/    replace(text,a,b){
       if(overLimit(text))return;
       n.focus({preventScroll:true});
       if(document.activeElement!==n)return;

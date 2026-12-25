@@ -1042,7 +1042,7 @@ component App:
 ```
 
 ```text
-2:23 [syntax-nested-optional] nested optional `T??` is refused to prevent silent collapse of `none`; write `T?`, or, when two layers of absence are intended, declare a record such as `type Maybe = { value: T? }` and write `Maybe?`
+2:17 [syntax-nested-optional] nested optional `string??` is refused to prevent silent collapse of `none`; write `string?`, or, when two layers of absence are intended, declare `type Maybe = { value: string? }` and write `Maybe?`
 ```
 
 ### `syntax-no-out-member`
@@ -1496,6 +1496,7 @@ expected a numeric default after `-`
 
 ```text
 `status=` on `redirect` takes an HTTP status number (301, 302, 307, 308)
+declare redirects outside route fragments
 expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
@@ -1564,7 +1565,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
-Keep only one `refusal` default on an `api`.
+Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
@@ -2484,8 +2485,16 @@ component A:
 
 ### `type-duplicate-enum`
 
+```contract
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+```
+
 ```text
-`…` is already declared as a shape or enum
+2:1 [type-duplicate-enum] `Maybe` is declared twice, first at 1:1: types and enums share one set of names; rename one
 ```
 
 ### `type-duplicate-fn`
@@ -2691,7 +2700,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -3397,17 +3406,19 @@ component Row:
 ### `type-persist-type`
 
 ```contract
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A:
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view:
     text "a"
 ```
 
 ```text
-5:32 [type-persist-type] `items` is a list of records (`Item`), which is app data: keep app data in a source (a resource your data module answers and a mutation that saves it). `persist` keeps a small setting: a number, string or bool, or an option or list of those
+7:28 [type-persist-type] `items` holds `Item.level`, which is the enum `Level`, and a launch could not tell a kept case that the app no longer declares: hold the case as a string with a fixed set of values, such as `enum<"low", "high">`
 ```
 
 ### `type-placeholder-duplicate`
@@ -9217,6 +9228,7 @@ Remove controls for …. Recording controls require a standalone iOS development
 Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
+`Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
@@ -9503,7 +9515,9 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+cannot read `…`: there is no exact3 checkout at …, the path recorded when this program was built; restore it or build the program again
+```
 
 ### `contract-use-unresolved`
 
@@ -10080,7 +10094,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web.
+`…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
 ### `event-stream-target`
@@ -10105,14 +10119,14 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 
 ```text
 On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
-`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
+`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target.
 ```
 
 ### `mouse-offset-target`
 
 ```text
-On iOS a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
-`…` cannot locate a press within its element. Omit `…` or target web, iOS or macOS.
+On `…` a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
+`…` cannot locate a press within its element. Omit `…` or use a web or native window target.
 ```
 
 ### `ndjson-post-target`
@@ -10156,6 +10170,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
 `…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
@@ -11348,13 +11363,13 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`
+`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
 `snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
 `snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
-`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`
+`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`; declare `type … = { width: number, height: number }` and write `…: …`
 `…`: `….…` is `…` in the viewport fact; declare it `…: …`
 `…`: `…` has a field `…` the viewport fact does not supply; its fields are …
 ```

@@ -541,7 +541,11 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => implied_margin(tag, id, css),
+            Ok(css) => {
+                let gutter =
+                    gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
+                element_spacing(tag, id, css, gutter)
+            }
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -581,18 +585,32 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
+    super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
+}
+
 impl super::Page {
+    /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
         let node = plan.node(exact_plan::NodesId(site as u32));
         self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
             && props::literal(plan, site, Popover).as_deref() == Some("manual");
-        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        let display = |written: bool| {
+            [StyleId::Display, StyleId::LineClamp]
+                .into_iter()
+                .filter_map(|id| crate::plan::first_style(plan, &node, id))
+                .any(|style| style.written || !written)
+        };
+        let dialog = dialog(plan, site);
+        self.dialog_display |= dialog && display(true);
+        if !props::has_prop(plan, site, Popover) {
+            return;
+        }
+        self.dialog_popover |= dialog;
         // Clamped text, windowed rows and preview frames can supply their own display.
-        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
-            .into_iter()
-            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+        self.popover_display |= display(false)
             || crate::preview::managed(plan, &node)
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
@@ -602,8 +620,30 @@ impl super::Page {
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
     ["inherit", "initial", "unset", "revert", "revert-layer"];
 
-/// Clearing a margin restores the list's spacing or the description's indentation.
-pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+pub(crate) fn gutter_side(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::PaddingLeft | StyleId::PaddingRight | StyleId::PaddingInlineStart
+    )
+}
+
+// Only an editable field with a hovering pointer sets the minimum on its leading side.
+pub(crate) fn gutter_parts(name: &str) -> (String, String) {
+    (
+        format!("{name}:max("),
+        format!(",var(--exact-{name},0px));"),
+    )
+}
+
+pub(crate) fn element_spacing(tag: &str, id: StyleId, css: String, gutter: bool) -> String {
+    if gutter {
+        if let Some((name, value)) = css.strip_suffix(';').and_then(|s| s.split_once(':')) {
+            let value = if value == "unset" { "0px" } else { value };
+            let (start, end) = gutter_parts(name);
+            return format!("{start}{value}{end}");
+        }
+    }
+    // Clearing a margin restores the list's spacing or the description's indentation.
     match css.strip_suffix(":unset;") {
         Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
             format!("{name}:revert-layer;")
@@ -1043,6 +1083,11 @@ pub(crate) fn own_declaration(
         };
         css.push_str(&format!("-moz-osx-font-smoothing:{moz};"));
     }
+    // Safari reads only this name before 27.3.
+    // https://webkit.org/blog/18661/webkit-features-for-safari-27-3/
+    if id == StyleId::UserSelect {
+        css.push_str(&format!("-webkit-user-select:{text};"));
+    }
     if id == StyleId::Transition {
         if let (Some(drags), RowValue::Transitions(value)) =
             (crate::height_drag::selected(plan), style.get(id))
@@ -1227,8 +1272,9 @@ pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
         let name = quoted_css(plan.str(family.name));
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
-            let path = authored.strip_prefix('/').unwrap_or(authored);
-            if !plan.facts.asset_urls.contains_key(path) {
+            if !crate::assets::local_asset(authored)
+                .is_some_and(|(name, _)| plan.facts.asset_urls.contains_key(name))
+            {
                 return Err(format!("Place the local font {authored} under assets/"));
             }
             let source = quoted_css(&crate::assets::url_for(plan, authored));

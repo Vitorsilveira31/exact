@@ -111,7 +111,8 @@ mod queries;
 const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
-/// The hybrid builder selects the same bridge for the emitter and the Android library.
+/// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
+/// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
@@ -119,7 +120,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
     has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    surface_resource_reads, uses_range_frame,
+    share_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -138,7 +139,7 @@ pub use sites::{
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
-    needs_button_metrics,
+    needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub mod visibility;
 pub use exact_scroll_placement::{
@@ -291,6 +292,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_live_reads)]
             lives: false,
+            #[cfg(exact_timeouts)]
+            timeouts: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -339,6 +342,16 @@ impl Decoder {
         #[cfg(exact_live_reads)]
         {
             self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
+        self
+    }
+
+    #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    pub const fn with_timeouts(mut self) -> Self {
+        #[cfg(exact_timeouts)]
+        {
+            self.tables.timeouts = true;
             self.validate = self.tables.validator();
         }
         self
@@ -414,6 +427,11 @@ pub fn needs_property_words(p: &Plan) -> bool {
 /// Native archives validate sheet words through their dialog table.
 pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
+}
+
+/// Whether an element asks to be a window's first accessibility target.
+pub fn default_focus(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -620,9 +638,12 @@ impl Links {
             {
                 return None;
             }
-            // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
-            // still has to implement each capability.
-            if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
+            // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
+            // native presenter still has to implement each capability.
+            if authored
+                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
+                    || support::drawing_value(key))
+            {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
@@ -671,8 +692,16 @@ impl Links {
             if self.decoder.tables.lives && key == "table.lives" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_count_scalars)]
+            if key == "table.scalar_counts" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_timeouts)]
+            if self.decoder.tables.timeouts && key == "table.timeouts" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
@@ -709,7 +738,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => uikit && AUDIO_REPORTS,
-                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
+                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.openURL" => url_opener(host, apple, preview),
@@ -850,11 +879,11 @@ use support::Lower;
 pub use exact_core::vm::{Admission, Counts};
 
 pub use style_selection::{
-    binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
-    grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
+    binds_focus_or_link, grid_binding, grid_guard_in_scope, grid_style_links, grid_template_id,
+    grid_templates, grid_track_count, measures_typography, needs_offset_bases, needs_paint_order,
     paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
-    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
-    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, text_context_menu,
+    typography_style, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };

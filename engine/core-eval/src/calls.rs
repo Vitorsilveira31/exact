@@ -5,7 +5,7 @@
 //! its trap. The function itself is the body the current engine runs: a leaf crate's
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
-use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
@@ -42,7 +42,7 @@ impl Args<'_> {
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
         *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        if *self.steps > MAX_LISTS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())
@@ -180,6 +180,11 @@ roster! {
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
+        Cbrt => cbrt,
+        Atan2 => atan2,
+        Exp => exp,
+        Log => log,
+        Pow => pow,
         CalendarDiff => calendar_diff,
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
@@ -441,6 +446,21 @@ impl Args<'_> {
     }
     fn sqrt(&self) -> Result<Value, Trap> {
         Ok(Value::Number(math::sqrt(self.number(0)?)))
+    }
+    fn cbrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::cbrt(self.number(0)?)))
+    }
+    fn atan2(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::atan2(self.number(0)?, self.number(1)?)))
+    }
+    fn exp(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::exp(self.number(0)?)))
+    }
+    fn log(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::log(self.number(0)?)))
+    }
+    fn pow(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::pow(self.number(0)?, self.number(1)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))

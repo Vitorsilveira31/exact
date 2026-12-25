@@ -163,7 +163,7 @@ component Row(title: string, sub: string = title)
     text `${title}${sub}`
 ---
 == type-prop
-# No file-level value is an action, so an `action` prop takes no default.
+# No file-level value is an action, so `noop` is the only default of an `action` prop.
 component App
   state n = 0
   action hit
@@ -258,12 +258,14 @@ component Row
     text "r"
 ---
 == type-persist-type
-# A list of records is app data: it belongs in a source (LLP 1116 D5).
+# A kept case could name one that the app no longer declares (LLP 1116 D5).
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view
     text "a"
 ---
@@ -2750,8 +2752,30 @@ component A:
   view:
     text "a"
 ---
+== type-option-option
+component A:
+  view:
+    B()
+component B(run: option<option<action()>> = none):
+  view:
+    text "a"
+---
+== type-duplicate-enum
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+---
 == type-collection-shape
 collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+---
+== type-collection-shape
+collection notes: action key id origin:
   order (id)
 component A:
   view:

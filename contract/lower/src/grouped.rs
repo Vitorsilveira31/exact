@@ -6,6 +6,7 @@
 
 pub(crate) mod actions;
 mod cell;
+pub(crate) use cell::value_row;
 mod inputs;
 mod inset;
 pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
@@ -141,6 +142,8 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
 /// attribute, replaces the sheet. No authored name can carry it.
 pub(crate) const MARK: &str = "ua:";
 const BUTTON_CONTEXT: &str = "ua:button-context";
+// A swipe moves the separator to its scroll. This mark stays on the authored row.
+pub(crate) const ROW: &str = "ua:grouped-row";
 const SEPARATED: &str = "ua:grouped-row-separator";
 
 /// Whether the sheet asks for the platform's separator under this row: the
@@ -197,7 +200,7 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
     let mut rest = Vec::with_capacity(attrs.len());
     for a in attrs {
         if let Some(stripped) = a.name.strip_prefix(MARK) {
-            if ![BUTTON_CONTEXT, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()) {
+            if ![BUTTON_CONTEXT, ROW, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()) {
                 sheet.push(Attr {
                     name: stripped.to_owned(),
                     value: a.value.clone(),
@@ -357,6 +360,7 @@ type ResolveClassRows<'a> = dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)
 #[derive(Clone, Copy)]
 pub(crate) struct ClassRows<'a> {
     pub(crate) rows: &'a ResolveClassRows<'a>,
+    pub(crate) inspect: bool,
     pub(crate) without_inherited: &'a dyn Fn(&[Attr]) -> Option<Vec<Attr>>,
     pub(crate) cx: Option<&'a crate::cx::LowerCx>,
 }
@@ -922,11 +926,13 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         return node.clone();
     };
     let span = *span;
-    let context = if tag == "button" {
-        vec![s("button-context", "grouped-list row", span)]
-    } else {
-        Vec::new()
-    };
+    let mut context = Vec::new();
+    if class.inspect {
+        context.push(attr("grouped-row", Expr::Bool(true, span), span));
+    }
+    if tag == "button" {
+        context.push(s("button-context", "grouped-list row", span));
+    }
     // A native button row (LLP 1069.011) is the platform's control: only
     // the rows a native button takes, and its face left alone.
     let native = attrs

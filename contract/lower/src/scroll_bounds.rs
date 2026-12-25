@@ -4,9 +4,43 @@
 
 use crate::values::{flex_basis_bounds, flex_longhands, numeric_literal};
 use crate::{err, LowerError};
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
+
+/// A native sheet is as tall as its content, up to the height of the screen. A `dialog` that holds
+/// one `scroll` and nothing else becomes a flex column, so the `scroll` shrinks to fit the sheet.
+/// A browser scrolls the dialog itself, and the web leaves these rows out.
+pub(crate) fn sheet_column(
+    tag: &str,
+    attrs: &[Attr],
+    children: &[Node],
+    span: Span,
+) -> Option<Vec<Attr>> {
+    fn scrolls(nodes: &[Node]) -> bool {
+        match nodes {
+            [Node::Element { tag, .. }] => tag == "scroll",
+            [Node::When {
+                then, otherwise, ..
+            }] => scrolls(then) && (otherwise.is_empty() || scrolls(otherwise)),
+            _ => false,
+        }
+    }
+    let laid_out = |a: &Attr| matches!(a.name.as_str(), "display" | "flex-direction");
+    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children) {
+        return None;
+    }
+    let mut attrs = attrs.to_vec();
+    attrs.extend(
+        [("display", "flex"), ("flex-direction", "column")].map(|(name, value)| Attr {
+            name: name.into(),
+            value: Expr::Str(value.into(), span),
+            span,
+            written: crate::IMPLIED,
+        }),
+    );
+    Some(attrs)
+}
 
 pub(crate) fn max_height_bounds(a: &Attr) -> bool {
     a.name == "max-height"

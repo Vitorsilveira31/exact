@@ -29,15 +29,27 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         Some((package, plan.str(name), slice, digest))
     });
     calls.chain(plan.views.iter().filter_map(|view| {
-        if plan.str(view.package) != local::MAPS_PROVIDER {
-            return None;
-        }
-        let digest = plan
-            .str(view.extension)
-            .strip_prefix(local::maps::CAMERA)
-            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
-            .unwrap_or_default();
-        Some((local::MAPS, plan.str(view.tag), "core", digest))
+        let provider = plan.str(view.package);
+        let extension = plan.str(view.extension);
+        let (slice, digest) = match provider {
+            local::MAPS_PROVIDER => (
+                "core",
+                extension
+                    .strip_prefix(local::maps::CAMERA)
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+            ),
+            local::BROWSER_PROVIDER => (
+                local::webview::BROWSER,
+                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
+            ),
+            _ => return None,
+        };
+        Some((
+            local::provider_interface(provider),
+            plan.str(view.tag),
+            slice,
+            digest.unwrap_or_default(),
+        ))
     }))
 }
 
@@ -157,14 +169,27 @@ pub fn check_plan_target(
     }
     if map.is_none()
         && !matches!(target, "ios" | "macos")
-        && exact_core_plan::native_tables::plan_uses_alert_default(plan)
+        && exact_core_plan::native_tables::plan_uses_return_default(plan)
     {
-        return Err(vec![SourceMap::alert_default_error(
+        return Err(vec![SourceMap::return_default_error(
             target,
             Span::default(),
         )]);
     }
+    if map.is_none() && exact_core_plan::default_focus(plan) {
+        if let Some(error) = default_focus_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
+}
+
+pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`, or use it in an iOS or macOS entry."),
+    }.into())
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
@@ -194,6 +219,10 @@ pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileErr
     }.into())
 }
 
+pub(crate) fn can_select_rows(target: &str) -> bool {
+    matches!(target, "ios" | "macos")
+}
+
 pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     contract_lower::LowerError {
         id: "lower-attr-tag",
@@ -213,6 +242,10 @@ pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a s
     } else {
         format!("`{package}` ({})", calls.join(", "))
     }
+}
+
+pub(crate) fn browser_refusal(target: &str) -> String {
+    format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
 }
 
 pub(crate) fn check_target(
@@ -248,7 +281,7 @@ fn check_target_with(
     if let Some(error) = reminder_refusal(plan, target) {
         return Err(vec![error]);
     }
-    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+    if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
@@ -267,20 +300,26 @@ fn check_target_with(
             .filter(|d| d["kind"] == "module-schema" && d["name"] == pkg)
         {
             Some(decl) => {
-                if let Some(why) = decl["targetRefusals"][target].as_str() {
-                    if !reported.insert((pkg, digest)) {
-                        continue;
-                    }
+                let package_reason = decl["targetRefusals"][target].as_str();
+                let slice_reason = decl["slices"][slice]["targetRefusals"][target].as_str();
+                let Some(why) = package_reason.or(slice_reason) else {
+                    continue;
+                };
+                if package_reason.is_some() && !reported.insert((pkg, digest)) {
+                    continue;
+                }
+                let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
+                    browser_refusal(target)
+                } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
                         .map(|(_, name, _, _)| name);
                     let usage = package_usage(pkg, names);
-                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
-                } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
-                    ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
+                    format!("{usage} is not supported on `{target}`: {why}")
                 } else {
-                    continue;
-                }
+                    format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")
+                };
+                ("contract-module-target-unsupported", message)
             }
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),

@@ -112,9 +112,9 @@ fn grain(a: [u8; 4], b: [u8; 4]) -> Vec<SurfaceTexture> {
 
 #[test]
 fn opaque_surface() {
-    // Digest of the daylight, dither and single-cascade shader before surface support.
+    // Daylight, dither and one shadow cascade with no surface hook.
     let (plain, shader) = render(|_| {});
-    assert_eq!(data::fnv1a(shader.as_bytes()), 15_282_870_908_998_391_941);
+    assert_eq!(data::fnv1a(shader.as_bytes()), 6_960_142_120_157_941_142);
     let (identity, _) = render(|s| s.surface::<IdentitySurface>(&[MaterialId(0)], vec![]));
     assert!(plain == identity, "identity changed daylight shading");
     let white = [255; 4];

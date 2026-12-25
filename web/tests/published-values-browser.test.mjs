@@ -42,13 +42,62 @@ published('a component that a condition removes starts afresh when it returns',
         Counter()
 
 ${counter}`, '/',
-  async page => {
+  async (page, mode) => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('2');
     await press(page, 'Toggle');
     await page.getByTestId('count').waitFor({state: 'detached'});
     await press(page, 'Toggle');
     expect(await text(page, 'count')).toBe('0');
+    if (mode === 'release') {
+      expect(await page.evaluate(() => '_rows' in document.body)).toBe(false);
+    }
+  });
+
+published('a removed child restarts when a wrapper shows its count twice',
+  'fresh-repeated-children', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      Twice():
+        text \`\${count}\` testId="first"
+      Twice():
+        text \`\${count}\` testId="second"
+
+component Twice:
+  slot
+  view:
+    column:
+      children
+      children
+`, '/',
+  async page => {
+    const counts = async () => [
+      ...await page.getByTestId('first').allTextContents(),
+      ...await page.getByTestId('second').allTextContents(),
+    ];
+    await press(page, 'Add');
+    await press(page, 'Add');
+    expect(await counts()).toEqual(['2', '2', '2', '2']);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual([]);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual(['0', '0', '0', '0']);
   });
 
 published('a text in a grouped list with a changing role follows its state',
@@ -360,4 +409,151 @@ ${action}
       await page.keyboard.press('Shift+Tab');
       expect(await opened(page, 'menu')).toBe(false);
     });
+}
+
+for (const [what, name, view, value] of [
+  ['text', 'text', 'text fragment(top(nav)) testId="part"', ''],
+  ['a link', 'link', 'link "Same part" href=`/other/7#${fragment(top(nav))}` testId="part"', '/other/7#'],
+]) published(`${what} of a request page follows the fragment of its address`, `fragment-${name}`, `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+  other "/other/:id" render=request
+component App:
+  view:
+    column:
+      h1 top(nav).name
+      ${view}
+      link "Second" href="/item/7#second"
+`, '/item/7#first', async page => {
+  const shows = part => page.waitForFunction(value => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node.getAttribute('href') ?? node.textContent) === value;
+  }, value + part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+});
+
+published('a task starts on a page that opens with the fragment it waits for', 'fragment-task', `routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  state shown = false
+  action show:
+    shown = true
+  task reveal when !shown && fragment(top(nav)) == "show":
+    after(10, show)
+  view:
+    column:
+      text \`Shown \${shown}\`
+      link "About" href="/about"
+`, '/#show', page => page.getByText('Shown true', {exact: true}).waitFor());
+
+published('a page without other actions follows its fragment', 'fragment-move', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  action open:
+    nav = push(nav, "/about")
+  task leave when fragment(top(nav)) == "about":
+    after(10, open)
+  view:
+    h1 top(nav).name
+`, '/#about', page => heading(page, 'about'));
+
+published('a link of a small page opens a page with its fragment', 'fragment-opened', `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`Count \${count}\`
+      if top(nav).name == "home":
+        link "First" href="/item/7#first"
+      if top(nav).name == "item":
+        text fragment(top(nav)) testId="part"
+`, '/', async page => {
+  await press(page, 'Add');
+  await page.getByText('Count 1', {exact: true}).waitFor();
+  await page.getByRole('link', {name: 'First'}).click();
+  await page.getByText('first', {exact: true}).waitFor();
+  // The page opened the link itself. A new document would start the counter again.
+  await page.getByText('Count 1', {exact: true}).waitFor();
+});
+
+published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
+  home "/" render=request
+  article "/articles/:slug" render=build pages=["intro"]
+component App:
+  view:
+    column:
+      link "Home" href="/"
+      if top(nav).name == "home":
+        text fragment(top(nav)) testId="part"
+`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+
+for (const [what, name, routes] of [
+  ['', 'markdown-link', ''],
+  [', beside a guarded page', 'markdown-link-guard', `  account "/account" render=client
+    when "no" == "yes" else redirect home
+`],
+]) {
+  published(`a link opens a page whose Markdown the live page beside it cannot draw${what}`, name, `type Article = {
+  slug: string,
+  body: string,
+}
+data articles: Article[] = [
+  Article(slug="intro", body="Hello **world**"),
+  Article(slug="guide", body="Read *more*"),
+]
+routes nav:
+  home "/" render=build
+  article "/articles/:slug" render=build pages=["intro", "guide"]
+  counter "/counter" render=build
+  total "/total" render=build
+${routes}component App:
+  state count = 0
+  state draft = ""
+  action add:
+    count = count + 1
+  action edit(value: string):
+    draft = value
+  derive open = articles.find(a => a.slug == top(nav).params.slug)
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        match open:
+          some(a):
+            h1 a.slug
+            text a.body markup="markdown"
+          none:
+            h1 "Missing"
+      else:
+        h1 top(nav).name
+        text \`\${count}\` testId="count"
+        button "Add" press=add
+        textarea aria-label="Draft" value=draft markup="markdown" input=edit
+        link "Total" href="/total"
+        link "Home" href="/"
+        link "Guide" href="/articles/guide"
+`, '/counter', async page => {
+    for (const [link, to] of [['Home', 'home'], ['Guide', 'guide']]) {
+      await press(page, 'Add');
+      // The two pages with actions have one view, so the second one opens in place.
+      await page.getByRole('link', {name: 'Total'}).click();
+      await heading(page, 'total');
+      expect(await text(page, 'count')).toBe('1');
+      await page.getByRole('link', {name: link}).click();
+      await heading(page, to);
+      await page.goto(new URL('/counter', page.url()).href);
+    }
+  });
 }

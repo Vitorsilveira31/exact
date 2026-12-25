@@ -51,17 +51,14 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let inline = product::inline_sides();
-            println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
-            if inline {
-                println!("cargo:rustc-cfg=exact_inline_sides");
-            }
+            let (inline, grid_rows) = product::style_readers();
             StyleId::ALL.into_iter()
+                .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
 
-        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -98,6 +95,7 @@ macro_rules! admission {
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
@@ -122,10 +120,14 @@ macro_rules! admission {
             let geometry = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             let localized = localized();
+            let grid_rows = styles.contains(&StyleId::GridTemplateRows);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (grid_rows || $key != "style.grid_template_rows")
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform") {
+                && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask")) {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }
@@ -267,6 +269,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
@@ -285,9 +288,17 @@ fn main() {
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
     let styles = styles();
+    let selected = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(&styles, image_nodes, native, field_events, metadata),
+        admission(
+            &styles,
+            image_nodes,
+            native,
+            field_events,
+            metadata,
+            selected.dates,
+        ),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -354,9 +365,11 @@ fn main() {
         styles.into_iter().map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let selected = product::selected("../../plan");
     if !selected.zones {
         tables.retain(|t| t["name"] != "time_zones");
+    }
+    if !selected.dates {
+        tables.retain(|t| t["name"] != "date_styles");
     }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
@@ -366,6 +379,9 @@ fn main() {
     }
     if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
+    }
+    if !selected.timeouts {
+        tables.retain(|t| t["timeout_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);

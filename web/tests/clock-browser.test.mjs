@@ -358,7 +358,18 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
     expect(await log()).toBe('0,2,4,');
     expect(await pending()).toEqual([]);
 
-    const invalid = ['zero', 'negative', 'fraction', 'nan', 'infinity', 'overflow'];
+    for (const [id, at] of [['fraction', 102], ['zero', 101], ['negative', 101]]) {
+      await open();
+      await advanceTo(100);
+      await press(id);
+      expect(await pending(), id).toEqual([at]);
+      await advanceTo(at);
+      expect(await log(), id).toBe('1,');
+    }
+
+    const invalid = ['nan', 'infinity', 'overflow'];
+    const reports = [];
+    page.on('console', message => { if (message.type() === 'error') reports.push(message.text()); });
     await open();
     await advanceTo(100);
     for (const id of invalid) {
@@ -369,6 +380,9 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
         expect(await page.evaluate(() => document.body.exact.verdict), id).toBe('CommitRefused');
       }
     }
+    // A published page reports a cause once while it repeats.
+    expect(reports.length).toBe(site.endsWith('development') ? invalid.length : 1);
+    expect(reports[0]).toContain('TaskInterval: use a finite delay');
     await advanceTo(250);
     expect(await log()).toBe('0,');
 

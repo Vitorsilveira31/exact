@@ -4,6 +4,7 @@ use exact_apple_stamp::plist::{share_group, Entitlements, PlistOptions};
 use serde_json::{json, Value};
 
 pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
+const NAME: &str = "ExactShare";
 
 /// The parts of a share, in the order that apple/share/Page.swift writes them.
 const PARTS: [&str; 3] = ["url", "title", "text"];
@@ -233,6 +234,18 @@ pub(super) fn package(
     opts: &PlistOptions,
     app: &Entitlements,
 ) -> Result<()> {
+    let (args, sections) = link_arguments(ctx, opts, app)?;
+    run_swift(&args, ctx.swift_cache_root)?;
+    sections.remove()?;
+    let bundle = ctx.bundle.join(EXTENSION);
+    publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
+}
+
+pub(super) fn link_arguments(
+    ctx: &swift_link::SwiftLinkInputs<'_>,
+    opts: &PlistOptions,
+    app: &Entitlements,
+) -> Result<(Vec<String>, swift_link::SimulatorEntitlements)> {
     let bundle = ctx.bundle.join(EXTENSION);
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app);
@@ -241,7 +254,7 @@ pub(super) fn package(
         info["ExactShareField"] = target["params"]["text"].clone();
     }
     publication::prepare_extension(&bundle, &info)?;
-    let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
+    let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);
     if let Some(code) = ctx.share_bytecode {
         fs::write(bundle.join("share.ibc"), code)?;
         link_handler(ctx, &mut args)?;
@@ -260,7 +273,7 @@ pub(super) fn package(
         fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
         files.extend(["Page", "Parts"]);
     }
-    let executable = bundle.join("ExactShare");
+    let executable = bundle.join(NAME);
     for file in files {
         args.push(
             root()
@@ -271,9 +284,7 @@ pub(super) fn package(
     }
     args.extend(["-o".into(), executable.display().to_string()]);
     let simulator = ctx.options.simulator;
-    let extension = app.share_extension();
+    let extension = app.share_extension(ctx.manifest);
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
-    run_swift(&args, ctx.swift_cache_root)?;
-    sections.remove()?;
-    publication::finish_extension(&bundle, &executable, simulator)
+    Ok((args, sections))
 }

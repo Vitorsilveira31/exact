@@ -484,6 +484,10 @@ impl Pass<'_> {
                     let left = work.stack.pop()?;
                     self.binary(ins.op, left, right)
                 }
+                Opcode::CountScalars => {
+                    let text = work.stack.pop()?;
+                    Value::measured(text.size, Form::Nonnegative, text.input)
+                }
                 Opcode::Neg => {
                     let v = work.stack.pop()?;
                     match v.number() {
@@ -652,6 +656,10 @@ impl Pass<'_> {
                 self.list(size, item, input)
             }
             Split => {
+                let first = Value {
+                    size: self.graph.split_text(first.size),
+                    ..first
+                };
                 let count = match (first.literal, second.literal) {
                     (_, Literal::Text(sep)) if self.plan.str(sep).is_empty() => first.size,
                     (Literal::Text(s), Literal::Text(sep)) => {
@@ -798,12 +806,22 @@ impl Pass<'_> {
                 }),
                 None => Value::measured(first.size, Form::Number, input),
             },
-            Sqrt => match first.number() {
+            Sqrt | Cbrt => match first.number() {
+                Some(n) if f == Cbrt => self.number(exact_motion::math::cbrt(n)),
                 Some(n) => self.number(exact_motion::math::sqrt(n)),
                 None => {
                     let size = self.graph.pair(Op::Maximum, ONE, first.size);
                     Value::measured(size, Form::Number, input)
                 }
+            },
+            Exp | Log | Pow | Atan2 => match (f, first.number(), second.number()) {
+                (Exp, Some(x), _) => self.number(exact_motion::math::exp(x)),
+                (Log, Some(x), _) => self.number(exact_motion::math::log(x)),
+                (Pow, Some(x), Some(y)) => self.number(exact_motion::math::pow(x, y)),
+                (Atan2, Some(y), Some(x)) => self.number(exact_motion::math::atan2(y, x)),
+                (Atan2, _, _) => Value::measured(self.graph.number(4), Form::Number, input),
+                (Log, _, _) => Value::measured(self.graph.number(710), Form::Number, input),
+                _ => self.unknown_call(Form::Number, args, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
             Trim => Value::measured(first.size, Form::Text, input),

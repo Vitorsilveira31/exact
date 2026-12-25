@@ -35,10 +35,7 @@ fn run() -> Result<()> {
                 Some("play") => true,
                 _ => return Err(USAGE.into()),
             };
-            println!(
-                "{}",
-                exact_android_tool::hybrid_settings(Path::new(app), play)?
-            );
+            println!("{}", host::hybrid_settings(Path::new(app), play)?);
         }
         [command, app, res] if command == "stage-icon" => {
             exact_android_tool::stage_icon(Path::new(app), Path::new(res))?;
@@ -102,9 +99,13 @@ fn run() -> Result<()> {
             flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
             flag("child_order", host::needs_child_order(&plan));
+            flag("image_data", contract::uses_image_data(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
-            flag("tap_positions", plan.uses_tap_positions());
+            flag(
+                "tap_positions",
+                plan.uses_tap_positions() || plan.reads_mouse_record(),
+            );
             use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
@@ -139,6 +140,7 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

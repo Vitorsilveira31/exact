@@ -51,6 +51,8 @@ pub mod functions;
 pub mod gallery;
 mod grants;
 pub use grants::kept_names as kept_secret_names;
+mod test_secrets;
+pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
@@ -80,6 +82,7 @@ mod modules;
 pub mod native;
 mod orientationlock;
 mod package_views;
+mod page_growth;
 pub mod percentages;
 pub mod picker;
 mod resolve;
@@ -89,6 +92,7 @@ pub mod root;
 mod route_pages;
 mod shape_schema;
 mod shortcuts;
+pub mod stack;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
@@ -136,13 +140,14 @@ pub use exact_data_seam::DataSource;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
     Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
-    TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    ResolvedStream, TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX,
+    WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
-    ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    uses_image_data, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;

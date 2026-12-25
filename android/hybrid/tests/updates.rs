@@ -268,10 +268,13 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     // The host with updates and every other optional part.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
+    kt.retain(|path| !path.ends_with("RustSources.kt"));
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
+    kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
+    assert!(!host.join("exact/android/RustSources.class").exists());
 
     javac(
         &[&android],

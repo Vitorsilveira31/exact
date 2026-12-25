@@ -34,7 +34,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
-On the web and macOS, a plain box fades to 45% while it is `disabled`. To draw your own disabled look on the web, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`. `opacity=1` keeps full strength. On macOS, only an `opacity` other than 1 replaces the fade.
+A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
 ```contract
 component App:
@@ -88,6 +88,8 @@ component App:
 ```
 
 `exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
+
+Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge and the `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 ## Edit a record field
 

@@ -361,7 +361,9 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
-For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. To recover the angle from a gesture, write `atan2(dy, dx)`. The vertical distance comes first.
+
+Use `cbrt(x)` for a real cube root, including when `x` is negative. Use `pow(x, y)` for other powers, `exp(-rate * time)` for exponential decay and `log(x)` for a natural logarithm. These functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -395,7 +397,7 @@ component App:
       text(cheap ? "Something is under $5" : "Nothing is under $5")
 ```
 
-Contract has no `sort`, `reduce`, `pow` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
+Contract has no `sort`, `reduce` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
 
 ## State, derives and actions
 
@@ -407,7 +409,7 @@ A component's data has three kinds of name:
 
 ### Actions read the state before the action
 
-Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read.
+Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read. When an action that this one calls reads the state, pass it the value as an argument.
 
 ```contract
 component App:
@@ -437,7 +439,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, or an option or list of these (`type-persist-type`). For records, see [Resources and mutations](#resources-and-mutations).
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value.
 
 ```contract
 component App:
@@ -453,11 +455,33 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
 ## Views and repeated content
 
 The root component's `view` holds exactly one element (`lower-one-root`). Put more than one element in a `column` (top to bottom) or a `row` (side by side).
+
+### Let one piece give up space
+
+When a title and a count share a row, let the title shrink first. Put a one-column grid inside the title component so the caller can wrap it in plain rows without setting `min-width=0` on each one.
+
+```contract
+component App:
+  view:
+    row width="15rem":
+      row:
+        Yielding(title="A long title that must give up space to a count")
+      text "1234"
+
+component Yielding(title: string):
+  view:
+    view display="grid" grid-template-columns="minmax(0, max-content)":
+      text title white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+`max-content` gives a short title its natural width. The zero minimum lets a long title shrink to fit beside the count. The digits stay together, so the count keeps its full width.
+
+For a scrolling list above a footer, set `display="grid" grid-template-rows="minmax(0, 1fr) max-content"` on the parent with a fixed height. Put `scroll min-height=0` and the footer directly inside it. The footer takes its natural height and the list gets the rest.
 
 ### Conditions and loops
 
@@ -558,7 +582,7 @@ component App:
 
 ## Components, providers and slots
 
-A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent.
+A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
 
 ```contract
 type Contact = {
@@ -719,7 +743,7 @@ component Recipe(name: string):
 ```
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. On the web, the hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -750,7 +774,7 @@ On the web, each document or embedded app measures its own split outlet. In this
 
 ### Sheets, alerts and menus
 
-- A form over the screen, with Save and Cancel, is a route with `navigationPresentation="modal"`. It opens as a native sheet on iOS, macOS and Android, and as a modal overlay on the web where Escape closes it and the screen behind it is inert. Run `contract vocab modal` for a complete sheet.
+- A form over the screen, with Save and Cancel, is a [sheet](navigation.md#sheets). Write `modal` on the route to open it on iOS, macOS, Android and the web. Run `contract vocab modal` for a complete sheet.
 - A question with buttons is a `dialog role="alertdialog"`. Open it with `showModal(id)` in an action, or with `commandfor="id"` and `command="show-modal"` on a button. A button with `commandfor="id"` and `command="close"` closes it.
 - A menu is a `column popover="auto" role="menu"` of buttons, which a button opens with `popovertarget`. Run `contract vocab menu` for menus and long-press menus.
 
@@ -847,35 +871,46 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
       text "Loading"
 ```
 
-`current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false.
+`current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
 Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the last answer stays: `detail` still reads it, while `match` takes `Idle`. To hide it, test the condition in the view or use `match`. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
-`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument. Check `current(items)` before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
-Exact sets no time limit on a request on the web. If the server accepts it and never answers, `pending(items)` stays true and `Failed` never comes. Where that would stop the app, ask again after a delay. `refresh` cancels the request in flight, and the changing `key` starts the timer again for the new one:
+### Limit how long a request may take
+
+A server can accept a request and never answer. Without a limit, a web page then waits forever: `pending(names)` stays true and `Failed` never comes. Native hosts give up after limits of their own. Add `timeout` to the source to choose the limit, in milliseconds:
 
 ```contract
 source items() -> string[]:
   url "https://api.example.com/items"
+  timeout 20000
 
 component App:
-  state tries = 0
   resource names = items()
   action again:
-    tries = tries + 1
     refresh names
-  task watch when pending(names) && tries < 5 key=tries:
-    after(8000, again)
   view:
     column:
       for name in names.slice(0, 100) key=name:
         text(name)
       if pending(names):
-        text(tries < 5 ? "Loading…" : "The server is not answering.")
+        text("Loading…")
+      elif failed(names):
+        text("Could not load the items.")
+        button("Try again", press=again)
 ```
+
+- The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
+- At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
+- `failure(names).code` is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
+- On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
+- An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
+- The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Keep a resource up to date
 
@@ -915,9 +950,9 @@ component App:
 
 - Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
 - An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
-- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer.
+- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
-- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns. On iOS, the wait that was left runs out first.
+- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns, and on the web also when the browser is back online. Either starts the waits after a failure again at 1 second. On iOS, the wait that was left runs out first.
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
@@ -1033,12 +1068,58 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 
 `mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
-- `refreshes items` asks the named resources again after a reply.
-- `then act` calls an action when the write succeeds.
+A component that you use inside `for` cannot own a mutation (`syntax-child-request-place`). Declare one in the root and send it with the row's id. Each row then compares its own id with the one being sent:
+
+```contract
+type Dish = { id: string, name: string }
+type Saved = { ok: bool }
+api potluck:
+  url "https://api.example.com"
+  source dishes() -> Dish[100]:
+    get "/dishes"
+  source claim(id: string) -> Saved:
+    post "/claim"
+    body json
+
+component App:
+  state sending = ""
+  resource items = potluck.dishes()
+  mutation claimed as shape Saved refreshes items
+  action take(id: string):
+    if !pending(claimed):
+      sending = id
+      send claimed = potluck.claim(id)
+  view:
+    column:
+      for dish in items key=dish.id:
+        DishRow(dish=dish, busy=pending(claimed) && sending == dish.id, failed=failed(claimed) && sending == dish.id, take=take)
+
+component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
+  view:
+    row:
+      text(dish.name)
+      button(busy ? "Saving…" : "I'll bring it", disabled=busy, press=take(dish.id))
+      if failed:
+        text("Could not save. Try again.")
+```
+
+- `refreshes items` asks the named resources again after a reply or a failure.
+- `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there.
+- `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run.
+- The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
-- Setting the mutation, as in `saved = none`, cancels its default send that is in flight. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
+- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
+- Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
-- On the web, a write that never gets an answer stays pending, and neither `then` nor `on failed` runs. Watch it with a timer, as for [a resource](#read-a-resource). A second `send` replaces it, but the server may already have made the first write, so send an id with it that lets the server ignore a repeat.
+- Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
+
+After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
+
+- Say "We could not confirm that this was saved", not that it failed.
+- `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
+- Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
+- A late reply never reaches a newer send.
+- In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 ### Data from a file at build time
 
@@ -1172,7 +1253,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 | --- | --- |
 | `calendarAdd(day, n, unit)` | Shift a `YYYY-MM-DD` key by a signed whole number of `"days"`, `"months"` or `"years"` without a time zone. A missing day becomes the target month's last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. |
 | `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
-| `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a chart, `"weekday-narrow"` gives `T` and `"weekday"` gives `Thursday` for `2026-09-03` in en-US. |
+| `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. The app chooses the language. The offset is in minutes. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |

@@ -1268,3 +1268,49 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         assert_eq!(*attrs, text::attrs(row));
     }
 }
+
+#[test]
+fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0 persist
+  action add:
+    n = n + 1
+  view:
+    button press=add testId="go":
+      text `Count ${n}`
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan.clone(), "/", (), (), (240, 120), api::desktop_links()).unwrap();
+    let go = target(&host, "go");
+    let data = tempfile::tempdir().unwrap();
+    let options = Options {
+        settings: settings::open(&plan, || Ok(data.path().into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        options.failure_title(),
+        "Unable to display this application"
+    );
+    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+        Ok((api::Images::default(), (), ()))
+    });
+    let actions = [
+        Action::Size(240, 120),
+        Action::Presented(1),
+        Action::Press(go),
+        Action::Press(go),
+        Action::End,
+        Action::Press(go),
+    ];
+    let font = text::Font {
+        row: 22.,
+        round: true,
+        theme: None,
+    };
+    worker_frames(options, actions, |channels| start(font, channels)).unwrap();
+    let file = data.path().join("settings/n.json");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "2");
+}

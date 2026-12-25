@@ -54,7 +54,7 @@ pub(crate) struct Inputs<'a> {
 fn product_workspace(product: Product) -> Result<PathBuf> {
     // A standalone reference build uses the source location only to protect it from writes.
     if cfg!(windows) && matches!(product, Product::Reference) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         return resolve(&root, "resolve the reference build location");
     }
     crate::workspace()
@@ -362,18 +362,9 @@ pub(crate) fn staged_hello_command(
         .map_err(|e| format!("decode the staged Android plan: {e}"))?;
     let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached)?;
     // Hello uses paged code and generates its registry inside the Cargo build.
-    let mut code =
-        exact_plan::code_links::archive(true, !plan.declared_defaults().is_empty()).to_owned();
-    if !plan.functions.is_empty() {
-        code.push_str(exact_plan::code_links::FUNCTION_SUFFIX);
-    }
-    if plan.has_live_sources() {
-        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
-    }
-    if plan.has_http_context() {
-        code.push_str(exact_plan::code_links::REREAD_SUFFIX);
-    }
-    command.env("EXACT_ORIGIN_CODE", code);
+    let mut code = exact_core_link::archive_code(&plan);
+    code.paged = true;
+    command.env("EXACT_ORIGIN_CODE", code.to_string());
     Ok(command)
 }
 

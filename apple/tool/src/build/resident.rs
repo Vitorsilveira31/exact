@@ -44,7 +44,7 @@ impl Resident {
             return admission.finish().map(|()| None);
         }
         crate::raise_open_file_limit();
-        let worker = exact_engine_carrier::built(app);
+        let worker = exact_engine_carrier::built(app, &contract::root::checkout());
         if let Err(error) = &worker {
             let (id, names) = (&manifest.id, names.join(", "));
             let message =
@@ -153,21 +153,16 @@ pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
     let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
     Some(refused.to_string())
 }
-/// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
+/// Neither host runs app.ts. Only the module SDK links the HTTP transport.
 pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
     let app = "in an app that draws a canvas or has its own Swift";
     let build = crate::admit::STANDALONE_BUILD;
     reject_if!(exact_core_plan::has_app_sources(plan) =>
         Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
-    return_if!(plan.fetches.is_empty() => Ok(()));
+    return_if!(!draws || plan.fetches.is_empty() => Ok(()));
     let name = plan.str(plan.source(plan.fetches[0].source).name);
-    // No iOS build sends requests from a canvas app.
-    let fix = match draws {
-        true => "Remove the canvas or the source.",
-        false => build,
-    };
     Err(Failure::environment(format!(
-        "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. {fix}"
+        "`exact dev ios` cannot send requests for HTTP source `{name}` in an app that draws a canvas. Remove the canvas or the source."
     )))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
@@ -252,28 +247,7 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
     }
-    return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
-    let plan = simulator_plan(app)?;
-    let command: &[&str] = if plan.module_link {
-        &["exact", "build", "ios", "--sdk", "simulator"]
-    } else {
-        &[
-            "exact-apple-tool",
-            "build",
-            "simulator",
-            "--app",
-            "./app.contract",
-            "development",
-            "core",
-        ]
-    };
-    Err(Failure::finding(
-        format!(
-            "The resident host cannot embed host.ios.associatedDomains. On macOS with Xcode, run `{}` from the app directory.",
-            command.join(" ")
-        ),
-        command,
-    ))
+    Ok(manifest)
 }
 
 pub fn simulator_environment() -> classify::HostEnvironment {
@@ -308,6 +282,7 @@ pub(super) fn check_swift(
     plan: &exact_plan::Plan,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
         || packages.values().any(|id| id.starts_with("local/"))
@@ -324,7 +299,35 @@ pub(super) fn check_swift(
         }
     }
     let unused = classify::unused_local_packages(app, manifest, &packages);
-    reject_loose_swift(app, app, unused)
+    reject_loose_swift(app, app, unused)?;
+    check_link_fields(app, manifest)
+}
+
+/// An app without its own Swift opens in a template, which cannot gain entitlement sections.
+fn check_link_fields(app: &Path, manifest: &contract::Manifest) -> Result<()> {
+    let field = classify::simulator_link_fields(manifest).next();
+    let_or_return!(Some((field, _)) = field => Ok(()));
+    let plan = simulator_plan(app)?;
+    let command: &[&str] = if plan.module_link {
+        &["exact", "build", "ios", "--sdk", "simulator"]
+    } else {
+        &[
+            "exact-apple-tool",
+            "build",
+            "simulator",
+            "--app",
+            "./app.contract",
+            "development",
+            "core",
+        ]
+    };
+    Err(Failure::finding(
+        format!(
+            "The resident host cannot embed host.ios.{field}. On macOS with Xcode, run `{}` from the app directory.",
+            command.join(" ")
+        ),
+        command,
+    ))
 }
 
 // Swift outside a declared package still requires a native extension.
@@ -418,10 +421,12 @@ fn inspect(
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
+        classify::unlinked_list_selection(plan),
         classify::unlinked_intersect(plan),
         classify::unlinked_wakelock(plan),
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
+        classify::unlinked_video_seek(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),

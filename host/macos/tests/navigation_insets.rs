@@ -200,6 +200,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("Pull.swift"),
         include_str!("../swift/Hover.swift"),
         include_str!("ScrollInsets.swift"),
+        include_str!("NestedWheels.swift"),
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
@@ -216,6 +217,15 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
         include_str!("../swift/DragLinks.swift"),
         include_str!("../swift/SpringLinks.swift"),
         include_str!("SpringLinkProbe.swift"),
+    ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn held_keys_keep_their_order_and_pass_a_silent_worker() {
+    run_appkit(&[
+        include_str!("../swift/WorkerShortcut.swift"),
+        include_str!("KeyQueue.swift"),
     ]);
 }
 

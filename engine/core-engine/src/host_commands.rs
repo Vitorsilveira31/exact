@@ -358,6 +358,14 @@ where
         }
     }
 
+    /// A sign-out in a `cancel` handler retires the launches before it.
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    pub(super) fn collect_before_cancel(&mut self, event: exact_plan::EventKind) {
+        if exact_core_plan::ANDROID_URL_BRIDGE && event == exact_plan::EventKind::Cancel {
+            self.collect_host_commands(None);
+        }
+    }
+
     /// Drain host commands in order (LLP 1258.001 D3).
     pub(super) fn collect_host_commands(&mut self, origin: Option<exact_core::SlotId>) {
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
@@ -394,6 +402,8 @@ where
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            // Keep its place among the commands that show the window.
+            "hideWindow" if cfg!(feature = "kept-window") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -435,7 +445,7 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if appkit => FocusWindow,
+                ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {

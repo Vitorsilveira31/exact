@@ -33,12 +33,12 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
-drums.contract: the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2.
+drums.contract: the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
-- **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. A `device.midi` grant only clears a warning. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
+- **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules take their place for short takes and for the notes of a keyboard. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -218,7 +218,7 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and single-window macOS account builds can fill a `{secret:name}` header from the data protection Keychain. macOS sign-in is unverified for distribution. Linux account requests are limited to the issuer's `GET /api/me`. [Android](sign-in.md#sign-in-on-android) can read the signed-in identity for this activity. It discards the token after UserInfo. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
 | A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream). The four native targets refuse `event_streams`. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
-| A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android and macOS can save it. Linux starts from the declared value on each launch. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
+| A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS and Linux can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | Durable rows | macOS and Linux support local collections. iOS, Linux and single-window macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.

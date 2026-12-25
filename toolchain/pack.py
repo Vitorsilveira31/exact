@@ -356,13 +356,16 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/maps/metro.contract",
+        "modules/schema/src/local/install/midi/play-along.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
         "llp/1172.008.002-reusing-the-native-host.rfc.md",
     }
     examples = (
-        "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
+        "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",
@@ -383,9 +386,9 @@ def stage_mac_sources(core):
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
-        "apple/scene/SceneReads.swift",
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
+        "modules/packages/webview/swift/BrowserProvider.swift",
         "modules/packages/maps/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/location/swift/Location.swift",

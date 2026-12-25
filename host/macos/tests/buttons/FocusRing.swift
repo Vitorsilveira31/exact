@@ -104,7 +104,7 @@ extension ExactMacAppDelegate {
       }
     }
     checkBackdrop(false)
-    checkRadius("clear", 16, .continuous)
+    checkRadius("clear", 16, .circular)
     checkRadius("open", 5, .circular)
     checkRadius("capsule", 16, .continuous)
     if let blur = control("capsule").subviews.first?.subviews.first as? NSVisualEffectView {
@@ -137,7 +137,7 @@ extension ExactMacAppDelegate {
       require(Date() < deadline, "the sheet did not open")
       RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
     }
-    checkRadius("inner", 16, .continuous)
+    checkRadius("inner", 16, .circular)
     press("inner")
     checkRadius("inner", 0, .continuous)
   }

@@ -45,18 +45,20 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     census.check_only = true;
     let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
         Err(errors) => errors,
-        Ok(prepared) => {
-            return prepared
-                .warnings
-                .into_iter()
-                .filter(|w| {
-                    w.id == crate::app_data::types::SKIPPED.name
-                        || w.id == crate::diagnostic::SHARE_TARGET.name
-                        || w.id == crate::diagnostic::MOTION_IGNORED.name
-                })
-                .collect()
-        }
+        Ok(prepared) => prepared
+            .warnings
+            .into_iter()
+            .filter(|w| {
+                w.id == crate::app_data::types::SKIPPED.name
+                    || w.id == crate::diagnostic::SHARE_TARGET.name
+                    || w.id == crate::diagnostic::MOTION_IGNORED.name
+                    || w.id == crate::diagnostic::REPEATED_SHEET.name
+            })
+            .collect(),
     };
+    if findings.is_empty() {
+        return findings;
+    }
 
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
@@ -346,23 +348,8 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    if let Some(input) = plan
-        .visit_inputs
-        .iter()
-        .find(|input| !input.initial_only)
-        .or_else(|| plan.visit_inputs.first())
-    {
-        let name = plan.str(plan.resource(input.resource).name);
-        let shown = |n: &str| n.split('#').next().unwrap().to_owned();
-        let mut d = unsupported(
-            format!("The web cannot read visit state `{}` in route resource `{}`.", shown(plan.str(plan.slot(input.slot).name)), shown(name)),
-            "For server-side search, pass a query parameter on submit. For loaded rows, use a local `filter`.",
-        );
-        d.range = provenance::declared(map, name, app)
-            .map_err(input_error("Check the resource declaration"))?;
-        return Err(d);
-    }
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =

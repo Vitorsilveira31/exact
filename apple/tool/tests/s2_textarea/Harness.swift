@@ -24,29 +24,6 @@ extension ExactSceneNode {
 
 typealias MarkdownTextAreaBase = GrowingTextArea
 
-// The Rust bridge has a separate UTF-16 wire test. This double makes the
-// delegate boundary observable without linking an engine into the probe.
-func exact_mac_markdown(
-  _: UnsafePointer<CChar>, _: Int, _ start: UInt32, _ end: UInt32, _ command: String, _: String
-) -> UnsafeMutablePointer<CChar>? {
-  switch (command, start, end) {
-  case ("selection", 2, 5), ("selection", 1, 5):
-    return strdup("{\"formats\":\"\",\"unavailable\":\"code\"}")
-  case ("selection", 4, 7), ("selection", 3, 7):
-    return strdup("{\"formats\":\"bold\",\"unavailable\":\"\"}")
-  case ("bold", 2, 5):
-    return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selection\":[4,7]}")
-  case ("bold", 1, 5):
-    return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selection\":[3,7]}")
-  case ("newline", 4, 6):
-    return strdup("{\"selection\":[3,3],\"replacements\":[[2,8,\"\\n\"]]}")
-  case ("paragraph", 7, 7):
-    return strdup("{\"selection\":[9,9],\"replacements\":[[7,7,\"\\n\\n\"]]}")
-  default: return nil
-  }
-}
-func exact_mac_markdown_free(_ result: UnsafeMutablePointer<CChar>) { free(result) }
-
 final class ShownAuthority {
   let raw = OpaquePointer(bitPattern: 0x100)!
 }
@@ -224,6 +201,7 @@ final class SessionView: UIView {
     return UInt32(commands.words.count)
   }
 
+  var refusesEdits = false
   var pending: (ExactSceneTarget, String, FieldPost)?
   var posts: [(ExactSceneTarget, String, FieldPost)] = []
   var focus: [(UInt32, SceneNativeEvent)] = []
@@ -1014,7 +992,7 @@ struct TextAreaProbeMain {
       NSRange(location: NSNotFound, length: 1), NSRange(location: 3, length: -1),
       NSRange(location: Int(UInt32.max) - 1, length: 2),
     ] {
-      check(runMarkdown("text", range, "selection") == nil, "invalid Markdown range")
+      check(runMarkdown("text", [range], "selection") == nil, "invalid Markdown range")
     }
     check(!formats.contains { $0.title == "Inline Code" }, "unavailable command was offered")
     let command = bold(actions)
@@ -1030,7 +1008,6 @@ struct TextAreaProbeMain {
       check(
         sourceEditor.selectedRanges == split && sourceEditor.selectedRange == word,
         "selection did not split")
-      check(menu() == nil, "multiple selections gained a format menu")
       s.hints[4]!.markdown = 2
       check(shiftReturn() == nil, "a split selection claimed Shift-Return")
       s.hints[4]!.markdown = 1
@@ -1076,6 +1053,7 @@ struct TextAreaProbeMain {
     sourceEditor.text = "ab🌊cd"
     sourceEditor.selectedRange = NSRange(1..<5)
     applyBold(bold(menu()!.children), "a**b🌊c**d", NSRange(3..<7))
+    if #available(iOS 26.0, *) { checkSplitFormatting(host, sourceEditor) }
     sourceEditor.text = originalSource
     sourceEditor.selectedRange = word
     sourceEditor.setMarkedText("apt", selectedRange: NSRange(0..<3))
@@ -1321,15 +1299,22 @@ struct TextAreaProbeMain {
       (area.textStorage.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle)?
         .minimumLineHeight
     }
+    func kerns() -> [CGFloat?] {
+      let stored = area.textStorage.attribute(.kern, at: 4, effectiveRange: nil)
+      return [stored as? CGFloat, area.typingAttributes[.kern] as? CGFloat]
+    }
     let markedHeight = lineHeight()
     s.header.revision += 1
     s.texts[2] = host.posts.last?.1
     s.styles[2]!.line_height_set = 1
     s.styles[2]!.line_height = 36
+    s.styles[2]!.spacing = 2
     host.fieldFace(2)
     host.settleFields()
     checkBidi("after echo")
-    check(markedHeight != 36 && lineHeight() == markedHeight, "restyled marked textarea text")
+    check(
+      markedHeight != 36 && lineHeight() == markedHeight && kerns() == [nil, nil],
+      "restyled marked textarea text")
     area.unmarkText()
     host.textViewDidChangeSelection(area)
     host.textViewDidChange(area)
@@ -1351,9 +1336,11 @@ struct TextAreaProbeMain {
     host.fieldFace(2)
     checkCommittedArea()
     check(lineHeight() == 36, "the next style pass missed the new line height")
+    check(kerns() == [2, 2], "the editor missed its letter-spacing")
     s.styles[2] = nil
     s.nodes[2]!.flags &= ~SceneFlag.layoutRtl
     host.fieldFace(2)
+    check(kerns() == [nil, nil], "the editor kept its old letter-spacing")
   }
 
   private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {

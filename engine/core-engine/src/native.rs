@@ -3,7 +3,7 @@ use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
-    style_ir::{ComputedStyle, Display, StyleValue},
+    style_ir::{ComputedStyle, StyleValue},
 };
 use exact_core_plan::{
     native_tables::NativeTables, paint::PaintInputs, presentation::Presentation, Site,
@@ -34,9 +34,11 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
-pub(super) fn search_control(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> bool {
-    columns.is_some_and(
-        |c| matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "search"),
+pub(super) use crate::bar::search_control;
+
+fn is_return_default(props: &Properties) -> bool {
+    props.carried().is_some_and(
+        |c| matches!(c.get(PropId::ReturnPresses as u16), Some(Value::Str(s)) if *s == "default"),
     )
 }
 
@@ -185,48 +187,17 @@ impl Navigation {
     ) -> Result<NavUpdate, String> {
         let props_read = &row.properties;
         let owned = |key| props_read.owned(key).map_err(|e| format!("{e:?}"));
-        let role = owned(StringProperty::RoleTokens)?;
-        let semantic_tag = owned(StringProperty::SemanticTag)?;
-        let has_href = props_read
-            .string(StringProperty::Href)
-            .is_some_and(|s| !s.with_str(str::is_empty));
-        let bar = owned(StringProperty::NavigationBar)?;
-        let disabled = props_read
-            .carried()
-            .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
+        let crate::bar::BarNode {
+            role,
+            bar,
+            disabled,
+            node_type,
+            search_control,
+            facts,
+        } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
             src.strip_prefix("symbol:")
                 .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
-        });
-        let has_popover = props_read
-            .carried()
-            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
-        let opens = props_read.carried().is_some_and(|c| {
-            matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-                || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-        });
-        let node_type = if site.hidden {
-            NodeType::View
-        } else {
-            NodeType::from_wire(site.node_type).expect("admitted node kind")
-        };
-        let search_control = search_control(props_read.carried().as_deref());
-        let facts = fact::from_attrs(fact::BarAttrs {
-            node_type: Some(node_type),
-            role: role.as_deref(),
-            heading_level: props_read.heading_level().map(i64::from),
-            control_type: Some(site.control(plan).unwrap_or("text")),
-            semantic_tag: semantic_tag.as_deref(),
-            has_href,
-            has_popover,
-            id: None,
-            navigation_bar: bar.as_deref(),
-            display_none: row.layout.is_some_and(|l| l.display == Display::None),
-            authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
-            disabled,
-            press: site.press,
-            opens: opens || search_control,
-            back: None,
         });
         let leading_title = LEADING_TITLES
             && facts & fact::HEADING != 0
@@ -459,9 +430,17 @@ impl Navigation {
                     }
                     for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
                         for (ordinal, &id) in ids.iter().enumerate() {
-                            if let Some((item, spec)) =
+                            if let Some((mut item, spec)) =
                                 self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
+                                if cfg!(any(not(exact_core_product), exact_header_default))
+                                    && numbers
+                                        .resolve(reader, id)
+                                        .and_then(|slot| reader.get(slot))
+                                        .is_some_and(|row| is_return_default(&row.properties))
+                                {
+                                    item.flags |= 1 << 12;
+                                }
                                 insert(sides, item, spec);
                             }
                         }
@@ -1116,10 +1095,8 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    let preferred = root.kind == 0 && authored.is_some_and(|(props, _)| {
-                        matches!(props.carried().as_ref().and_then(|c| c.get(PropId::ReturnPresses as u16)),
-                            Some(Value::Str(word)) if *word == "default")
-                    });
+                    let preferred = root.kind == 0
+                        && authored.is_some_and(|(props, _)| is_return_default(props));
                     side(
                         &mut tables.sides,
                         DialogPart::new(child, node, 4, style, preferred.into()),

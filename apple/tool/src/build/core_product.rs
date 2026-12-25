@@ -212,6 +212,12 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.config.vector_clips = plan.nodes.iter().any(|n| {
+            matches!(
+                exact_schema::NodeType::from_wire(n.node_type),
+                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
+            )
+        });
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -252,12 +258,14 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
+            && !self.config.playback.video_seek
             && self.config.data_actor.is_none()
             && !local
             && !self.config.field_decorations
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !self.config.geometry_observers
+            && !(standalone && self.config.list_selection)
             && !screen
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
@@ -291,6 +299,10 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_selection = true;
+        }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
     }
@@ -408,11 +420,6 @@ impl Selected {
         self.own == Some(Own::DynamicCore)
     }
 
-    /// The module SDK uses the dynamic core with its own set of readers (LLP 1242 D2).
-    pub(super) fn is_stamp_device(&self) -> bool {
-        self.is_dynamic_core() && !self.module_host
-    }
-
     pub(super) fn vector_data(
         &self,
         plan: &exact_plan::Plan,
@@ -420,9 +427,13 @@ impl Selected {
         canvas: bool,
     ) -> std::result::Result<Option<Vec<u8>>, String> {
         use exact_apple_stamp::vectors;
-        (!canvas && (resident || self.is_stamp_device() || vectors::needed(plan)))
+        (!canvas && (resident || self.is_dynamic_core() || vectors::needed(plan)))
             .then(|| vectors::bake(plan))
             .transpose()
+    }
+
+    pub(super) fn simulator_checks(&self, options: Options) -> bool {
+        options.simulator && !self.module_host
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -490,6 +501,7 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -502,17 +514,17 @@ impl Selected {
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
+            self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = plan.locale.is_some();
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
-            let development = self.development && self.packages.can_reuse_host();
+            self.config.development = self.development;
             let links = self.config.emit_links(
                 plan,
                 self.is_tier2(),
                 native_hints.then_some(scene_admission),
-                development,
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
@@ -806,6 +818,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -843,8 +859,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.sheet_return, "exact_sheet_return"),
             (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
+            (plan.context_events, "exact_context_events"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.leading_titles, "exact_leading_titles"),
+            (plan.header_default, "exact_header_default"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -853,12 +871,17 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
+            (plan.vector_clips, "exact_vector_clips"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
-            (plan.playback.audio_reports, "exact_audio_reports"),
+            (
+                plan.playback.audio_reports || plan.playback.video_seek,
+                "exact_audio_reports",
+            ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -877,12 +900,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 /// Cargo's arguments for the stampable `dev-device` dynamic-core archive (LLP 1242 D2.2):
 /// isolated in `rust-core-dynamic` with `exact_core_dynamic` so per-app core products never
 /// depend on `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
-fn dynamic_recipe(
+fn ios_dynamic_recipe(
     directory: &str,
     target: &str,
-    catalogue: &str,
-    piece: &str,
-    images: bool,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
     args.extend(strings(&["--config", "profile.release.panic=\"abort\""]));
@@ -891,8 +913,10 @@ fn dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
+        (host.config.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
+        (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_date_input"),
@@ -901,10 +925,12 @@ fn dynamic_recipe(
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
+        (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
         (true, "exact_key_routes"),
+        (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
         (true, "exact_file_input"),
@@ -917,25 +943,15 @@ fn dynamic_recipe(
         (true, "exact_select_control"),
         (true, "exact_live_options"),
     ]));
-    catalogue_flags(&mut flags, catalogue, images);
+    catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
     push_rustflags(&mut args, &flags);
-    args
-}
-
-fn ios_dynamic_recipe(
-    directory: &str,
-    target: &str,
-    (catalogue, piece): (&str, &str),
-    host: &Selected,
-) -> Vec<String> {
-    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
-    let features = match (host.module_host, piece) {
-        (false, _) => "exact-apple-session/gestures",
-        (true, "session") => "app-modules,clipboard-writer",
-        (true, _) => "exact-apple-session/app-modules,clipboard-writer",
+    let features = if host.module_host {
+        "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
+    } else {
+        "exact-apple-session/gestures,clipboard-writer"
     };
     args.extend(strings(&["--features", features]));
     args
@@ -1010,6 +1026,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
+    pub mac_characters: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -1035,6 +1052,7 @@ pub struct CoreArchivePlan {
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
     pub leading_titles: bool,
+    pub header_default: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub press_detail: bool,
@@ -1043,16 +1061,21 @@ pub struct CoreArchivePlan {
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
+    /// A `contextmenu` handler outside the links that open a menu.
+    pub context_events: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
     pub slider_text: bool,
     pub bound_path: bool,
+    pub vector_clips: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
+    /// Whether a column or a row stands its boxes apart as SwiftUI does.
+    pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
     pub localized: bool,
@@ -1109,7 +1132,6 @@ impl CoreArchivePlan {
         plan: &exact_plan::Plan,
         tier2: bool,
         scene_admission: Option<bool>,
-        development: bool,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
@@ -1119,7 +1141,7 @@ impl CoreArchivePlan {
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            development,
+            self.development,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -1163,7 +1185,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -1188,6 +1210,10 @@ fn host_cfgs(
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (plan.mac_dynamic(links_path), DYNAMIC),
+        (
+            plan.development && links_path.is_some(),
+            "exact_core_development",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -1202,6 +1228,7 @@ fn host_cfgs(
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),
+        (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
@@ -1210,7 +1237,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
-        (mac && plan.list_selection, "exact_list_selection"),
+        (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

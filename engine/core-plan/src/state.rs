@@ -104,6 +104,9 @@ struct State {
     disable_selection: bool,
     #[cfg(test)]
     evaluations: usize,
+    /// Bodies of at-read derives that ran.
+    #[cfg(test)]
+    derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
@@ -127,6 +130,8 @@ struct State {
     alias_cells: Vec<exact_core::demand::CellId>,
     bodies: Bodies,
     patched_bodies: BTreeMap<usize, alloc::rc::Rc<[Step]>>,
+    #[cfg(exact_shared_derives)]
+    shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
@@ -243,6 +248,8 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
+#[cfg(all(feature = "app-modules", not(exact_core_product)))]
+mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
     geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
@@ -588,7 +595,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         kind: EventKind,
         payload: Option<Value>,
         now: Option<f64>,
-        mouse: Option<&dyn Fn() -> Value>,
+        mouse: Option<&dyn Fn(&Self) -> Value>,
         composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
@@ -596,7 +603,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
-                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read())))?
+                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?
             };
@@ -1045,47 +1052,6 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
 }
 
-/// The instances of the mounted region and of each of its windows, as `change` leaves
-/// them, or as they stand.
-fn instance_lives<'a, const SELECT: u32>(
-    state: &'a State,
-    change: Option<&'a RegionChange>,
-) -> Vec<&'a Instances<Value>> {
-    let Some(region) = state.region.as_ref() else {
-        return Vec::new();
-    };
-    let (outer, windows) = match change {
-        Some(RegionChange::WithWindows(change)) if const { SELECT & crate::WINDOWS != 0 } => {
-            let (outer, windows) = change
-                .downcast_ref::<(Option<RegionChange>, list::forest::Changes)>()
-                .expect("window changes");
-            (outer.as_ref(), Some(windows))
-        }
-        other => (other, None),
-    };
-    staged_lives::<SELECT>(region, outer, windows)
-}
-
-fn staged_lives<'a, const SELECT: u32>(
-    region: &'a MountedRegion,
-    outer: Option<&'a RegionChange>,
-    windows: Option<&'a list::forest::Changes>,
-) -> Vec<&'a Instances<Value>> {
-    let mut live = vec![match outer {
-        Some(RegionChange::Whole { live, .. }) => live,
-        Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
-            .and_then(|(kept, _)| (kept.fns.staged)(patch.as_ref()))
-            .unwrap_or(&region.live),
-        _ => &region.live,
-    }];
-    if const { SELECT & crate::WINDOWS != 0 } {
-        if let Some(lists) = region.windows() {
-            live.extend(lists.lives(windows));
-        }
-    }
-    live
-}
-
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     turn: ActionIntents,
     context: Context<Value>,
@@ -1100,6 +1066,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     /// Number of nested calls through component bindings.
     call_depth: u8,
+    shared: exact_core_eval::Shared,
 }
 impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -1116,6 +1083,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             params: &[],
             allowed: None,
             call_depth: 0,
+            shared: Default::default(),
         }
     }
     fn read_cell(&mut self, cell: usize, pc: usize) -> Result<Value, Trap> {
@@ -1356,7 +1324,17 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         let plan = self.state.plan.as_deref()?;
         let row = plan.unsettled_body(id)?;
+        #[cfg(test)]
+        self.state.derive_runs.set(self.state.derive_runs.get() + 1);
         self.state.bodies.resolve(plan, row.body).ok()
+    }
+    #[cfg(exact_shared_derives)]
+    fn shareable(&self) -> Option<&exact_core_eval::Shareable> {
+        Some(&self.state.shareable)
+    }
+    #[cfg(exact_shared_derives)]
+    fn values(&mut self, region: Option<u32>) -> Option<&mut exact_core_eval::Shared> {
+        region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
         let derived = self
@@ -1472,6 +1450,8 @@ mod landed_tests;
 mod local_write_tests;
 #[cfg(test)]
 mod remount_tests;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod sibling_tests;
 

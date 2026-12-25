@@ -3,7 +3,7 @@
 //! prop by type (LLP 1017 P1a).
 use crate::style_names::press_refusal;
 use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
-use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
+use contract_syntax::{Attr, Expr, Span, TemplatePart};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
 use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
@@ -124,11 +124,7 @@ fn spacing_tree(e: &Expr) -> bool {
     }
 }
 pub(crate) fn numeric_literal(e: &Expr) -> Option<f64> {
-    match e {
-        Expr::Number(n, _) => Some(*n),
-        Expr::Unary(UnOp::Neg, inner, _) => numeric_literal(inner).map(|n| -n),
-        _ => None,
-    }
+    e.numeric_literal()
 }
 fn whole_i64(n: f64) -> bool {
     n.is_finite() && n.fract() == 0.0 && n >= i64::MIN as f64 && n < -(i64::MIN as f64)
@@ -1009,9 +1005,6 @@ fn computed_string_arm<'a>(
         },
     }
 }
-/// HTML's enumerated attributes whose IDL attributes are bools, as the words
-/// a bool is written: `spellcheck`'s `true`/`false`, `autocorrect`'s
-/// `on`/`off`.
 /// An ARIA state whose value is a word: the words it takes. When the first
 /// two are `true` and `false` it also takes a bool, written as one of them.
 pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
@@ -1038,10 +1031,12 @@ pub(crate) fn aria_takes_bool(words: &[&str]) -> bool {
 /// `disabled="false"` would mean present.
 pub(crate) fn aria_bool_literal(value: &Expr) -> Option<Expr> {
     match value {
+        Expr::Some(inner, span) => aria_bool_literal(inner).map(|v| Expr::Some(Box::new(v), *span)),
         Expr::Str(s, span) if s == "true" || s == "false" => Some(Expr::Bool(s == "true", *span)),
         _ => None,
     }
 }
+/// HTML's enumerated attributes with a Boolean IDL attribute.
 pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
     match prop {
         PropId::Spellcheck => Some(("true", "false")),
@@ -1086,6 +1081,7 @@ pub(crate) fn check_prop_value(
     if syntax == PropSyntax::Role {
         crate::roles::check(value)?;
     }
+    let ty = crate::roles::widget_value(prop, value, ty)?;
     let want = tags::prop_ty(prop);
     if prop == PropId::Popover
         && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))

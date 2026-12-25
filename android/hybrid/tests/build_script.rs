@@ -672,6 +672,7 @@ has_images=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;
+    signed) has_images=1; has_delivery=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
 has_fonts=0
@@ -685,7 +686,7 @@ force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -702,7 +703,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -772,6 +773,20 @@ echo "$stub_gestures tap_positions=$tap_positions $rustflags"
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
             expected,
+            "{profile} {assets}"
+        );
+    }
+    for (profile, assets, decoder) in [
+        ("host-dev", "image", true),
+        ("release", "image", false),
+        ("release", "signed", false),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            flags.contains("image_data=1"),
+            decoder,
             "{profile} {assets}"
         );
     }
@@ -898,4 +913,49 @@ printf '%s' "$rustflags""#
             ""
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn play_debug_metadata_uses_each_selected_unstripped_library() {
+    let script = include_str!("../build.sh");
+    let start = script.find("play_debug_metadata() {").unwrap();
+    let end = script[start..].find("\n}\n").unwrap();
+    let helper = &script[start..start + end + 2];
+    let probe = format!(
+        r#"set -eu
+{helper}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stage="$tmp/stage"
+play_input="$tmp/play input"
+ndk="$tmp/ndk"
+ndk_host=fixture
+tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
+mkdir -p "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+cat > "$tools/llvm-objcopy" <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = --only-keep-debug
+cat "$2" > "$3"
+SH
+chmod +x "$tools/llvm-objcopy"
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    printf stripped > "$stage/lib/arm64-v8a/$name"
+    printf '%s' "$name" > "$stage/unstripped/$name"
+done
+printf stale > "$stage/unstripped/unused.so"
+play_debug_metadata
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
+done
+test ! -e "$play_input/debug/arm64-v8a/unused.so.dbg"
+test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
 }

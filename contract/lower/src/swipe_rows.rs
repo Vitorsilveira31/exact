@@ -637,6 +637,7 @@ impl At {
                                 )
                             },
                             without_inherited: &|_| None,
+                            inspect: false,
                             cx: None,
                         },
                     )

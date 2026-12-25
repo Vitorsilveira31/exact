@@ -140,6 +140,8 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
+    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// First field with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
@@ -148,12 +150,18 @@ pub struct Sites {
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
-    /// First explicit default button in an alert.
-    pub alert_default: Option<Span>,
+    /// First explicit default button in a header or alert.
+    pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
+    /// First Markdown field with a block handle.
+    pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.
@@ -164,6 +172,15 @@ pub struct Sites {
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
+}
+
+/// Layout facts kept only in the development map. The live route selects its bar.
+#[derive(Clone, Copy, Debug)]
+pub enum Presentation {
+    /// Two direct labels or the first departure from that layout.
+    Grouped(Result<&'static str, (Span, &'static str)>),
+    /// The mounted route decides whether this header projects.
+    Header,
 }
 
 /// One plan node's declaration.
@@ -193,6 +210,8 @@ pub struct NodeSite {
     pub looks: Vec<(&'static str, Vec<(StyleId, Origin)>)>,
     /// The button's compile-time appearance decision, absent on other tags.
     pub button: Option<ButtonSite>,
+    /// Grouped row or header to explain at inspection time.
+    pub presentation: Option<Presentation>,
     /// The part its element is named as (LLP 1139 D2, D5): what the
     /// selection report's `library` joins, since `part=` reaches no host.
     pub part: Option<String>,
@@ -549,13 +568,17 @@ impl Sites {
             split_read: None,
             form_width: None,
             share_paths: Default::default(),
+            share_files: Default::default(),
             atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
+            default_focus: None,
             svg_filters: Default::default(),
-            alert_default: None,
+            return_default: None,
             scale_pair: None,
+            system_spacing: None,
+            block_handles: None,
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
@@ -642,6 +665,7 @@ pub(crate) fn node_site(
         omitted: Vec::new(),
         looks,
         button,
+        presentation: None,
         part: None,
         library: None,
     }

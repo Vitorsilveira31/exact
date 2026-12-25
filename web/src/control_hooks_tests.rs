@@ -337,8 +337,7 @@ const REFERENCE: &Gated = &[
             &["controlDrop(node);"],
             &["controlDrop(child);"],
             &["function controlDrop("],
-            &["if(n._retired)return 'Dropped';"],
-            &["if(!n.isConnected||!r.contains(n))return 'Dropped';"],
+            &["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';"],
             &[
                 "if(r.contains(n))controlRepair(n);",
                 "if(r.contains(n)&&!(n._offer&&!run))controlRepair(n);",
@@ -429,7 +428,7 @@ const ADMITTED: &[Site] = &[
     (REMOVABLE, "controlDrop(child);", |_| true),
     (REMOVABLE, "function controlDrop(", |_| true),
     (REMOVABLE, "if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", line),
-    (REMOVABLE, "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
+    (REMOVABLE, "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
     (REMOVABLE, "finally{if(!n._retired)controlRepair(n);}", line),
     (REMOVABLE, "if(r.contains(n))controlRepair(n);", |r| r.carrier == Multi),
     (REMOVABLE, "n._hold=false;if(!n._retired)controlRepair(n);}", line),
@@ -1261,26 +1260,74 @@ fn a_lowered_input_hands_over_the_value_of_its_control() {
 }
 
 fn keeps_focus(source: &str, development: bool) -> bool {
+    keeps_focus_in(None, source, development)
+}
+
+fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bool {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = development;
+    request.fragment = fragment.map(str::to_owned);
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let mut placement = crate::control_emission::FOCUSED_PLACEMENT.to_owned();
+    if fragment.is_some() {
+        placement = placement.replace("document.activeElement", "focusHere()");
+    }
     std::fs::read_to_string(request.out.join("index.html"))
         .unwrap()
-        .contains(crate::control_emission::FOCUSED_PLACEMENT)
+        .contains(&placement)
 }
 
 #[test]
 fn only_a_changing_list_pays_to_keep_focus_in_place() {
-    let publish = |rows: &str| {
+    let publish_in = |fragment, view: &str| {
         let source = format!(
-            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n      input keydown=press aria-label=\"Name\"\n      for row in {rows} key=row:\n        text `${{row}}`\n      text `${{n}}`\n      text `${{rows.length}}`\n"
+            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n{view}      text `${{n}}`\n      text `${{rows.length}}`\n"
         );
-        keeps_focus(&source, true)
+        [false, true].map(|development| keeps_focus_in(fragment, &source, development))
     };
-    assert!(publish("rows"));
-    assert!(!publish("[\"a\", \"b\"]"));
-    assert!(!publish("range(3)"));
+    let publish = |view: &str| publish_in(None, view);
+    let input = "input keydown=press aria-label=\"Name\"";
+    let list = |rows: &str| format!("      for row in {rows} key=row:\n        text `${{row}}`\n");
+    let after = |rows: &str| publish(&format!("{}      {input}\n", list(rows)));
+    assert_eq!(after("rows"), [true; 2]);
+    assert_eq!(after("[\"a\", \"b\"]"), [false; 2]);
+    assert_eq!(after("range(3)"), [false; 2]);
+    // No row is drawn before the field, beside it or beside the column around it.
+    let rows = list("rows");
+    assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
+    let nested = format!("      column:\n        {input}\n");
+    assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
+    // The style sheet of a fragment stands before the root.
+    let fragment = publish_in(Some("part"), &format!("{nested}{rows}"));
+    assert_eq!(fragment, [true; 2]);
+    assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
+    let row = |element: &str| {
+        publish(&format!(
+            "      for row in rows key=row:\n        {element}\n"
+        ))
+    };
+    assert_eq!(row(input), [true; 2]);
+    // The page gives a box that takes presses a tab stop if its role is a control's.
+    for (role, stops) in [
+        ("\"button\"", true),
+        ("(n > 0 ? \"button\" : \"row\")", true),
+        ("\"row\"", false),
+    ] {
+        let pressed = format!("box role={role} press=press(\"c\"):\n          text \"Add\"");
+        assert_eq!(row(&pressed), [stops; 2], "{role}");
+    }
+    // The button before the rows changes them and keeps its own place.
+    for (text, holds) in [("[Help](https://example.org)", true), ("Help", false)] {
+        let markup = if holds { " markup=\"markdown\"" } else { "" };
+        let page = format!(
+            "      button \"Add\" press=press(\"c\")\n      for row in rows key=row:\n        text \"{text}\"{markup}\n"
+        );
+        assert_eq!(publish(&page), [holds; 2], "{text}");
+    }
+    // The first update puts a place holder for the head before the field.
+    let head = format!("      head title=`${{n}}`\n      {input}\n{rows}");
+    assert_eq!(publish(&head), [true; 2]);
 }
 
 #[test]
@@ -1321,6 +1368,7 @@ fn focus_placement_skips_display_only_pages() {
             "scroll scroll-restoration=\"manual\"",
             "button \"Keep\"",
             "link href=\"https://example.org/\":\n        text \"Home\"",
+            "text \"[Home](https://example.org/)\" markup=\"markdown\"",
         ] {
             let page = source.replace(
                 "      column:\n        text \"Content\" testId=\"content\"",
@@ -1329,4 +1377,23 @@ fn focus_placement_skips_display_only_pages() {
             assert!(keeps_focus(&page, dev), "{target}");
         }
     }
+}
+
+#[test]
+fn a_page_that_only_its_address_changes_keeps_focus_where_something_takes_it() {
+    let source = r#"routes nav:
+  tab home "/"
+
+component App:
+  derive order = fragment(top(nav)) == "turned" ? ["b", "a"] : ["a", "b"]
+  view:
+    column:
+      for name in order key=name:
+        column:
+          text name
+"#;
+    assert!(!keeps_focus(source, false));
+    let row = "        column:";
+    let target = source.replace(row, "        column tabindex=0:");
+    assert!(keeps_focus(&target, false));
 }

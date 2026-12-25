@@ -13,14 +13,14 @@
 [data-route-top=false]:has(+[data-route-top=true][navigationpresentation=modal]) {
   visibility:visible;
 }
-:has(>[data-route-modal][navigationpresentation=modal]:not([inert]))::before {
+:has(>[data-route-modal]/*dialog{*/:not(dialog)/*}else{*//*}dialog*/[navigationpresentation=modal]:not([inert]))::before {
   content:"";
   position:fixed;
   inset:0;
   z-index:1;
   background:var(--exact-scrim,rgb(0 0 0 / .2));
 }
-@media (width < 840px) and (height >= 480px) {
+@media (width < 840px)/*dialog{*//*}else{*/ and (height >= 480px)/*}dialog*/ {
   [data-route-modal][navigationpresentation=modal][navigationdetent] {
     top:auto!important;
     height:100dvh!important;

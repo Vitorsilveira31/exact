@@ -1,6 +1,27 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A synthetic credential. Diagnostic dumps must omit the literal.
+#[derive(Clone, PartialEq)]
+pub struct SecretValue(pub String);
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
+/// A delivery to one subscription in an authored test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// JSON checked by the issuing source when the event arrives.
+    Value(String),
+    /// The provider finished normally.
+    Close,
+    /// The connection failed.
+    Error,
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -95,6 +116,23 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The hostless step and declared name, safe to show in a refusal.
+    pub fn secret_step(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::StoredSecret { name, .. } => Some(("stored secret", name)),
+            Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            _ => None,
+        }
+    }
+
+    /// Why `host` cannot run a secret step. It never quotes the value.
+    pub fn secret_refusal(&self, host: &str) -> Option<String> {
+        let (word, _) = self.secret_step()?;
+        Some(format!(
+            "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
+        ))
+    }
+
     /// Separate the launch lines from later steps, including faults changed mid-test.
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
@@ -218,6 +256,22 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Seed the case's secret store before launch.
+    StoredSecret {
+        /// Kept name.
+        name: String,
+        /// Synthetic credential.
+        value: SecretValue,
+        /// Where.
+        span: Span,
+    },
+    /// Check that the store no longer holds a credential.
+    ExpectStoredSecret {
+        /// Kept name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// `epoch "2026-09-21T12:00:00Z"` (or Unix milliseconds, or `now`): the
     /// date at the session clock's zero, the driver's `--epoch`.
     Epoch {
@@ -261,6 +315,15 @@ pub enum Step {
     /// `before data` skips the initial `clock data` wait. A native app runs
     /// on real time before the driver connects; the web uses the agent's.
     BeforeData {
+        /// Where.
+        span: Span,
+    },
+    /// One schedule per subscription to a declared stream.
+    AnswerEvents {
+        /// Resource selected by the app.
+        resource: String,
+        /// Milliseconds after opening, in delivery order.
+        events: Vec<(u32, StreamEvent)>,
         /// Where.
         span: Span,
     },

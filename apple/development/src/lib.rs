@@ -4,7 +4,7 @@ use exact_apple_session::Session;
 #[cfg(not(exact_apple_canvas))]
 type Session =
     exact_apple_session::captured_session::Session<exact_apple_images::captured::both::E>;
-use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Question};
+use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Node, Question, Turn};
 use exact_loader::Exchange;
 use exact_schema::StyleId;
 use exact_session_host::{Answered, Applied, Located, Record, Through, Ticket, Verdict, Work};
@@ -16,6 +16,8 @@ mod selections;
 struct Listener {
     record: Option<Record>,
     alert_verdict: Option<Verdict>,
+    /// The node of a press and the first turn index that its event can take.
+    pressed: Option<(Node, u64)>,
     state_schema: Option<String>,
     work: Vec<Work<Exchange>>,
     cancelled: Vec<Ticket>,
@@ -235,7 +237,7 @@ impl Listener {
             Record::Press(_) | Record::Type { .. } | Record::Back => {
                 let verdict = match self.alert_verdict.take() {
                     Some(verdict) => verdict,
-                    None => s.engine()?.latest_press_verdict(),
+                    None => s.engine()?.input_verdict(self.pressed),
                 };
                 let through = if platform {
                     Through::Platform
@@ -327,7 +329,7 @@ impl Listener {
             }
             Record::Inspect(id) => {
                 let node = Self::node(s, id)?.ok_or("no target; inspect a mounted test id")?;
-                let site = match s.engine()?.sync(Question::Site { node }) {
+                let mut site = match s.engine()?.sync(Question::Site { node }) {
                     Ok(Asked::Site(site)) => site,
                     v => return Err(format!("site lookup: {v:?}; embed development sites")),
                 };
@@ -339,6 +341,16 @@ impl Listener {
                     .get(site.source.file as usize)
                     .ok_or("source file is missing")?
                     .clone();
+                if let Some(presenter) = shown.get("presenter") {
+                    if shown["node"] != node {
+                        return Err(
+                            "the inspected node changed during presentation. Inspect it again"
+                                .into(),
+                        );
+                    }
+                    site.presenter =
+                        Some(serde_json::from_value(presenter.clone()).map_err(|e| e.to_string())?);
+                }
                 Answered::Inspected { file, site }
             }
             Record::StyleTrace { test_id, property } => {
@@ -473,6 +485,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
         let raw_bytes = slice::from_raw_parts(bytes, len);
         let record: Record = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
         l.kept = false;
+        l.pressed = None;
         if matches!(record, Record::SetToken { .. }) {
             let mut wire: Value = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
             let publication = wire.pointer_mut("/set_token/publication");
@@ -499,10 +512,16 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
                 json!({"startFrames": span, "scrollId": scroll, "node": node})
             }
             Record::StopFrames(span) => json!({"stopFrames": span}),
-            Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
+            Record::Press(id) => {
+                let node = Listener::node(s, id.clone())?;
+                let from = s.engine()?.next_turn_index();
+                l.pressed = node.map(|node| (node, from));
+                json!({"press":node, "inputTarget":id})
+            }
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
             }
+            Record::Inspect(id) => json!({"inspect":Listener::node(s,id.clone())?}),
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
             Record::Drag { test_id, by, .. } => {
@@ -695,18 +714,40 @@ mod calls;
 #[cfg(exact_app_calls)]
 mod calls_wire;
 
+/// Whether the turn carries the event of a press on `node`. UIKit adds turns around it: a link
+/// can report the scroll position before its event and the new stack after it.
+fn carries_press(turn: &Turn, node: Node) -> bool {
+    let Cause::Event(event) = &turn.cause else {
+        return false;
+    };
+    let event = match event {
+        Event::Shown { input, .. } => input,
+        event => event,
+    };
+    match event {
+        Event::Press { node: at } | Event::MousePress { node: at, .. } => *at == node,
+        #[cfg(exact_native)]
+        Event::Native { target, .. } => target.node == node,
+        _ => false,
+    }
+}
+
 #[cfg(exact_app_calls)]
-use calls::PressTurns;
+use calls::InputTurns;
 #[cfg(not(exact_app_calls))]
-trait PressTurns {
-    fn latest_press_verdict(&self) -> Verdict;
+trait InputTurns {
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict;
 }
 #[cfg(not(exact_app_calls))]
-impl<E: Engine> PressTurns for exact_apple_session::SessionLoader<E> {
+impl<E: Engine> InputTurns for exact_apple_session::SessionLoader<E> {
     #[inline(always)]
-    fn latest_press_verdict(&self) -> Verdict {
-        self.turns(0)
-            .last()
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict {
+        press
+            .and_then(|(node, from)| {
+                let turns = self.turns(from);
+                turns.into_iter().find(|turn| carries_press(turn, node))
+            })
+            .or_else(|| self.turns(0).pop())
             .map_or(Verdict::Idle, |turn| turn.verdict)
     }
 }

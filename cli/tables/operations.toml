@@ -1197,6 +1197,26 @@ output = '''
     "styles"
   ],
   "properties": {
+    "presentation": {
+      "type": "object", "additionalProperties": false,
+      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "required": ["layout", "presenter", "reason"],
+      "properties": {
+        "layout": {"enum": ["value-row", "navigation-bar", "custom"]},
+        "presenter": {"type": "string"},
+        "reason": {"type": "string"},
+        "labels": {"type": "integer"},
+        "accessibility_size": {"type": "boolean"},
+        "incompatible": {
+          "type": "object", "additionalProperties": false,
+          "required": ["child", "file", "line", "col"],
+          "properties": {
+            "child": {"type": "string"}, "file": {"type": "string"},
+            "line": {"type": "integer"}, "col": {"type": "integer"}
+          }
+        }
+      }
+    },
     "geometry": {
       "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
       "oneOf": [
@@ -2820,9 +2840,9 @@ summary = "Manage app-owned native modules."
 description = """
 `exact module new barcode` adds local/barcode to app.json and writes
 its schema and providers in modules/barcode.
-`exact module install NAME` adds camera, contacts, reminders, scanner,
-speech or storage on Apple, camera or maps on web, storage on Android,
-audio on standalone iOS, Android and web, or speech-synthesis on all four.
+`exact module install NAME` adds Apple camera, contacts, reminders, scanner,
+speech or storage, web camera or maps, Android storage, audio or midi on
+standalone iOS, Android and web, or speech-synthesis on all four.
 `exact module inspect ios` lists members and grants.
 --receipt FILE exports a push candidate."""
 handler = "crate::ops::module::run"

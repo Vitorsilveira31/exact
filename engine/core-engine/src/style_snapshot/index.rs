@@ -18,6 +18,28 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
+impl super::DevScope<'_> {
+    /// Answer an at-read derive from the index. The reader can stand in a row below the
+    /// derive's owner, so the key reads only the frames up to the owner.
+    pub(super) fn owned_lookup(&mut self, derive: u32) -> Option<Value> {
+        let row = self.plan.unsettled_body(derive)?;
+        if self.tracked_reads.is_some() || self.state.index.lookups.is_empty() {
+            return None;
+        }
+        let end = row.owner.map_or(Some(0), |arm| {
+            let region = Some(self.plan.arm(arm).region.0);
+            Some(self.frames.iter().rposition(|f| f.region() == region)? + 1)
+        })?;
+        let mut owner = super::DevScope {
+            frames: &self.frames[..end],
+            extra_derives: self.extra_derives,
+            tracked_reads: None,
+            ..*self
+        };
+        owner.lookup(row.body)
+    }
+}
+
 /// Flat CSR storage for sorted child lists per parent node or arm.
 pub(super) struct ChildLists {
     offsets: Box<[u32]>,

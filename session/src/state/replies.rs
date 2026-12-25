@@ -72,10 +72,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
-                self.absorb(Some((
-                    ticket,
-                    saved.expect("admitted reply has no journal record"),
-                )));
+                let reply = saved.expect("admitted reply has no journal record");
+                self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
                 verdict
             }
@@ -91,17 +89,57 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
         let mut served = false;
-        for work in std::mem::take(self.test_work.as_mut().expect("test session")) {
+        for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
-            if self.test_live(ticket) {
+            if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
+                let seal = self.engine.read_engine().account_seal().unwrap_or_default();
+                match table.secrets.sign(&work.headers, seal) {
+                    Ok(labels) => {
+                        table.secret_headers.insert(ticket, labels);
+                    }
+                    Err(unsigned) => {
+                        if unsigned.absent {
+                            table.unsigned.insert(ticket);
+                        }
+                        if self.test_live(ticket) {
+                            let reply = Reply::Failed {
+                                kind: exact_engine_api::FailureKind::Refused,
+                                message: unsigned.why,
+                            };
+                            if let Err(why) = self.test_delivery(ticket, reply, false) {
+                                table.error(why);
+                            }
+                            served = true;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if !self.test_live(ticket) {
+                table.observe_fetch(&work);
+            } else if self.subscribe(ticket, &table) {
+                work.headers
+                    .push(("Accept".into(), "text/event-stream".into()));
+                table.observe_fetch(&work);
+            } else {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
-            } else {
-                table.cancelled(&work);
             }
             self.work.push(work);
+        }
+        if self.asked.is_empty() && self.streams.is_empty() {
+            return served;
+        }
+        let mut table = faults.lock();
+        if !table.streams.is_empty() {
+            for ticket in std::mem::take(&mut self.asked) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                    self.asked.push(ticket);
+                }
+            }
+            served |= self.serve_stream(&mut table);
         }
         served
     }
@@ -111,7 +149,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// A second delivery can clear this failure before the driver reads the next step.
-    fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+    pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
@@ -133,6 +171,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    /// Keep what a TypeScript call requested in the batch it was made in.
+    pub fn sent(&mut self, requests: &mut Vec<Seen>) {
+        self.work.append(requests);
+    }
+
+    /// Leave a call pending because its HTTP reply is withheld.
+    pub fn withhold(&mut self, ticket: Ticket) {
+        self.withheld.insert(ticket);
+    }
+
+    /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
+    pub(super) fn outstanding(&self) -> Vec<Seen> {
+        let calls = self.withheld.intersection(&self.books.outstanding);
+        let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
+        self.books.outstanding().into_iter().chain(calls).collect()
+    }
+
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
         let target = &self.books.held[&ticket].1.target;
         let plan = self.engine.read_engine().plan();
@@ -142,16 +197,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn test_schedule(&self) -> Result<api::TestSchedule, String> {
         self.require_test()?;
         Ok(api::TestSchedule {
-            next: self.engine.read_engine().deadline(),
+            next: self.test_deadline(),
             held_sends: self.sends.counts(),
         })
     }
 
     pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
         let plan = self.engine.read_engine().plan();
-        if !plan.mutations.iter().any(|m| plan.str(m.name) == slot) {
+        let declares = |name: &str| name.split('#').next() == Some(&slot);
+        if !(plan.mutations.iter()).any(|m| declares(plan.str(m.name))) {
             return Err(format!(
-                "Unknown mutation `{slot}`. Use the slot named by `send`."
+                "No component has a mutation `{slot}`. In `send saved = save()`, the name is `saved`."
             ));
         }
         if defer {
@@ -189,7 +245,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.deferred.is_none()
             && self.books.outstanding.iter().any(|t| {
                 self.books.is_call(t)
+                    && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
+                    && !self.withheld.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
             })
     }
@@ -236,8 +294,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         for pending in held.replies {
             match pending {
-                Pending::Carrier(cap, reply) => {
+                Pending::Carrier(cap, reply) if self.books.is_call(&cap.ticket) => {
                     self.called(cap.generation, cap.ticket, reply);
+                }
+                // A request the case could not sign has a refusal and no fixture.
+                Pending::Carrier(cap, reply) if self.test_live(cap.ticket) => {
+                    if let Err(why) = self.inject(cap, reply) {
+                        faults.lock().error(why);
+                    }
                 }
                 Pending::Fixture(cap, reply) if self.test_live(cap.ticket) => {
                     let mut table = faults.lock();
@@ -246,7 +310,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Fixture(..) => {}
+                Pending::Carrier(..) | Pending::Fixture(..) => {}
             }
         }
         if held.collected {

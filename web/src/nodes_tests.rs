@@ -176,6 +176,9 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
     use props::Printer::*;
     match printer {
         Presence | InversePresence | Boolean => vec![("true", "true"), ("false", "false")],
+        Number if id.widget_aria().and_then(|attr| attr.min) == Some(1) => {
+            vec![("2", "2"), ("1", "1")]
+        }
         Number if id == P::ColSpan => vec![("2", "2"), ("1000", "1000")],
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],
@@ -1161,26 +1164,26 @@ fn svg_filters_reject_foreign_tags_and_attributes() {
 }
 
 /// The stylesheet of the browser fixes a modal dialog to the viewport. An inline position
-/// would replace that and put the dialog at the top of a scrolled page.
+/// would replace that and put the dialog at the top of a scrolled page. An inline display would
+/// show a closed dialog.
 #[test]
-fn a_dialog_leaves_its_position_to_the_browser() {
+fn a_dialog_leaves_its_position_and_display_to_the_browser() {
     let manifest = r#"{"name":"Ask","app":{"id":"com.example.ask","name":"Ask"}}"#;
-    let page = |attributes: &str| {
+    let tag = |attributes: &str, child: &str| {
         let source = format!(
-            "component App:\n  state n = 0\n  action ask:\n    n = n + 1\n    showModal(\"ask\")\n  view:\n    column:\n      button \"Ask\" press=ask\n      text n\n      dialog id=\"ask\" aria-label=\"Ask\"{attributes}:\n        text \"Sure?\"\n"
+            "component App:\n  state n = 0\n  action ask:\n    n = n + 1\n    showModal(\"ask\")\n  view:\n    column:\n      button \"Ask\" press=ask\n      text n\n      dialog id=\"ask\" aria-label=\"Ask\"{attributes}:\n        {child}\n"
         );
         let (dir, result) = crate::tests::build_app(manifest, &source, false);
         assert_eq!(result.exit_code, 0, "{result:?}");
-        std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let dialog = html.split_once("<dialog").unwrap().1;
+        dialog.split_once('>').unwrap().0.to_string()
     };
-    assert!(!page("").contains("position:"));
-    let written = page(" position=\"absolute\"");
-    let dialog = written.split_once("<dialog").unwrap().1;
-    assert!(dialog
-        .split_once('>')
-        .unwrap()
-        .0
-        .contains("position:absolute"));
+    let text = "text \"Sure?\"";
+    assert!(!tag("", text).contains("position:"));
+    assert!(tag(" position=\"absolute\"", text).contains("position:absolute"));
+    let scroll = "scroll height=\"100%\":\n          text \"Sure?\"";
+    assert!(!tag("", scroll).contains("class="));
 }
 
 /// A live `time` keeps the texts it can show in the same property. They are no button's titles.

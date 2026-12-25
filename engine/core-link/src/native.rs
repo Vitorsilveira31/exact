@@ -287,15 +287,37 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, REREADS] {
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
+        }
+    }
+}
+
+/// An Apple development archive parses style values and theme colours from the plan it
+/// opens, as the shared host does. An edited value then leaves these links as they were.
+pub(super) fn read_values(
+    host: AdmissionHost,
+    images: bool,
+    styles: &mut String,
+    theme: &mut String,
+) {
+    let column = match host {
+        AdmissionHost::UIKit => "Ios",
+        AdmissionHost::AppKit => "Mac",
+        _ => return,
+    };
+    let links = if images { "dynamic_images" } else { "dynamic" };
+    for (link, field) in [(styles, "styles"), (theme, "theme")] {
+        if link != "None" {
+            *link =
+                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
         }
     }
 }
@@ -321,10 +343,11 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
+    let shares = exact_core_eval::shares(p);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(p, &mut out, bodies)?;
+        capped_bodies(p, &mut out, bodies, shares)?;
     } else {
-        static_bodies(p, &mut out, bodies)?;
+        static_bodies(p, &mut out, bodies, shares)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
         out.push_str(BODY_LINK);
         out.push_str("        if let Some(steps) = linked(wire) { return Ok(steps.to_vec()); }\n");
@@ -339,6 +362,7 @@ fn static_bodies(
     plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
@@ -362,7 +386,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, Some(plan), out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -382,10 +406,12 @@ fn capped_bodies(
     plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
         exact_core_eval::resolve_symbols(bytes, Some(plan), |op, call, name| {
+            let name = exact_core_eval::linked_name(op, name, shares);
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
     }
@@ -431,6 +457,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     }
     if p.has_live_sources() {
         decoder.push_str(exact_plan::code_links::LIVE_READS);
+    }
+    if p.has_timeouts() {
+        decoder.push_str(exact_plan::code_links::TIMEOUTS);
     }
     decoder
 }

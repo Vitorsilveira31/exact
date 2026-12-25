@@ -359,11 +359,11 @@ fn set(
         }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
-    if id == K::GridTemplateColumns {
+    if exact_core_plan::grid_binding(binding) {
         let word = value.as_str()?;
         let offset = super::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
-        return Some(Declaration::Set(StyleValue::GridColumns(offset)));
+        return Some(Declaration::Set(StyleValue::GridTracks(offset)));
     }
     if id == K::SymbolPalette {
         let mut patch = StyleProps::default();
@@ -508,7 +508,9 @@ fn set(
         if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
             || (box_property.is_some_and(|p| {
-                p.border_width_side().is_none() || lower.trim() != "-exact-hairline"
+                let whole = lower.trim();
+                (p.border_width_side().is_none() || whole != "-exact-hairline")
+                    && !exact_kernel_style::style::relative::is_system(whole)
             }) && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")

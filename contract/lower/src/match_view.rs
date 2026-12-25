@@ -466,9 +466,20 @@ impl Lowerer<'_> {
         owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
+        let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        self.b.set_derive_unsettled(row, owner);
+        Ok((index, row))
+    }
+
+    pub(crate) fn push_view_derive(
+        &mut self,
+        name: String,
+        ty: &Ty,
+        body: Code,
+        span: Span,
+    ) -> Result<(u32, DerivesId), LowerError> {
         let type_id = self.ty_id(ty)?;
         let row = self.b.derive(&name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
         if let Some(sites) = &mut self.sites {
@@ -719,7 +730,8 @@ impl Lowerer<'_> {
             &inner,
             locals,
             parent_tag,
-        )
+        );
+        Ok(())
     }
 
     /// Lower view-local `Node::Let`, threading sibling `next_order` without introducing any wrapper node
@@ -752,7 +764,8 @@ impl Lowerer<'_> {
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
         }
-        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag)
+        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        Ok(())
     }
 
     /// Lower `Node::WithStyle`, pushing inherited defaults onto `self.inherited_styles` and threading
@@ -771,9 +784,9 @@ impl Lowerer<'_> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         self.inherited_styles.push(attrs.to_vec());
-        let res = self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
+        self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
         self.inherited_styles.pop();
-        res
+        Ok(())
     }
 
     /// Collect applicable defaults from active `with style(...)` frames for `tag` under `parent_tag`,

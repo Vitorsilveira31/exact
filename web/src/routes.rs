@@ -310,6 +310,7 @@ fn navigation_helpers(
             ("/*external*/", &external),
             ("/*raw-hash*/", hash(fragments || stack_hash)),
             ("/*stack-hash*/", hash(stack_hash)),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             (
                 "/*fragment*/\n",
                 pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
@@ -872,7 +873,16 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .split_once("r.exact=")
         .unwrap()
         .0;
-    let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    let mut runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    // No visit of this page gives an element a tab index.
+    if crate::active::takes_focus(plan) {
+        let embedded = census.fragment.is_some() || census.embed.is_some();
+        crate::active::keep_focused_row(plan, embedded, &mut runtime)?;
+    }
+    if census.fragment.is_some() {
+        // The stylesheet of a fragment stands before its rows and has no key.
+        runtime.before("node.remove();", "if(node.localName!=='style')")?;
+    }
     let view = crate::resource::children(plan, None, None, census)?;
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
@@ -884,9 +894,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
     }
-    if crate::route_window::enabled(plan) {
-        js.push_str(&crate::route_window::runtime(plan, census, false));
-    }
+    js.push_str(&crate::route_window::runtime(plan, census, false));
     js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -956,11 +964,14 @@ pub(crate) fn layered(plan: &Plan) -> bool {
     reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
 }
 
-// A direct load can include a parent or another tab even without a navigation action.
+// A direct load can include a parent or another tab even without a navigation action. A guard puts
+// the page it names above the one it refuses.
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
+        let has_actions = !plan.handlers.is_empty() || !plan.timers.is_empty();
+        let opens = has_actions || !plan.route_guards.is_empty();
         plan.router.is_some()
-            && !(plan.handlers.is_empty() && plan.timers.is_empty())
+            && (opens || split::declared_sheets(plan) && has_href(plan))
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
@@ -1052,6 +1063,22 @@ pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
     }
 }
 
+/// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
+pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
+    let parent = stack_parent(plan);
+    let mut tabs = (plan.routes.iter()).filter(|r| !r.notfound && parent(r).is_none());
+    let guarded =
+        |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
+    tabs.nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+}
+
+/// Whether a request that runs at a sign-out can change what a guard's source answers.
+pub(crate) fn fence_calls(plan: &Plan) -> bool {
+    !crate::resource::sources::guard_sources(plan).is_empty()
+        && !plan.mutations.is_empty()
+        && operations(plan).reset
+}
+
 fn record_key(plan: &Plan) -> serde_json::Value {
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.scope_key_builds);
@@ -1105,7 +1132,7 @@ pub(crate) fn split_hooks(source: &str, deferred: bool) -> String {
 pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
     crate::active::departing_field(plan)
         || !plan.route_guards.is_empty() && operations(plan).reset
-        || crate::commands::selected(plan).queues_window(plan, data_module)
+        || crate::commands::selected(plan).replays_window(plan, data_module)
 }
 
 /// Whether the router keeps more than one stack, so that one can be left.
@@ -1184,13 +1211,17 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
-    let own_hash = embed && !plan.route_guards.is_empty();
-    let source = source.replace("/*own-hash*/", pick(own_hash, "const location={hash:typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash};"));
+    let guarded = !plan.route_guards.is_empty();
+    let own_hash = embed && guarded;
+    let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
+    let source = source.replace("/*own-hash*/", pick(own_hash, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
+    let waits = options.data_module && (redirects || guarded);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
-    let source = select_template(&source, "redirect-link", authored && !redirects);
+    // A guard or an action can answer a link with another page than its address names.
+    let elsewhere = (authored || guarded) && !redirects;
+    let source = select_template(&source, "redirect-link", elsewhere);
     let source = select_template(&source, "commit-blur", redirects);
     let source = select_template(&source, "authored-link", authored);
     let after_history = defers_until_stamp(plan, options.data_module);
@@ -1230,11 +1261,20 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "visit-params", visit_params);
     let source = select_template(&source, "ancestor", captured_parent || captured_root);
     let source = select_template(&source, "fallback", fallback);
-    let source = select_template(&source, "back", ops.back || split::has_route_modal(plan));
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
+    let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
+    let source = select_template(&source, "fence-calls", fence_calls(plan));
     let has_guards = !plan.route_guards.is_empty();
+    // A guard drops the refused visit before it opens the page that it names.
+    let back = ops.back || split::has_route_modal(plan) || has_guards;
+    let source = select_template(&source, "back", back);
     let source = select_template(&source, "guards", has_guards);
+    let source = select_template(
+        &source,
+        "asks",
+        !crate::resource::sources::guard_sources(plan).is_empty(),
+    );
     let source = select_template(&source, "local-fence", has_guards && ops.reset);
     let source = select_template(&source, "auth-fence", has_guards);
     let has_modal = plan
@@ -1243,7 +1283,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
-    let source = select_template(&source, "reset", ops.reset);
+    let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
     let source = select_template(&source, "tabs", expanded);
@@ -1301,6 +1341,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[1]),
         ],
     )
 }

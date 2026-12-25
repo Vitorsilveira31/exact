@@ -1301,9 +1301,9 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
 its schema and providers in modules/barcode.
-`exact module install NAME` adds camera, contacts, reminders, scanner,
-speech or storage on Apple, camera or maps on web, storage on Android,
-audio on standalone iOS, Android and web, or speech-synthesis on all four.
+`exact module install NAME` adds Apple camera, contacts, reminders, scanner,
+speech or storage, web camera or maps, Android storage, audio or midi on
+standalone iOS, Android and web, or speech-synthesis on all four.
 `exact module inspect ios` lists members and grants.
 --receipt FILE exports a push candidate.
 
@@ -3432,6 +3432,61 @@ Its result, when it passes:
         "col",
         "end_line",
         "end_col"
+      ],
+      "type": "object"
+    },
+    "presentation": {
+      "additionalProperties": false,
+      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "properties": {
+        "accessibility_size": {
+          "type": "boolean"
+        },
+        "incompatible": {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "type": "string"
+            },
+            "col": {
+              "type": "integer"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "child",
+            "file",
+            "line",
+            "col"
+          ],
+          "type": "object"
+        },
+        "labels": {
+          "type": "integer"
+        },
+        "layout": {
+          "enum": [
+            "value-row",
+            "navigation-bar",
+            "custom"
+          ]
+        },
+        "presenter": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout",
+        "presenter",
+        "reason"
       ],
       "type": "object"
     },

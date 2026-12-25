@@ -91,9 +91,19 @@ pub(crate) fn check_root(
     }
     routes::check_params(file, types, &index, sink);
     let independent = sink.errors.len();
+    // Only substituted reads take the input type. The caller's original
+    // arguments and providers are checked below in their own scope.
+    for (literal, declaration) in &expanded.string_inputs {
+        if let Some(input) = types.shapes.defaulted_inputs.get(declaration).cloned() {
+            types.shapes.defaulted_inputs.insert(*literal, input);
+        }
+    }
     let expansion = component::Expansion::checked(expanded, file, types);
     types.components[0] =
         component::check_component_expanded(&expanded.root, types, &expansion, &[], sink);
+    for literal in expanded.string_inputs.keys() {
+        types.shapes.defaulted_inputs.remove(literal);
+    }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     // @ref LLP 1048.000 D2, LLP 1235 D1 — each route's `pages=` (pure expression or external source).
     for row in file.routes.iter().flat_map(|r| &r.rows) {

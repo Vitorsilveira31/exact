@@ -159,6 +159,8 @@ class ExactCanvasView(
         addView(rippleLayer)
         isFocusable = true
         isFocusableInTouchMode = true
+        // The canvas takes the focus when a field goes. The platform would darken the whole page.
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
@@ -294,21 +296,11 @@ class ExactCanvasView(
         listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
     }
 
-    private fun nodeHasRenderOverlay(id: Int): Boolean {
-        val k = scene.nodes[id]?.kind
-        val vidCheck = if (EXACT_NATIVE_VIEWS_ENABLED) (videoSpecAncestorCheck ?: videoAncestorCheck) else videoAncestorCheck
-        return k == KIND_VIDEO ||
-            (WEB_FRAMES && scene.frames?.hasFrameIn(id) == true) ||
-            (nativeViewsEnabled && k == KIND_NATIVE_VIEW) ||
-            vidCheck?.invoke(id) == true ||
-            (nativeViewsEnabled && (nativeViewSpecAncestorCheck ?: nativeViewAncestorCheck)?.invoke(id) == true)
-    }
-
     private fun outgoingHasRenderConflict(pb: PredictiveBackController): Boolean {
         val outId = pb.outgoingNodeId
         if (outId == 0 || scene.nodes[outId] == null) return false
         if (nodeHasRenderOverlay(outId) ||
-            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(::nodeHasRenderOverlay))
+            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(this::nodeHasRenderOverlay))
         ) {
             return true
         }
@@ -419,13 +411,6 @@ class ExactCanvasView(
             ExactPredictiveBack.UNSET_VISIT
         }
 
-    internal fun previewConflictCheck(): ((Int) -> Boolean)? {
-        if (WEB_FRAMES) return ::nodeHasRenderOverlay
-        if (!EXACT_NATIVE_VIEWS_ENABLED) return videoAncestorCheck
-        val vidCheck = videoSpecAncestorCheck ?: videoAncestorCheck
-        val nvCheck = nativeViewSpecAncestorCheck ?: nativeViewAncestorCheck ?: return vidCheck
-        return { id -> vidCheck?.invoke(id) == true || nvCheck(id) }
-    }
     fun onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
         if (!ExactPredictiveBack.ENABLED) return
         val pb = predictiveBack ?: return
@@ -673,9 +658,20 @@ class ExactCanvasView(
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
     var renderRootOverride: Int = 0
+    internal var pressViewport: View? = null
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var videoAncestorCheck: ((Int) -> Boolean)? = null
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
+
+    private var isGround = false
+
+    /** The window gave up its background, so this canvas paints wherever no page does. */
+    fun becomeGround() {
+        // A world behind this canvas is the ground.
+        if (passThroughUnclaimedTouches) return
+        isGround = true
+        if (!primitives.pageFillsWindow) invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         onMotion?.invoke()
@@ -732,12 +728,17 @@ class ExactCanvasView(
     }
 
     private fun drawPage(canvas: Canvas) {
+        // A blur's recording starts from the ground.
+        val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
+        if (drawPbFrame != null) {
+            primitives.drawGround(canvas, 0, width, height, ground)
+        } else {
+            val page = if (scene.roots.isEmpty()) null else scene.nodeById(scene.roots[0])
+            val moving = page != null && gestures.transformFor(page.id) != null
+            primitives.drawBelowPage(canvas, scene, page, width, height, moving, ground)
+        }
         for (rootId in scene.roots) {
-            val root = scene.nodeById(rootId) ?: continue
-            if (rootId == scene.roots[0] && drawPbFrame == null) {
-                primitives.drawBelowPage(canvas, scene, root, width, height, gestures.transformFor(root.id) != null)
-            }
-            drawNode(canvas, root, canCache = true)
+            drawNode(canvas, scene.nodeById(rootId) ?: continue, canCache = true)
         }
     }
 
@@ -766,14 +767,6 @@ class ExactCanvasView(
             scene, node, parentHasRadius, pbOutId, nativeViewsEnabled,
         ) { id -> gestures.transformFor(id) }
     }
-
-    private fun isRotatedOverlayChild(child: SceneNode, cgt: GestureController.TransformState?): Boolean =
-        (EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) &&
-            cgt != null &&
-            (cgt.rotateDeg != 0f || cgt.scale != 1f) &&
-            (child.kind == KIND_VIDEO ||
-                videoAncestorCheck?.invoke(child.id) == true ||
-                (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW))
 
     private fun drawNode(
         canvas: Canvas,
@@ -1347,7 +1340,8 @@ class ExactCanvasView(
                             !(DATE_PICKERS && scene.isPicker(downTargetId))
                         ) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
-                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, "0,0,0,$detail")
+                            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
+                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
                         } else {
                             onPress(downTargetRev, downTargetId, downTargetGen)
                         }

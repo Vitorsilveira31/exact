@@ -181,9 +181,29 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
+    #[cfg(exact_now_playing)]
+    let (src, flags) = {
+        let mut src = src;
+        let extra = append_metadata(&mut src, set.as_ref())?;
+        (src, flags | extra)
+    };
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
+}
+
+#[cfg(any(test, exact_now_playing))]
+fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::CoreFault> {
+    if src.contains('\0') || column_text(set, PropId::MediaTitle).is_none() {
+        return Ok(0);
+    }
+    for id in [PropId::MediaTitle, PropId::MediaArtist, PropId::MediaAlbum] {
+        src.push('\0');
+        if let Some(text) = column_text(set, id) {
+            src.push_str(&text.try_string()?.replace('\0', "�"));
+        }
+    }
+    Ok(128)
 }
 
 /// The volume and the speed.
@@ -424,6 +444,10 @@ pub(crate) fn spacing(value: exact_core::style_ir::StyleValue) -> Option<f32> {
         StyleValue::Points(bits) => {
             let px = f32::from_bits(bits);
             (px.is_finite() && px >= 0.0).then_some(px)
+        }
+        // What layout puts between two boxes that are not text.
+        StyleValue::SYSTEM_GAP if exact_core::style_ir::SYSTEM_SPACING => {
+            Some(exact_schema::spacing::BETWEEN_BOXES)
         }
         _ => None,
     }

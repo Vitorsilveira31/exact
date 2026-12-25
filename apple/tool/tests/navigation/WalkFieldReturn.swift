@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 import WebKit
 
+// WalkBars.swift answers these when the SDK declares what they read.
+@MainActor func barPolicy(_: some UIViewController) -> [Int]? { nil }
+@MainActor func verticalBar(_: some UIViewController, opening: Bool) -> [String: Any] { [:] }
+@MainActor func regionActivity<Page: UIView>(_: Page?) -> [String] { ["Unavailable"] }
+
 // Compare with the native modifier on the same display, outside the measured page.
 @available(iOS 17.0, *)
 @MainActor private func verticalPadding(in window: UIWindow) -> [CGFloat]? {
@@ -367,23 +372,6 @@ extension FrameObserver {
     return [buttons(host), page.map(buttons) ?? []]
   }
 
-  @MainActor private func regionActivity(_ owner: UIView?) -> [String] {
-    #if compiler(>=6.4)
-      if #available(iOS 27.1, *), let owner {
-        var readings: [String] = []
-        for (kind, name) in [
-          (UIView.ReservedRegion.Kind.division, "division"), (.occlusion, "occlusion"),
-        ] {
-          for region in owner.reservedRegions(kind: kind, options: .includeInactive) {
-            readings.append(name + (region.isActive ? " active" : " inactive"))
-          }
-        }
-        return readings.sorted()
-      }
-    #endif
-    return ["Unavailable"]
-  }
-
   @MainActor func pressBarItem(_ name: String, _ nav: UINavigationController?) throws {
     guard let items = nav?.topViewController?.navigationItem.rightBarButtonItems,
       let item = items.first(where: { $0.title == name && $0.isEnabled }),
@@ -591,25 +579,12 @@ extension FrameObserver {
         }
       }
     }
-    if steps.first?["check-vertical"] != nil, #available(iOS 27.1, *),
+    if steps.first?["check-vertical"] != nil,
       let page = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
       })?.topViewController
     {
-      if walk.isEmpty {
-        // A phone without a vertical bar can keep automatic for every request.
-        let reference = UINavigationItem()
-        let choices: [UIVerticalBarCompressionBehavior] = [
-          .automatic, .prefersBarItems, .prefersTabBar,
-        ]
-        reading["nativeCompression"] = choices.map {
-          reference.verticalBarCompressionBehavior = $0
-          return reference.verticalBarCompressionBehavior.rawValue
-        }
-      }
-      reading["verticalDisabled"] = page.preferredVerticalBarBehavior == .disabled
-      reading["compression"] = page.navigationItem.verticalBarCompressionBehavior.rawValue
-      reading["verticalEdge"] = page.traitCollection.verticalBarEdge.rawValue
+      reading.merge(verticalBar(page, opening: walk.isEmpty)) { _, new in new }
     }
     if steps.first?["check-toolbar"] != nil,
       let nav = h.navigation.values.first(where: {

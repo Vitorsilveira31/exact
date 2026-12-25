@@ -6,11 +6,25 @@ use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl crate::admit::Playback {
+    pub(super) fn now_playing(self) -> bool {
+        self.background && self.exclusive
+    }
+
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks)
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks);
+        crate::swift_sources! { out;
+            self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
+            else "import AVFoundation
+struct StoryPlayback {
+  func source(_ raw: String, _ flags: UInt32) -> String { raw }
+  func follow(_ player: AVPlayer?) {}
+}
+";
+        }
+        out
     }
 }
 
@@ -86,10 +100,13 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.colour_scopes
             || self.hover
+            || self.context_events
             || self.material
             || self.transform
+            || self.gestures
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
+        sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
     }
 
@@ -184,12 +201,32 @@ pub(super) fn text_sources(
     sources.swift(standalone, "controls/TextControl");
     if inline {
         sources.push(root().join("apple/selection/InlineControls.swift"));
-        let layout = root().join("apple/swift/TextSelectionLayout.swift");
-        if !sources.contains(&layout) {
-            sources.push(layout);
-        }
+        link_label_layout(sources);
     }
     (inline, standalone)
+}
+
+fn link_label_layout(sources: &mut Vec<PathBuf>) {
+    let layout = root().join("apple/swift/TextSelectionLayout.swift");
+    if !sources.contains(&layout) {
+        sources.push(layout);
+    }
+}
+
+/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+pub(super) fn context_sources(
+    sources: &mut Vec<PathBuf>,
+    hooks: &swift_hooks::SwiftHooks,
+    character: bool,
+    tier2: bool,
+) {
+    sources.swift(hooks.context_events, "swift/ContextClick");
+    sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
+    if hooks.context_events && character {
+        sources.swift(true, "swift/CharacterRange");
+        sources.swift(tier2, "selection/GlyphCharacter");
+        link_label_layout(sources);
+    }
 }
 
 pub(super) const REFRESH_HOOKS: &str = "\
@@ -220,7 +257,40 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views || self.playback.audio_reports
+        dialogs || self.native_views || self.playback.audio_reports || self.context_events
+    }
+
+    /// Presenters on the main thread read rows of the native scene catalogue.
+    pub(super) fn reads_native_rows(&self) -> bool {
+        self.press_detail
+            || self.alerts
+            || self.hrefs
+            || self.hover
+            || self.context_events
+            || self.refresh
+            || self.box_shadow
+            || self.motion
+            || self.native_tab_bar
+            || self.visual_effects
+            || self.snap
+            || self.viewport
+            || self.gestures
+            || self.video
+            || self.select_control
+            || self.slider
+            || self.switch_control
+            || self.file_picker
+            || self.date_picker.any()
+            || self.scroll_edge
+    }
+
+    pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
+        self.reads_native_rows()
+            || self.padded_fields
+            || self.native_views
+            || self.material
+            || self.transform
+            || exact_core_link::plan_uses_button_face(plan)
     }
 }
 
@@ -239,17 +309,21 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
-    let material = own.is_stamp_device() || link::plan_uses_material(plan);
+    sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.playback.audio, "video/Audio");
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
+    sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        resident,
+        canvas,
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
@@ -298,7 +372,7 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
-    let progressive = link::plan_uses_progressive_blur(plan);
+    let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
@@ -368,6 +442,54 @@ pub(super) fn deployment_target(
     };
     let suffix = if simulator { "-simulator" } else { "" };
     Ok((format!("arm64-apple-ios{minimum_os}{suffix}"), minimum_os))
+}
+
+/// The Swift conditions of the presenters that a host links.
+pub(super) fn host_defines(
+    hooks: &swift_hooks::SwiftHooks,
+    flags: &SwiftFlags,
+) -> impl IntoIterator<Item = (bool, &'static str)> {
+    [
+        (hooks.scroll, "SCROLL"),
+        (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
+        (hooks.row_recycle, "REPORTS"),
+        (hooks.clock, "CLOCK"),
+        (hooks.heading, "HEADING"),
+        (hooks.button, "BUTTON"),
+        (hooks.select_control, "SELECT_CONTROL"),
+        (hooks.field, "FIELD"),
+        (flags.field_policy, "FIELD_POLICY"),
+        (flags.field_input, "FIELD_INPUT"),
+        (hooks.field_keys, "FIELD_KEYS"),
+        (hooks.hover, "HOVER"),
+        (hooks.appearance, "APPEARANCE"),
+        (flags.box_paint, "BOX_PAINT"),
+        (hooks.text_styles, "TEXT_STYLES"),
+        (hooks.typography, "TYPOGRAPHY"),
+        (hooks.native_hints, "NATIVE_HINTS"),
+        (hooks.alerts, "ALERTS"),
+        (flags.dialog_commands, "DIALOG_COMMANDS"),
+        (flags.back_guards, "BACK_GUARDS"),
+        (flags.prompt_fields, "PROMPT_FIELDS"),
+        (hooks.visual_effects, "VISUAL_STYLE"),
+        (hooks.snap, "SNAP"),
+        (flags.nav_chrome, "NAV_CHROME"),
+        (hooks.hrefs, "HREFS"),
+        (hooks.viewport, "VIEWPORT"),
+        (flags.landmarks, "LANDMARKS"),
+        (flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
+        (flags.authored_inert, "AUTHORED_INERT"),
+        (hooks.colour_scopes, "COLOUR_SCOPES"),
+        (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
+        (hooks.images, "IMAGES"),
+        (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
+        (hooks.vectors, "VECTORS"),
+        (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
+        (hooks.accessibility, "ACCESSIBILITY"),
+        (hooks.test_identifiers, "TEST_IDENTIFIERS"),
+        (hooks.window_host, "NAVIGATION"),
+        (flags.routed_paint, "ROUTED_PAINT"),
+    ]
 }
 
 #[derive(Default)]
@@ -676,6 +798,7 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
+            ctx.shared_host || ctx.own.config.vector_clips,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -717,51 +840,13 @@ pub(super) fn compile_and_link(
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
+        args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
-            (hooks.scroll, "SCROLL"),
-            (ctx.flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
-            (hooks.row_recycle, "REPORTS"),
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
-            (hooks.clock, "CLOCK"),
             (transport, "TRANSPORT"),
-            (hooks.heading, "HEADING"),
-            (hooks.button, "BUTTON"),
-            (hooks.select_control, "SELECT_CONTROL"),
-            (hooks.field, "FIELD"),
-            (ctx.flags.field_policy, "FIELD_POLICY"),
-            (ctx.flags.field_input, "FIELD_INPUT"),
-            (hooks.field_keys, "FIELD_KEYS"),
-            (hooks.hover, "HOVER"),
-            (hooks.appearance, "APPEARANCE"),
-            (ctx.flags.box_paint, "BOX_PAINT"),
-            (hooks.text_styles, "TEXT_STYLES"),
-            (hooks.typography, "TYPOGRAPHY"),
-            (hooks.native_hints, "NATIVE_HINTS"),
-            (hooks.alerts, "ALERTS"),
-            (ctx.flags.dialog_commands, "DIALOG_COMMANDS"),
-            (ctx.flags.back_guards, "BACK_GUARDS"),
-            (ctx.flags.prompt_fields, "PROMPT_FIELDS"),
-            (hooks.visual_effects, "VISUAL_STYLE"),
-            (hooks.snap, "SNAP"),
-            (ctx.flags.nav_chrome, "NAV_CHROME"),
-            (hooks.hrefs, "HREFS"),
-            (hooks.viewport, "VIEWPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
             (hooks.document_head || lifecycle, "DOCUMENT_HEAD"),
-            (ctx.flags.landmarks, "LANDMARKS"),
-            (ctx.flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
-            (ctx.flags.authored_inert, "AUTHORED_INERT"),
-            (hooks.colour_scopes, "COLOUR_SCOPES"),
-            (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
-            (hooks.images, "IMAGES"),
-            (ctx.flags.image_control_hit, "IMAGE_CONTROL_HIT"),
-            (hooks.vectors, "VECTORS"),
-            (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
-            (hooks.accessibility, "ACCESSIBILITY"),
-            (hooks.test_identifiers, "TEST_IDENTIFIERS"),
             (counted, "ORIGIN_ROW_REUSE"),
-            (hooks.window_host, "NAVIGATION"),
-            (ctx.flags.routed_paint, "ROUTED_PAINT"),
             (ctx.app == "notes", "NOTES"),
             (reference, "REFERENCE"),
             (development, "DEVELOPMENT"),
@@ -794,6 +879,7 @@ pub(super) fn compile_and_link(
         );
         if hooks.window_host && ctx.resident.is_none() {
             sources.group("tool/tests/navigation", &["Walk", "WalkFieldReturn"]);
+            sources.sdk_swift(true, "tool/tests/navigation/WalkBars", ctx.sdk)?;
         }
         if hooks.native_callback_acceptance {
             sources.push(root().join("apple/tool/tests/navigation/NativeCallbacks.swift"));
@@ -1207,6 +1293,7 @@ fn link_and_finalize(
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];
@@ -1251,7 +1338,7 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    widgets::package(ctx, &mut opts)?;
+    widgets::package(ctx, &mut opts, &entitlements)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
@@ -1277,7 +1364,7 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some(entitlements),
+        (!simulator).then_some((entitlements, ctx.manifest)),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;

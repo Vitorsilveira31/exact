@@ -517,6 +517,49 @@ fn dialog_sheet_uses_intrinsic_height_even_when_the_old_detent_is_shorter() {
 
 #[cfg(exact_native)]
 #[test]
+fn dialog_sheet_bounds_its_scroll_and_fits_short_content() {
+    for body in [
+        r#"scroll height="100%" testId="port":
+          column height=tall"#,
+        r#"scroll flex=1 min-height=0 testId="port":
+          column height=tall"#,
+        r#"if tall > 0:
+          scroll height="100%" testId="port":
+            column height=tall"#,
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  state tall = 1200
+  action shorten:
+    tall = 300
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      button "Shorten" press=shorten testId="shorten"
+      dialog id="sheet" width="100%" testId="sheet":
+        {body}
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(820., 778.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 778., "{body}");
+        }
+        // The keyboard takes the lower part of the screen.
+        engine.resize_with_sample(sample_at(820., 443.));
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "port").3, 443., "{body}");
+        inspector::press(&mut engine, &mut scene, "shorten");
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 300., "{body}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn popover_follows_the_arrow_and_releases_its_controller() {
     let plan = compile(
         r#"component App:

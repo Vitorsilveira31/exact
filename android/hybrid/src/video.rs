@@ -42,12 +42,20 @@ pub(crate) fn encode_video_tail(
 ) {
     let mut upserts = BTreeMap::new();
     let mut removals = BTreeSet::new();
+    // An `audio` has this row too, and `audio.rs` sends it.
+    let video = |id: u32| {
+        #[cfg(exact_audio)]
+        if snapshot.row::<exact_scene::AudioPlayback>(id).is_some() {
+            return None;
+        }
+        snapshot.row::<VideoMedia>(id)
+    };
 
     if whole {
         live_videos.clear();
     } else if let Some(rev) = rev {
         for row in &rev.videos {
-            if let Some(media) = snapshot.row::<VideoMedia>(row.node) {
+            if let Some(media) = video(row.node) {
                 live_videos.insert(row.node);
                 upserts.insert(row.node, media);
             }
@@ -69,7 +77,7 @@ pub(crate) fn encode_video_tail(
         if item.node.kind != Kind::Video as u32 {
             continue;
         }
-        if let Some(media) = snapshot.row::<VideoMedia>(id) {
+        if let Some(media) = video(id) {
             if live_videos.insert(id) {
                 upserts.insert(id, media);
             }

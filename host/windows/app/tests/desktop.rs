@@ -17,6 +17,9 @@ use windows_core::{Interface, Result, BSTR, HSTRING};
 mod isolated;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
+#[cfg(feature = "standard")]
+#[path = "support/taskbar.rs"]
+mod taskbar;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -85,12 +88,30 @@ impl Window {
     /// Close the window as its close button does, and expect a normal exit.
     unsafe fn close(self) -> Result<()> {
         PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
-        assert_eq!(WaitForSingleObject(*self.process.0, 8000), WAIT_OBJECT_0);
-        let mut code = 1;
-        GetExitCodeProcess(*self.process.0, &mut code)?;
-        assert_eq!(code, 0);
-        Ok(())
+        ended(&self.process)
     }
+
+    #[cfg(feature = "standard")]
+    unsafe fn press(&self, name: &str) -> Result<()> {
+        let button: IUIAutomationInvokePattern = self.pattern(name, UIA_InvokePatternId);
+        button.Invoke()
+    }
+
+    #[cfg(feature = "standard")]
+    unsafe fn wait_visible(&self, visible: bool) {
+        until("the window to hide or return", || {
+            (IsWindowVisible(self.hwnd).as_bool() == visible).then_some(())
+        });
+    }
+}
+
+/// Expect a normal exit.
+unsafe fn ended(process: &process::Process) -> Result<()> {
+    assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    let mut code = 1;
+    GetExitCodeProcess(*process.0, &mut code)?;
+    assert_eq!(code, 0);
+    Ok(())
 }
 
 /// Whether nothing is drawn across the middle of a field.
@@ -112,14 +133,29 @@ fn packaged(
     source: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
+    installed(program, source, false, check)
+}
+
+fn installed(
+    program: &str,
+    source: &str,
+    keep_running: bool,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().join("source");
     std::fs::create_dir(&root).unwrap();
     let plan = contract::compile(source).unwrap();
-    let app = App {
+    let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         ..describe(&root, false).unwrap()
     };
+    app.window.keep_running = keep_running;
+    let copies = source.contains("copyText(");
+    app.grants = copies
+        .then(|| "clipboard.write".into())
+        .into_iter()
+        .collect();
     let runner = admit(&plan, &app).unwrap();
     assert!(program.contains(&runner.program()), "{runner:?}");
     let art = Art::collect(&root, &plan).unwrap();
@@ -263,6 +299,248 @@ fn seeded_a_saved_value_outlives_the_end_of_the_session() -> Result<()> {
         window.shows("Count 5");
         window.close()
     }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_app_goes_on_without_its_window_until_it_closes_itself() -> Result<()> {
+    const PAGE: &str = r#"type Page = { visibilityState: string, restores: number }
+component App:
+  state unseen = 0
+  state away = false
+  resource page = exactPage() as shape Page
+  task tick mount:
+    every(50, step)
+  task pause when away:
+    after(200, back)
+  action step:
+    unseen = unseen + (page.visibilityState == "hidden" ? 1 : 0)
+  action leave:
+    away = true
+    hideWindow()
+  action back:
+    away = false
+    focus()
+  action quit:
+    close()
+  view:
+    column align-items="start":
+      text `Went on ${unseen > 3}`
+      text `Returns ${page.restores}`
+      button press=leave:
+        text "Leave"
+      button press=quit:
+        text "Quit"
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        window.shows("Went on false");
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        window.shows("Went on true");
+
+        let again = || process::start(desktop, program.to_str().unwrap(), "");
+        ended(&again()?.0)?;
+        window.wait_visible(true);
+        window.shows("Returns 1");
+
+        window.press("Leave")?;
+        window.shows("Returns 2");
+        window.wait_visible(true);
+
+        // A minimized window comes back as well, and was never away.
+        ShowWindowAsync(window.hwnd, SW_MINIMIZE).ok()?;
+        let iconic = |wanted| {
+            until("the window to change", || {
+                (IsIconic(window.hwnd).as_bool() == wanted).then_some(())
+            })
+        };
+        iconic(true);
+        ended(&again()?.0)?;
+        iconic(false);
+        window.shows("Returns 2");
+
+        window.press("Quit")?;
+        ended(&window.process)?;
+
+        // `exact dev windows` closes its input to end the app. This start has none.
+        let (dev, _) = process::start(desktop, program.to_str().unwrap(), "--dev")?;
+        ended(&dev)
+    }
+    installed(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        PAGE,
+        true,
+        check,
+    )
+}
+
+/// No desktop but the person's own has a taskbar, so the test stands in for it.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_icon_opens_its_menu_and_brings_the_window_back() -> Result<()> {
+    const PAGE: &str = r##"component App:
+  state muted = false
+  state placed = false
+  action start:
+    placed = true
+    hideWindow()
+  action done:
+    hideWindow()
+  action show:
+    focus()
+  action mute:
+    muted = !muted
+  view:
+    column align-items="start":
+      if placed:
+        button -exact-menu="status" aria-label="Utility" popovertarget="tools" press=show:
+          svg viewBox="0 0 16 16":
+            path d="M0 0H16V8H0Z" fill=(muted ? "#ff0000" : "#0000ff")
+      column id="tools" popover="auto" role="menu":
+        button press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted:
+          text "Mute"
+      text `Muted ${muted}`
+      button press=start:
+        text "Start"
+      button press=done:
+        text "Done"
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        use taskbar::{Taskbar, CLICK, MENU};
+        let taskbar = Taskbar::open(desktop);
+        let window = Window::open(desktop, program)?;
+        // The action that places the icon may hide the window too.
+        window.press("Start")?;
+        window.wait_visible(false);
+        let icon = until("the icon", || taskbar.icon());
+        icon.send(CLICK);
+        window.wait_visible(true);
+        window.shows("Muted false");
+        assert!(
+            window.find("Utility").is_none(),
+            "the page shows the button"
+        );
+        assert_eq!((&*icon.tip, icon.version), ("Utility", 4));
+        assert_eq!(icon.colours(), [0x0000ffff, 0]);
+
+        // Without `keepRunning`: the icon brings the window back.
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        icon.send(CLICK);
+        window.wait_visible(true);
+        window.press("Done")?;
+        window.wait_visible(false);
+
+        // The person picks a row of the menu while the window is away.
+        let menu = || {
+            taskbar.icon().unwrap().send(MENU);
+            until("the menu", || {
+                let menu = FindWindowExW(None, None, windows_core::w!("#32768"), None).ok()?;
+                IsWindowVisible(menu).as_bool().then_some(menu)
+            })
+        };
+        let gone = |menu| {
+            until("the menu to close", || {
+                (!IsWindowVisible(menu).as_bool()).then_some(())
+            })
+        };
+        let pick = |menu, keys: &[usize]| -> Result<()> {
+            for key in keys {
+                PostMessageW(Some(menu), WM_KEYDOWN, WPARAM(*key), LPARAM(1))?;
+            }
+            gone(menu);
+            Ok(())
+        };
+        let (down, enter) = (0x28, 0x0d);
+        let open = menu();
+        assert_eq!(taskbar::rows(open), ["Mute", "", "Exit"]);
+        pick(open, &[down, enter])?;
+        window.shows("Muted true");
+        until("the new picture", || {
+            (taskbar.icon()?.colours() == [0xff0000ff, 0]).then_some(())
+        });
+
+        // Explorer restarted: its new taskbar knows no icon.
+        taskbar.restart();
+        until("the icon again", || taskbar.icon()).send(CLICK);
+        window.wait_visible(true);
+
+        // Closing the window closes an open menu, and the icon still answers.
+        let open = menu();
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        gone(open);
+
+        let open = menu();
+        assert_eq!(taskbar::rows(open), ["* Mute", "", "Exit"]);
+        pick(open, &[down, down, enter])?;
+        ended(&window.process)?;
+        assert!(taskbar.icon().is_none(), "the icon outlived its app");
+
+        // The app ends while its menu is open.
+        let window = Window::open(desktop, program)?;
+        window.press("Start")?;
+        until("the icon", || taskbar.icon());
+        let open = menu();
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(1), LPARAM(0))?;
+        gone(open);
+        ended(&window.process)?;
+        assert!(taskbar.icon().is_none(), "the icon outlived its app");
+        Ok(())
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// A window station has a clipboard of its own, so the person's stays as it is. No window
+/// there is ever in front.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "moves its process to another window station"]
+fn seeded_a_click_on_the_icon_copies_text_without_a_window_in_front() -> Result<()> {
+    use windows::Win32::System::{DataExchange::*, StationsAndDesktops::*};
+    const PAGE: &str = r#"component App:
+  action copy:
+    copyText("From the icon")
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" press=copy:
+        image "symbol:star"
+"#;
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let mut name = [0u16; 128];
+        let station = HANDLE(GetProcessWindowStation()?.0);
+        GetUserObjectInformationW(station, UOI_NAME, Some(name.as_mut_ptr().cast()), 256, None)?;
+        let name = String::from_utf16_lossy(&name);
+        let place = format!("{}\\{desktop}", name.trim_end_matches('\0')).into();
+
+        let taskbar = taskbar::Taskbar::open(desktop);
+        OpenClipboard(None)?;
+        EmptyClipboard()?;
+        CloseClipboard()?;
+        let _app = process::start(&place, program.to_str().unwrap(), "")?;
+        until("the icon", || taskbar.icon()).send(taskbar::CLICK);
+        until("the text", || {
+            IsClipboardFormatAvailable(CF_UNICODETEXT).ok()
+        });
+        Ok(())
+    }
+    struct Back(HWINSTA);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let _ = unsafe { SetProcessWindowStation(self.0) };
+        }
+    }
+    let _back = unsafe {
+        let back = Back(GetProcessWindowStation()?);
+        const EVERYTHING: u32 = 0xf037f;
+        SetProcessWindowStation(CreateWindowStationW(None, 0, EVERYTHING, None)?)?;
+        back
+    };
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
 

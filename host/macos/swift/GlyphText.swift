@@ -21,31 +21,28 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   weak var host: SessionView?
   private var wireString: String = "", ink: (UInt32, UInt32)?
-  private var document = ExglWire.DecodedDocument.empty
+  private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
-  private var sourceText: String { document.sourceText }
+  var sourceText: String { document.sourceText }
   private(set) var selectedRange: Range<Int>? {
     didSet { if oldValue != selectedRange { invalidateDisplay() } }
   }
   private var selectionAnchor: Int?
   private var cachedGlyphBounds: (session: UnsafeMutableRawPointer, end: CGFloat, right: CGFloat)?
   var axHidden: Bool = false
+  var pointerEventsNone = false
 
   /// Static text never enters the Tab key-view loop (`LLP 1252` D3.1).
   override var acceptsFirstResponder: Bool { false }
 
-  private var isInsidePressableControl: Bool {
-    var cur = superview
-    while let v = cur {
-      if let box = v as? SceneBoxView, box.isPressable && !box.isDisabled { return true }
-      cur = v.superview
-    }
-    return false
-  }
-
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, !sourceText.isEmpty, !isInsidePressableControl else { return nil }
-    return super.hitTest(point)
+    guard !pointerEventsNone, !isHidden, let hit = super.hitTest(point), !sourceText.isEmpty
+    else { return nil }
+    let isInsidePressableControl = sequence(first: self as NSView, next: \.superview).contains {
+      guard let box = $0 as? SceneBoxView else { return false }
+      return box.isPressable && !box.isDisabled
+    }
+    return isInsidePressableControl ? nil : hit
   }
 
   func resetForRecycle(keeping wire: String? = nil) {
@@ -59,6 +56,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       if window != nil && !isHiddenOrHasHiddenAncestor { needsDisplay = true }
     }
     axHidden = false
+    pointerEventsNone = false
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
   }
@@ -84,6 +82,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) {
+      selectionAnchor = nil
+      return super.rightMouseDown(with: event)
+    }
     guard let offset = document.hitTestCharacter(at: convert(event.locationInWindow, from: nil))
     else {
       selectedRange = nil

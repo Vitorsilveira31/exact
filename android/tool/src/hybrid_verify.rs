@@ -51,6 +51,7 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
@@ -487,6 +488,62 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) const PLAYBACK_PERMISSIONS: [&str; 2] = [
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+];
+
+/// Remove only the three host declarations added after the library manifest preview.
+/// The remaining tree must still match that preview, including other services.
+fn playback_tree(tree: &str) -> Result<String> {
+    let mut seen = BTreeSet::new();
+    let mut rest = String::new();
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let service = line.starts_with("          E: service ");
+        if !service && !line.starts_with("      E: uses-permission ") {
+            rest.push_str(line);
+            continue;
+        }
+        let indent = if service { "           " } else { "       " };
+        let mut block = line.to_owned();
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        let element = if service {
+            "          E: service "
+        } else {
+            "      E: uses-permission "
+        };
+        let attr = |key| verify::attribute(&block, element, key);
+        let names = attr("name(0x01010003)");
+        let Some([value]) = names.as_deref() else {
+            rest.push_str(&block);
+            continue;
+        };
+        let name = verify::quoted(value).unwrap_or_default();
+        if name != "exact.android.PlaybackService" && !PLAYBACK_PERMISSIONS.contains(&name) {
+            rest.push_str(&block);
+            continue;
+        }
+        let valid = if service {
+            name == "exact.android.PlaybackService"
+                && block.lines().count() == 5
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+                && attr("stopWithTask(0x0101036a)") == Some(vec!["true"])
+                && attr("foregroundServiceType(0x01010599)") == Some(vec!["0x00000002"])
+        } else {
+            name.starts_with("android.permission.") && block.lines().count() == 2
+        };
+        reject_if!(!valid => "Unexpected background playback declaration for {name}. Rebuild the APK.");
+        reject_if!(!seen.insert(name.to_owned()) =>
+            "Duplicate background playback declaration for {name}. Rebuild the APK.");
+    }
+    reject_if!(seen.len() != PLAYBACK_PERMISSIONS.len() + 1 =>
+        "Missing or duplicate background playback declarations. Rebuild the APK.");
+    Ok(rest)
+}
+
 /// Separate the library subtrees from the launcher protocol audit. Hash the same
 /// AAPT2 output at preview and verification, including nested filters and metadata.
 pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
@@ -532,7 +589,17 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             required |= attr("exported(0x01010010)") != Some(vec!["false"])
                 || block.contains("E: intent-filter ");
         } else {
+            // Any remaining playback permission must belong to an approved library.
+            let permission = tag == Some("uses-permission")
+                && verify::attribute(&block, "      E: uses-permission ", "name(0x01010003)")
+                    .is_some_and(|names| {
+                        names
+                            .into_iter()
+                            .filter_map(verify::quoted)
+                            .any(|name| PLAYBACK_PERMISSIONS.contains(&name))
+                    });
             required |= rtl
+                || permission
                 || matches!(
                     tag,
                     Some("provider" | "receiver" | "activity-alias" | "service")
@@ -650,8 +717,8 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video and font payloads have independent per-entry and total budgets in MiB.
-fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<()> {
+// Video, audio and font payloads have independent per-entry and total budgets in MiB.
+fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
     if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
         reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
@@ -659,16 +726,18 @@ fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<
         return Ok(());
     }
     let len = item.data.len() as u64;
-    let (kind, unit, [first, second], per_file, combined, total) =
+    let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", BUNDLED_VIDEO_EXTS, 10, 32, video)
+            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
+        } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
+            ("audio", "clip", &BUNDLED_AUDIO_EXTS, 10, 32, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            ("font", "file", BUNDLED_FONT_EXTS, 8, 24, font)
+            ("font", "file", &BUNDLED_FONT_EXTS, 8, 24, font)
         } else {
             bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
         };
     reject_if!(item.method != 0 =>
-        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {first} -0 {second})");
+        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {})", extensions.join(" -0 "));
     reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
         "bundled {kind} asset {name} is empty");
     let single = per_file * MIB;
@@ -762,8 +831,7 @@ pub(crate) fn verify_hybrid_with(
     let mut entries = HashMap::with_capacity(dir.count);
     let mut contents = HashMap::new();
     let mut core_entries = 0usize;
-    let mut video_bytes = 0u64;
-    let mut font_bytes = 0u64;
+    let mut media_bytes = [0u64; 3];
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -906,7 +974,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.shaders += len;
             }
             _ => {
-                check_media(&item, &mut video_bytes, &mut font_bytes)?;
+                check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
                 continue;
             }
@@ -1248,6 +1316,20 @@ pub(crate) fn verify_hybrid_with(
     };
     delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
+    let service = dex_classes.contains("exact.android.PlaybackService");
+    let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
+    let playback = background(match &expected.manifest {
+        Some(manifest) => manifest.json["audio_session"].as_str(),
+        // Only the app's folder tells the session. Without it, a plan that works without a service may lack one.
+        None => (service || background(None).is_err()).then_some("playback"),
+    })?;
+    reject_if!(service != playback =>
+        "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
+    let tree = if playback {
+        playback_tree(&tree)?
+    } else {
+        tree
+    };
     let (components, host) = component_tree(&tree);
     native_views::check_release_class(
         &dex_classes,

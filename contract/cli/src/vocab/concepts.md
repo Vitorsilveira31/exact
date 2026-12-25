@@ -484,8 +484,9 @@ component App
         text "Set 2,500"
 ```
 
-- Only a number, string or bool, or an option or list of one, up to 16 KB; records are app
-  data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
+- A number, string, bool or record of these, or an option or list of one. Changing a kept
+  record's fields starts the state from its declared value; keep data that must survive in
+  a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 
@@ -585,18 +586,15 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A mutation holds `none` until its first reply. Use `pending(added)` while waiting.
-A reply reruns the reads in `refreshes` and calls the action in `then`.
-A new send replaces the pending request. Use `queue` for one at a time or
-`parallel` for replies in arrival order (no `then`).
+A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
+rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
+next one, so test `pending(added)` before you read it. A new send replaces the pending
+request. Use `queue` for one at a time or `parallel` for replies in arrival order (no `then`).
 
 ```contract
 type Reply = {
   ok: bool,
 }
-
-source loadItems() -> string[]:
-  url "https://items.example/items"
 
 source addItem(name: string) -> Reply:
   url "https://items.example/items"
@@ -604,17 +602,22 @@ source addItem(name: string) -> Reply:
   body json
 
 component App:
-  resource items = loadItems() as shape string[] else empty()
-  mutation added as shape Reply refreshes items
+  state note = ""
+  mutation added as shape Reply
+    then landed
+    on failed(e):
+      note = "Could not confirm."
+  action landed:
+    note = match added { case some(r) => r.ok ? "Saved" : "Refused", case none => "" }
   action add:
     send added = addItem("Milk")
   view:
-    button press=add disabled=pending(added) testId="add":
-      text `Add (${items.length})`
+    column:
+      button "Add" press=add disabled=pending(added) testId="add"
+      text note testId="note"
 ```
 
-Send once per path unless queued or parallel. Read the reply with
-`match added { case some(r) => r.ok, case none => false }`.
+Send once per path unless queued or parallel.
 
 More: docs/recipes/after-a-write.md
 
@@ -645,7 +648,7 @@ component App
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
-names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live
+names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live, timeout
 
 `source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
 an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
@@ -679,6 +682,8 @@ component App
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs. The source only reads, and its resource has no `for`
   or `pages`.
+- `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
+  its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
   then `extensions.errorCode`. The first nonempty string supplies both `code` and
   `reason`. The same defaults apply if neither qualifies.
@@ -829,13 +834,13 @@ component App
 names: prop, children, slot, component
 
 A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
-A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
-indents under the use. Props are read-only.
+handler, optional with `= noop`) and takes named arguments, as `Tag` does. The root is the
+file's first component. A `slot` line after `props`, with `children` in the view, places the
+nodes the caller indents under the use. Props are read-only.
 
 `inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
-a string, finite number or Boolean. A new key starts the child and its descendants with fresh
-state; a new prop does not.
+a string, finite number or Boolean. A new key, unlike a new prop, gives the child and its
+descendants fresh state.
 
 ```contract
 component App
@@ -1055,7 +1060,7 @@ component App
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+- On all six hosts, `e.offsetX` and `e.offsetY` give the point inside the button
   from its padding edge, even over a child. A key or assistive press gives zero for both
   offsets and for `e.detail`, the click count.
 - To open a menu at the viewport point, the button's `press` action takes
@@ -1252,6 +1257,8 @@ supported shortcut.
 
 On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
 must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+Windows has no menu bar yet and refuses every placement except `status`, which puts
+the button in the notification area (LLP 1271.005 D7).
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1260,7 +1267,7 @@ standard items and their menu equivalents. The fixed ids are `close-all`, `autof
 Develop menu; its chords stay), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`, and `status-quit` (the
-host's Quit ending a status item's menu).
+host's Quit ending a status item's menu, on Windows its Exit).
 The whitespace-separated list must be literal; unknown ids and nested use fail
 with `lower-menu-remove`, naming the set. Empty removes nothing; duplicates
 are harmless. The view’s root is a node, not a conditional. Root replacement and
@@ -1529,10 +1536,10 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects `files=` outside `if page.canSharePictures`, where
-`page` is an `exactPage()` resource. `html=` beside `text=` is a formatted
-version of the same text, for receivers such as Mail and Notes. The web
-shares `text=` only.
+screen. The web and Android reject `files=` outside
+`if page.canSharePictures`, where `page` is an `exactPage()` resource.
+`html=` beside `text=` is a formatted version of the same text, for
+receivers such as Mail and Notes. The web and Android share `text=` only.
 
 ```contract
 component App:
@@ -1700,11 +1707,13 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting wit
 See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
 and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
-## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
+## var: read an element's custom property or a design token
 names: var(), custom-property, custom-properties, tokens.css
 
-Write `--slider-progress=progress` on a built-in element that takes styles to publish a
-CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+Write `--slider-progress=progress` on a built-in element that takes styles. On every host,
+`var(--slider-progress)` reads the nearest declaration on the element itself or an ancestor.
+A slot's content sees the declarations around the slot. The web also publishes the
+property to stylesheets and the DOM. Put it on `svg`
 itself for SVG content. On an app-owned native view, `--accent` is a module prop.
 Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
 `--x-*`, `--route-width`, `--sheet-width`,
@@ -1712,14 +1721,34 @@ Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`
 blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
 have no unit. Both can be optional, and `none` or `""` removes the declaration.
 Choose the value on the element, outside style, media and state blocks.
-Native hosts check the declaration and omit it from the plan.
+For example, the grid line below is one pixel wide during a drag.
 
-`var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
-`theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`
-where the token varies by an app mode. It is the build's reference, not the browser's: no
-stylesheet redefines it, and every host draws it. A name the design lacks is refused, naming
-the tokens the row could take, whether or not a fallback is written, so a misspelt name never
-ships the fallback; a declared name's fallback is ignored and warned (`forma-var-fallback`).
+```contract
+component App
+  state dragging = true
+  view
+    box --image-cropper-dragging=`${dragging ? 1 : 0}px`
+      box position="absolute" top=0 bottom=0 width="var(--image-cropper-dragging)"
+```
+
+A declaration reads names where it is written. To refer to another property,
+write the reference in a string literal, as in `--fill="var(--slider-progress)"` or
+`--fill="calc(var(--slider-progress) + 1px)"`. Exact refuses cycles, and a reference inside
+a computed value such as `? :` when a style row reads the property.
+
+Read an element property in the style row itself, or pass `"var(--slider-progress)"` as a
+component argument or prop default: the row that uses the prop reads it. A `derive`, state,
+function, `let` or `for` has no element to read it from, so Exact refuses a row that gets the
+reference from one. Text that no style row uses is left as written.
+
+When a declaration yields `none` or `""`, lookup continues
+outward, then tries a design token, then the fallback in
+`var(--slider-progress, 0%)`. With no value left the row clears. A name declared only
+in another branch needs a fallback or a token. Exact refuses a name that the app
+never declares, even with a fallback, to catch misspellings.
+
+A design token comes from `app.forma` or a root `theme`. A token alone compiles
+as its bare name does. Exact warns about its unused fallback (`forma-var-fallback`).
 
 ```contract
 theme
@@ -1895,3 +1924,21 @@ component NotFoundPage:
   before removing a previously published slug.
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
+
+## aria: describe a composite widget on the web
+names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
+
+Give an item its position and the full size even when only a few items are mounted.
+
+```contract
+component App:
+  view:
+    column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
+      row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
+        text "Apple"
+```
+
+- `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
+- `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
+- `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.

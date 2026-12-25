@@ -92,7 +92,7 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let plan = exact_plan::builder::PlanBuilder::new(0, 0)
         .finish()
         .unwrap();
-    let err = capped_bodies(&plan, &mut String::new(), bodies).unwrap_err();
+    let err = capped_bodies(&plan, &mut String::new(), bodies, false).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
 }
 
@@ -120,7 +120,7 @@ fn only_an_item_count_over_a_list_links_the_membership_index() {
         let links = emit(&plan).unwrap();
         let mut capped = String::new();
         let body = plan.code_at(plan.derives[0].body);
-        capped_bodies(&plan, &mut capped, BTreeSet::from([body])).unwrap();
+        capped_bodies(&plan, &mut capped, BTreeSet::from([body]), false).unwrap();
         for output in [links, capped] {
             assert_eq!(output.contains("op::membership_count"), needed, "{expr}");
         }
@@ -892,6 +892,52 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
 }
 
 #[test]
+fn a_product_links_shared_values_only_for_a_derive_that_can_keep_one() {
+    let low = "  derive low = range(9).filter(k => k > n).at(0) ?? 0\n";
+    let rows = "  view:\n    column:\n      for i in range(3) key=i:\n        text `${low + i}`\n";
+    let root = format!("component App:\n  state n = 1\n{low}{rows}");
+    let child = format!(
+        "component App:\n  state n = 1\n  view:\n    Child(n=n)\n\ncomponent Child(n: number):\n{low}{rows}"
+    );
+    // A prop is an at-read row too, and a sum costs no more than finding a kept value.
+    let sum = child.replace("range(9).filter(k => k > n).at(0) ?? 0", "n + 1");
+    let once = "component App:\n  state n = 1\n  view:\n    let ids = range(n)\n    text `${ids.length}`\n";
+    for (source, shares) in [
+        (root, false),
+        (child, true),
+        (sum, false),
+        (once.into(), false),
+        (
+            once.replace("ids.length", "range(2).map(i => ids.length + i).length"),
+            true,
+        ),
+        (
+            once.replace("ids.length", "range(2).map(i => i).length + ids.length"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(exact_core_eval::shares(&plan), shares, "{source}");
+        let mut bodies = BTreeSet::new();
+        plan.each_step_body(&mut |row| {
+            if row.len > 0 {
+                bodies.insert(plan.code_at(row));
+            }
+        });
+        let mut capped = String::new();
+        capped_bodies(&plan, &mut capped, bodies, shares).unwrap();
+        assert!(exact_plan::code_links::shares_derives(
+            &body_links(&plan, true, true).unwrap()
+        ));
+        for links in [emit(&plan).unwrap(), capped] {
+            assert_eq!(exact_plan::code_links::shares_derives(&links), shares);
+            assert_eq!(links.contains("op::load_shared_derive"), shares, "{source}");
+            assert_eq!(links.contains("op::load_derive"), !shares, "{source}");
+        }
+    }
+}
+
+#[test]
 fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
     use exact_plan::code_links::INLINE_SIDES;
     for (attrs, linked) in [
@@ -912,6 +958,26 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
+fn only_a_row_template_or_a_replaceable_plan_selects_the_row_reader() {
+    use exact_plan::code_links::GRID_ROWS;
+    for axis in ["rows", "columns"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    view display="grid" grid-template-{axis}="minmax(0, 1fr) max-content"
+"#
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(GRID_ROWS), axis == "rows");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(GRID_ROWS).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_http_reads_with_context_link_follow_up_reads() {
     for (call, expected) in [("load() with seq", true), ("load(seq)", false)] {
         let source = format!(
@@ -925,6 +991,7 @@ component App:
 "#
         );
         let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::archive_code(&plan).rereads, expected);
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
             assert_eq!(links.contains(exact_plan::code_links::REREADS), expected);

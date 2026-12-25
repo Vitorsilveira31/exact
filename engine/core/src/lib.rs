@@ -776,6 +776,18 @@ impl Turn<'_> {
             _ => false,
         })
     }
+    /// Whether this open turn gives a node a navigation key, as a page that mounts does.
+    pub fn pane_mounted(&self) -> bool {
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(
+                write,
+                Write::Property(
+                    _,
+                    PropertyWrite::String(scene_delta::StringProperty::NavigationKey, Some(_))
+                )
+            )
+        })
+    }
     /// Whether `id` is live and has not been removed in this open turn.
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)

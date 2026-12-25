@@ -8,6 +8,7 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Reads that stay up to date:** add `live` to a `source` to [show other people's changes](../docs/site/pages/contract.md#keep-a-resource-up-to-date). A page asks from the browser, so a source on another origin needs CORS as any read does. A hidden tab stops asking and asks at once when it returns.
+- **Requests that never end:** a browser sets no limit on a request. Add [`timeout`](../docs/site/pages/contract.md#limit-how-long-a-request-may-take) to a `source` or an `api`.
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
 
@@ -126,7 +127,7 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 
 A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
 
-For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
+For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Any change to the fields of a saved record does this. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, use `"draft": {"scope": "window"}`. This reads and writes sessionStorage. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON. Both forms support scalars, optional scalars and scalar lists.
 
@@ -152,7 +153,7 @@ Open a database with a stable app-specific name and create an object store with 
 
 ### Reads and saves in a routed form
 
-Use the declarative `outlet` when a screen owns the request. A fixed child of a route can declare a resource with arguments supplied by that route. In [the visits example](tests/routes/visits.contract) two copies of the section own different reads. Back restores the surviving visit's values. A conditional section, a hand-written loop or a child-local state key needs a different owner. Put that read on a stable ancestor and pass its result down.
+Use the declarative `outlet` when a screen owns the request. A fixed child of a route can declare a resource with arguments supplied by that route or by its own state, such as the text of a search field. An edit asks again for that visit only. In [the visits example](tests/routes/visits.contract) two copies of the section own different reads. Back restores the surviving visit's values. A conditional section, a hand-written loop or a child-local state key needs a different owner. Put that read on a stable ancestor and pass its result down.
 
 Keep drafts in the editor. For a save that can outlive Back, pass in an action from the root. The [settings example](tests/routes/settings.contract) has four independent edits, one operation in flight and an explicit reload. It sends the loaded revision with each edit. Reload updates the saved snapshot and leaves drafts alone. A forced refresh covers the whole lifted resource family, so this example opens one editor at a time.
 
@@ -168,6 +169,8 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 
 ## Follow a declared stream
+
+For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
 The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
@@ -267,6 +270,10 @@ For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.
 
+To give the web field a block menu, add `-exact-block-handles=true`. The field uses the styled editor automatically. With a mouse or trackpad, hover over a block to see its handle beside the first line. With a keyboard, place the caret in the block and press Tab to reach the handle. Press Enter to select the whole block and open the menu. Use the arrow keys to choose **Move block up** or **Move block down**, then press Enter. Escape closes the menu. The field announces the new position. Touch screens keep the usual text selection gestures and show no handle.
+
+You can also drag the handle to a line between blocks. Hold the pointer near the top or bottom of the field to scroll. Drop inside the same field to move the block. Each changed join has one blank line. Press Escape or release outside the field to cancel.
+
 To move one block in a focused, writable field on the web, call `format("draft", "moveBlockUp")` or `format("draft", "moveBlockDown")`. Write the command as a string literal so the publisher includes block moves only when needed. Your app chooses the keys. This example uses Control+Shift+Up and Control+Shift+Down.
 
 ```contract
@@ -281,10 +288,10 @@ component App:
         preventDefault()
         format("draft", "moveBlockDown")
   view:
-    textarea id="draft" aria-label="Draft" bind=body markup="markdown" keydown=reorder
+    textarea id="draft" aria-label="Draft" bind=body markup="markdown" -exact-block-handles=true keydown=reorder
 ```
 
-The block containing the caret or selection trades places with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
+Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

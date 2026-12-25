@@ -634,6 +634,36 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
 }
 
 #[test]
+fn only_the_sheet_route_can_replace_its_column_attributes() {
+    let temp = tempfile::tempdir().unwrap();
+    let column = CONTRACT.replace(
+        r#"testId="sheet""#,
+        r#"testId="sheet" navigationDetent="medium large""#,
+    );
+    app_at(temp.path(), &column);
+    let entry = temp.path().join("app.contract");
+    let source = column.replace(
+        r#"sheet "/sheet""#,
+        r#"sheet "/sheet" modal detents="medium,large""#,
+    );
+    let notes = exact_static_web::check_source(&entry, &source);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].id, "web.repeated-sheet");
+    assert_eq!(notes[0].range.as_ref().unwrap().file, "app.contract");
+    for name in ["navigationPresentation", "navigationDetent", "sheet"] {
+        assert!(notes[0].message.contains(name), "{notes:?}");
+    }
+    assert!(exact_static_web::check_source(&entry, &column).is_empty());
+    let plain = CONTRACT.replace(r#" navigationPresentation="modal""#, "");
+    for (name, source) in [("column", column), ("plain", plain)] {
+        let app = temp.path().join(name);
+        app_at(&app, &source);
+        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+        assert!(!page.contains("routeSheet") && !page.contains("data-sheet-resize"));
+    }
+}
+
+#[test]
 fn sheet_local_insets_require_both_a_detent_and_a_reader() {
     let temp = tempfile::tempdir().unwrap();
     for detent in [false, true] {

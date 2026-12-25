@@ -440,6 +440,9 @@ fn build_window_fixture(
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
+            "Input.swift" if name == "ListEditorEvents" => {
+                mail::window_input(&root, "EditorWindow")
+            }
             _ => host.join(source),
         };
         compile.arg(path);
@@ -528,6 +531,7 @@ fn build_window_fixture(
         (chrome, "Chrome"),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
@@ -583,6 +587,22 @@ fn build_window_fixture(
             .arg("-L")
             .arg(&work)
             .args(["-lLocalDiagnostics", "-lExactAppModules", "-lExactModules"]);
+    }
+    if name == "Library" {
+        for file in [
+            "NativeCalls",
+            "NativeProviders",
+            "NativeMount",
+            "NativeViewHost",
+        ] {
+            compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
+        }
+        compile
+            .arg(work.join("AppModules.swift"))
+            .arg("-L")
+            .arg(&work)
+            .args(["-lLocalLibrary", "-lLocalProbe"])
+            .args(["-lExactAppModules", "-lExactModules"]);
     }
     if selected.archive_plan.clipboard_writer {
         mail::clipboard::link_named_board(&mut compile, &ws, &work, &root);
@@ -653,29 +673,8 @@ mod select;
 #[path = "buttons/mod.rs"]
 mod buttons;
 
-#[test]
-#[ignore = "reads the title bar subtitle across pages and a sheet in an offscreen AppKit window"]
-fn a_header_subtitle_follows_the_page_in_front() {
-    exercise_window(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle"),
-        &workspace_root().join("target/macos-subtitle"),
-        "StudyDeck",
-        include_str!("subtitle/SubtitleWindow.swift"),
-        false,
-    );
-}
-
-#[test]
-#[ignore = "opens an offscreen release AppKit window with a route sheet"]
-fn a_header_subtitle_shows_without_navigation_chrome() {
-    exercise_window(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle/plain"),
-        &workspace_root().join("target/macos-subtitle-plain"),
-        "StudyCards",
-        include_str!("subtitle/PlainWindow.swift"),
-        false,
-    );
-}
+#[path = "subtitle/mod.rs"]
+mod subtitle;
 
 #[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
@@ -703,6 +702,7 @@ mod cold_boot;
 mod floor;
 mod geometry;
 mod images;
+mod pages;
 mod paste;
 mod reorder;
 mod slices;

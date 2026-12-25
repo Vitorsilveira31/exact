@@ -57,6 +57,37 @@ pub(super) fn sdk_version(sdk: &str) -> Result<(u32, u32)> {
     Ok((major, minor))
 }
 
+/// Swift files that name declarations of iOS 27, with the first SDK that has them.
+const SDK_SOURCES: [(&str, (u32, u32)); 4] = [
+    ("panes/ReservedRegions", (27, 1)),
+    ("panes/TabSidebar", (27, 0)),
+    ("swift/ControllerBar", (27, 1)),
+    ("tool/tests/navigation/WalkBars", (27, 1)),
+];
+
+/// The hatches whose UIKit controllers and settings no SDK before iOS 27.1 declares.
+pub(super) fn admit_hatches(
+    owner: &swift_hooks::window_hooks::OwnerPolicy,
+    sdk: &str,
+) -> Result<()> {
+    let hatches: Vec<_> = [
+        (owner.arrangement, "`arranged-panes`"),
+        (owner.route_bar, "`navigation-bar`"),
+    ]
+    .into_iter()
+    .filter_map(|(used, name)| used.then_some(name))
+    .collect();
+    if hatches.is_empty() {
+        return Ok(());
+    }
+    let (major, minor) = sdk_version(sdk)?;
+    reject_if!((major, minor) < (27, 1) => Failure::Environment(format!(
+        "Hatches that need the iOS 27.1 SDK or later: {}. The selected Xcode has the iOS {major}.{minor} SDK. Select Xcode 27.1 or later.",
+        hatches.join(", ")
+    )));
+    Ok(())
+}
+
 pub fn fold_sdk_source(sdk: &str) -> Result<PathBuf> {
     let source = if sdk_version(sdk)? >= (27, 1) {
         "FoldHinge.swift"
@@ -92,14 +123,27 @@ pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Pro
 
 pub(super) trait SwiftFiles {
     fn swift(&mut self, enabled: bool, source: &str);
+    /// Add a file of [`SDK_SOURCES`] when the SDK has what it names. Another file holds the
+    /// answer for an older SDK.
+    fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()>;
     fn group(&mut self, directory: &str, files: &[&str]);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
     fn swift(&mut self, enabled: bool, source: &str) {
+        debug_assert!(!SDK_SOURCES.iter().any(|(name, _)| *name == source));
         if enabled {
             self.push(root().join(format!("apple/{source}.swift")));
         }
+    }
+
+    fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()> {
+        let since = SDK_SOURCES.iter().find(|(name, _)| *name == source);
+        let (_, since) = since.ok_or("a source that needs an SDK is in SDK_SOURCES")?;
+        if enabled && sdk_version(sdk)? >= *since {
+            self.push(root().join(format!("apple/{source}.swift")));
+        }
+        Ok(())
     }
 
     fn group(&mut self, directory: &str, files: &[&str]) {
@@ -107,3 +151,7 @@ impl SwiftFiles for Vec<PathBuf> {
         self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
     }
 }
+
+#[cfg(test)]
+#[path = "paths_tests.rs"]
+mod tests;

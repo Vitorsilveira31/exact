@@ -64,12 +64,32 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-invalid` | Yes | No | No | Yes | On fields |
 | `aria-busy` | Yes | No | No | No | Yes |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused |
+| `aria-multiselectable`, `aria-readonly` | Yes | No | No | No | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | No | No | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | No | Refused |
+| `aria-roledescription` | Yes | No | No | No | Refused |
 
 - Use `disabled`, not `aria-disabled`.
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
+
+### Describe a partial list or grid
+
+When only part of a set is on screen, give each item its position in the full set. This web listbox shows the third of 200 options.
+
+```contract
+column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
+  row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
+    text "Apple"
+```
+
+Use `aria-rowcount` and `aria-colcount` for a grid's dimensions and `aria-rowindex` and `aria-colindex` for the row and column. Positions and indices start at 1. A size or count can be 0. Use `-1` for an unknown total. Use `none` to omit a value. A Boolean `false` stays in the HTML.
+
+These attributes describe the widget. Your component still handles selection, editing and keys. Use `readonly` to prevent edits to text, number, date and time inputs and to `textarea`. On a checkbox, switch, range or `select`, `aria-readonly` describes the state. Your app still controls changes. To describe a custom role in the reader's language, write a nonempty string such as `role="region" aria-label="Photos" aria-roledescription="carousel"`.
+
+Windows and Linux refuse these nine attributes. They are silent on iOS, macOS and Android. Hosts check roles separately. For example, iOS refuses `role="listbox"` and `role="option"`.
 
 ## Announce a result
 
@@ -80,6 +100,8 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | `role="status"` alone | Browser decides | Speaks | Speaks | Silent | Speaks |
 | `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Speaks |
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
+
+When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once. On Android, that is a text that ends with `.`, `!`, `?` or a line break; iOS knows the marks of every script.
 
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
@@ -113,7 +135,7 @@ component App:
 
 ## Focus
 
-`focus("id")` moves keyboard focus. On iOS and Android it reaches only a text field, so it cannot send VoiceOver or TalkBack to a heading or a button.
+`focus("id")` moves keyboard focus. On iOS and Android it reaches only a text field, so it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
@@ -127,6 +149,27 @@ The hosts move the screen reader themselves when a screen changes:
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
+
+### Suggest where VoiceOver starts in a new window
+
+VoiceOver starts at the first item of a new window, often a toolbar button. On iOS and macOS, you can suggest another place. Mark the element that matters most with `-exact-accessibility-default-focus=true`. This window suggests the question to VoiceOver while the answer field takes keyboard focus:
+
+```contract
+component App:
+  state answer = ""
+  action clear:
+    answer = ""
+  view:
+    main:
+      button "Clear" press=clear
+      h1 "What is the capital of Peru?" -exact-accessibility-default-focus=true
+      input bind=answer autofocus=true aria-label="Answer"
+```
+
+- Each window makes one suggestion, from the first scene it shows once it is active. Changing the question, replacing it or returning to the window suggests nothing new, so the reader keeps their place.
+- Keep the marked element in that first scene. One that appears later, for example after its data loads, is not suggested. Mark a heading that is always there instead.
+- A mark on a container suggests its first item. With several marked elements, the first visible one is used.
+- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
 
 ## Actions beyond a press
 

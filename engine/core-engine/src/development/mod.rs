@@ -17,9 +17,12 @@ use std::rc::Rc;
 
 mod authored_scroll;
 mod focus;
+mod headers;
 mod menus;
 mod named;
 mod offline_images;
+mod streams;
+pub use streams::TestStream;
 mod unlaid;
 mod viewport;
 mod views;
@@ -100,6 +103,8 @@ type Declarations = BTreeMap<(Declaration, String), Place>;
 struct Locations {
     table: DevelopmentTable,
     uses: Option<ComponentLocations>,
+    // A precompiled table has no layout index, so every read needs its revision.
+    presentations: Option<BTreeSet<u32>>,
 }
 
 impl Locations {
@@ -113,7 +118,18 @@ impl Locations {
             (map.verification_table(bytes)?, None)
         };
         let table = SourceMap::read_development_table(&table_bytes, bytes)?;
-        Ok(Self { table, uses })
+        let presentations = table.contract_revision().map(|_| {
+            table
+                .node_locations()
+                .filter(|&(id, _)| map.presentation(id as usize).is_some())
+                .map(|(id, _)| id as u32)
+                .collect()
+        });
+        Ok(Self {
+            table,
+            uses,
+            presentations,
+        })
     }
 }
 
@@ -590,7 +606,14 @@ where
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
-        let dev = DevState::new(Locations { table, uses: None }, self.current_viewport());
+        let dev = DevState::new(
+            Locations {
+                table,
+                uses: None,
+                presentations: None,
+            },
+            self.current_viewport(),
+        );
         self.inspect.dev = Some(Box::new(dev));
         Ok(())
     }
@@ -629,6 +652,7 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
+        let header = self.inspect_header(id);
         let use_id = session.component_use_chain(id).last().copied();
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
@@ -650,10 +674,22 @@ where
                 source: intern_location(path, range, &mut dev.files),
             })
         });
-        let contract_revision = instance
-            .as_ref()
-            .and_then(|_| dev.locations.table.contract_revision().map(str::to_owned));
+        let contract_revision = dev
+            .locations
+            .table
+            .contract_revision()
+            .filter(|_| {
+                instance.is_some()
+                    || dev
+                        .locations
+                        .presentations
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&declaration))
+            })
+            .map(str::to_owned);
         Some(Site {
+            header,
+            presenter: None,
             declaration: Some(declaration),
             source,
             tokens,

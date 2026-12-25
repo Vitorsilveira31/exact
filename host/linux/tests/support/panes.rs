@@ -34,6 +34,28 @@ fn unsplit_back_restores_the_keyboard_target() {
     }
 }
 
+/// The pages have no `position="absolute"`. A `modal` route has no sheet on these hosts.
+#[test]
+fn a_page_in_the_flow_opens_where_the_page_below_began() {
+    for kind in ["", "modal "] {
+        let source = ORDINARY
+            .replace("more \"/more\" ", &format!("more \"/more\" {kind}"))
+            .replace("height=44", "height=900")
+            .replace("text \"Detail\"", "text \"Detail\" testId=\"detail\"");
+        let mut d = Driver::launch(&source, "/", 667);
+        let top = |d: &Driver, name| {
+            let node = d.host.find(name).unwrap();
+            d.host.snapshot().window_frame(node).unwrap().1
+        };
+        d.key("Tab");
+        d.key("Enter");
+        assert_eq!(d.host.url(), "/more");
+        assert_eq!(top(&d, "detail"), 0., "{kind}");
+        d.key("BrowserBack");
+        assert_eq!(top(&d, "go"), 0., "{kind}");
+    }
+}
+
 #[test]
 fn unsplit_navigation_skips_pane_queries() {
     let mut d = Driver::launch(ORDINARY, "/", 667);
@@ -296,6 +318,104 @@ fn split_read_follows_painted_clickable_and_accessible_columns() {
     check(&d, "One", 599, None);
     d.click(550, 20);
     assert_eq!(d.host.url(), "/item");
+}
+
+const MENU: &str = r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="choice" width="100%" height=44
+"#;
+
+#[test]
+fn a_split_button_distinguishes_window_menus_from_visit_zero() {
+    for (before, visible) in [("component Shortcuts:", true), ("component Inbox:", false)] {
+        let source = include_str!("../split.contract")
+            .replace("press=add width", r#"popovertarget="menu" width"#)
+            .replace(before, &format!("{MENU}{before}"));
+        let mut d = Driver::launch(&source, "/", 720);
+        let choice = d.host.find("choice").unwrap();
+        let shown = |d: &Driver| {
+            d.host
+                .presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| c.node == choice)
+        };
+        assert!(!shown(&d));
+        d.tap("add");
+        assert_eq!(shown(&d), visible, "{before}");
+        if visible {
+            d.key("Escape");
+            assert!(!shown(&d));
+        }
+    }
+}
+
+#[test]
+fn a_menu_whose_column_has_folded_still_closes() {
+    let menu = MENU.replace("popovertarget=\"menu\"", "press=add popovertarget=\"menu\"");
+    let source = include_str!("../split.contract")
+        .replace("press=add width", r#"popovertarget="menu" width"#)
+        .replace(
+            "component Message:",
+            &format!(
+                r#"{menu}        button "More" role="menuitem" popovertarget="more" testId="open-more" width="100%" height=44
+      column id="more" popover="auto" role="menu" position="absolute" width=140:
+        button "Last" role="menuitem" testId="last" width="100%" height=44
+component Message:"#
+            ),
+        );
+    let mut d = Driver::folded(&source);
+    let shown = |d: &Driver, id: &str| {
+        let node = d.host.find(id).unwrap();
+        let controls = &d.host.presented().unwrap().controls;
+        controls.iter().any(|c| c.node == node)
+    };
+    d.tap("add");
+    d.tap("open-more");
+    d.fold(true);
+    assert!(shown(&d, "last"));
+    d.tap("open-more");
+    assert!(shown(&d, "choice") && !shown(&d, "last"));
+    d.tap("choice");
+    assert!(!shown(&d, "choice"));
+    assert_eq!(d.host.text("total").as_deref(), Some("Total 1"));
+}
+
+#[test]
+fn a_menu_whose_column_has_folded_opens_a_window_submenu() {
+    let source = include_str!("../split.contract")
+        .replace("press=add width", r#"popovertarget="menu" width"#)
+        .replace(
+            "component Message:",
+            r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "More" role="menuitem" popovertarget="more" testId="open-more" width="100%" height=44
+component Message:"#,
+        )
+        .replace(
+            "component App:",
+            "component App:\n  state counted = 0\n  action count:\n    counted = counted + 1",
+        )
+        .replace(
+            "component Shortcuts:",
+            r#"      column id="more" popover="auto" role="menu" position="absolute" width=140:
+        button `Counted ${counted}` role="menuitem" press=count testId="count" width="100%" height=44
+        button "Done" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="done" width="100%" height=44
+component Shortcuts:"#,
+        );
+    let mut d = Driver::folded(&source);
+    let shown = |d: &Driver, id: &str| {
+        let node = d.host.find(id).unwrap();
+        let controls = &d.host.presented().unwrap().controls;
+        controls.iter().any(|c| c.node == node)
+    };
+    d.tap("add");
+    d.fold(true);
+    d.tap("open-more");
+    assert!(shown(&d, "open-more") && shown(&d, "done"));
+    d.tap("count");
+    assert!(shown(&d, "open-more") && shown(&d, "done"));
+    d.tap("done");
+    assert!(!shown(&d, "open-more") && !shown(&d, "done"));
 }
 
 pub(super) fn break_split_index(plan: &mut exact_plan::Plan) {

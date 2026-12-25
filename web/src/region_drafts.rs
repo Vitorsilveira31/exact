@@ -95,10 +95,11 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
+        outcome.file_mask |= page.boot.rows.file_mask;
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
-        let mut helpers = page.view_helpers.definitions(false, true)?;
+        let mut helpers = page.view_helpers.definitions(&selected_plan, false, true)?;
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;

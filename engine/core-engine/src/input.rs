@@ -97,9 +97,7 @@ where
 
     pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
         match event {
-            Event::MousePress {
-                x, y, modifiers, ..
-            } if !x.is_finite() || !y.is_finite() || *modifiers > 15 => Some(Verdict::AppRefused),
+            Event::MousePress { release, .. } if !release.valid() => Some(Verdict::AppRefused),
             Event::Field { .. } => Some(Verdict::AppRefused),
             Event::Shown { input, .. } => self.refused_at_posting(input),
             #[cfg(exact_native)]
@@ -636,22 +634,9 @@ where
                             return Verdict::Dropped;
                         }
                     }
-                    if let Event::MousePress {
-                        x, y, modifiers, ..
-                    } = *event
-                    {
-                        let sample = self.prepare_input();
-                        let session = self.session.as_mut().expect("mounted target");
-                        let result = session.dispatch_press_at(id, sample, &|| {
-                            exact_core_plan::mouse_record(
-                                modifiers,
-                                x.into(),
-                                y.into(),
-                                1.,
-                                [0.; 2],
-                            )
-                        });
-                        return self.finish_input(id, EventKind::Press, None, result, writes);
+                    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+                    if let Event::MousePress { release, .. } = *event {
+                        return self.deliver_mouse(id, release, writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -963,15 +948,28 @@ where
                     }
                 }
                 if session.handler(id, event_kind).is_none() {
+                    #[cfg(exact_list_selection)]
+                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
+                        let sample = self.prepare_input();
+                        let session = self.session.as_mut().expect("mounted target");
+                        if let Some(result) = session.set_row_selected(id, selected, sample) {
+                            return self.finish_input(id, event_kind, None, result, writes);
+                        }
+                    }
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
-                    #[cfg(exact_host_appkit)]
-                    return match gesture_commit::parse_core_gesture_commit(kind, value, [0.; 2]) {
+                    #[cfg(any(exact_host_appkit, exact_context_events))]
+                    return match gesture_commit::parse_core_gesture_commit(
+                        kind,
+                        value,
+                        [0.; 2],
+                        self.names_character(),
+                    ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
-                    #[cfg(not(exact_host_appkit))]
+                    #[cfg(not(any(exact_host_appkit, exact_context_events)))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {
@@ -1007,11 +1005,36 @@ where
                     return Verdict::AppRefused;
                 };
                 value.clear();
-                #[cfg(any(exact_host_appkit, exact_key_routes))]
-                if self.view.sites.key_capture || !self.view.sites.bubbling_keys.is_empty() {
-                    return self.dispatch_routed_key(target, id, event, writes);
+                // A veto belongs to the entire key route, including capture handlers.
+                #[cfg(exact_host_appkit)]
+                let prior = self.session.as_mut().unwrap().drain_commands();
+                let deliver = |engine: &mut Self| {
+                    #[cfg(any(exact_host_appkit, exact_key_routes))]
+                    if engine.view.sites.key_capture || !engine.view.sites.bubbling_keys.is_empty()
+                    {
+                        return engine.dispatch_routed_key(target, id, event, writes);
+                    }
+                    engine.deliver_key(id, EventKind::Key, event, writes)
+                };
+                let verdict = deliver(self);
+                #[cfg(exact_host_appkit)]
+                {
+                    let session = self.session.as_mut().unwrap();
+                    let allowed = session.drain_named_commands("preventDefault").is_empty();
+                    if request == 0 {
+                        // Direct windows read the decision before returning to AppKit.
+                        self.view.native_decision = NativeDecision::new(
+                            request,
+                            target.node,
+                            target.generation,
+                            u32::from(allowed),
+                        );
+                    } else if !allowed {
+                        self.window.prevented_key = Some(request);
+                    }
+                    session.restore_commands(prior);
                 }
-                self.deliver_key(id, EventKind::Key, event, writes)
+                verdict
             }
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
                 let Some(id) = listener(event_kind) else {
@@ -1111,13 +1134,15 @@ where
                 return Verdict::Dropped;
             }
         }
+        #[cfg(not(exact_core_no_std))]
+        self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
-                let edge = gesture_commit::padding_edge(self.view.scene.snapshot(), target.node);
+                let edge = self.view.scene.snapshot().padding_edge(target.node);
                 let Some(record) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
@@ -1198,6 +1223,22 @@ where
                 NativeDecision::new(request, node, generation, u32::from(allowed));
         }
         verdict
+    }
+
+    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    pub(super) fn deliver_mouse(
+        &mut self,
+        id: SlotId,
+        release: exact_engine_api::MouseRelease,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let clock = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let result = session.dispatch_press_at(id, clock, &|session| {
+            let node = self.view.numbers.held(id).expect("shown control");
+            Self::mouse_record(&self.view, session, node, release)
+        });
+        self.finish_input(id, EventKind::Press, None, result, writes)
     }
 
     pub(super) fn deliver_action(
@@ -1294,6 +1335,12 @@ where
         Some(check_key_bytes)
     }
 
+    /// The ordered key whose handlers cancelled its native action.
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub fn take_prevented_key(&mut self) -> Option<u64> {
+        self.window.prevented_key.take()
+    }
+
     #[cfg(exact_native)]
     pub fn native_decision(&self) -> NativeDecision {
         self.view.native_decision
@@ -1371,7 +1418,10 @@ mod back_guard;
 #[cfg(exact_selection_events)]
 mod selection;
 
-#[cfg(any(exact_engine_development, all(exact_native, exact_host_appkit)))]
+#[cfg(any(
+    exact_engine_development,
+    all(exact_native, any(exact_host_appkit, exact_context_events))
+))]
 pub(super) fn pointer_record(
     pointer: &str,
     [x, y]: [f64; 2],

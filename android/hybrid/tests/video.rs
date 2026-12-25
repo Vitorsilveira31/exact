@@ -7,32 +7,91 @@ mod wire;
 /// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
 #[cfg(unix)]
 #[test]
-fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
+fn each_kind_of_media_links_only_its_own_player_and_reader() {
     let hybrid = env!("CARGO_MANIFEST_DIR");
     let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
-    let block = |feature: &str| {
-        let start = format!("if [ \"$has_{feature}\" = \"1\" ]; then\n    set -- ");
-        assert_eq!(recipe.matches(&start).count(), 1, "{feature}");
+    let block = |test: &str| {
+        let start = format!("if [ {test} ]; then\n    set -- ");
+        assert_eq!(recipe.matches(&start).count(), 1, "{test}");
         let (_, rest) = recipe.split_once(&start).unwrap();
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
     };
     let script = format!(
-        "root=$1 has_video=$2 has_images=$3 has_video_controls=0 has_image_events=0\n\
-         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
-         set --\n{}{}printf '%s\\n' \"$@\"",
-        block("video"),
-        block("images")
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
+         has_image_data=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_video" = "1""#),
+        block(r#""$has_audio" = "1""#),
+        block(r#""$has_video$has_audio" != "00""#),
+        block(r#""$has_images" = "1""#)
     );
-    for (video, images, expected) in [
-        ("1", "0", &["AppFiles.kt"][..]),
-        ("0", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("1", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("0", "0", &[]),
+    for (video, audio, images, service, data, expected) in [
+        (
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactVideoHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ][..],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ],
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            &[
+                "ExactVideoHost.kt",
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "PlaybackService.kt",
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageData.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        (
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            &[
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDataStub.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        ("0", "0", "0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, images])
+            .args([video, audio, images, service, data])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -40,10 +99,73 @@ fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
         let names: Vec<_> = sources
             .lines()
             .filter_map(|path| path.rsplit('/').next())
-            .filter(|name| name.starts_with("App"))
+            .filter(|name| {
+                ["App", "Image", "Media", "Playback"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || name.ends_with("Host.kt")
+            })
             .collect();
-        assert_eq!(names, expected, "video {video}, images {images}");
+        assert_eq!(
+            names, expected,
+            "video {video}, audio {audio}, images {images}, service {service}"
+        );
     }
+}
+
+/// Runs the asset staging of `build.sh` on every kind of sound beside a clip.
+#[cfg(unix)]
+#[test]
+fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
+    let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
+    let (_, rest) = recipe
+        .split_once("\"$has_images\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
+        .unwrap();
+    let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
+    let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("staged-sounds-{}", std::process::id()));
+    let (assets, upper) = (stage.join("assets"), stage.join("upper"));
+    for (folder, names) in [
+        (
+            &assets,
+            &[
+                "a.mp3", "b.m4a", "c.aac", "d.wav", "e.flac", "f.ogg", "g.mp4",
+            ][..],
+        ),
+        (&upper, &["h.WAV"]),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+        for name in names {
+            std::fs::write(folder.join(name), b"x").unwrap();
+        }
+    }
+    let run = |from: &std::path::Path, to: &str, audio: &str| {
+        let to = stage.join(to);
+        let run = std::process::Command::new("python3")
+            .args(["-c", script])
+            .args([from, &to])
+            .args(["0", "0", "0", audio])
+            .output()
+            .unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (run.status.success(), names.join(" "))
+    };
+    let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
+    for name in sounds.split(' ') {
+        let stored = format!("    -0 {} \\\n", &name[1..]);
+        assert!(recipe.contains(&stored), "aapt2 compresses {name}");
+    }
+    assert!(include_str!("../plan-features.sh").contains("\n    --has-audio \\\n"));
+    assert!(recipe.contains("\"$has_audio:--cfg exact_audio\""));
+    assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
+    assert_eq!(run(&assets, "without", "0"), (true, String::new()));
+    assert_eq!(run(&upper, "refused", "1"), (false, String::new()));
+    std::fs::remove_dir_all(stage).unwrap();
 }
 
 #[cfg(all(exact_native, exact_video))]
@@ -295,6 +417,32 @@ component App
             0,
             "file:// URI must never be classified as bundled"
         );
+    }
+
+    #[cfg(exact_now_playing)]
+    #[test]
+    fn a_story_sends_the_policy_and_title_with_the_same_item() {
+        let plan = compile_plan(
+            r#"
+component App:
+  view:
+    video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let item = &video.upserts[0];
+        assert_eq!(item.flags, 16 | 64 | 128);
+        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
     }
 
     #[cfg(exact_android_canvas)]
@@ -566,7 +714,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         "MediaPlayer",
         "TextureView",
         "LAYER_TYPE_HARDWARE",
-        "openFd(assetPath)",
         "VIDEO_TAIL_MAGIC",
     ] {
         assert!(
@@ -827,9 +974,6 @@ component NotFound
 #[cfg(all(exact_native, exact_video))]
 #[test]
 fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-
     let columns = exact_plan::MAX_SITE_DEPTH - 1;
     let mut src = String::from("component App\n  view\n");
     for d in 0..columns {
@@ -844,8 +988,28 @@ fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
     let plan = contract::compile(&src)
         .expect("compile deep video")
         .encode();
+    // The app mounts pages on a thread with the platform's default stack, 1 MiB. An optimised
+    // build keeps to half of that. The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        512 << 10
+    };
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || mount_deep_video(&plan, columns))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(all(exact_native, exact_video))]
+fn mount_deep_video(plan: &[u8], columns: usize) {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
     let mut session = Session::boot(
-        &plan,
+        plan,
         1,
         Viewport {
             width: 390.0,

@@ -63,7 +63,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     }
 }
 
-fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
+pub(crate) fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
     let found = plan.strings.iter().position(|s| s == text);
     StrId(found.unwrap_or_else(|| {
         plan.strings.push(text);

@@ -36,13 +36,12 @@ fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
 }
 
 // Two entries can have the same URL. The stack row identifies the visit.
-pub(crate) fn visit_id(
+pub(crate) fn visit_entry(
     plan: &Plan,
     scope: &crate::expr::Scope,
     arm: Option<exact_plan::ArmsId>,
 ) -> Option<String> {
-    let entry = scope.row_item(plan, stack_depth(plan, arm)?)?;
-    Some(format!("{entry}[0]"))
+    scope.row_item(plan, stack_depth(plan, arm)?)
 }
 
 pub(crate) fn cold_visit_key(
@@ -211,15 +210,10 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
     if viewport_lists {
         return Ok(());
     }
-    let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
-    if dom.contains(record) {
-        dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
-    } else {
-        dom.patch(
-            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-            "const old=new Map(Array.from(parent.children).filter(n=>n.dataset.routeSplitRail===undefined).map(n=>[n.dataset.k,n]));",
-        )?;
-    }
+    dom.before(
+        crate::control_emission::CLAIM,
+        "if(node.dataset.routeSplitRail===undefined)",
+    )?;
     dom.after(
         "for(const row of rows){",
         "while(cursor&&cursor.dataset.routeSplitRail!==undefined)cursor=cursor.nextElementSibling;",
@@ -283,6 +277,10 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+pub(crate) fn declared_sheets(plan: &Plan) -> bool {
+    !plan.facts.route_options.sheets.is_empty()
+}
+
 pub(crate) fn has_form_width(plan: &Plan) -> bool {
     !plan.route_form_widths.is_empty()
 }
@@ -304,12 +302,104 @@ fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a 
         })
 }
 
+pub(crate) fn sheet_notes(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &std::path::Path,
+) -> Vec<exact_diag::Diagnostic> {
+    if !declared_sheets(plan) {
+        return Vec::new();
+    }
+    let callers = std::cell::LazyCell::new(|| super::kept::callers(plan));
+    let mut notes = Vec::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        let literal = |id| props::direct(plan, site, id);
+        let mode = literal(PropId::NavigationPresentation) == Some("modal");
+        let stops = literal(PropId::NavigationDetent);
+        if !(mode || stops.is_some()) || !pane(plan, site) {
+            continue;
+        }
+        let Some((_, routes)) = node
+            .arm
+            .and_then(|arm| super::kept::arm_frame(plan, arm, &callers))
+        else {
+            continue;
+        };
+        let &[name] = routes.as_slice() else { continue };
+        if !plan.facts.route_options.sheets.contains(name) {
+            continue;
+        }
+        let same = stops.is_some_and(|value| {
+            plan.routes.iter().any(|r| {
+                plan.str(r.name) == name && value.split_ascii_whitespace().eq(plan.sheet_stops(r))
+            })
+        });
+        let remove = match (mode, same) {
+            (true, true) => "`navigationPresentation` and `navigationDetent`",
+            (true, false) => "`navigationPresentation`",
+            (false, true) => "`navigationDetent`",
+            _ => continue,
+        };
+        let mut note = exact_diag::Diagnostic::new(
+            crate::diagnostic::REPEATED_SHEET,
+            format!("The `{name}` route already declares this sheet. Remove {remove} from its outer element."),
+        );
+        note.doc = "docs/site/pages/navigation.md#sheets".into();
+        note.range = crate::provenance::range(map, site, app).ok();
+        notes.push(note);
+    }
+    notes
+}
+
+fn sheet_template(plan: &Plan, source: &str) -> String {
+    let resize = plan.routes.iter().any(|r| {
+        plan.facts.route_options.sheets.contains(plan.str(r.name))
+            && plan.sheet_stops(r).nth(1).is_some()
+    });
+    super::select_template(source, "resize", resize)
+}
+
+pub(crate) fn sheet_runtime(plan: &Plan) -> String {
+    let mut sizes = plan.route_form_widths.iter().peekable();
+    let sheets: serde_json::Map<_, _> = plan
+        .routes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, route)| {
+            let width = sizes
+                .next_if(|row| row.route.0 as usize == i)
+                .map(|row| row.width);
+            let name = plan.str(route.name);
+            if !plan.facts.route_options.sheets.contains(name) {
+                return None;
+            }
+            let stops: Vec<_> = plan.sheet_stops(route).collect();
+            // Prefix names so a route cannot match an inherited property.
+            Some((format!("${name}"), serde_json::json!([stops, width])))
+        })
+        .collect();
+    let specs =
+        crate::sanitize::escape_inline_script(&serde_json::Value::Object(sheets).to_string());
+    let runtime = sheet_template(plan, include_str!("route-sheet.js"));
+    let submit = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .any(|(site, node)| crate::events::form(plan, &node) && pane(plan, site));
+    let runtime = super::select_template(&runtime, "submit", submit);
+    format!("const routeSheets={specs};{runtime}")
+}
+
 const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent) {
+    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
+        || declared_sheets(plan) && !has_route_modal(plan)
+    {
         Some(MODAL)
+    } else if declared_sheets(plan) {
+        Some("[navigationpresentation=modal]:where([data-route-sheet],[data-sheet-width],[navigationdetent])")
     } else {
         // A width alone must not turn unrelated modal pages into cards.
         has_form_width(plan).then_some(
@@ -320,11 +410,18 @@ pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
 
 pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
-    let css = include_str!("route-sheet.css");
-    if !has_form_width(plan) {
-        return css.replace("var(--sheet-width,35rem)", "35rem");
-    }
+    let css = super::select_template(
+        include_str!("route-sheet.css"),
+        "dialog",
+        declared_sheets(plan),
+    );
     let mut out = css.replace(MODAL, selector);
+    if declared_sheets(plan) {
+        out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
+    }
+    if !has_form_width(plan) {
+        return out.replace("var(--sheet-width,35rem)", "35rem");
+    }
     let mut seen = std::collections::BTreeSet::new();
     for size in &plan.route_form_widths {
         let width = size.width;
@@ -337,6 +434,19 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
         );
     }
     out
+}
+
+pub(crate) fn visit_by_key(plan: &Plan, key: &str, name_only: bool) -> String {
+    if super::expanded(plan) {
+        let field = pick(name_only, "[1]");
+        format!(
+            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
+             if(String(v[0])===id)return v{field}}})({key})"
+        )
+    } else {
+        let field = pick(name_only, "?.[1]");
+        format!("(id=>nav.stack.find(v=>String(v[0])===id){field})({key})")
+    }
 }
 
 pub(crate) fn form_attrs(
@@ -370,11 +480,7 @@ pub(crate) fn form_attrs(
         None if top_only(plan) => {
             format!("(id=>String(routeTop()[0])===id?routeTop()[1]:null)({key})")
         }
-        None if super::expanded(plan) => format!(
-            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
-             if(String(v[0])===id)return v[1]}})({key})"
-        ),
-        None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
+        None => visit_by_key(plan, key, true),
     };
     let clear = pick(
         !props::has_prop(plan, site, PropId::NavigationDetent),
@@ -497,6 +603,12 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     );
     let sheet = sheet_selector(plan).filter(|_| !embed);
     let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
+    let sheet_not = sheet.map_or_else(String::new, |s| {
+        format!(":not(:has(+[data-route-top=true]{s}))")
+    });
+    // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
+    let flow = crate::output::page_in_flow(plan);
+    let cover = |selector: &str| pick(flow, crate::output::out_of_flow(plan, selector, true));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {
@@ -510,16 +622,18 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = sheet.map_or_else(String::new, |s| {
-            format!(":not(:has(+[data-route-top=true]{s}))")
-        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"
+[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
+            cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
         );
         for min_w in by_min.keys() {
+            let list = format!(
+                "[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}"
+            );
             let rule = format!(
-                "@container exact-split (width<{min_w}px){{[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}{{{LIST_COVER}}}}}"
+                "@container exact-split (width<{min_w}px){{{list}{{{LIST_COVER}}}{}}}",
+                cover(&list)
             );
             if embed {
                 style.push_str(&rule);
@@ -539,7 +653,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         if resizable {
             style.push_str(
                 "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
-[data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none}\
+[data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}\
 [data-route-split-sep]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
             );
         }
@@ -606,13 +720,15 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         return style;
     }
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
-    let covered = "[data-route-list][data-route-top=false]";
+    let covered = format!("[data-route-list][data-route-top=false]{sheet_not}");
     let width_ex = pick(bound(plan), "[data-route-width],");
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}\
-@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}}}}}\
-[data-route-top=false]{{visibility:hidden}}"
+[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}\
+@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
+[data-route-top=false]{{visibility:hidden}}",
+        cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
+        cover(&covered),
     );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
@@ -809,6 +925,20 @@ pub(crate) fn append_cold_split_attrs(
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
     visit_key(selected_stack(plan, runner)?.first()?)
+}
+
+/// The views that a page shows as it opens, the list beside a split's detail page included.
+pub(crate) fn visible_views(
+    plan: &Plan,
+    page: &DevStyleSnapshot,
+) -> Vec<exact_core_engine::SsrViewId> {
+    let list = selected(plan).then(|| cold_root(plan, page)).flatten();
+    page.visible_views(|id, props| {
+        list.as_deref().is_some_and(|key| {
+            props.str(PropId::NavigationKey) == Some(key)
+                && (page.view_site(id)).is_some_and(|site| width(plan, site.0 as usize).is_some())
+        })
+    })
 }
 
 pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {

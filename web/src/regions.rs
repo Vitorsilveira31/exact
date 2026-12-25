@@ -17,6 +17,8 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
@@ -29,13 +31,14 @@ pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
     admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
-    guarded_frames, guarded_page, opening_guards, own_selection, share_url, stack_views,
+    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
+    stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
-    unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
+    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -233,7 +236,7 @@ fn continuation(
     js.push_str(if redirects { ",regionHints" } else { ",signal" });
     js.push_str(concat!(
         "}){",
-        "let regionSetup=[];const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
+        "let regionSetup=[],regionArrive;const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
         "addEventListener=(...args)=>regionListen(window,...args);"
     ));
     for edit in edits {
@@ -292,7 +295,8 @@ fn continuation(
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
-    js.push_str("traversing='install';try{");
+    // An entry with a record is one that Back or Forward went to.
+    js.push_str("traversing='install';try{if(current().router)regionArrive({navigationType:'traverse'});else ");
     js.push_str(if literal_build {
         "paint();"
     } else if redirects {
@@ -634,7 +638,8 @@ fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec
                 plan,
                 runner,
                 t.gate,
-                varying_url,
+                // The publisher knows no fragment. The page can open with one.
+                varying_url || reads_entry_fragment(plan, vec![t.gate]),
                 #[cfg(test)]
                 &entry,
             );

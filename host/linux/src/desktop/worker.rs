@@ -164,6 +164,7 @@ pub(super) struct Channels {
     /// The presenter draws every box, so the ground stays one colour.
     pub whole: bool,
     pub drain_on_close: bool,
+    pub settings: Option<settings::Store>,
     pub system: appearance::System,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
@@ -196,6 +197,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         scale: _,
         whole,
         drain_on_close,
+        settings,
         entry: _,
         mut system,
         input,
@@ -210,6 +212,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
+    let drain_on_close = drain_on_close || settings.is_some();
+    let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     let images = images.into();
     let symbols = vector::symbols(&images.inputs)?;
@@ -523,7 +527,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     parts,
                     url: surface.engine.url(),
-                    title: surface.title(),
+                    title: if read_only {
+                        Some("Settings won’t be saved in this window".into())
+                    } else {
+                        surface.title()
+                    },
                     live: live.changes(&controls),
                     layers: layers::Stack::read(&surface, active),
                     background,
@@ -812,7 +820,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             .view
                             .menus
                             .is_some_and(|m| m.serial == *serial && *depth < m.stack.len()) => {}
-                Action::Menu(t, binding)
+                Action::Menu(t, binding, _)
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
@@ -825,7 +833,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     activated = true;
                     continue;
                 }
-                Action::Press(t) if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) => {
+                Action::Press(t) | Action::Click(t, ..)
+                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
                     }

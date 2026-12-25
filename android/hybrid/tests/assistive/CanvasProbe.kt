@@ -301,7 +301,9 @@ class CanvasProbe : Instrumentation() {
                     onPress = { _, _, _ -> counts.add(0) }, onScrollReport = { _, _ -> },
                     onGestureCommit = { _, id, _, kind, payload ->
                         check(id == 2 && pointerPress(kind, payload))
-                        counts.add(payload.removePrefix("0,0,0,").toInt())
+                        val sample = payload.split(',')
+                        check(sample.size == 6 && sample[0].toFloat() > 0 && sample[1].toFloat() > 0)
+                        counts.add(sample[3].toInt())
                     },
                     onLocalScroll = {},
                 )
@@ -919,6 +921,13 @@ private fun checkBoxClips(context: Context) {
     view.draw(Canvas(pixels))
     expectPixel(32, 24, Color.RED)
     expectPixel(32, 56, Color.TRANSPARENT)
+
+    // Once the window has no background, this canvas paints what no page covers.
+    view.becomeGround()
+    page.bgColor = 0
+    view.draw(Canvas(pixels))
+    expectPixel(32, 8, ExactThemeState().surfaceArgb(false))
+    expectPixel(32, 56, ExactThemeState().surfaceArgb(false))
 }
 
 @Suppress("DEPRECATION")

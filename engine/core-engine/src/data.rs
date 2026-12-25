@@ -55,6 +55,25 @@ pub trait DataPath {
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
+    /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// The milliseconds the source of `cap`'s live request allows, for a host that would
+    /// otherwise stop the transfer sooner. The engine ends the request itself.
+    pub fn request_limit(&self, cap: &Capability) -> Option<u32> {
+        if !self.plan.has_timeouts() {
+            return None;
+        }
+        let (HttpOwner::Resource(name) | HttpOwner::Mutation(name)) = self.http_owner(cap)?;
+        self.plan.timeout_named(name)
+    }
 }
 
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
@@ -95,6 +114,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         Vec::new()
+    }
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, _: u64, _: bool) -> (Verdict, Vec<Write>) {
+        (Verdict::UnknownCapability, Vec::new())
     }
 }
 
@@ -220,6 +243,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         }
         cancelled
     }
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>) {
+        let session = self.session.as_mut().expect("open session");
+        let now = session.now();
+        let Some(cap) = session.time_out(ticket, running) else {
+            return (Verdict::Accepted, Vec::new());
+        };
+        let reply = Reply::Failed {
+            kind: FailureKind::Timeout,
+            message: "the request took too long".into(),
+        };
+        let cap = self.capability(cap);
+        self.land_reply(&cap, Some(reply), Some(now), true)
+    }
 }
 
 /// Outbound `postMessage(text, target)` command emitted by a committed action (`LLP 1221.000` D4.3).
@@ -324,15 +361,24 @@ where
 
     /// A kept window can report several restores in one sample after a retry.
     pub fn set_window_page(&mut self, focused: bool, kept: bool, restores: u16) -> Verdict {
-        let page = Page {
+        self.keep_window(focused, kept, restores)
+            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+    }
+
+    /// As [`Self::set_window_page`], and whether a subscription changed.
+    pub fn keep_window(
+        &mut self,
+        focused: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Result<bool, ActionError> {
+        self.publish_window_page(Page {
             has_focus: focused && !kept,
             hidden: kept,
             persisted: kept,
             restores,
             ..self.window_page()
-        };
-        self.publish_window_page(page)
-            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+        })
     }
 
     /// Backgrounding leaves the window's restoration history intact.
@@ -574,6 +620,10 @@ where
         cutoff: f64,
         windows: &mut WindowCommit,
     ) -> (Verdict, Vec<Write>) {
+        #[cfg(exact_timeouts)]
+        if let Due::Timeout(ticket) = due {
+            return self.time_out(ticket, live);
+        }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");

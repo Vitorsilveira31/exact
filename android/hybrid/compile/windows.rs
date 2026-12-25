@@ -22,6 +22,7 @@ pub(crate) struct Features {
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
+    image_data: bool,
     paragraphs: bool,
     inline_controls: bool,
     link_role: bool,
@@ -71,7 +72,7 @@ impl Features {
         let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend(
-            plan.takes_mouse_record()
+            plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
         let localized = plan.locale.is_some();
@@ -95,9 +96,10 @@ impl Features {
             keyboard,
             field_scheme: scheme && keyboard,
             caret,
-            tap_positions: plan.uses_tap_positions(),
+            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
             images,
             image_sizes,
+            image_data: images && contract::uses_image_data(plan),
             tier2,
             gradients: link::plan_uses_gradient(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
@@ -183,6 +185,11 @@ impl Features {
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
+            (self.images, "images", "AppFiles"),
+            (self.images, "images", "AppImages"),
+            (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageStore"),
+            (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
@@ -207,19 +214,12 @@ impl Features {
             sources.push(font);
         }
         if self.images {
-            sources.retain(|p| {
-                !p.ends_with("ExactSymbolStub.kt") && !p.ends_with("ImageStoreStub.kt")
-            });
+            sources.retain(|p| !p.ends_with("ExactSymbolStub.kt"));
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in [
-                "AppFiles.kt",
-                "AppImages.kt",
-                "ImageDiskCache.kt",
-                "ImageStore.kt",
-            ] {
-                sources.push(src.join("images").join(name));
+            if !self.image_data {
+                sources.push(src.join("images/stubs/ImageDataStub.kt"));
             }
-            let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
+            let hybrid = contract::root::checkout().join("android/hybrid");
             sources.push(sdk::tool_path(&hybrid.join("compile/ImageResultsStub.kt"))?);
         }
         sources.sort();
@@ -504,6 +504,7 @@ fn compile_for(
     if link::plan_uses_custom_fonts(&plan)
         || link::plan_uses_vectors(&plan)
         || link::plan_uses_video(&plan)
+        || exact_core_plan::native_tables::uses_audio(&plan)
         || link::plan_uses_native_views(&plan)
         || plan.account_call().is_some()
         || !plan.package_extensions().is_empty()

@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
+#[cfg(all(exact_native, exact_audio))]
+pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
 mod core_engine;
@@ -53,6 +55,8 @@ pub mod native_views;
 mod placement;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(exact_rust_sources)]
+mod sources;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -69,8 +73,15 @@ pub mod window;
 mod wire;
 
 pub use delta::{wire_role, POSN_MAGIC};
+#[cfg(all(exact_rust_sources, any(target_os = "android", exact_android_open_url)))]
+#[doc(hidden)]
+pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+#[cfg(exact_rust_sources)]
+pub use sources::{
+    SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession, SourceWake,
+};
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
@@ -170,13 +181,18 @@ pub struct Session {
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
+    #[cfg(exact_rust_sources)]
+    source_calls: sources::SourceCalls,
+    #[cfg(exact_rust_sources)]
+    provider: Option<(SourceWake, SourceProvider)>,
     #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
     clipboard: clipboard::Writes,
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
-    pub(crate) sent_nodes: HashMap<u32, u32>,
+    /// The generation sent for each node, and whether it was disabled.
+    pub(crate) sent_nodes: HashMap<u32, (u32, bool)>,
     pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
     pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
@@ -221,6 +237,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_audio))]
+    pub(crate) sent_audio: Vec<u8>,
     #[cfg(exact_vectors)]
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
@@ -263,6 +281,12 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    /// Explicit Rust drivers can supply names and drive SourceSession themselves.
+    /// The JNI launcher always pairs the names with a factory via with_linked_sources.
+    #[cfg(exact_rust_sources)]
+    pub rust_sources: &'a [&'a str],
+    #[cfg(exact_rust_sources)]
+    pub source_provider: Option<(SourceWake, SourceFactory)>,
     #[cfg(any(test, exact_reduced_motion))]
     pub reduced_motion: bool,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
@@ -400,7 +424,12 @@ impl Session {
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, inputs.ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
-        core_engine::refuse_unlinked_ibc(&engine, inputs.ibc)?;
+        core_engine::refuse_unlinked_ibc(
+            &engine,
+            inputs.ibc,
+            #[cfg(exact_rust_sources)]
+            inputs.rust_sources,
+        )?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
@@ -449,12 +478,20 @@ impl Session {
                 && b.id == exact_core_plan::vocab::PropId::TestId as u16
                 && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
         });
+        #[cfg(exact_rust_sources)]
+        let provider = inputs
+            .source_provider
+            .filter(|_| !inputs.rust_sources.is_empty());
         let mut session = Self {
             engine,
             #[cfg(exact_native)]
             shown_identity,
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
+            #[cfg(exact_rust_sources)]
+            source_calls: Default::default(),
+            #[cfg(exact_rust_sources)]
+            provider: provider.map(sources::start_provider),
             #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
             clipboard: Default::default(),
             snapshot: Snapshot::default(),
@@ -508,6 +545,8 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_audio))]
+            sent_audio: Vec::new(),
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
@@ -651,11 +690,20 @@ impl Session {
             log_warning(turn_warning(&self.engine, index));
         }
         self.engine.forget_turns(end);
+        #[cfg(exact_rust_sources)]
+        self.dispatch_sources(now_ms);
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
     pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        std::mem::take(&mut self.transport.started)
+        let mut started = std::mem::take(&mut self.transport.started);
+        for request in &mut started {
+            let exchange = self.transport.exchanges.get(&request.id);
+            let asker = exchange.and_then(|x| self.loader.asker(x));
+            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
+            request.limit = limit.unwrap_or(0);
+        }
+        started
     }
 
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).

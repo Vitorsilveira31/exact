@@ -165,6 +165,8 @@ impl Call {
             outer,
             track_owned,
             forward_siblings: false,
+            #[cfg(exact_shared_derives)]
+            shared: Default::default(),
         }
     }
 }

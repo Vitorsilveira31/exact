@@ -21,6 +21,8 @@ use tempfile::TempDir;
 
 #[path = "stamp_tests/admission.rs"]
 mod admission;
+#[path = "stamp_tests/clipboard.rs"]
+mod clipboard;
 #[path = "stamp_tests/delivery.rs"]
 mod delivery;
 #[path = "stamp_tests/fields.rs"]
@@ -29,6 +31,8 @@ mod fields;
 mod fresh_entry;
 #[path = "stamp_tests/materials.rs"]
 mod materials;
+#[path = "stamp_tests/module_link.rs"]
+mod module_link;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -159,10 +163,12 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             scroll_policy: false,
             view_margins: false,
             system_bars: false,
+            clipboard_writer: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
             custom_fonts: false,
+            module_readers: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -407,99 +413,6 @@ fn classify_template(
 }
 
 #[test]
-fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
-    );
-    let check = |view: &str, missing: Option<&str>| {
-        let source = format!(
-            r#"component App:
-  action copy:
-    copyText("Diary")
-  action move(dx: number, dy: number):
-    copyText("Diary")
-  view:
-    {view}
-"#
-        );
-        fs::write(app.path().join("app.contract"), source).unwrap();
-        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-            let mut host = HostPackManifest::default_for(sdk);
-            for current in [true, false] {
-                host.hosts[0].gesture_bridge = current;
-                host.hosts[0].materials = current;
-                host.hosts[0].images = current;
-                host.hosts[0].custom_fonts = current;
-                let result = classify_template(app.path(), sdk, &host);
-                assert!(!result.stampable);
-                assert_eq!(
-                    result.module_link,
-                    missing.is_none(),
-                    "{sdk:?} {current} {view}"
-                );
-                let mut gaps = result
-                    .native_reasons
-                    .iter()
-                    .filter(|r| r.detail.contains("module SDK"));
-                let gap = gaps.next();
-                assert_eq!(
-                    gap.map(|r| r.kind.as_str()),
-                    missing,
-                    "{:?}",
-                    result.native_reasons
-                );
-                assert!(gap.is_none_or(|r| r.detail.contains("source")));
-                assert!(gaps.next().is_none());
-            }
-        }
-    };
-    let button = r#"button "Copy" press=copy"#;
-    let gesture = Some("gesture_bridge_unsupported");
-    let fonts = Some("custom_fonts_unsupported");
-    check(button, None);
-    check(
-        r#"button "Copy" press=copy backgroundMaterial="glass""#,
-        Some("material_unsupported"),
-    );
-    check(
-        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=copy"#,
-        gesture,
-    );
-    check("view pan=move", gesture);
-    check(
-        r#"column:
-      button "Copy" press=copy
-      Card(active=false)
-component Card:
-  props:
-    active: bool
-  action roll:
-    haptic("success")
-  view:
-    if active:
-      view gesture="swipe(both, knee=28, commit=56)" swiperight=roll
-    else:
-      text "Static""#,
-        gesture,
-    );
-    check(
-        r#"column:
-      button "Copy" press=copy
-      image "assets/sample.png" aria-label="Die""#,
-        Some("images_unsupported"),
-    );
-    check(
-        r#"button "Copy" press=copy font-family="DejaVu Sans""#,
-        fonts,
-    );
-    fs::create_dir_all(app.path().join("assets/fonts")).unwrap();
-    fs::write(app.path().join("assets/fonts/Local.ttf"), b"font").unwrap();
-    check(button, fonts);
-}
-
-#[test]
 fn loaded_scroll_policies_require_a_capable_template() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -635,6 +548,14 @@ fn development_hosts_refuse_unlinked_features() {
             .native_reasons
             .iter()
             .any(|r| r.kind == "audio_unlinked"));
+        for (command, refused) in [("fastSeek(\"clip\", 3)", true), ("paused = false", false)] {
+            let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused\n      button \"Back\" press=back\n");
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let video = classify_template(app.path(), sdk, &manifest);
+            let mut reasons = video.native_reasons.iter();
+            let found = reasons.any(|r| r.kind == "video_seek_unlinked");
+            assert_eq!(found, refused, "{sdk:?} {command}");
+        }
     }
 }
 

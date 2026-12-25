@@ -1,6 +1,10 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+// Suites of `tests/` that are also modules here name the crate as they do outside.
+#[cfg(test)]
+extern crate self as exact_static_web;
+
 mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;
@@ -75,7 +79,7 @@ pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
 mod output_measure;
-pub use output_measure::Measure;
+pub use output_measure::{report_largest_page, Measure};
 mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
@@ -115,6 +119,7 @@ mod tx_wake;
 pub(crate) mod url_inputs;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
+mod visit_inputs;
 mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
@@ -542,7 +547,7 @@ fn prepare_inner(
             input.insert(bytes);
         }
     }
-    for path in &graph.consulted {
+    for path in provenance::web_watches(app, &graph.consulted) {
         let Some(name) = provenance::consulted_input(app, path)? else {
             continue;
         };
@@ -592,9 +597,10 @@ fn prepare_inner(
             pointer_local_insets |= projection::styles::reads_local_inset(text);
         }
     }
-    let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
-        input_error("Check the event_streams and web_live_markdown declarations in app.json"),
-    )?;
+    let mut replies =
+        live_replies::Replies::read(manifest, &readers_plan, map, options.development).map_err(
+            input_error("Check the event_streams and web_live_markdown declarations in app.json"),
+        )?;
     let mut readers = markup::row::Readers::inspect(&readers_plan, map, app, &mut replies)?;
     let mut app_module = app_data::esm::AppModule::default();
     let mut app_source_maps = recording
@@ -649,6 +655,9 @@ fn prepare_inner(
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    if standalone {
+        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+    }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
     census.web_auth = contract::web_auth(manifest).ok().flatten();
@@ -739,7 +748,8 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    let motion_warning = motion::check(&plan, map, census);
+    let motion_warning = motion::check(&plan, map, app, census);
+    plan.facts.motion = census.motion.clone();
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
@@ -1091,6 +1101,7 @@ fn prepare_inner(
         statuses,
         mut tabs_by_document,
         mut document_files,
+        mut mask_retries,
         route_records,
         readonly_sites,
         control_needs,
@@ -1149,9 +1160,16 @@ fn prepare_inner(
         &mut import_map,
     )?;
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
+    // A cold shell can mount its first mask from a sibling template.
+    if split.file_mask {
+        mask_retries.extend(split.scripted.iter().cloned());
+    }
     let mut tab_scripted = std::collections::BTreeSet::new();
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
+        if mask_retries.contains(file) && !split.stripped.contains(file) {
+            projection::props::artwork::emit_mask_retry(bytes, options.fragment.as_deref());
+        }
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());
             let range = import_map.get_mut(file).map(|(range, _)| range);
@@ -1217,7 +1235,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
-    if standalone && !census.unmapped_images.is_empty() {
+    if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
@@ -1231,6 +1249,7 @@ fn prepare_inner(
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
+        warnings.extend(routes::split::sheet_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

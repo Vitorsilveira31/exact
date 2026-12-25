@@ -403,10 +403,15 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
 pub const FRAME_SIZING: &str = "frame-sizing";
 /// Reserved dataset key for frames that request the document's height.
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+/// Opt into the web Markdown editor's block menu.
+pub const BLOCK_HANDLES: &str = "-exact-block-handles";
+/// Reserved dataset key for the editor upgrade.
+pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
+    (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -477,6 +482,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        BLOCK_HANDLES => value == "true",
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -514,7 +520,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
 
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || matches!(name, "scrollbar-color" | FRAME_SIZING)
+        || matches!(name, "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES)
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
@@ -595,6 +601,25 @@ impl Lowerer<'_> {
             }
         }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == BLOCK_HANDLES {
+                let markdown = tag == "textarea"
+                    && attrs.iter().any(|a| {
+                        a.name == "markup" && matches!(&a.value, Expr::Str(s, _) if s == "markdown")
+                    });
+                if !markdown || !matches!(a.value, Expr::Bool(..)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Use `-exact-block-handles=true` or `false` on a `textarea` with `markup="markdown"`."#.into(),
+                        span: a.span,
+                    });
+                } else if matches!(a.value, Expr::Bool(true, _)) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.block_handles.get_or_insert(a.span);
+                    }
+                    words.push(a);
+                }
+                continue;
+            }
             if a.name == FRAME_SIZING {
                 match (tag, &a.value) {
                     ("iframe", Expr::Str(value, _)) if part_value(FRAME_SIZING, value) => {

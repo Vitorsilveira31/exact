@@ -45,6 +45,7 @@ struct Product {
     dir: tempfile::TempDir,
     package: Option<PathBuf>,
     provider: api::Provider,
+    keeps: bool,
 }
 impl Product {
     fn executable(&self) -> PathBuf {
@@ -358,7 +359,8 @@ fn stamp(
     .map_err(|e| format!("{}: {e}", output.display()))?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    if signed || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    let keeps = plan.root_settings_required();
+    if signed || keeps || needs_verification(provider, extended_origin) || api::field_groups(plan) {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -386,6 +388,7 @@ fn stamp(
         dir,
         package,
         provider,
+        keeps,
     })
 }
 
@@ -817,7 +820,7 @@ impl stage::Product for Product {
     }
 
     fn overlaps(&self) -> bool {
-        can_prelaunch(self.provider)
+        can_prelaunch(self.provider) && !self.keeps
     }
 
     fn held(&self) -> Option<&'static str> {

@@ -92,7 +92,11 @@ fn accepts(
             child(body, &inner)
         }
         _ => match (want, expr, have) {
-            (Ty::Enum(values), Expr::Str(value, _), _) => values.contains(value),
+            (Ty::Enum(values), Expr::Str(value, span), _)
+                if !shapes.defaulted_inputs.contains_key(span) =>
+            {
+                values.contains(value)
+            }
             (Ty::Option(inner), Expr::Some(v, _), _)
                 if !super::optional_chain::is_option(v, scope, shapes) =>
             {
@@ -184,7 +188,9 @@ pub(super) fn compare_literal(ty: &Ty, expr: &Expr, shapes: &Shapes) -> Result<(
         {
             (values.iter()).try_for_each(|value| compare_literal(item, value, shapes))
         }
-        (Ty::Enum(members), Expr::Str(value, span)) if !members.contains(value) => {
+        (Ty::Enum(members), Expr::Str(value, span))
+            if !members.contains(value) && !shapes.defaulted_inputs.contains_key(span) =>
+        {
             // In the expanded root a child's body reads its props as the
             // use passed them: the comparison is judged where it was written.
             if let Some(candidate) = &shapes.expanded_comparison {

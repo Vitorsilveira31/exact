@@ -82,6 +82,51 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
   }, {'app.ts': appTs});
 }, 30000);
 
+test('a resize keeps the final scroll before removing a pane and a virtualized list', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state offset = 0
+  state first = ""
+  state reports = 0
+  action moved(x: number, y: number):
+    offset = y
+    reports = reports + 1
+  action listed(x: number, y: number, e: ScrollEvent):
+    first = \`\${e.firstVisibleKey ?? "-"} at \${e.firstVisibleOffset}\`
+    reports = reports + 1
+  view:
+    column:
+      if viewport.width >= 640:
+        scroll id="pane" height=100 scrollTop=offset scroll=moved:
+          box height=500 flex-shrink=0
+        list id="items" virtualized=true listStyle="none" height=100 scroll=listed:
+          for i in range(32) key=i:
+            row height=20:
+              text i.toString()
+      else:
+        text \`\${first} (\${reports})\` id="narrow"
+`, {}, async (page, url) => {
+    const wide = {width:800, height:600};
+    await page.setViewportSize(wide);
+    await page.goto(url);
+    await page.locator('#items [aria-posinset="1"]').waitFor();
+    const resize = async (target, y) => {
+      await page.locator(target).evaluate((node, y) => {
+        addEventListener('resize', () => node.scrollTop = y, {once:true});
+      }, y);
+      await page.setViewportSize({width:480, height:600});
+      const report = await page.locator('#narrow').textContent();
+      await page.setViewportSize(wide);
+      return report;
+    };
+    // A move under 35% of the list height waits for the next band update.
+    expect(await resize('#items', 25)).toBe('1 at 5 (1)');
+    expect(await resize('#pane', 75)).toBe('1 at 5 (2)');
+    expect(await page.locator('#pane').evaluate(node => node.scrollTop)).toBe(75);
+  });
+}, 30000);
+
 test('world and platform observations stay mounted alongside a declared fetch', async () => {
   await publications(fixture('world'), {worlds:{world:'exact-game-vector-swarm'}}, async (page, url) => {
     const requests = [];

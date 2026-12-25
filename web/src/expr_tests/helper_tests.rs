@@ -2,14 +2,14 @@ pub(super) fn helper_rows() -> Vec<(&'static str, String)> {
     use crate::expr::Helper;
     Helper::ALL
         .iter()
-        .filter_map(|helper| match helper {
-            Helper::Trig => {
-                let source = crate::events::compact_script(helper.source());
-                Some(("$trig", source))
-            }
-            _ => helper
-                .example()
-                .map(|(name, _)| (name, helper.source().to_owned())),
+        .filter_map(|helper| {
+            let name = match helper {
+                Helper::Trig => "$trig",
+                Helper::High => "$high",
+                Helper::ExpKernel => "$expPoly",
+                _ => helper.example()?.0,
+            };
+            Some((name, helper.published().into_owned()))
         })
         .collect()
 }
@@ -56,7 +56,7 @@ fn helper_uses_include_reachable_helper_dependencies_only() {
     use crate::expr::{Helper::Parsed, Helpers};
     let page = Helpers::default()
         .with(Parsed)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert!(unused(&format!("{page}$parsed([],0)")).is_empty());
     assert_eq!(unused(&page), vec!["$num", "$parsed"]);
@@ -68,7 +68,7 @@ fn unused_trig_helpers_are_refused() {
     let all = Helpers::default()
         .with(Sin)
         .with(Cos)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert_eq!(unused(&all), ["$trig", "$sin", "$cos"]);
     assert_eq!(unused(&format!("{all}$sin(0)")), ["$cos"]);

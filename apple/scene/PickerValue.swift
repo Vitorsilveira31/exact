@@ -25,6 +25,12 @@ struct PickerValue: Equatable {
   private static let utc: Calendar = day.calendar
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
+  /// An overnight time range ends on the next day, and so do its times after midnight.
+  private static func placed(_ time: Date, until upper: Date?) -> Date {
+    let next = time.addingTimeInterval(86_400)
+    return upper.map { next <= $0 } == true ? next : time
+  }
+
   init(isTime: Bool, text: String, bounds: ExactSceneFormControl?) {
     let local = Calendar(identifier: .gregorian)
     calendar = isTime ? Self.utc : local
@@ -55,10 +61,11 @@ struct PickerValue: Equatable {
     let end = bound(16, bounds?.max)
     let reversed = if let lower, let end { lower > end } else { false }
     emptyRange = reversed && bounds.map { $0.min <= $0.max } == true
-    upper = emptyRange ? lower : (reversed ? nil : end)
+    let next = isTime ? end?.addingTimeInterval(86_400) : nil
+    upper = emptyRange ? lower : (reversed ? next : end)
     let parsed = text.utf8.count == (isTime ? 5 : 10) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = native(date)
+      let value = isTime ? Self.placed(date, until: upper) : native(date)
       initial = value
       valid = !emptyRange && Self.display(value, isTime: isTime) == text
     } else {
@@ -76,7 +83,7 @@ struct PickerValue: Equatable {
       let local = Calendar.current
       let now = Date()
       let minutes = local.component(.hour, from: now) * 60 + local.component(.minute, from: now)
-      value = Date(timeIntervalSince1970: Double(minutes * 60))
+      value = Self.placed(Date(timeIntervalSince1970: Double(minutes * 60)), until: upper)
     }
     if let lower { value = max(lower, value) }
     return min(upper ?? value, value)
@@ -91,7 +98,7 @@ struct PickerValue: Equatable {
   var availableDays: DateInterval? {
     guard !emptyRange,
       let first = lower ?? calendar.date(from: DateComponents(year: 1, month: 1, day: 1)),
-      let after = upper.flatMap({ calendar.date(byAdding: .day, value: 1, to: $0) })
+      let after = upper.flatMap({ calendar.dateInterval(of: .day, for: $0)?.end })
         ?? calendar.date(from: DateComponents(year: 10000, month: 1, day: 1)), first < after
     else { return nil }
     return DateInterval(start: first, end: after.addingTimeInterval(-1))

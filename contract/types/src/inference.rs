@@ -18,7 +18,7 @@ pub fn infer(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> 
 fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     Ok(match e {
         Expr::Number(..) => Ty::Number,
-        Expr::Str(..) => Ty::String,
+        Expr::Str(_, span) => shapes.defaulted_inputs.get(span).cloned().unwrap_or(Ty::String),
         Expr::Bool(..) => Ty::Bool,
         Expr::Template(parts, _) => {
             for p in parts {

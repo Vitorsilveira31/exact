@@ -24,8 +24,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (
             BuildAction::ModuleHost(std::path::Path::new("kit")),
             None,
-            false,
-            false,
+            true,
+            true,
         ),
         (BuildAction::LinkOwn(Own::Core), None, false, false),
     ] {
@@ -332,6 +332,23 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
+fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() {
+    for (alerts, appearance) in [(true, true), (true, false), (false, true)] {
+        let mut links = String::new();
+        SwiftHooks {
+            alerts,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        let linked = alerts && appearance;
+        assert_eq!(links.contains("func applyFitSheetGround"), linked);
+        assert_eq!(links.contains("host.dialogues.sheetContent(id)"), linked);
+        assert!(!links.contains("host.modals.navigation"));
+    }
+}
+
+#[test]
 fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
     let outer = r#"box-shadow="0 4px 12px #000000""#;
@@ -456,5 +473,27 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         if !reads {
             assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
         }
+    }
+}
+
+#[test]
+fn a_gesture_on_an_unpainted_box_links_the_views_that_receive_it() {
+    let app = |attributes: &str| {
+        format!("component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    box height=80{attributes}:\n      text `${{n}}`\n")
+    };
+    for (attributes, linked) in [
+        ("", false),
+        (r#" gesture="swipe(right)" swiperight=add"#, true),
+    ] {
+        let plan = contract::compile(&app(attributes)).unwrap();
+        assert!(!crate::selection::appearance(&plan));
+        let own = crate::build::core_product::Selected::of(&crate::build::BuildAction::LinkOwn(
+            crate::build::core_product::Own::Core,
+        ));
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &own, None);
+        let mut sources = Vec::new();
+        assert_eq!(hooks.select_appearance(&plan, false, &mut sources), linked);
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
     }
 }

@@ -43,6 +43,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
         ),
+        "-exact-accessibility-default-focus" => Some(
+            "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
+        ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
         ),
@@ -71,6 +74,12 @@ pub struct CompileAttr {
 
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
+    CompileAttr {
+        name: crate::dataset::BLOCK_HANDLES,
+        accepts: "a literal `true` or `false`",
+        only: r#"a `textarea` with `markup="markdown"` on web"#,
+        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
+    },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
@@ -298,6 +307,7 @@ pub(crate) fn attrs_ref() -> &'static [(&'static str, AttrTarget)] {
         let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
             .iter()
             .map(|(n, ..)| *n)
+            .chain(PropId::WIDGET_ARIA.iter().map(|row| row.name))
             .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
             .collect();
         sorted(&[ATTR_CANDIDATES, &styles].concat())

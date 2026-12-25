@@ -12,6 +12,12 @@ pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) 
             | "exactNativeChain"
     )
 }
+/// Whether a route guard reads the page, the viewport or the time.
+pub(crate) fn guards_read(plan: &Plan) -> bool {
+    (plan.route_guards.iter())
+        .flat_map(|guard| plan.route_guard_resource_ids(guard))
+        .any(|id| platform(plan, &plan.resources[id as usize]))
+}
 pub(crate) fn subscription_only(plan: &Plan) -> bool {
     !plan.facts.development
         && plan.router.is_none()
@@ -107,12 +113,39 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
     for row in &mut plan.resource_pages {
         row.resource.0 = map[row.resource.0 as usize].unwrap();
     }
+    renumber_guards(plan, |id| map[id as usize]);
     let mut id = 0;
     plan.resources.retain(|_| {
         let keep = map[id].is_some();
         id += 1;
         keep
     });
+}
+
+/// The sources of the guards that a request answers.
+pub(crate) fn guard_sources(plan: &Plan) -> std::collections::BTreeSet<u32> {
+    (plan.route_guards.iter())
+        .flat_map(|guard| plan.route_guard_resource_ids(guard))
+        .filter(|&id| !platform(plan, &plan.resources[id as usize]))
+        .collect()
+}
+
+/// Whether a guard waits for an answer. The plan keeps the slot of the wait after the publisher has
+/// written the only answer into the app.
+pub(crate) fn guards_wait(plan: &Plan) -> bool {
+    let mut guards = plan.route_guards.iter();
+    guards.any(|guard| !plan.route_guard_resources(&guard).is_empty())
+}
+
+/// Gives the guards the new places of their sources. A source without a place has a fixed answer,
+/// so no guard waits for it.
+pub(crate) fn renumber_guards(plan: &mut exact_plan::Plan, place: impl Fn(u32) -> Option<u32>) {
+    for guard in 0..plan.route_guards.len() {
+        let ids = plan.route_guard_resources(&plan.route_guards[guard]);
+        let ids = ids.into_iter().filter_map(&place).map(|id| id.to_string());
+        let ids = ids.collect::<Vec<_>>().join(",");
+        plan.route_guards[guard].resources = crate::admission::auth::intern(plan, &ids);
+    }
 }
 
 pub(super) const VIEWPORT_PLACEHOLDER_REFUSAL: &str =

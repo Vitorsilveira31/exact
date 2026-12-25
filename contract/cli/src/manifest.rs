@@ -96,6 +96,94 @@ pub struct EventStream {
     pub idle_ms: Option<u64>,
 }
 
+/// A stream bound to the plan that issues the request.
+#[derive(Clone, Copy)]
+pub struct ResolvedStream {
+    /// Declared resource name.
+    pub resource: exact_plan::StrId,
+    /// Fixed URL when this resource receives WebSocket messages.
+    pub socket_url: Option<exact_plan::StrId>,
+    /// Action that receives each decoded value.
+    pub on_event: exact_plan::ActionsId,
+    /// Optional action on opening the subscription.
+    pub on_open: Option<exact_plan::ActionsId>,
+    /// Optional action on a clean close or failure.
+    pub on_end: Option<exact_plan::ActionsId>,
+    /// Transport idle deadline in milliseconds.
+    pub idle: u64,
+}
+
+impl EventStream {
+    /// Bind one declaration for both web publication and hostless testing.
+    pub fn resolve(&self, plan: &exact_plan::Plan, name: &str) -> Result<ResolvedStream, String> {
+        use exact_plan::{ActionsId, Opcode, ResourcesId};
+        let matches = plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| plan.str(r.name) == name)
+            .collect::<Vec<_>>();
+        let &[(i, row)] = matches.as_slice() else {
+            return Err(format!(
+                "event_streams.{name} must select one declared resource"
+            ));
+        };
+        if plan.pagination(ResourcesId(i as u32)).is_some() {
+            return Err(format!("{name} is paginated and needs one reply per page"));
+        }
+        let fetch = plan
+            .fetch_named(plan.str(row.source))
+            .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
+        if !row.each.is_empty()
+            || row.keep
+            || row.args.len != 0
+            || plan.str(fetch.method) != "GET"
+            || !plan.str(fetch.body).is_empty()
+            || fetch.params.len != 0
+            || !plan.str(fetch.pointer).is_empty()
+            || plan
+                .fetch_parts(fetch.headers)
+                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
+        {
+            return Err(format!(
+                "{name} needs a fixed GET without keep, pointer or an Accept override"
+            ));
+        }
+        let callback = |name: &str| -> Result<ActionsId, String> {
+            let mut candidates = plan
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| plan.str(a.name) == name);
+            let Some((id, action)) = candidates.next() else {
+                return Err(format!("Missing stream action {name}"));
+            };
+            if candidates.next().is_some()
+                || action.params.len != 0
+                || exact_plan::bytecode::instructions(&plan.code_at(action.body))
+                    .any(|op| op.is_ok_and(|i| i.op == Opcode::Refresh))
+            {
+                return Err(format!("Stream action {name} must be unique, take no arguments and never refresh resources"));
+            }
+            Ok(ActionsId(id as u32))
+        };
+        let idle = self.idle_ms.unwrap_or(60000);
+        if !(100..=3600000).contains(&idle) {
+            return Err(format!("{name} idle_ms must be between 100 and 3600000"));
+        }
+        let origin = plan.str(fetch.origin);
+        Ok(ResolvedStream {
+            resource: row.name,
+            socket_url: (origin.starts_with("wss://") || origin.starts_with("ws://"))
+                .then_some(fetch.url),
+            on_event: callback(&self.on_event)?,
+            on_open: self.on_open.as_deref().map(callback).transpose()?,
+            on_end: self.on_end.as_deref().map(callback).transpose()?,
+            idle,
+        })
+    }
+}
+
 /// The selected manifest bytes previously captured by a publication driver.
 #[derive(Clone, Copy)]
 pub struct CapturedManifest<'a> {
@@ -187,6 +275,68 @@ impl Manifest {
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .filter(|id| id.starts_with("local/"))
+    }
+
+    pub(crate) fn check_sockets(
+        &self,
+        file: &contract_syntax::File,
+        web: bool,
+    ) -> Result<(), contract_lower::LowerError> {
+        for source in &file.sources {
+            if !source.is_socket() && source.socket_target().is_none() {
+                continue;
+            }
+            let name = &source.name;
+            let fail = |message| contract_lower::LowerError {
+                id: "source-line",
+                message,
+                span: source.span,
+            };
+            if !web {
+                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            }
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let one_shot = resources
+                .clone()
+                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+                || file
+                    .collections()
+                    .iter()
+                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let mut owners = resources.filter(|r| r.source == *name);
+            if let Some(target) = source.socket_target() {
+                if !file
+                    .sources
+                    .iter()
+                    .any(|s| s.name == target && s.is_socket())
+                {
+                    return Err(fail(format!("For `socket {target}`, name a WebSocket source used by a resource in `event_streams`.")));
+                }
+                if one_shot || owners.next().is_some() {
+                    return Err(fail(format!(
+                        "Use `send` with socket message `{name}` in an action."
+                    )));
+                }
+                continue;
+            }
+            let root = file.components.first();
+            let selected = owners.next().is_some_and(|r| {
+                root.is_some_and(|c| c.resources.contains(r))
+                    && self.json["event_streams"].get(&r.name).is_some()
+            });
+            if !selected
+                || owners.next().is_some()
+                || one_shot
+                || file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.actions)
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+            {
+                return Err(fail(format!("Use WebSocket source `{name}` only on one root resource named by `event_streams`.")));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn event_streams(

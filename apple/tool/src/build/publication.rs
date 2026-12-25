@@ -401,7 +401,7 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
 type Extension = (
     &'static str,
     &'static str,
-    fn(&Entitlements) -> Entitlements,
+    fn(&Entitlements, &contract::Manifest) -> Entitlements,
 );
 const EXTENSIONS: [Extension; 2] = [
     (
@@ -419,12 +419,13 @@ const EXTENSIONS: [Extension; 2] = [
 pub(super) fn signing_inputs(
     bundle: &Path,
     app: &Entitlements,
+    manifest: &contract::Manifest,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
     let mut extensions = BTreeMap::new();
     for (path, name, derive) in EXTENSIONS {
         let file = bundle.with_file_name(name);
         if bundle.join(path).is_dir() {
-            let extension = derive(app);
+            let extension = derive(app, manifest);
             fs::write(file, extension.plist(false))?;
             extensions.insert(path.into(), extension);
         } else if file.try_exists()? {
@@ -537,7 +538,7 @@ pub(super) fn record_product(
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
-    device: Option<Entitlements>,
+    device: Option<(Entitlements, &contract::Manifest)>,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
     let mut product = measure_product(out, bundle, executable, identifier)?;
@@ -554,11 +555,11 @@ pub(super) fn record_product(
         product.bundle_bytes);
     let mut receipt = serde_json::to_value(&product).unwrap();
     receipt["signed"] = device.is_none().into();
-    if let Some(entitlements) = device {
+    if let Some((entitlements, manifest)) = device {
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
-        let extensions = signing_inputs(&product.bundle, &entitlements)?;
+        let extensions = signing_inputs(&product.bundle, &entitlements, manifest)?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
             extensions,
             entitlements,
@@ -703,7 +704,7 @@ pub(super) fn finalize_bundle(
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<Entitlements>,
+    device: Option<(Entitlements, &contract::Manifest)>,
     exported_hooks: &[String],
 ) -> Result<Product> {
     let exe = executable.display().to_string();

@@ -397,6 +397,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h; subst h; rw [hv.nil_inv]; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
+  by_cases hn : name = "Array.from(...).length"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨_, rfl⟩ := hw.str_inv
+    rw [hws.nil_inv]; simp [stdlib, GoodR, ValTy]
+  rw [ite_neg hn] at h
   by_cases hn : name = "length"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h <;> subst h
@@ -427,11 +434,12 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
     obtain ⟨_, rfl⟩ := hw.num_inv; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "sqrt"
+    ∨ name = "cbrt" ∨ name = "log" ∨ name = "exp"
   · rw [ite_pos hn] at h
     split at h <;> simp at h; subst h
     obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv; rw [hws.nil_inv]
     obtain ⟨_, rfl⟩ := hw.num_inv
-    rcases hn with rfl | rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
+    rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "sum"
   · subst hn; rw [ite_pos rfl] at h
@@ -485,13 +493,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
     · split <;> simp [GoodR, ValTy]
     · simp [GoodR, Legit]
   rw [ite_neg hn] at h
-  by_cases hn : name = "max" ∨ name = "min"
+  by_cases hn : name = "max" ∨ name = "min" ∨ name = "atan2" ∨ name = "pow"
   · rw [ite_pos hn] at h
     split at h <;> simp at h; subst h
     obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
     obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv; rw [hws'.nil_inv]
     obtain ⟨_, rfl⟩ := hw.num_inv; obtain ⟨_, rfl⟩ := hw'.num_inv
-    rcases hn with rfl | rfl <;> simp [stdlib, GoodR, ValTy]
+    rcases hn with rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "first"
   · subst hn; rw [ite_pos rfl] at h

@@ -45,7 +45,7 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | `Image`, `AsyncImage` | `image` with `alt` and a size |
 | SF Symbols or Material icons | [`image "symbol:add"`](styles.md#icons-and-symbols) |
 | `Alert` | `dialog role="alertdialog"` |
-| A sheet | A route with `navigationPresentation="modal"` |
+| A sheet | A route with `modal` |
 | A pull-down menu | `column popover="auto" role="menu"`, opened by a [button's `popovertarget`](interactions.md#dialogs-menus-and-sheets) |
 | A long-press menu | The same menu, named by [`contextPopover`](interactions.md#dialogs-menus-and-sheets) with a `contextmenu` action (on routed `link` elements on iOS) |
 

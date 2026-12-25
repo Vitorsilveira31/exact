@@ -21,10 +21,11 @@ import mobile_release as release
 import mobile_worker as worker
 import expo_handoff as expo
 from activity_repack import ActivityRepack
+from android_debug_metadata import AndroidDebugMetadata
 from archive_icons import ArchiveIcons
 
 
-class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
+class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 
@@ -256,7 +257,7 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
                 release.shutil.copytree(archive, copy)
                 app = copy / bundle.relative_to(archive)
                 if expected is None:
-                    with self.assertRaisesRegex(ValueError, "Keychain Sharing.*remove the module"):
+                    with self.assertRaisesRegex(ValueError, "Keychain Sharing.*host.ios.keychainGroups"):
                         release.sign_archive(copy, request, self.root)
                     self.assertFalse((app / "embedded.mobileprovision").exists())
                     return
@@ -272,20 +273,32 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
         with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U")), \
              patch.object(release, "apple_identity", identity), \
              patch.object(release, "read_profile", return_value=profile):
-            for linked in (False, True):
+            config = json.loads((self.app / "app.json").read_bytes())
+            own = "$(AppIdentifierPrefix)dev.exact.shop"
+            shared = "org.example.signin"
+            for linked, extra in ((False, False), (True, False), (True, True)):
                 if linked:
-                    config = json.loads((self.app / "app.json").read_bytes())
                     config["grants"] = ["signin.apple", "notifications.push"]
-                    (self.app / "app.json").write_bytes(release.encode(config))
-                    meta["source"] = release.source_id(self.app)
-                    meta[group] = ["$(AppIdentifierPrefix)dev.exact.shop"]
                     (bundle / "ExactModules.json").write_bytes(release.encode({
                         "grants": [{"kind": "capability", "name": "signin.apple"}]}))
-                request = self.preview(root, meta)
-                expected = {**base, **provider, group: [identifier]} if linked else base
-                for groups, permits in ((["T.*"], True), (None, False), (["T.other", identifier], True),
-                                        (["OTHER.*"], False), ("T.*", False)):
-                    with self.subTest(linked=linked, groups=groups):
+                if extra:
+                    config["host"] = {"ios": {"keychainGroups": [shared]}}
+                (self.app / "app.json").write_bytes(release.encode(config))
+                meta["source"] = release.source_id(self.app)
+                requested = [own] if linked else []
+                resolved = [identifier] if linked else []
+                if extra:
+                    requested.append("$(AppIdentifierPrefix)" + shared)
+                    resolved.append("T." + shared)
+                    for wrong in ([], [own], requested[::-1], requested + ["$(AppIdentifierPrefix)other"]):
+                        with self.assertRaisesRegex(ValueError, group):
+                            self.preview(root, {**meta, group: wrong})
+                request = self.preview(root, {**meta, group: requested})
+                expected = {**base, **provider, group: resolved} if linked else base
+                for groups, permits in ((["T.*"], True), (None, False), (["T.other", *resolved], True),
+                                        (["OTHER.*"], False), ("T.*", False), ([identifier], not extra),
+                                        (["T." + shared], False)):
+                    with self.subTest(linked=linked, extra=extra, groups=groups):
                         profile["Entitlements"] = {**base, **provider}
                         if groups is not None:
                             profile["Entitlements"][group] = groups
@@ -396,6 +409,15 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             release.distribution(self.root, meta)
             key = "com.apple.developer.applesignin"
             group = "keychain-access-groups"
+            imported = dict(meta)
+            release.approve_keychain({"keychainGroups": ["org.example.signin"]}, imported)
+            ordered = ["T.dev.exact.shop", "T.org.example.signin"]
+            with patch.dict(grants, {group: ["T.*"]}), patch.dict(signed, {group: ordered}):
+                release.distribution(self.root, imported)
+                for wrong in (ordered[:1], ordered[::-1], ordered + ["T.other"]):
+                    signed[group] = wrong
+                    with self.assertRaisesRegex(ValueError, group):
+                        release.distribution(self.root, imported)
             request = {group: ["$(AppIdentifierPrefix)dev.exact.shop"]}
             with patch.dict(meta, request, product="ios", apple_sign_in=True), \
                  patch.dict(grants, {key: ["Default"], group: ["T.*"]}), \
@@ -1031,7 +1053,9 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
         surface = "lib/arm64-v8a/libexact_surface.so"
         for name, data in [(release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
                            ("unstripped/libexact_android.so", b"host-debug"),
-                           ("unstripped/libexact_surface.so", b"renderer-debug")]:
+                           ("unstripped/libexact_surface.so", b"renderer-debug"),
+                           (release.debug_path(release.LIB), b"host-debug-metadata"),
+                           (release.debug_path(surface), b"renderer-debug-metadata")]:
             (raw / name).parent.mkdir(parents=True, exist_ok=True)
             (raw / name).write_bytes(data)
         proto = self.root / "resources.apk"
@@ -1046,8 +1070,10 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             code = data.removesuffix(b"-debug")
             return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
 
-        with patch.object(release, "elf", elf):
+        with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata") as debug:
             worker.write_module(raw, proto, root, meta)
+            self.assertEqual(debug.call_count, 2)
+            self.assertEqual((root / release.debug_path(release.LIB)).read_bytes(), b"host-debug-metadata")
             self.assertEqual(self.preview(root, meta)["surface"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
@@ -1086,7 +1112,9 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
         for name, data in [(release.LIB, b"host"), (release.UPDATES, b"updates"), ("dex/classes.dex", b"dex"),
                            ("assets/delivery.json", b"packaged"),
                            ("unstripped/libexact_android.so", b"host-debug"),
-                           ("unstripped/libexact_delivery.so", b"updates-debug")]:
+                           ("unstripped/libexact_delivery.so", b"updates-debug"),
+                           (release.debug_path(release.LIB), b"host-debug-metadata"),
+                           (release.debug_path(release.UPDATES), b"updates-debug-metadata")]:
             (raw / name).parent.mkdir(parents=True, exist_ok=True)
             (raw / name).write_bytes(data)
         proto = self.root / "resources.apk"
@@ -1102,8 +1130,10 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             code = data.removesuffix(b"-debug")
             return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
 
-        with patch.object(release, "elf", elf):
+        with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata") as debug:
             worker.write_module(raw, proto, root, meta)
+            self.assertEqual(debug.call_count, 2)
+            self.assertEqual((root / release.debug_path(release.LIB)).read_bytes(), b"host-debug-metadata")
             self.assertEqual(self.preview(root, meta)["updates"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
