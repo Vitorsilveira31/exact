@@ -102,7 +102,7 @@ impl Library {
         inputs: BTreeSet<PathBuf>,
     ) -> Result<Self, String> {
         Ok(Self {
-            // Both the cache key and Cargo's staged path dependencies need an absolute root.
+            // Two apps can have the same relative path, and the cache key comes from it.
             directory: directory.canonicalize().map_err(|e| format!("{}: {e}", directory.display()))?,
             api: codegen::generate_ios_rust(schema).map_err(|error| {
                 format!("{error}. To keep the declaration, replace rust/lib.rs with a Swift provider in ios/")
