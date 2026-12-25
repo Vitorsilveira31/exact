@@ -216,6 +216,10 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    /// The id of the hint that hover or keyboard focus opens.
+    pub interest: Option<String>,
+    /// The ids of the elements whose text describes this one.
+    pub described_by: Option<String>,
     pub navigation: Option<Box<NavigationFacts>>,
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
@@ -478,6 +482,8 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.interest = carried_str(row, PropId::Interestfor);
+    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = carried_str(row, PropId::ContextPopover);

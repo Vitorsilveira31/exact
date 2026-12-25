@@ -123,7 +123,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v13";
+    let marker = b"gtk4-v14";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)

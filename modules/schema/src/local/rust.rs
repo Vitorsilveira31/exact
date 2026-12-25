@@ -65,33 +65,64 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
             &uncompiled
         };
         tree(&dir, &mut files, 0, skip)?;
-        // Cargo reads these of the provider alone.
-        for (kind, table) in dependencies(&mut manifest) {
-            if ["patch", "dev-dependencies"].contains(&kind.as_str()) {
-                table.clear();
-            }
-        }
-        crates.extend(local_crates(&dir, &mut manifest, &mut files, runs)?);
+        crates.extend(taken_crates(&dir, &mut manifest, &mut files, runs)?);
     }
     // Cargo runs in the provider's folder, where these files of each folder above it apply too.
     let home = home(&dir, &files)?;
-    let mut settings = BTreeSet::new();
-    for folder in dir.ancestors() {
-        for name in [".cargo/config.toml", ".cargo/config"] {
-            configuration(&folder.join(name), &mut settings)?;
-        }
-        let toolchain = ["rust-toolchain.toml", "rust-toolchain"].map(|name| folder.join(name));
-        files.extend(toolchain.into_iter().filter(|file| file.is_file()));
-        if folder == home {
-            break;
-        }
-    }
-    files.extend(settings);
+    files.extend(settings(&dir, &home)?);
     Ok(files)
 }
 
+/// The folders of the local crates that the package with `manifest` in `dir` builds. `files`
+/// gets the manifest of each workspace that one inherits from.
+pub fn crates(
+    dir: &Path,
+    manifest: &str,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut manifest: Table = toml::from_str(manifest).map_err(|e| e.to_string())?;
+    let mut found = BTreeSet::new();
+    let mut next = local_crates(dir, &mut manifest, files, false)?;
+    while let Some((dir, _)) = next.pop() {
+        let dir = absolute(&dir)?;
+        if found.insert(dir.clone()) {
+            let mut manifest = read(&dir.join("Cargo.toml"))?;
+            next.extend(taken_crates(&dir, &mut manifest, files, false)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The folder whose `Cargo.lock` pins what the package in `dir` uses.
+pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
+    let dir = absolute(dir)?;
+    let manifest = read(&dir.join("Cargo.toml"))?;
+    Ok(workspace(&dir, &manifest)?.map_or(dir, |(root, _)| root))
+}
+
+/// The configuration and toolchain files that apply when Cargo runs in `dir`, up to those of the
+/// folder `top` above it.
+pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut files = BTreeSet::new();
+    let mut toolchains = Vec::new();
+    for folder in dir.ancestors() {
+        for name in [".cargo/config.toml", ".cargo/config"] {
+            configuration(&folder.join(name), &mut files)?;
+        }
+        toolchains.extend(TOOLCHAINS.map(|name| folder.join(name)));
+        if folder == top {
+            break;
+        }
+    }
+    files.extend(toolchains.into_iter().filter(|file| file.is_file()));
+    Ok(files)
+}
+
+/// The names of the file that chooses a toolchain for its folder.
+pub const TOOLCHAINS: [&str; 2] = ["rust-toolchain.toml", "rust-toolchain"];
+
 /// Add Cargo's configuration `file` and each file that it includes. Cargo reports a missing one.
-fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+pub fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let (Some(folder), Some(name), true) = (file.parent(), file.file_name(), file.is_file()) else {
         return Ok(());
     };
@@ -260,7 +291,12 @@ fn local_crates(
     runs: bool,
 ) -> Result<Vec<(PathBuf, bool)>, String> {
     let (root, shared) = if inherits(&Toml::Table(manifest.clone())) {
-        let (root, shared) = workspace(dir, manifest)?;
+        let (root, shared) = workspace(dir, manifest)?.ok_or_else(|| {
+            format!(
+                "{}/Cargo.toml inherits from a workspace that is not above it",
+                dir.display()
+            )
+        })?;
         files.insert(root.join("Cargo.toml"));
         (root, shared)
     } else {
@@ -295,30 +331,50 @@ fn local_crates(
     Ok(found)
 }
 
-/// The folder and `[workspace]` table that the crate in `dir` inherits from.
-fn workspace(dir: &Path, manifest: &Table) -> Result<(PathBuf, Table), String> {
+/// The local crates of a crate that another one takes. Cargo does not read its patches then, nor
+/// what its own tests use.
+fn taken_crates(
+    dir: &Path,
+    manifest: &mut Table,
+    files: &mut BTreeSet<PathBuf>,
+    runs: bool,
+) -> Result<Vec<(PathBuf, bool)>, String> {
+    for (kind, table) in dependencies(manifest) {
+        if ["patch", "dev-dependencies"].contains(&kind.as_str()) {
+            table.clear();
+        }
+    }
+    local_crates(dir, manifest, files, runs)
+}
+
+/// The folder and `[workspace]` table of the workspace that the crate in `dir` belongs to.
+fn workspace(dir: &Path, manifest: &Table) -> Result<Option<(PathBuf, Table)>, String> {
     let shared = |manifest: &Table| manifest.get("workspace").and_then(Toml::as_table).cloned();
     if let Some(table) = shared(manifest) {
-        return Ok((dir.to_owned(), table));
+        return Ok(Some((dir.to_owned(), table)));
     }
     let named = manifest
         .get("package")
         .and_then(|p| p.get("workspace"))
         .and_then(Toml::as_str)
-        .map(|path| dir.join(path));
-    let above = dir.ancestors().skip(1).map(Path::to_owned);
-    for root in named.into_iter().chain(above) {
+        .map(|path| (dir.join(path), true));
+    let above = dir.ancestors().skip(1).map(|path| (path.to_owned(), false));
+    for (root, named) in named.into_iter().chain(above) {
         let manifest = root.join("Cargo.toml");
         if manifest.exists() {
             if let Some(table) = shared(&read(&manifest)?) {
-                return Ok((absolute(&root)?, table));
+                let lists = |key| {
+                    let paths = table.get(key).and_then(Toml::as_array);
+                    let mut paths = paths.into_iter().flatten().filter_map(Toml::as_str);
+                    paths.any(|path| dir.starts_with(root.join(path)))
+                };
+                if named || !lists("exclude") || lists("members") {
+                    return Ok(Some((absolute(&root)?, table)));
+                }
             }
         }
     }
-    Err(format!(
-        "{}/Cargo.toml inherits from a workspace that is not above it",
-        dir.display()
-    ))
+    Ok(None)
 }
 
 fn inherits(value: &Toml) -> bool {

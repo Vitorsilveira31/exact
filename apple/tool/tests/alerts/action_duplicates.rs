@@ -14,16 +14,16 @@ const DEDUP_SEED_ANCHOR: &str =
 const DEDUP_SEED_REPLACEMENT: &str =
     "  @available(iOS 17.0, *)\n  static func deduplicateAlertActionViews(_ alert: UIAlertController) {\n    return\n    guard let root = alert.viewIfLoaded else { return }\n";
 
-fn mutated_dialogs_seed(dialogs_src: &str) -> String {
+fn mutated_update_seed(update_src: &str) -> String {
     assert_eq!(
-        dialogs_src.matches(DEDUP_SEED_ANCHOR).count(),
+        update_src.matches(DEDUP_SEED_ANCHOR).count(),
         1,
-        "W1 seed anchor in Dialogs.swift must match uniquely"
+        "W1 seed anchor in AlertUpdate.swift must match uniquely"
     );
-    let seed_src = dialogs_src.replacen(DEDUP_SEED_ANCHOR, DEDUP_SEED_REPLACEMENT, 1);
+    let seed_src = update_src.replacen(DEDUP_SEED_ANCHOR, DEDUP_SEED_REPLACEMENT, 1);
     assert_ne!(
-        seed_src, dialogs_src,
-        "W1 seed mutation must alter Dialogs.swift"
+        seed_src, update_src,
+        "W1 seed mutation must alter AlertUpdate.swift"
     );
     seed_src
 }
@@ -424,7 +424,7 @@ fn compile_direct_alert_app(
     dir: &Path,
     sdk: &str,
     variant: &str,
-    dialogs_swift: &Path,
+    update_swift: &Path,
     harness_swift: &Path,
 ) -> Result<std::path::PathBuf> {
     let bundle = dir.join(format!("AlertDup-{variant}.app"));
@@ -476,11 +476,11 @@ fn compile_direct_alert_app(
         "FIELD".into(),
         "-D".into(),
         "DIRECT_APP_MAIN".into(),
-        dialogs_swift.display().to_string(),
         root()
-            .join("apple/swift/AlertUpdate.swift")
+            .join("apple/swift/Dialogs.swift")
             .display()
             .to_string(),
+        update_swift.display().to_string(),
         harness_swift.display().to_string(),
         "-o".into(),
         executable.display().to_string(),
@@ -512,8 +512,9 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
     assert!(exact_apple_tool::selection::test_identifiers(&plan));
 
     let dialogs_path = root().join("apple/swift/Dialogs.swift");
-    let dialogs_src = fs::read_to_string(&dialogs_path).map_err(|e| e.to_string())?;
-    let _ = mutated_dialogs_seed(&dialogs_src);
+    let update_path = root().join("apple/swift/AlertUpdate.swift");
+    let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
+    let _ = mutated_update_seed(&update_src);
 
     #[cfg(target_os = "macos")]
     {
@@ -557,8 +558,7 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
                 args.push((*flag).into());
             }
             args.push(dialogs_path.display().to_string());
-            let update = root().join("apple/swift/AlertUpdate.swift");
-            args.push(update.display().to_string());
+            args.push(update_path.display().to_string());
             args.push(harness.display().to_string());
             run_swift(&args, dir.path())?;
         }
@@ -581,10 +581,10 @@ fn alert_actions_expose_one_automation_button_each_with_w1_seed() -> Result<()> 
         &contract_path,
     )?;
 
-    let dialogs_path = root().join("apple/swift/Dialogs.swift");
-    let dialogs_src = fs::read_to_string(&dialogs_path).map_err(|e| e.to_string())?;
-    let seed_dialogs = dir.path().join("DialogsSeed.swift");
-    fs::write(&seed_dialogs, mutated_dialogs_seed(&dialogs_src)).map_err(|e| e.to_string())?;
+    let update_path = root().join("apple/swift/AlertUpdate.swift");
+    let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
+    let seed_update = dir.path().join("AlertUpdateSeed.swift");
+    fs::write(&seed_update, mutated_update_seed(&update_src)).map_err(|e| e.to_string())?;
 
     let harness_path = dir.path().join("Harness.swift");
     fs::write(&harness_path, direct_app_harness()).map_err(|e| e.to_string())?;
@@ -594,9 +594,9 @@ fn alert_actions_expose_one_automation_button_each_with_w1_seed() -> Result<()> 
     )?;
 
     let control_bundle =
-        compile_direct_alert_app(dir.path(), &sdk, "control", &dialogs_path, &harness_path)?;
+        compile_direct_alert_app(dir.path(), &sdk, "control", &update_path, &harness_path)?;
     let seed_bundle =
-        compile_direct_alert_app(dir.path(), &sdk, "seed", &seed_dialogs, &harness_path)?;
+        compile_direct_alert_app(dir.path(), &sdk, "seed", &seed_update, &harness_path)?;
 
     let mut device = Simulator::named(&format!("alert-action-dup-{}", std::process::id()))?;
     let result = (|| -> Result<()> {

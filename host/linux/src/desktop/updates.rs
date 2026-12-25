@@ -45,6 +45,8 @@ pub struct Installation {
     installed: DeliveryFacts,
     #[cfg(feature = "signed-live")]
     name: String,
+    #[cfg(feature = "signed-live")]
+    hint_delays: [Option<u16>; 2],
 }
 
 struct Content {
@@ -123,6 +125,8 @@ impl Installation {
             installed: embedded.facts,
             #[cfg(feature = "signed-live")]
             name: embedded.app.name,
+            #[cfg(feature = "signed-live")]
+            hint_delays: embedded.app.hint_delays,
         })
     }
 

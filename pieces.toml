@@ -871,7 +871,6 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
-  [1, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -3208,7 +3207,9 @@ grow = [
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
-  [20, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
+  [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
 ]
 
 [[piece]]
@@ -4497,6 +4498,7 @@ grow = [
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
+  [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
 ]
 
 [[piece]]
@@ -4671,7 +4673,6 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
-  [68, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -4735,7 +4736,6 @@ grow = [
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
-  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -5571,6 +5571,7 @@ grow = [
   [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
+  [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]
@@ -5670,6 +5671,7 @@ grow = [
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]

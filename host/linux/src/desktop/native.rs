@@ -305,6 +305,7 @@ pub(super) struct Native {
     mouse_press: bool,
     pressed_state: bool,
     expanded_state: bool,
+    described: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
@@ -1155,6 +1156,7 @@ impl Native {
             role: c.role,
             pressed_state: false,
             expanded_state: false,
+            described: false,
             applying,
             edit,
             tint: None,
@@ -1286,6 +1288,10 @@ impl Native {
         let name = if use_title { &c.title } else { &c.name };
         let accessible = w.upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        let described = c.meta.described_by.is_some();
+        if std::mem::replace(&mut self.described, described) && !described {
+            w.reset_property(gtk4::AccessibleProperty::Description);
+        }
         // GTK 4.14 collapses several distinct roles in the AT-SPI bridge.
         // Changing a region's name must not replace the editors it contains.
         match c.role {
@@ -1304,6 +1310,9 @@ impl Native {
                 w.update_property(&[Property::Description(c.role.name())]);
             }
             _ => {}
+        }
+        if described {
+            w.update_property(&[Property::Description(&c.description)]);
         }
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;

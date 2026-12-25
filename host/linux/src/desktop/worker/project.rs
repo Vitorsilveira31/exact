@@ -111,6 +111,23 @@ pub(super) fn project<const MOTION: bool>(
             (m.id.as_ref() == Some(id) || m.test_id.as_ref() == Some(id)).then_some(node)
         })
     });
+    let described = std::cell::OnceCell::new();
+    let describe = |node: u32, ids: &str| {
+        let named = described.get_or_init(|| {
+            let references = || {
+                let all = companion.nodes.values();
+                all.filter_map(|m| m.described_by.as_deref())
+                    .flat_map(str::split_ascii_whitespace)
+            };
+            let wanted: std::collections::HashSet<_> = references().collect();
+            companion.nearest(scene, |id| wanted.contains(id))
+        });
+        let texts = ids
+            .split_ascii_whitespace()
+            .filter_map(|id| named.find(scene, node, id))
+            .map(|id| paint::label(scene, id));
+        texts.collect::<Vec<_>>().join(" ")
+    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
@@ -561,6 +578,9 @@ pub(super) fn project<const MOTION: bool>(
             title,
             runs,
             name,
+            description: (meta.described_by.as_ref())
+                .map(|ids| describe(node, ids))
+                .unwrap_or_default(),
             parent,
             role,
             symbol,
@@ -628,7 +648,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut y = 0;
         for c in controls
             .iter_mut()
-            .filter(|c| c.modal && c.parent.is_none())
+            .filter(|c| c.modal && c.parent.is_none() && !companion.menu_root(c.target.node))
         {
             c.rect = Rect {
                 x: 0,

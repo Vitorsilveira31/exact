@@ -42,10 +42,7 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     let mut shared = holding(app.iter().copied());
     let mut links = crate::region_tx::blockers(plan);
     if links == [WEIGHT] {
-        links.extend(holding([
-            (crate::height_drag::releases(plan), HEIGHT_DRAG),
-            (crate::region_tx::relays_move(plan), RELAYED),
-        ]));
+        links.extend(holding([(crate::height_drag::releases(plan), HEIGHT_DRAG)]));
     }
     let mut data = regions::data_blockers(plan);
     data.extend(holding([
@@ -74,8 +71,6 @@ pub(crate) const READER: &str = "The page has a live Markdown reader";
 pub(crate) const PANES: &str = "The routes draw in split panes";
 pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
-const RELAYED: &str =
-    "A component's action calls one that its caller passes, and an action changes the route";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";

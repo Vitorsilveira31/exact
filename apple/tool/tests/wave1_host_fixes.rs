@@ -586,7 +586,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "disabled",
             " & ~SceneFlag.disabled",
             "",
-            "an enabled action must not show the alert again",
+            "Save action.isEnabled must update to true in place",
         ),
         (
             "retry",
