@@ -52,7 +52,7 @@ opt-level = "s"
         ),
         (
             "crates/reader/Cargo.toml",
-            "[package]\nname = \"reader\"\n[dependencies]\nwords.workspace = true\n[dev-dependencies]\nsamples = { path = \"../samples\" }\n",
+            "[package]\nname = \"reader\"\n[dependencies]\nwords.workspace = true\n[dev-dependencies]\nsamples = { path = \"../samples\" }\n[target.'cfg(unix)'.dev-dependencies]\nsamples = { path = \"../samples\" }\n",
         ),
         (".cargo/config.toml", ""),
         ("rust-toolchain.toml", ""),
@@ -61,7 +61,10 @@ opt-level = "s"
             "include = [{ path = \"size.toml\" }, { path = \"absent.toml\", optional = true }]",
         ),
         ("settings/size.toml", ""),
-        ("crates/lines/Cargo.toml", "[package]\nname = \"lines\"\n"),
+        (
+            "crates/lines/Cargo.toml",
+            "[package]\nname = \"lines\"\n[workspace.dependencies]\nsamples = { path = \"../samples\" }\n",
+        ),
         ("crates/lines/src/lib.rs", ""),
         ("crates/reader/src/lib.rs", ""),
         ("crates/words/Cargo.toml", "[package]\nname = \"words\"\n"),
@@ -239,6 +242,7 @@ fn a_release_covers_each_crate_whose_code_runs_in_the_build() {
         (library, "[lib]\nproc_macro = true\n", true),
         (library, "[lib]\ncrate-type = [\"proc-macro\"]\n", true),
         (script, "", true),
+        (&script.replace('-', "_"), "", true),
         (&format!("{library}{macros}"), "", true),
     ] {
         for (name, rest) in [("reader", reader), ("words", words)] {

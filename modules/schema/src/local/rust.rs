@@ -56,8 +56,10 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         };
         tree(&dir, &mut files, 0, skip)?;
         // Cargo reads these of the provider alone.
-        for table in ["patch", "dev-dependencies"] {
-            manifest.remove(table);
+        for (kind, table) in dependencies(&mut manifest) {
+            if ["patch", "dev-dependencies"].contains(&kind.as_str()) {
+                table.clear();
+            }
         }
         crates.extend(local_crates(&dir, &mut manifest, &mut files, runs)?);
     }
@@ -147,13 +149,14 @@ pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
     for targets in ["bin", "bench", "example", "test"] {
         manifest.remove(targets);
     }
-    dependencies(&mut manifest, &mut |_, _, entry| {
-        if let Some(path) = entry.get_mut("path") {
-            let named = path.as_str().ok_or("a dependency's path is a string")?;
-            *path = Toml::String(utf8(&absolute(&dir.join(named))?)?.into());
+    for (_, table) in dependencies(&mut manifest) {
+        for (_, entry) in table.iter_mut() {
+            if let Some(path) = entry.get_mut("path") {
+                let named = path.as_str().ok_or("a dependency's path is a string")?;
+                *path = Toml::String(utf8(&absolute(&dir.join(named))?)?.into());
+            }
         }
-        Ok(())
-    })?;
+    }
     manifest.insert(
         "lib".into(),
         Toml::Table(toml::toml! {
@@ -209,43 +212,29 @@ fn scripted(dir: &Path, manifest: &Table) -> bool {
     }
 }
 
-/// Call `visit` with the table, name and value of each dependency that can be a local crate.
-fn dependencies(
-    manifest: &mut Table,
-    visit: &mut dyn FnMut(&str, &str, &mut Toml) -> Result<(), String>,
-) -> Result<(), String> {
-    const KINDS: [&str; 3] = ["dependencies", "build-dependencies", "dev-dependencies"];
-    let mut tables = Vec::new();
-    for (key, value) in manifest.iter_mut() {
-        let Some(table) = value.as_table_mut() else {
-            continue;
-        };
-        match key.as_str() {
-            "target" => {
-                for value in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
-                    tables.extend(
-                        value
-                            .iter_mut()
-                            .filter(|(kind, _)| KINDS.contains(&kind.as_str())),
-                    );
-                }
-            }
-            "workspace" => tables.extend(table.iter_mut().filter(|(kind, _)| *kind == KINDS[0])),
-            "patch" => tables.extend(table.iter_mut()),
-            kind if KINDS.contains(&kind) => {
-                for (name, entry) in table.iter_mut() {
-                    visit(kind, name, entry)?;
-                }
+/// The tables of `manifest` that can name a local crate, each with its kind. Cargo also takes an
+/// underscore in a kind.
+fn dependencies(manifest: &mut Table) -> Vec<(String, &mut Table)> {
+    let mut found = Vec::new();
+    for (key, table) in tables(manifest) {
+        let kind = key.replace('_', "-");
+        match kind.as_str() {
+            "dependencies" | "build-dependencies" | "dev-dependencies" => found.push((kind, table)),
+            "target" => found.extend(tables(table).flat_map(|(_, table)| dependencies(table))),
+            "patch" => found.extend(tables(table).map(|(_, table)| (kind.clone(), table))),
+            "workspace" => {
+                let shared = tables(table).filter(|(key, _)| *key == "dependencies");
+                found.extend(shared.map(|(_, table)| (kind.clone(), table)));
             }
             _ => {}
         }
     }
-    for (kind, table) in tables {
-        for (name, entry) in table.as_table_mut().into_iter().flatten() {
-            visit(kind, name, entry)?;
-        }
-    }
-    Ok(())
+    found
+}
+
+fn tables(table: &mut Table) -> impl Iterator<Item = (&String, &mut Table)> {
+    let entries = table.iter_mut();
+    entries.filter_map(|(key, value)| Some((key, value.as_table_mut()?)))
 }
 
 /// The folders of the crates that the crate in `dir` names, each with whether its code can run in
@@ -264,20 +253,26 @@ fn local_crates(
         (dir.to_owned(), Table::new())
     };
     let mut found = Vec::new();
-    dependencies(manifest, &mut |kind, name, entry| {
-        let (base, entry) = match entry.get("workspace") {
-            Some(_) => match shared.get("dependencies").and_then(|d| d.get(name)) {
-                Some(entry) => (root.as_path(), entry),
-                None => return Ok(()),
-            },
-            None => (dir, &*entry),
+    for (kind, table) in dependencies(manifest) {
+        let runs = match kind.as_str() {
+            // A crate that a workspace shares counts where another one takes it.
+            "workspace" => continue,
+            "dependencies" | "dev-dependencies" => runs,
+            _ => true,
         };
-        if let Some(path) = entry.get("path").and_then(Toml::as_str) {
-            let linked = ["dependencies", "dev-dependencies"].contains(&kind);
-            found.push((base.join(path), runs || !linked));
+        for (name, entry) in table.iter() {
+            let (base, entry) = match entry.get("workspace") {
+                Some(_) => match shared.get("dependencies").and_then(|d| d.get(name)) {
+                    Some(entry) => (root.as_path(), entry),
+                    None => continue,
+                },
+                None => (dir, entry),
+            };
+            if let Some(path) = entry.get("path").and_then(Toml::as_str) {
+                found.push((base.join(path), runs));
+            }
         }
-        Ok(())
-    })?;
+    }
     Ok(found)
 }
 
