@@ -202,10 +202,10 @@ impl Library {
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
             .arg("profile.release.panic=\"unwind\"")
-            // Cargo's record then has a relative path for what the build makes in this folder,
-            // and an absolute one for each input, whatever a configuration file says.
             .args(["--config", &format!("build.build-dir={folder}")])
-            .args(["--config", &format!("build.dep-info-basedir={folder}")])
+            // Cargo shortens the paths in its record that lead into this folder, without the detours
+            // on the way. No path leads into a file, so each one stays as the code has it.
+            .args(["--config", "build.dep-info-basedir=\"/dev/null\""])
             .arg("--manifest-path")
             .arg(stage.join("Cargo.toml"))
             .arg("--target-dir")
@@ -294,19 +294,17 @@ impl Library {
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         // What the build makes in its own folders is no input. A script can lead a path out of them
-        // by `..` or a link, so look at where the path ends.
+        // by `..` or a link, and back, so look at each step.
         let target = stage.with_file_name("target");
         let inside = |path: &Path| path.starts_with(stage) || path.starts_with(&target);
-        let leaves = |path: &Path| path.is_symlink() || path.ends_with("..");
-        let made = |path: &Path| match path.canonicalize() {
-            _ if !inside(path) => false,
+        let stays = |step: &Path| match step.canonicalize() {
             Ok(place) => inside(&place),
-            Err(_) => !path.ancestors().any(leaves),
+            Err(_) => !step.is_symlink() && !step.ends_with(".."),
         };
-        let read: BTreeSet<_> = recorded(&text)
-            .map(|path| target.join(path))
-            .filter(|path| !made(path))
-            .collect();
+        let made = |path: &Path| {
+            inside(path) && path.ancestors().take_while(|step| inside(step)).all(stays)
+        };
+        let read: BTreeSet<_> = recorded(&text).filter(|path| !made(path)).collect();
         let reported: BTreeSet<_> = read.iter().flat_map(|path| path.canonicalize()).collect();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
@@ -331,7 +329,7 @@ impl Library {
         // It does not cover the name of the folder that holds the app and its crates, or of one
         // above it.
         let home = local::rust::home(&self.directory, &self.inputs)?;
-        let stays = |above: &Path| {
+        let returns = |above: &Path| {
             let folder = above.parent().and_then(|path| path.canonicalize().ok());
             folder.is_some_and(|folder| {
                 folder != home
@@ -344,7 +342,7 @@ impl Library {
         let nearest = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
         let covered = |path: &Path| {
             nearest(path).is_some_and(|place| self.inputs.contains(&place))
-                && path.ancestors().filter(|p| p.ends_with("..")).all(stays)
+                && path.ancestors().filter(|p| p.ends_with("..")).all(returns)
                 && !path.ancestors().any(Path::is_symlink)
                 && !local::rust::left_out(path)
         };
@@ -414,7 +412,6 @@ fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
             }
             found
         })
-        .filter(|path| !path.is_empty())
         .map(PathBuf::from)
 }
 

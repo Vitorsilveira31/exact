@@ -556,6 +556,7 @@ fn a_dependency_generates_code_from_its_own_files() {
     for folder in ["list", ".", "src/../list"] {
         build(folder).unwrap();
     }
+    let target = app.canonicalize().unwrap().join("target");
     let elsewhere = tempfile::tempdir().unwrap();
     let alias = elsewhere.path().join("app");
     std::os::unix::fs::symlink(app, &alias).unwrap();
@@ -568,10 +569,8 @@ fn a_dependency_generates_code_from_its_own_files() {
         &format!("{}/words/list", alias.display()),
         "../shared/../words/list",
         &format!("../../{}/words/list", app.file_name().unwrap().display()),
-        &format!(
-            "{}/target/../words/list",
-            app.canonicalize().unwrap().display()
-        ),
+        &format!("{}/../words/list", target.display()),
+        &format!("{}/../shared/../target/absent.txt", target.display()),
     ] {
         let error = build(outside).unwrap_err();
         let expected = format!("{outside}, which the release does not cover");
@@ -681,29 +680,31 @@ fn a_build_reads_nothing_else_through_its_own_folder() {
     ] {
         std::os::unix::fs::symlink(to, out.join(link)).unwrap();
     }
-    let check = |path: &str| {
+    let check = |path: &Path| {
         let record = app.join("notes.d");
-        fs::write(&record, format!("notes.a: {path}\n")).unwrap();
+        fs::write(&record, format!("notes.a: {}\n", path.display())).unwrap();
         library.check_inputs(&record, "", &app.join("stage"), &BTreeMap::new())
     };
-    let source = "modules/notes/rust/lib.rs";
-    for path in ["out/words.rs", "out/absent.rs", "out/same.rs"] {
-        check(path).unwrap();
+    for path in ["words.rs", "absent.rs", "same.rs", "../out/words.rs"] {
+        check(&out.join(path)).unwrap();
     }
-    check(&format!("{}/{source}", app.display())).unwrap();
+    let source = "modules/notes/rust/lib.rs";
+    check(&app.join(source)).unwrap();
     let above = app.parent().unwrap();
     let back = above.join("..").join(above.file_name().unwrap());
-    let back = back.join(app.file_name().unwrap());
-    // Cargo's record has a full path for one that leaves the folder by `..`.
     for path in [
-        "out/notes/lib.rs",
-        "out/later.rs",
-        &format!("{}/../../{source}", out.display()),
-        &format!("{}/absent/../../../{source}", out.display()),
-        &format!("{}/modules/../target/out/words.rs", app.display()),
-        &format!("{}/{source}", back.display()),
+        // Cargo leaves nothing of a path to its own base folder.
+        PathBuf::new(),
+        out.join("notes/lib.rs"),
+        out.join("later.rs"),
+        out.join("../..").join(source),
+        out.join("absent/../../..").join(source),
+        out.join("../../modules/../target/out/words.rs"),
+        out.join("notes/../../../target/out/words.rs"),
+        app.join("modules/../target/out/words.rs"),
+        back.join(app.file_name().unwrap()).join(source),
     ] {
-        assert!(check(path).is_err(), "{path}");
+        assert!(check(&path).is_err(), "{}", path.display());
     }
 }
 
