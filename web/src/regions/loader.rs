@@ -86,8 +86,8 @@ pub(super) fn loader(
     let source = loader_template(template, fallback, aliases, single, redirects, integrity);
     let source = crate::routes::select_template(&source, "literal", literal_build);
     let source = source.replace("/*external*/", &crate::routes::external_guard(plan, "a"));
-    // A guard can read the fragment of the page that a link opens.
-    let part = plan.facts.route_options.stack_hash && !plan.route_guards.is_empty();
+    // The page that a link opens can read its fragment, and so can its guard.
+    let part = plan.facts.route_options.stack_hash;
     let source = source.replace("/*region.part*/", pick(part, "+url.hash"));
     let source: String = source.lines().map(str::trim).collect();
     // The press loader is one module an app's documents share: each passes its root, its state

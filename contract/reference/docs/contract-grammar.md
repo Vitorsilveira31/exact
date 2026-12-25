@@ -44,6 +44,11 @@ others are called as functions.
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
 | `sqrt(x)` | Number. The correctly rounded square root preserves negative zero and gives NaN for negative inputs. | `sqrt(25)` is `5` |
+| `cbrt(x)` | Number. The correctly rounded real cube root keeps the sign of its input, including negative zero. | `cbrt(-8)` is `-2` |
+| `exp(x)` | Number. Raises e to the power `x`. | `exp(0)` is `1` |
+| `log(x)` | Number. Natural logarithm. Zero gives negative infinity and negative inputs give NaN. | `log(1)` is `0` |
+| `pow(x, y)` | Number. Raises `x` to the power `y`. A negative finite base with a fractional exponent gives NaN. A zero exponent gives 1. | `pow(2, 3)` is `8` |
+| `atan2(y, x)` | Number. Angle in radians from the positive x-axis to `(x, y)`, from −π to π. The signs of both zeros matter. | `atan2(0, -0)` is `3.141592653589793` |
 | `sin(rad)` | Number. Sine in radians, with the same digits on every host, including the web. | `sin(0)` is `0` |
 | `cos(rad)` | Number. Cosine in radians, computed as `sin` is. A point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`. | `cos(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |

@@ -60,6 +60,22 @@ pub trait DataPath {
     fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
 }
 
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// The milliseconds the source of `cap`'s live request allows, for a host that would
+    /// otherwise stop the transfer sooner. The engine ends the request itself.
+    pub fn request_limit(&self, cap: &Capability) -> Option<u32> {
+        if !self.plan.has_timeouts() {
+            return None;
+        }
+        let (HttpOwner::Resource(name) | HttpOwner::Mutation(name)) = self.http_owner(cap)?;
+        self.plan.timeout_named(name)
+    }
+}
+
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<false, EDITS, ROUTES, SELECT>
 {

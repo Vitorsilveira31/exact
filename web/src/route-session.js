@@ -108,31 +108,63 @@ function readRecord(){
 const routeAfNum=s=>{const n=Number(s);return Number.isSafeInteger(n)&&n>=0?n:-1;};
 function routeAfRead(){let raw=null;try{raw=localStorage.getItem(routeAfKey);}catch{}if(!raw)try{raw=sessionStorage.getItem(routeAfKey);}catch{}if(!raw)return null;try{const p=JSON.parse(raw);if(p&&routeAfNum(p.g)>=0)return p;}catch{}const n=routeAfNum(raw);return n>=0?{g:String(n),n:'',u:'/'}:null;}
 let routeAuthGen=routeAfRead()?.g||'0',routeFenceBusy=false/*local-fence{*/,routeFenceNext/*}else{*//*}local-fence*/;
-function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false);};return c;}catch{return null;}}
-let routeAfBc=routeAfOpenBc();
-/*local-fence{*/function routeFenceBump(){
+function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)/*asks{*/if(d.done)routeFenceDone(d.w);else/*}else{*//*}asks*/ routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);};return c;}catch{return null;}}
+let routeAfBc=routeAfOpenBc(),routeCleared;
+/*asks{*/let routeWaiting=0;
+function routeForget(){/*forgets{*/keptDrop();/*}else{*//*}forgets*/}
+function routeFenceWait(on){
+  clearTimeout(routeWaiting);
+  routeWaiting=on?setTimeout(()=>{routeWaiting=setTimeout(routeFenceDone,55000);routeFenceAsk();},5000):0;
+}
+function routeFenceDone(wait){if(!wait)routeFenceWait(false);routeFenceAsk();}
+function routeFenceAsk(){routeAsk='now';if(published&&!routeFenceBusy)turn(()=>{/*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/});}
+/*}else{*//*}asks*//*fence-calls{*/let routeCalls=[];
+const routeRuns=()=>mutations.flatMap(m=>[...m.active,...m.waiting]);
+function routeFenceTell(w){try{routeAfBc?.postMessage({n:routeTabNonce,done:true,w});}catch{}}
+/*}else{*//*}fence-calls*//*local-fence{*/function routeFenceBump(){
   if(routeFenceBusy)return;
   const cur=routeAfNum(routeFenceNext||routeAuthGen);
   routeFenceNext=String(Math.max(cur+1,Date.now()));
 }
 function routeFenceCommit(){
   const payload={g:routeFenceNext,n:routeTabNonce,u:routeTop()[2]};
+  /*fence-calls{*/routeCalls=routeRuns();if(routeCalls.length)payload.w=true;/*}else{*//*}fence-calls*/
+  /*asks{*/routeFenceWait(payload.w);routeForget();/*}else{*//*}asks*/
   routeFenceNext=null;
   routeAuthGen=payload.g;
-  if(typeof routeSettled!=='undefined')routeSettled.clear();
+  /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
   const raw=JSON.stringify(payload);
   try{localStorage.setItem(routeAfKey,raw);}catch{try{sessionStorage.setItem(routeAfKey,raw);}catch{}}
   try{routeAfBc?.postMessage(payload);}catch{}
 }
-/*}else{*//*}local-fence*/function routeFenceSync(gen,url,cleared){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;routeAuthGen=String(ng);if(typeof routeSettled!=='undefined')routeSettled.clear();if(!published||routeFenceBusy)return;
+/*}else{*//*}local-fence*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;routeAuthGen=String(ng);if(cleared)routeCleared=routeAuthGen;
+  /*asks{*/routeSettled=new Set();routeAsk=wait?'later':'now';routeFenceWait(wait);/*}else{*//*}asks*/
+  if(!published||routeFenceBusy)return;
   /*split-blur{*/if(turn.waits){
     const arrived=turn.waits.arrival;
     turn.waits=null;
     if(arrived)turn.receive({navigationType:'traverse'});
   }/*}else{*//*}split-blur*/
-  let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();if(typeof routeAdmit==='function'&&top&&!cleared){try{const curD=routeURL(top[2],true),adm=routeAdmit(curD);if(!adm.redirected&&!adm.held&&(!nav.tabs||nav.tabs.every(t=>t[1].every(e=>{const a=routeAdmit(routeURL(e[2],true));return !a.redirected&&!a.held;}))))return;}catch{}}routeFenceBusy=true;try{turn(()=>{nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);});}catch{}finally{routeFenceBusy=false;}}
-function routeFencePoll(){const rec=routeAfRead();if(!rec&&routeAuthGen!=='0'){routeFenceSync(null,'/',true);return;}if(rec&&rec.n!==routeTabNonce&&routeAfNum(rec.g)>routeAfNum(routeAuthGen))routeFenceSync(rec.g,rec.u,false);}
-if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*}auth-fence*/
+  let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();
+  /*asks{*/let stays=false;/*}else{*//*}asks*/
+  if(typeof routeAdmit==='function'&&top&&!cleared){try{
+    if([nav.stack,...(nav.tabs??[]).map(t=>t[1])].every(stack=>stack.every(e=>{
+      const {redirected,held}=routeAdmit(routeURL(e[2],true));
+      return !redirected&&!held;
+    })))/*asks{*/stays=true;/*}else{*/return;/*}asks*/
+  }catch{}}
+  routeFenceBusy=true;try{turn(()=>{
+    /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
+    /*asks{*/if(stays)return;/*}else{*//*}asks*/
+    nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);
+  });}catch{}finally{routeFenceBusy=false;}}
+function routeFencePoll(){
+  const rec=routeAfRead();
+  if(!rec){if(routeAuthGen!=='0'&&routeAuthGen!==routeCleared)routeFenceSync(null,'/',true);}
+  else if(rec.n!==routeTabNonce&&routeAfNum(rec.g)>routeAfNum(routeAuthGen))routeFenceSync(rec.g,rec.u,false/*asks{*/,rec.w/*}else{*//*}asks*/);
+  /*asks{*/if(routeWaiting)routeFenceAsk();/*}else{*//*}asks*/
+}
+if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{/*fence-calls{*/if(routeCalls.length)routeFenceTell(true);/*}else{*//*}fence-calls*/try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*}auth-fence*/
 function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/){
   const old=published?record=readRecord():current(),state={/*startup{*/scope:routeScope,router:published,/*}else{*//*cold-continuation{*/scope:routeScope,/*}else{*//*}cold-continuation*//*}startup*//*commit-blur{*/...arrival,/*}else{*//*}commit-blur*/...old,...fields/*auth-fence{*/,authGen:/*local-fence{*/fields.router&&routeFenceNext||/*}else{*//*}local-fence*/routeAuthGen/*}else{*//*}auth-fence*/};
   /*owner-kept{*//*startup{*/state.kept??=keptCopy();/*}else{*//*}startup*//*}else{*//*}owner-kept*/

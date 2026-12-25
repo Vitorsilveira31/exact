@@ -539,10 +539,15 @@ grow = [
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
+  [3, "A live resource that waits after a failure asks again at once when the browser is back online or the page returns."],
+  [24, "A web build prints the size of its largest page, as it is and compressed."],
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
   [2, "Move the scope and the entry points out of the web expressions."],
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
+  [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
+  [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
 ]
 
 [[piece]]
@@ -736,6 +741,7 @@ grow = [
   [3, "Android checks warn at each animation the host accepts and does not play."],
   [138, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
+  [3, "A web build prints the size of its largest page, as it is and compressed."],
 ]
 
 [[piece]]
@@ -1821,6 +1827,11 @@ grow = [
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
   [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [26, "A recycled image view keeps its drawn symbol when the entering item shows the same one, because UIKit draws a symbol again whenever its image or size changes."],
+  [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
+  [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
+  [27, "Continues a dialog's solid surface through its iOS sheet."],
+  [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
 ]
 
 [[piece]]
@@ -2806,6 +2817,7 @@ grow = [
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [1, "A live resource starts its waits again after the page returns."],
   [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [12, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [126, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
@@ -2816,7 +2828,9 @@ grow = [
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
-  [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
+  [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
 ]
 
 [[piece]]
@@ -4209,7 +4223,6 @@ grow = [
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
-  [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4261,7 +4274,6 @@ grow = [
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
-  [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -5058,6 +5070,7 @@ grow = [
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
+  [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
@@ -5614,8 +5627,10 @@ grow = [
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
+  [40, "A macOS script report gives the reason for each step it missed."],
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
+  [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
 [[piece]]

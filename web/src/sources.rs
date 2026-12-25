@@ -19,7 +19,8 @@ mod topology;
 pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
-    omit_unread_viewport, platform, platforms, subscription_only, viewport_placeholder,
+    guard_sources, guards_wait, omit_unread_viewport, platform, platforms, renumber_guards,
+    subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -288,7 +289,8 @@ fn spent(
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
-    // A refused answer can leave a queued send ready. The ordinary turn scans it.
+    // A refused answer can leave a queued send ready, or end a sign-out that the other windows wait
+    // for. The ordinary turn sees both.
     let recovery = retry_turn(plan);
     let reuse = recovery_gates.is_some();
     let clock = pick(
@@ -569,6 +571,7 @@ fn retry_turn(plan: &Plan) -> bool {
     queued(plan)
         || !plan.mutation_failures.is_empty()
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 

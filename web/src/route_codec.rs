@@ -264,7 +264,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         return Ok(String::new());
     }
     let mut by_route = std::collections::BTreeMap::<&str, Vec<String>>::new();
-    let mut has_settled = false;
+    let has_settled = crate::resource::sources::guards_wait(plan);
     let mut forwards_next = false;
     for g in &plan.route_guards {
         let Some(route) = plan.routes.get(g.route.0 as usize) else {
@@ -280,7 +280,6 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         forwards_next |= accepts_next;
         let pred_js = crate::expr::expr(plan, g.predicate)?;
         let res_ids = plan.route_guard_resources(g);
-        has_settled |= !res_ids.is_empty();
         let res_js = comma(res_ids.iter());
         by_route
             .entry(plan.str(route.name))
@@ -299,7 +298,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .map(|idx| format!("s{idx}=v;"))
             .unwrap_or_default();
         js.push_str(&format!(
-            "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
+            "var routeSettled=new Set(),routeAsk;let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
     js.push_str("const routeGuards=new Map([");
@@ -310,9 +309,32 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
     js.push_str("]);");
+    // A refused first page of another tab resets the router, which signals the other windows. After
+    // a reset or a signal (`routeRefused`) they know, so that a page that is still refused sends no
+    // signal, and resets only if the page that its guard names is not open. One such page is enough:
+    // guards that name two pages would otherwise take turns.
+    let reset = super::operations(plan).reset;
+    let (mut refusals, mut before_reset, mut after_reset, mut note_refusal) =
+        ("", String::new(), "", "");
+    if super::refusable_tabs(plan) {
+        js.push_str("let routeRefused=false;");
+        let (told, note) = if reset {
+            after_reset = "if(told)routeFenceNext=sent;";
+            (
+                "(routeRefused||routeFenceNext)",
+                "const told=routeRefused||routeFenceNext,sent=routeFenceNext;",
+            )
+        } else {
+            ("routeRefused", "routeRefused=true;")
+        };
+        refusals = "let refused=false;";
+        before_reset =
+            format!("if(refused||={told}&&nav.stack.at(-1)[1]===adm.row.name)break;{note}");
+        note_refusal = "routeRefused=refused;";
+    }
     let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
         (
-            if super::operations(plan).reset {
+            if reset {
                 "if(g[3].length&&(routeFenceNext||!g[3].every(r=>routeSettled.has(r))))return {...cur,held:true};"
             } else {
                 "if(g[3].length&&!g[3].every(r=>routeSettled.has(r)))return {...cur,held:true};"
@@ -365,17 +387,17 @@ if(adm.held){{{set_hold_true}return;}}\
 if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}break;}}\
 }}\
 if(nav.tabs){{\
-let tabs=nav.tabs,cloned=false;\
+let tabs=nav.tabs,cloned=false;{refusals}\
 for(let ti=0;ti<tabs.length;ti++){{\
 const t=tabs[ti];\
 if(t[0]===nav.tab)continue;\
 for(let i=0;i<t[1].length;i++){{\
 const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
+if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{before_reset}{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{after_reset}return;}}break;}}\
 }}\
 }}\
-if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});\
+if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});{note_refusal}\
 }}\
 {set_hold_false}}}"
     ));

@@ -1057,6 +1057,16 @@ impl<'p> Plan<'p> {
         })
     }
 
+    /// Every arm around children that a component shows more than once.
+    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
+        self.component_use_frames
+            .iter()
+            .filter_map(|frame| self.fill_call(frame.slot_arm?))
+            .filter(|u| self.keyed_fills().contains(&u.def))
+            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
+            .map(|(arm, _)| arm)
+    }
+
     pub(crate) fn repeat_regions(
         &self,
         arm: Option<ArmsId>,

@@ -444,6 +444,9 @@ fn fold(
         }
         folded.resource_pages[i].resource = resource;
     }
+    crate::resource::sources::renumber_guards(&mut folded, |id| {
+        positions[id as usize].map(|place| place.0)
+    });
     folded.validate().map_err(|error| error.to_string())?;
     Ok(folded)
 }

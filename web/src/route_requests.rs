@@ -467,7 +467,9 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
 }
 
 pub(crate) fn refreshable(plan: &Plan) -> bool {
-    !scalar_reads(plan) || has_refresh(plan)
+    !scalar_reads(plan)
+        || has_refresh(plan)
+        || !crate::resource::sources::guard_sources(plan).is_empty()
 }
 
 /// Only the scalar resource gates can omit the refresh set. The fallback

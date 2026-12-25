@@ -565,13 +565,15 @@ for(const suffix of ['','-release']){
   },mutate,"document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();(${singleTimer})();window.fetch=async()=>Response.json({ok:true})`);
   const reset=[['store','/login','/login',true],['message','/login','/login',true]];
-  const sent=[['POST','/login']];
+  // The guard's source is asked when the sign-out request has ended. The last message says so.
+  const sent=[['POST','/login'],['GET','/login']],done=['message','/login',null,false];
   expect(await run('pause')).toEqual(['/','true',['home'],'none','/',[],0,[],[]]);
-  expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',reset,1,sent,[]]);
+  expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',
+   [...reset,done],1,sent,[]]);
   const timer=await run('sign-out',s=>once(s,'if(beforeRoute===','if(true||beforeRoute==='));
   expect(timer).toEqual(['/login','true',['home'],'none','/login',reset,0,[],[]]);
   const failed=await run('sign-out',s=>once(s,'catch(error){queueMicrotask(','catch(error){throw error;queueMicrotask('));
-  expect(failed).toEqual(['/login','true',['home'],'none','/login',reset,1,sent,[]]);
+  expect(failed).toEqual(['/login','true',['home'],'none','/login',reset,1,sent.slice(0,1),[]]);
  });
 }
 for(const name of ['blur-guard-window','blur-guard-window-release']){
@@ -645,7 +647,7 @@ for(const name of ['blur-guard-save','blur-guard-save-release']){
   expect(signedOut).toEqual(['/login','/login','/',['home','login'],'false',true,published('/login'),[]]);
   const [wrong]=await run('reset-save',s=>once(s,'n:routeTabNonce,u:routeTop()[2]',"n:routeTabNonce,u:'/'"));
   expect(wrong[6]).toEqual([['store','/login','/',true],['message','/login','/',true]]);
-  const [advanced]=await run('prepare',s=>once(s,'routeFenceNext=null;}routeGuardEnforce();','void 0;}routeGuardEnforce();'));
+  const [advanced]=await run('prepare',s=>once(s,'routeFenceNext=null;}','void 0;}'));
   expect(advanced).toEqual(['/','/','/login',['home'],'true',true,published('/'),[]]);
   const [retained]=await run('prepare-visit',s=>once(s,'nav.next<=next||','nav.next<=next||false&&'));
   expect(retained[5]).toBe(true);
@@ -820,7 +822,11 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
  expect(await run('visit')).toEqual([home,detail]);
  expect(await run('leave')).toEqual([home,['/welcome/login',3,['home below','login'],[]]]);
  expect(await run('')).toEqual(['/detail',2,['waiting'],[]]);
- expect(await run('',s=>once(s,'routeFenceNext||!g[3].every','!g[3].every'))).toEqual(detail);
+ // Two checks refuse the old answer: the visit's own and the one that ends the turn.
+ const visited=s=>once(s,'routeFenceNext||!g[3].every','!g[3].every');
+ const ended=s=>once(s,'if(routeFenceNext)routeAsk=','if(false)routeAsk=');
+ for(const seed of [visited,ended])expect((await run('',seed))[2]).toEqual(['waiting']);
+ expect(await run('',s=>ended(visited(s)))).toEqual(detail);
  const held=await run('leave',s=>once(s,'routeHolding=saved.holding;',''));
  expect(held).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
 });

@@ -42,13 +42,62 @@ published('a component that a condition removes starts afresh when it returns',
         Counter()
 
 ${counter}`, '/',
-  async page => {
+  async (page, mode) => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('2');
     await press(page, 'Toggle');
     await page.getByTestId('count').waitFor({state: 'detached'});
     await press(page, 'Toggle');
     expect(await text(page, 'count')).toBe('0');
+    if (mode === 'release') {
+      expect(await page.evaluate(() => '_rows' in document.body)).toBe(false);
+    }
+  });
+
+published('a removed child restarts when a wrapper shows its count twice',
+  'fresh-repeated-children', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      Twice():
+        text \`\${count}\` testId="first"
+      Twice():
+        text \`\${count}\` testId="second"
+
+component Twice:
+  slot
+  view:
+    column:
+      children
+      children
+`, '/',
+  async page => {
+    const counts = async () => [
+      ...await page.getByTestId('first').allTextContents(),
+      ...await page.getByTestId('second').allTextContents(),
+    ];
+    await press(page, 'Add');
+    await press(page, 'Add');
+    expect(await counts()).toEqual(['2', '2', '2', '2']);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual([]);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual(['0', '0', '0', '0']);
   });
 
 published('a text in a grouped list with a changing role follows its state',
@@ -361,3 +410,63 @@ ${action}
       expect(await opened(page, 'menu')).toBe(false);
     });
 }
+
+for (const [what, name, view, value] of [
+  ['text', 'text', 'text fragment(top(nav)) testId="part"', ''],
+  ['a link', 'link', 'link "Same part" href=`/other/7#${fragment(top(nav))}` testId="part"', '/other/7#'],
+]) published(`${what} of a request page follows the fragment of its address`, `fragment-${name}`, `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+  other "/other/:id" render=request
+component App:
+  view:
+    column:
+      h1 top(nav).name
+      ${view}
+      link "Second" href="/item/7#second"
+`, '/item/7#first', async page => {
+  const shows = part => page.waitForFunction(value => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node.getAttribute('href') ?? node.textContent) === value;
+  }, value + part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+});
+
+published('a link of a small page opens a page with its fragment', 'fragment-opened', `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`Count \${count}\`
+      if top(nav).name == "home":
+        link "First" href="/item/7#first"
+      if top(nav).name == "item":
+        text fragment(top(nav)) testId="part"
+`, '/', async page => {
+  await press(page, 'Add');
+  await page.getByText('Count 1', {exact: true}).waitFor();
+  await page.getByRole('link', {name: 'First'}).click();
+  await page.getByText('first', {exact: true}).waitFor();
+  // The page opened the link itself. A new document would start the counter again.
+  await page.getByText('Count 1', {exact: true}).waitFor();
+});
+
+published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
+  home "/" render=request
+  article "/articles/:slug" render=build pages=["intro"]
+component App:
+  view:
+    column:
+      link "Home" href="/"
+      if top(nav).name == "home":
+        text fragment(top(nav)) testId="part"
+`, '/#first', page => page.getByText('first', {exact: true}).waitFor());

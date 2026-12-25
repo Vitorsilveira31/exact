@@ -7,4 +7,4 @@ gate = true
 
 paths = ["web", "tools/browser", "apps/web-fixture/events", "apps/web-fixture/reach", "apps/hello", "apps/web-fixture/counter", "plan", "kernel", "contract", "engine", "js/value/src/declared.rs", "data/seam/src/fetches.rs"]
 
-reason = "Event dispositions, payloads, attachment hooks, trace mutations, reach-end seeds and HTTP refusal parity block. The gate also checks event and reach-end byte limits and the development pages for Hello and Counter. The full suite checks all browser fixtures, publication hashes and development pages hourly."
+reason = "Event dispositions, payloads, attachment hooks, trace mutations, reach-end seeds and HTTP refusal parity block. The gate also checks event and reach-end byte limits and the development pages for Hello and Counter. The full suite checks all browser fixtures, published files and development pages hourly."

@@ -44,7 +44,7 @@ impl Resident {
             return admission.finish().map(|()| None);
         }
         crate::raise_open_file_limit();
-        let worker = exact_engine_carrier::built(app);
+        let worker = exact_engine_carrier::built(app, &contract::root::checkout());
         if let Err(error) = &worker {
             let (id, names) = (&manifest.id, names.join(", "));
             let message =

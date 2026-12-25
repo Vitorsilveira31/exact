@@ -18,6 +18,47 @@ pub(crate) fn full_transaction() -> String {
 }
 
 #[test]
+fn a_refused_turn_puts_back_every_note_of_the_guards() {
+    let plan = contract::compile(
+        r#"type Session = { signedIn: bool }
+source load() -> Session:
+  url "https://session.example/now"
+source end() -> Session:
+  method "POST"
+  url "https://session.example/out"
+routes nav:
+  tab home "/" render=client
+  tab account "/account" render=client:
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = load() as shape Session else empty()
+  mutation ended as shape Session
+  action out:
+    send ended = end()
+    nav = reset(nav, "/login")
+  view:
+    button "Sign out" press=out
+"#,
+    )
+    .unwrap();
+    let hooks =
+        std::collections::BTreeMap::from(guarded_turn(&crate::plan::Plan::new(&plan)).unwrap());
+    for (hook, notes) in [("guard", 3), ("hold", 3)] {
+        let restored = &hooks[format!("/*{hook}.restore*/").as_str()];
+        let saved = hooks[format!("/*{hook}.save*/").as_str()].split_terminator(',');
+        let saved: Vec<_> = saved.map(|note| note.split_once(':').unwrap()).collect();
+        assert_eq!(saved.len(), notes);
+        for (name, note) in saved {
+            assert!(
+                restored.contains(&format!("{note}=saved.{name};")),
+                "{note}"
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_omitted_style_hooks_refuse_absent_and_duplicate_anchors() {
     let runtime = include_str!("host-dev.js");
     for anchor in [STYLE_LOOKUP, STYLE_READ] {

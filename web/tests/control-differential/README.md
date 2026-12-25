@@ -121,21 +121,7 @@ An unread text field is readonly by default, so the unread and cold route
 fixtures set `readonly=false`. Such a field keeps its draft through an accepted
 turn that owes it no write (LLP 1172.011.000 §6).
 
-The editor ledger records the exact observed value at each awaited step.
+`awaited-editor.json` records the exact observed value at each awaited step.
 The check refuses changed observations and entries whose discrepancy disappears.
 Both builds still await an unread draft and an active composition that survive
 activation, and a value attribute that follows a resource answer.
-
-The publication ledger pins the complete artifact set of each generated fixture
-without an unread text binding. It also pins the text, select and checkbox
-input-only pages and the direct cold route, with raw and quality-11 Brotli
-measurements. Brotli sizes depend on the Bun version, so record them with the
-version in `package.json`. The app census check compares every artifact in both
-publication modes with its recorded publication. The slots fixture records the
-keyed non-routed lowering in both modes. The fixture and app census checks use
-the same publisher as the CLI.
-
-The dialog pages in the release archive and the two app census pins include the
-action buffer that prevents a refused dialog turn from delivering focus actions.
-Routed pages that stage early control observations discard the batch in turn
-rollback. The app census records this code in both modes.

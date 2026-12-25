@@ -1084,9 +1084,10 @@ where
     }
 
     fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion.menu_binding(&self.snapshot, node, |n| {
-            self.navigation.covered(&self.snapshot, n)
-        })
+        self.companion
+            .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {

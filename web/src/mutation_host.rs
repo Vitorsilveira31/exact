@@ -799,11 +799,86 @@ pub(super) fn trim(
     }
 }
 
+/// Notes which sources of the guards have answered (`routeSettled`), before a turn asks the guards.
+///
+/// After a sign-out, here (`routeFenceNext`) or in another window, no answer counts, not even one that
+/// is on its way. Every source is requested again (`routeAsk`), at once or `later`, since a request
+/// could reach the server before the one that signs out (`routeCalls`). This window waits for its
+/// calls and tells the others when one has ended. Any of them can be the one that signs out, so only
+/// the end of the last one ends the waiting (`routeWaiting`). Until then a window also asks after
+/// five seconds, when the visitor needs the answer, and for the last time after a minute. A request
+/// that the app itself makes in the meantime counts. If the answer is a failure, the source starts
+/// anew.
+fn note_answers(plan: &Plan, fence: bool) -> Checked<String> {
+    let sources = crate::resource::sources::guard_sources(plan);
+    if sources.is_empty() {
+        return Ok(String::new());
+    }
+    let (mut first, mut failed) = (String::new(), "row.failed".to_owned());
+    for &id in &sources {
+        let row = &plan.resources[id as usize];
+        // The account states its own error, and a sign-out clears it.
+        if plan.str(row.source) == "exactAccount" {
+            failed += &format!("&&i!=={id}");
+            continue;
+        }
+        let value = exact_plan_analysis::resource_placeholder(plan, row, &[], false)
+            .ok_or("a guard's source has no first value")?;
+        first += &format!("{id}:{},", crate::resource::sources::value(&value)?);
+    }
+    // `current` compares with the arguments of the last answer, which no longer counts either.
+    let current = &crate::resource::sources::failures(plan).current;
+    let forget = pick(
+        sources.iter().any(|&id| current.contains(&(id as usize))),
+        "source.answered=null;",
+    );
+    let sources = crate::resource::comma(sources.iter());
+    let mut note = String::new();
+    if crate::routes::fence_calls(plan) {
+        let told = pick(crate::routes::refusable_tabs(plan), "routeRefused=true;");
+        note.push_str(&format!(
+            "if(routeFenceNext)routeAsk=routeRuns().length?'later':'now';\
+else if(routeCalls.length){{const runs=routeRuns(),left=routeCalls.filter(c=>runs.includes(c));\
+if(left.length<routeCalls.length){{routeCalls=left;if(!left.length)routeFenceWait(false);routeAsk='now';{told}routeFenceTell(left.length>0);}}}}"
+        ));
+    } else {
+        note.push_if(fence, "if(routeFenceNext)routeAsk='now';");
+    }
+    // The visitor opens a page with a guard and needs the answer.
+    note.push_str("if(routeWaiting&&!routeAsk&&published&&published.stack.at(-1)[0]!==routeTop()[0]&&nav.stack.some(e=>routeGuards.has(e[1])))routeAsk='now';");
+    // An answer from before can still be in the browser's storage for the next window.
+    let held = pick(fence, "&&!routeFenceNext");
+    note.push_str(&format!("if(routeAsk{held})routeForget();"));
+    // Beside a keyed resource a guard's own source has one member. `gates` hands on the member's
+    // answer, but only after the guards.
+    let (row, hand_on) = if crate::resource::sources::keyed(plan) {
+        (
+            "source.members?familyRows(source)[0]:source",
+            "source.value=row.value;",
+        )
+    } else {
+        ("source", "")
+    };
+    Ok(note
+        + &format!(
+            "routeSettled=new Set([{sources}].filter(i=>{{\
+const source=resources[i],row={row};\
+if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';if(!source.waits)forced.add(i);return false;}}\
+if(forced.has(i))source.waits=false;\
+else if(!source.waits&&row?.enabled&&!row.pending){{\
+if(source.fenced&&{failed}){{row.value=({{{first}}})[i];{forget}}}\
+source.fenced=false;{hand_on}return true;}}\
+return routeSettled.has(i);}}));routeAsk=null;"
+        ))
+}
+
 /// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
-pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
+pub(super) fn guarded_turn(plan: &Plan) -> Checked<[(&'static str, String); 5]> {
     let guards = !plan.route_guards.is_empty();
-    let settled = guards && plan.route_hold_slot().is_some();
+    let settled = crate::resource::sources::guards_wait(plan);
     let fence = guards && crate::routes::operations(plan).reset;
+    let calls = crate::routes::fence_calls(plan);
+    let refused = crate::routes::refusable_tabs(plan);
     // A field can cancel an outer reset. Compare each tentative router
     // with the last published one before guards read its generation.
     let retained = if crate::routes::expanded(plan) {
@@ -812,26 +887,50 @@ pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
         "nav.stack.some(e=>e[0]<next)"
     };
     let mut enforce = String::new();
-    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}"));
+    // A field takes back the reset of the turn around it, which has dropped the answers.
+    let asks = !crate::resource::sources::guard_sources(plan).is_empty();
+    let again = pick(asks, "if(saved.fence)routeAsk='now';");
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    if settled {
+        enforce.push_str(&note_answers(plan, fence)?);
+    }
     enforce.push_if(guards, "routeGuardEnforce();");
-    let code = |on, code: &str| pick(on, code).to_owned();
-    [
+    let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
+    Ok([
         ("/*guard.enforce*/", enforce),
         (
-            "/*guard.settled*/",
-            code(settled, "routeSettled.add(entry.resource);"),
+            "/*guard.save*/",
+            code([
+                (fence, "fence:routeFenceNext,"),
+                (calls, "calls:routeCalls,"),
+                (refused, "refused:routeRefused,"),
+            ]),
         ),
-        ("/*guard.save*/", code(fence, "fence:routeFenceNext,")),
         (
             "/*guard.restore*/",
-            code(fence, "routeFenceNext=saved.fence;"),
+            code([
+                (fence, "routeFenceNext=saved.fence;"),
+                (calls, "routeCalls=saved.calls;"),
+                (refused, "routeRefused=saved.refused;"),
+            ]),
         ),
-        ("/*hold.save*/", code(settled, "holding:routeHolding,")),
+        (
+            "/*hold.save*/",
+            pick(
+                settled,
+                "holding:routeHolding,settled:routeSettled,ask:routeAsk,",
+            )
+            .to_owned(),
+        ),
         (
             "/*hold.restore*/",
-            code(settled, "routeHolding=saved.holding;"),
+            pick(
+                settled,
+                "routeHolding=saved.holding;routeSettled=saved.settled;routeAsk=saved.ask;",
+            )
+            .to_owned(),
         ),
-    ]
+    ])
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.

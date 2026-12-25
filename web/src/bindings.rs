@@ -194,7 +194,6 @@ pub(crate) fn reachable_length(plan: &Plan) -> bool {
 }
 
 /// Whether the page caches derived values and whether it needs the binding graph.
-/// Loops, local state that can unmount and controls written by the row patcher need the graph.
 pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
     selection_by(plan, row_controls_or_local_state)
 }
@@ -216,16 +215,23 @@ pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
-/// The graph retires state owned by a condition or loop. Shared definitions
-/// already track each instance, so their synthetic arms need no graph.
+/// A small local view visits every live arm on each turn. Its instance table
+/// can retire absent slots at commit without caching the rows that read them.
 pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
+    use crate::{projection::nodes, tx_opt};
+    if nodes::discrete_control(plan) {
+        return true;
+    }
+    // Shared definitions already track their instances.
     let bodies = std::cell::LazyCell::new(|| plan.component_bodies());
-    crate::projection::nodes::discrete_control(plan)
-        || plan
-            .slots
-            .iter()
-            .filter_map(|slot| slot.owner)
-            .any(|arm| !bodies[arm.0 as usize])
+    let facts = &plan.facts;
+    plan.slots
+        .iter()
+        .any(|slot| slot.owner.is_some_and(|arm| !bodies[arm.0 as usize]))
+        && (plan.router.is_some()
+            || tx_opt::fast_scopes(plan)
+            || nodes::controlled(plan)
+            || !tx_opt::no_delivery_routed(plan, facts.development, facts.cold_region.is_some()))
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {
