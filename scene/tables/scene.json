@@ -1350,8 +1350,7 @@
       "presented": [
         "uikit"
       ],
-      "uikit_catalogue": "native",
-      "uikit_only": true
+      "uikit_catalogue": "native"
     },
     {
       "name": "Date",

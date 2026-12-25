@@ -110,14 +110,14 @@ pub fn shapes(label: &str, subject: &str) -> Vec<Case> {
 }
 // Read string tokens, not lines: a row may span lines or share a line with another.
 // Raw Contract programs are inventoried separately, never treated as URL literals.
-pub fn literals(source: &str) -> Vec<(usize, String)> {
-    fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<(usize, String)>) {
+pub fn literals(source: &str) -> Vec<String> {
+    fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
         for t in stream {
             match t {
                 proc_macro2::TokenTree::Group(g) => tokens(g.stream(), out),
                 proc_macro2::TokenTree::Literal(l) => {
                     if let Ok(s) = syn::parse_str::<syn::LitStr>(&l.to_string()) {
-                        out.push((l.span().start().line, s.value()));
+                        out.push(s.value());
                     }
                 }
                 _ => {}
@@ -136,9 +136,6 @@ fn domain(marker: &str) -> Vec<String> {
         .expect("engine URL domain moved: update reader")
         .1;
     literals(&format!("[{}]", tail.split_once(']').unwrap().0))
-        .into_iter()
-        .map(|(_, v)| v)
-        .collect()
 }
 fn prefixes() -> Vec<String> {
     let mut out = BTreeSet::new();
@@ -211,7 +208,7 @@ pub fn url_rows() -> Vec<Value> {
     ];
     let mut out = vec![];
     for file in sources {
-        for (line, text) in literals(&std::fs::read_to_string(root().join(file)).unwrap()) {
+        for text in literals(&std::fs::read_to_string(root().join(file)).unwrap()) {
             let urls: Vec<String> = if text.contains('{') {
                 template_urls(&text)
             } else if text.starts_with('/') && !text.contains(['{', '\n']) {
@@ -241,9 +238,7 @@ pub fn url_rows() -> Vec<Value> {
             } else {
                 ""
             };
-            out.push(
-                json!({"source":file,"line":line,"token":text,"urls":urls,"inapplicable":reason}),
-            );
+            out.push(json!({"source":file,"token":text,"urls":urls,"inapplicable":reason}));
         }
     }
     out

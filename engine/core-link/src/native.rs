@@ -1375,8 +1375,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
-    } else if !scene && exact_core_plan::uses_text_selection(p) {
-        "selectable paragraphs require a native Apple text presenter"
+    } else if !scene
+        && host != Some(AdmissionHost::AndroidCanvas)
+        && exact_core_plan::uses_text_selection(p)
+    {
+        "selectable paragraphs require a native text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));

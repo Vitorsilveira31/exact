@@ -49,7 +49,8 @@ final class SessionView: NSView {
   var views: [UInt32: NSView] = [:]
   var snapshot: Snapshot? = Snapshot()
   var session: SessionView? { self }
-  var fileDrops = MacFileDrops()
+  let fileDrops = MacFileDrops()
+  var importedFiles = MacImportedFiles()
   var retired = false
   var events: [SceneNativeEvent] = []
   var values: [String] = []
@@ -191,7 +192,7 @@ try MainActor.assumeIsolated {
     return stride(from: 0, to: fields.count, by: 4).map { fields[$0] }
   }
   let temporary = folder.appendingPathComponent("example.app")
-  host.fileDrops = MacFileDrops(root: temporary)
+  host.importedFiles = MacImportedFiles(root: temporary)
   let picked = temporary.appendingPathComponent("picked")
   func selections() throws -> [String] { try manager.contentsOfDirectory(atPath: picked.path) }
   func contents(_ path: String) throws -> String {
@@ -242,14 +243,14 @@ try MainActor.assumeIsolated {
 
   // A session that closes during the copy gets no drop and keeps no file.
   let closing = folder.appendingPathComponent("closing.app")
-  other.fileDrops = MacFileDrops(root: closing)
+  other.importedFiles = MacImportedFiles(root: closing)
   drag.draggingDestinationWindow = second
   drag.offer([held])
   precondition(other.localLinkDrop(drag, commit: false) == true)
   precondition(other.localLinkDrop(drag, commit: true) == true)
   waitFor { copyStarted.wait(timeout: .now()) == .success }
   other.retired = true
-  other.fileDrops.close()
+  other.importedFiles.close()
   copyMayEnd.signal()
   let abandoned = closing.appendingPathComponent("picked").path
   waitFor { (try? manager.contentsOfDirectory(atPath: abandoned))?.isEmpty == true }
@@ -277,5 +278,5 @@ try MainActor.assumeIsolated {
     precondition((try? manager.contentsOfDirectory(atPath: picked.path)) == [])
     try? manager.removeItem(at: folder)
   }
-  host.fileDrops.close()
+  host.importedFiles.close()
 }

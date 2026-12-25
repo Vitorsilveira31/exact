@@ -243,8 +243,9 @@ selection_flags! {
         key_routes: false,
         context_events: false,
         press_detail: false,
-        file_picker: false,
-        file_cancel: false,
+        file_picker: true from selection::native(plan, "File"),
+        file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         vector_clips: false,
         vector_gradients: false,
@@ -510,6 +511,11 @@ impl SelectedPlan {
 
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
+    }
+
+    /// Whether drops or file inputs give the app copies of files.
+    pub(crate) fn imports_files(&self) -> bool {
+        self.file_drops || self.archive_plan.file_picker
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {

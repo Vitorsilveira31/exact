@@ -162,7 +162,8 @@ pub(crate) fn reader_policies(
             Some(name.to_string())
         }
     };
-    let rows = policies(documents, files, map, false, true, worker.is_some(), head)?;
+    let workers = worker.is_some() || plan.facts.modules.local_workers;
+    let rows = policies(documents, files, map, false, true, workers, head)?;
     Ok((rows, worker))
 }
 

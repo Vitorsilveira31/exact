@@ -190,6 +190,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -546,6 +547,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
+    fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
@@ -582,6 +584,8 @@ object PlainStubParityTest {
                 "pressToggle",
                 "trackToggle",
                 "SliderStubKt",
+                "TextSelectionStubKt",
+                "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
@@ -629,6 +633,7 @@ object PlainStubParityTest {
             "ToggleOwner.class",
             "ToggleHit.class",
             "SliderOwner.class",
+            "SelectionOwner.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }

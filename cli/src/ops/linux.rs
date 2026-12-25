@@ -9,6 +9,7 @@ use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
+use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use serde_json::json;
@@ -482,6 +483,14 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
+    let mut modules = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let name = file?.file_name();
+        if name.to_string_lossy().starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+            modules.push((lib.join(name), 0o644));
+        }
+    }
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
@@ -525,7 +534,10 @@ fn debian(
             (lib.join("app"), 0o755),
             (lib.join("app.exact"), 0o644),
             (menu.join(format!("{id}.desktop")), 0o644),
-        ] {
+        ]
+        .into_iter()
+        .chain(modules)
+        {
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }

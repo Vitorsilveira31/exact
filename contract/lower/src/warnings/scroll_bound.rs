@@ -11,7 +11,7 @@
 //! and shrinks (`flex-shrink` above zero: one that cannot is content-tall whatever its
 //! wrapper's minimum) from a basis that is not a length, with no height or maximum
 //! that limits growth. Its wrappers are the unbroken run of flex columns that pass
-//! their content's height up. An intrinsic maximum still lets them grow. They have
+//! their content's height up. An intrinsic height or maximum still lets them grow. They have
 //! no fixed height or cap, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
 //! sizes a route). A wrapper with a zero minimum and a definite flex basis
 //! contributes that basis when its parent sizes to content. A percentage basis
@@ -31,6 +31,7 @@
 
 use super::width::{last, rows};
 use super::BOXES;
+use crate::scroll_bounds::limits_height;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_kernel_style::style::IntrinsicSize;
@@ -357,16 +358,11 @@ fn flex_column(tag: &str, rows: &[&Attr]) -> bool {
     flex && column
 }
 
-fn caps_height(value: &Expr) -> bool {
-    !matches!(value, Expr::Str(v, _) if v.trim().eq_ignore_ascii_case("none") || IntrinsicSize::parse(v).is_some())
-}
-
 /// Whether a wrapper's content height is certainly its own min-content
 /// height: a box in flow that writes nothing that bounds it.
 fn passes_content(rows: &[&Attr]) -> bool {
     let bounds = rows.iter().any(|a| match a.name.as_str() {
-        "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => caps_height(&a.value),
+        "height" | "max-height" => limits_height(&a.value),
         "aspect-ratio" | "navigationKey" | "popover" | "overflow" | "overflow-x"
         | "overflow-y" => true,
         "position" => {
@@ -401,8 +397,7 @@ fn min_height(rows: &[&Attr]) -> Option<bool> {
 fn grows_unbounded(rows: &[&Attr]) -> bool {
     let bounded = rows.iter().any(|a| match a.name.as_str() {
         "min-height" => matches!(&a.value, Expr::Str(v, _) if IntrinsicSize::parse(v).is_some()),
-        "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => caps_height(&a.value),
+        "height" | "max-height" => limits_height(&a.value),
         "position" => {
             !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
         }

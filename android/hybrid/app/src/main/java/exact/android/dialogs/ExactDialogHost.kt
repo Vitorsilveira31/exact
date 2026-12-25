@@ -686,7 +686,8 @@ internal class ExactDialogHost(
                     !awaitingRecoverySync &&
                     presented[record.spec.node] === record
                 ) {
-                    if (record.spec.closedby != 0 &&
+                    if (!(TEXT_SELECTION && record.sheetCanvas?.let { scene.endSelection(it) } == true) &&
+                        record.spec.closedby != 0 &&
                         record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
                     ) {
                         dispatchDismissDialog(record.spec.node, record.spec.generation, light = !record.spec.routed)

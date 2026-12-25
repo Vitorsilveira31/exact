@@ -164,6 +164,34 @@ fn a_list_with_a_computed_or_relative_height_is_windowed() {
 }
 
 #[test]
+fn a_list_that_scrolls_with_the_page_is_windowed_under_content_sized_ancestors() {
+    for (wrapper, windowed) in [
+        ("", true),
+        (r#"max-height="max-content""#, true),
+        (r#"max-height="min-content""#, true),
+        (r#"height="fit-content""#, true),
+        (r#"max-height=" None ""#, true),
+        ("max-height=400", false),
+        ("height=400", false),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    column {wrapper}
+      list virtualized=true estimated-item-height=36 display="block" max-height="none"
+        for i in range(200) key=i
+          row height=36
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let document = windows(&plan).values().any(|window| window.document);
+        assert_eq!(document, windowed, "{wrapper}");
+    }
+}
+
+#[test]
 fn a_short_list_written_out_in_the_source_is_not_windowed() {
     let written = |count: usize| {
         let items: Vec<_> = (0..count).map(|i| i.to_string()).collect();

@@ -1231,12 +1231,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b))
-                && !(apple
+                && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
-                        || !uikit
+                        || host == AppKit
                             && !split
                                 .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))

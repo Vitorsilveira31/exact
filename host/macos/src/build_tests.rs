@@ -1431,7 +1431,7 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
 }
 
 #[test]
-fn finder_drop_links_picked_files_for_a_granted_reader() {
+fn drops_and_file_inputs_link_picked_files_for_a_granted_reader() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     let reader = app.join("modules/reader");
@@ -1447,23 +1447,34 @@ module:
 "#,
     )
     .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        r#"use inspect, Inspection from "local/reader"
+    let source = r#"use inspect, Inspection from "local/reader"
 
 component App:
   mutation result as shape Inspection
-  action receive(event: DragEvent):
-    let path = match event.files.at(0) { case some(f) => f, case none => "" }
+  action receive(EVENT):
+    let path = match PATHS.at(0) { case some(f) => f, case none => "" }
     if path != "":
       send result = inspect(path=path)
   view:
-    view dropAccept="x-exact/file" drop=receive:
-      text "Inspect"
-"#,
-    )
-    .unwrap();
-    for scope in ["app:/data", "app:/tmp"] {
+    VIEW
+"#;
+    let drop = "view dropAccept=\"x-exact/file\" drop=receive:\n      text \"Inspect\"";
+    let input = "input type=\"file\" change=receive aria-label=\"Inspect\"";
+    for (event, paths, view, scope) in [
+        ("event: DragEvent", "event.files", drop, "app:/data"),
+        ("event: DragEvent", "event.files", drop, "app:/tmp"),
+        (
+            "files: Picked[]",
+            "files.map(f => f.path)",
+            input,
+            "app:/tmp",
+        ),
+    ] {
+        let source = source
+            .replace("EVENT", event)
+            .replace("PATHS", paths)
+            .replace("VIEW", view);
+        fs::write(app.join("app.contract"), source).unwrap();
         let manifest = serde_json::json!({
             "app": {"name":"Import", "id":"org.example.import"},
             "packages":["local/reader"], "grants":[format!("fs.read {scope}")]

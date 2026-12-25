@@ -42,9 +42,23 @@ pub(crate) fn sheet_column(
     Some(attrs)
 }
 
-pub(crate) fn max_height_bounds(a: &Attr) -> bool {
-    a.name == "max-height"
-        && !matches!(&a.value, Expr::Str(s, _) if s == "auto" || IntrinsicSize::parse(s).is_some())
+/// Whether an expression is the CSS keyword `word`.
+pub(crate) fn is_keyword(value: &Expr, word: &str) -> bool {
+    matches!(value, Expr::Str(s, _) if s.trim().eq_ignore_ascii_case(word))
+}
+
+/// Whether a `height` or `max-height` can stop a box from growing with its content.
+/// A computed value is taken as a limit.
+pub(crate) fn limits_height(value: &Expr) -> bool {
+    !(is_keyword(value, "auto")
+        || is_keyword(value, "none")
+        || matches!(value, Expr::Str(s, _) if IntrinsicSize::parse(s).is_some()))
+}
+
+fn has_height_limit(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| matches!(a.name.as_str(), "height" | "max-height") && limits_height(&a.value))
 }
 
 /// The parents of a node: one, or for a component's `children` one at each place that
@@ -154,9 +168,7 @@ pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), 
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
-        || attrs
-            .iter()
-            .any(|a| a.name == "height" || max_height_bounds(a))
+        || has_height_limit(attrs)
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
@@ -206,8 +218,10 @@ pub(crate) fn stacks(tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> bo
 
 /// Whether the flex grow and basis, from the `flex` shorthand and the
 /// `flex-grow` and `flex-basis` longhands in the order written, bound the
-/// box: a positive grow or a definite basis (`values::flex_basis_bounds`).
-fn flex_bounds(attrs: &[Attr]) -> bool {
+/// box: a positive grow (it takes the container's free space) or a definite basis,
+/// zero included (`flex="0 0 0px"` is an empty scrollport, as `height=0` is).
+/// A computed value is left to the bake's lint.
+pub(crate) fn flex_bounds(attrs: &[Attr]) -> bool {
     let (mut grow, mut basis) = (Some(0.0), Some("auto".to_string()));
     for a in attrs {
         match a.name.as_str() {
@@ -248,9 +262,8 @@ pub(crate) fn insets_bound(attrs: &[Attr], include_inline: bool) -> bool {
 /// §5.1).
 fn aspect_bounds(attrs: &[Attr]) -> bool {
     let set = |name: &str| {
-        attrs.iter().rev().find(|a| a.name == name).is_some_and(
-            |a| !matches!(&a.value, Expr::Str(s, _) if s.trim().eq_ignore_ascii_case("auto")),
-        )
+        let row = attrs.iter().rev().find(|a| a.name == name);
+        row.is_some_and(|a| !is_keyword(&a.value, "auto"))
     };
     set("aspect-ratio") && set("width")
 }
@@ -291,9 +304,5 @@ pub(crate) fn bounded_column(tag: &str, attrs: &[Attr], inherited: bool) -> bool
         && word("flex-direction").map_or(tag == "column" || tag == "button", |v| {
             v.starts_with("column")
         });
-    column
-        && (attrs.iter().any(|a| {
-            max_height_bounds(a)
-                || a.name == "height" && !matches!(&a.value, Expr::Str(s, _) if s == "auto")
-        }) || shrinking_scroll(attrs, inherited, tag == "scroll"))
+    column && (has_height_limit(attrs) || shrinking_scroll(attrs, inherited, tag == "scroll"))
 }

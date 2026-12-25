@@ -10,7 +10,7 @@ name = "routes"
 path = "check.rs"
 
 [dev-dependencies]
-proc-macro2 = { version = "1", features = ["span-locations"] }
+proc-macro2 = "1"
 syn = "2"
 exact-route = { path = "../../../route" }
 exact-core-engine = { path = "../../../engine/core-engine", features = ["ssr"] }

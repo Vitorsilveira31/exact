@@ -12,6 +12,8 @@ use std::{
 };
 use worker::{Reply, Worker};
 
+#[path = "../../../../../modules/rust-runtime/json.rs"]
+mod json;
 #[allow(dead_code)]
 #[path = "../../../../../modules/rust-runtime/module.rs"]
 mod module;

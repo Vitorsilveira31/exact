@@ -451,3 +451,36 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
     let line = super::recommends(&images);
     assert!(line.starts_with("Recommends: heif-gdk-pixbuf, ") && line.ends_with('\n'));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_the_debian_package_has_the_rust_providers() {
+    let made = tempfile::tempdir().unwrap();
+    let library = "exact_module_meter.so";
+    for file in ["app", "app.exact", library] {
+        std::fs::write(made.path().join(file), file).unwrap();
+    }
+    let app = exact_linux_api::App {
+        id: "example.meter".into(),
+        name: "Meter".into(),
+        dev: false,
+        world: None,
+        regions: None,
+        workspace: None,
+        binding: None,
+        payload: None,
+        images: Default::default(),
+        vectors: Default::default(),
+    };
+    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
+    let list = std::process::Command::new("dpkg-deb")
+        .arg("--contents")
+        .arg(package)
+        .output()
+        .unwrap();
+    let list = String::from_utf8(list.stdout).unwrap();
+    assert!(
+        list.contains(&format!("/example.meter/{library}")),
+        "{list}"
+    );
+}

@@ -1244,3 +1244,73 @@ final class Observe: XCTestCase {{
     );
     ui::run_xctest(&device, "testPageMenu", &test)
 }
+
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn rows_and_a_button_open_one_menu_around_the_pages() -> exact_apple_tool::Result<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("shared-menu.contract");
+    fs::write(
+        &path,
+        r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "All"
+  state last = "none"
+  action aim(id: string):
+    aimed = id
+  action move(list: string):
+    last = `${aimed} to ${list}`
+  view:
+    main width="100%" height="100%" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` width="100%" height="100%" padding=32 gap=16:
+          for id in ["First", "Second"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="rows":
+              text id
+          button "Move" popovertarget="rows"
+          text last
+      column id="rows" popover="auto" role="menu":
+        button "Open" press=move("open") popovertarget="rows" popovertargetaction="hide"
+        column role="group" aria-label="Lists":
+          button "Inbox" press=move("inbox") popovertarget="rows" popovertargetaction="hide"
+          button "Later" press=move("later") popovertarget="rows" popovertargetaction="hide"
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, "shared-menu", &path)?;
+    let device = Simulator::named_for_automation(&format!("shared-menu-{}", std::process::id()))?;
+    device.install(&app)?;
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSharedMenu() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    let move = app.buttons["Move"]
+    XCTAssertTrue(move.waitForExistence(timeout: 10), app.debugDescription)
+    for (row, choice, result) in [
+      (nil, "Later", "All to later"), ("Second", "Inbox", "Second to inbox"),
+      ("First", "Open", "First to open"), (nil, "Inbox", "First to inbox"),
+    ] {{
+      if let row {{ app.links[row].press(forDuration: 1.5) }} else {{ move.tap() }}
+      let item = app.buttons[choice]
+      XCTAssertTrue(item.waitForExistence(timeout: 10), "\(result): \(app.debugDescription)")
+      XCTAssertTrue(app.staticTexts["Lists"].exists, "\(result): \(app.debugDescription)")
+      item.tap()
+      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(item.waitForNonExistence(timeout: 10))
+    }}
+  }}
+}}"#,
+        app.identifier
+    );
+    ui::run_xctest(&device, "testSharedMenu", &test)
+}

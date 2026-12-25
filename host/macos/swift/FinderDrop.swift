@@ -1,42 +1,16 @@
 import AppKit
 
-/// A large selection takes a while to remove. The main thread waits for it only
-/// when the app quits.
-func removeMacFiles(_ directory: URL) {
-  let removal = DispatchWorkItem { try? FileManager.default.removeItem(at: directory) }
-  DispatchQueue.global(qos: .utility).async(execute: removal)
-  atexit_b { removal.wait() }
-}
-
 @MainActor
 final class MacFileDrops {
-  private let root: URL
   private var sequence: Int?
   private var preview: LocalLinkTransfer?
   // The last drop while it copies. Its target stays highlighted until the drop
   // arrives or another drag begins.
   private weak var copying: LocalLinkTransfer?
-  private var directories: Set<URL> = []
   // The answer for the drag that was asked last.
   private var offer: (number: Int, files: Bool)?
 
-  init(
-    root: URL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "exact")
-  ) {
-    self.root = root
-  }
-
-  func close() {
-    exit(nil)
-    directories.forEach(removeMacFiles)
-    directories.removeAll()
-  }
-
-  private func discard(_ files: PickedFiles, from host: SessionView) {
-    forgetMacFiles(host, files)
-    if directories.remove(files.directory) != nil { removeMacFiles(files.directory) }
-  }
+  func close() { exit(nil) }
 
   /// Another drag owns the targets from here on.
   func begin() {
@@ -128,21 +102,15 @@ final class MacFileDrops {
     copying = item
     preview = nil
     sequence = nil
-    Task { [root] in
-      let files = await Task.detached(priority: .userInitiated) {
-        let accessed = urls.filter { $0.startAccessingSecurityScopedResource() }
-        defer { for url in accessed { url.stopAccessingSecurityScopedResource() } }
-        return try? PickedFiles.copy(urls, under: root)
-      }.value
+    Task { [imports = host.importedFiles] in
+      let files = try? await imports.copy(urls)
       guard let files, let (host, scene, path) = destination() else {
-        if let files { removeMacFiles(files.directory) }
+        if let files { imports.discard(files) }
         item.end()?.finish()
         return
       }
-      // The session owns the files before the drop action can ask for them.
-      if !registerMacFiles(host, files, urls.count) { directories.insert(files.directory) }
-      if !item.commit(path, on: host, scene: scene, files: files.payload) || host.retired {
-        discard(files, from: host)
+      imports.hand(files, urls.count, to: host) {
+        item.commit(path, on: host, scene: scene, files: files.payload)
       }
     }
     return true

@@ -21,7 +21,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
-    if selected.file_drops {
+    if selected.imports_files() {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
 @MainActor func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
   let host = AppModuleHost.owned(by: view)

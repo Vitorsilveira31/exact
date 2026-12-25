@@ -427,7 +427,7 @@ pub(crate) fn split(
 }
 
 pub(crate) fn record_policies(
-    _plan: &Plan,
+    plan: &Plan,
     census: &mut Census,
     split: &crate::native_route::SplitOutcome,
     files: &Files,
@@ -441,12 +441,12 @@ pub(crate) fn record_policies(
             import_map,
             split.verified_template_modules,
             false,
-            false,
+            plan.facts.modules.local_workers,
             head,
         )?;
         #[cfg(test)]
         {
-            regions["publication_work"]["index_visits"] = _plan.facts.route_index_work.get().into();
+            regions["publication_work"]["index_visits"] = plan.facts.route_index_work.get().into();
         }
     }
     Ok(())

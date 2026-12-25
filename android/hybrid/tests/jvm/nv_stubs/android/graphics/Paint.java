@@ -16,6 +16,11 @@ public class Paint {
     private Style style = Style.FILL;
     private Xfermode xfermode = null;
 
+    public static class FontMetrics {
+        public float ascent = -16, descent = 4, leading;
+    }
+    public FontMetrics getFontMetrics() { return new FontMetrics(); }
+
     public Paint() {}
     public Paint(int flags) {}
 

@@ -38,5 +38,6 @@ paths = [
   "apps/tier2-text",
   "apps/vector-swarm",
   "apps/web-fixture/data",
+  "modules/rust-runtime",
 ]
 reason = "The Linux desktop tests that open Hello, the notes release, the notes assistant or the web data fixture. Many units select these apps, so a change to one runs only the desktop tests that open it."

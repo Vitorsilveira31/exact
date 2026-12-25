@@ -133,11 +133,11 @@ pub(super) fn check_shortcut<C: Sources>(
     }
     let mut cache = Default::default();
     let mounts: Mounts = Mounts::new(plan, &mut cache);
-    let allowed = |node: NodesRow| {
-        let flags = NodeType::from_wire(node.node_type)
+    let allowed = |id| {
+        let flags = NodeType::from_wire(plan.node(id).node_type)
             .and_then(|ty| exact_scene::kind_of_schema(ty, None))
             .map_or(0, |kind| kind.flags());
-        let hidden = prop(plan, &node, PropId::AccessibilityElementsHidden)
+        let hidden = prop(plan, &plan.node(id), PropId::AccessibilityElementsHidden)
             .and_then(|b| exact_core_plan::literal_value(plan, &b));
         eligible::<C>(flags, hidden == Some(exact_plan::Value::Bool(true)))
     };

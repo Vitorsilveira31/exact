@@ -954,13 +954,14 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
         "try manager.copyItem(at: url, to: destination)",
         "try copyForTest(url, destination)",
     );
-    let drops = include_str!("../swift/FinderDrop.swift").replace(
+    let imported = include_str!("../swift/ImportedFiles.swift").replace(
         "try? FileManager.default.removeItem(at: directory)",
         "removals.remove(directory)",
     );
     run_appkit(&[
         include_str!("../../../apple/motion/LocalTransfer.swift"),
-        &drops,
+        &imported,
+        include_str!("../swift/FinderDrop.swift"),
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,
         include_str!("../swift/DropLinks.swift"),

@@ -266,6 +266,7 @@ pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
     custom: bool,
+    local_workers: bool,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
     let mut module_meta = serde_json::Map::new();
@@ -296,7 +297,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
-    let push_worker = files.contains_key(crate::modules::PUSH_WORKER);
+    let owned_worker = local_workers || files.contains_key(crate::modules::PUSH_WORKER);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;
@@ -327,7 +328,7 @@ pub(crate) fn attach(
             allow_self_scripts: true,
             ..Default::default()
         };
-        let csp = sdui_policy(&policy, push_worker)
+        let csp = sdui_policy(&policy, owned_worker)
             .map_err(|e| format!("SDUI CSP policy error on {doc_file}: {e:?}"))?;
         policies.insert(doc_file.clone(), serde_json::Value::String(csp));
         *raw = updated.into_bytes();

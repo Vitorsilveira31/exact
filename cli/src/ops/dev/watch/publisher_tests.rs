@@ -310,3 +310,30 @@ fn surface_admission_rebuilds_on_creation_repair_and_removal() {
     fs::write(shells.join("other.json"), "[]").unwrap();
     assert!(run(false).is_empty(), "unrelated build files are ignored");
 }
+
+#[test]
+fn a_provider_follows_an_edit_to_a_file_it_addresses() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    for (name, text) in [
+        ("app.json", r#"{"app":{"id":"org.example.viewer","name":"Viewer"},"packages":["local/viewer"]}"#),
+        ("app.contract", "use viewer-view from \"local/viewer\"\ncomponent App:\n  view:\n    viewer-view height=60\n"),
+        ("modules/viewer/module.contract", "module:\n  view viewer-view:\n    prop label: string = \"\"\n"),
+        ("modules/viewer/web/index.mjs", "import { moduleURL } from \"exact:modules\";\nexport const roster = {\"viewer-view\": {view: class { model = moduleURL(\"model.bin\") }}};\n"),
+        ("modules/web/model.bin", "one"),
+    ] {
+        let path = app.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut watch = InputWatch::new(&app);
+    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, true), [true]);
+    let model = app.join("modules/web/model.bin");
+    fs::write(&model, "two").unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [true]);
+    fs::remove_file(&model).unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [false]);
+    fs::write(&model, "three").unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [true]);
+}

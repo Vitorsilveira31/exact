@@ -43,11 +43,19 @@ struct PickedFiles: Sendable {
     return types.isEmpty ? [.data] : types
   }
 
+  /// A new place for the copies of one selection.
+  static func directory(under root: URL) -> URL {
+    root.appendingPathComponent("picked").appendingPathComponent(UUID().uuidString)
+  }
+
   static func copy(_ urls: [URL], under root: URL) throws -> Self {
+    try copy(urls, to: directory(under: root))
+  }
+
+  static func copy(_ urls: [URL], to directory: URL) throws -> Self {
     guard !urls.isEmpty else { throw CocoaError(.fileReadUnknown) }
     let manager = FileManager.default
-    let key = UUID().uuidString
-    let directory = root.appendingPathComponent("picked").appendingPathComponent(key)
+    let key = directory.lastPathComponent
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
       var fields: [String] = []

@@ -115,6 +115,15 @@ impl Session {
                 _ => 0,
             };
         }
+        #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
+        if n.kind == Kind::Text as u32
+            && self
+                .snapshot
+                .row::<exact_scene::Text>(id)
+                .is_some_and(|(text, _)| text.selectable != 0)
+        {
+            wire_flags |= crate::FLAG_SELECTABLE;
+        }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
         } else {

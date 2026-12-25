@@ -1,4 +1,5 @@
 use super::*;
+use exact_macos::{admit_plan, build::preview_recipe_args};
 
 #[test]
 fn appkit_date_picker_links_with_its_bounds_reader() {
@@ -52,6 +53,78 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
             }
         }
     }
+}
+
+#[test]
+fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
+    let app = |view: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state log = ""
+  action picked(files: Picked[]):
+    log = files.map(f => f.name).join(",")
+  action cancelled:
+    log = "cancelled"
+  action received(e: DragEvent):
+    log = "dropped"
+  view:
+    column:
+      {view}
+      text log
+"#
+        ))
+        .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let config = MacosAppConfig::defaults_for("Files");
+    let picker = r#"input type="file" change=picked aria-label="Attach""#;
+    let cancel = format!("{picker} cancel=cancelled");
+    let (mac, copies) = ("class MacFilePicker", "class MacImportedFiles");
+    for (view, picks, cancels) in [
+        (picker, true, false),
+        (cancel.as_str(), true, true),
+        (r#"input type="date" aria-label="Day""#, false, false),
+        (r#"input aria-label="Title""#, false, false),
+        (r#"button "Attach""#, false, false),
+    ] {
+        let plan = app(view);
+        admit_plan(&plan, dir.path(), false).unwrap();
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            let (_, swift) = emit_links(&selected);
+            for part in [
+                mac,
+                copies,
+                "struct PickedFiles",
+                "kind == SceneKind.file.rawValue",
+            ] {
+                assert_eq!(
+                    swift.matches(part).count(),
+                    usize::from(picks),
+                    "{view}: {part}"
+                );
+            }
+        }
+        let (_, args) = preview_recipe_args(&plan, &config, true).unwrap();
+        let args = args.join(" ");
+        assert_eq!(args.contains("exact_file_input"), picks, "{view}");
+        assert_eq!(args.contains("exact_file_cancel"), cancels, "{view}");
+    }
+
+    let dropped = app(&format!(
+        "view dropAccept=\"x-exact/file\" drop=received:\n        {picker}"
+    ));
+    let (_, swift) = emit_links(&select_for_plan(&dropped, &config, true));
+    for part in [mac, copies, "struct PickedFiles", "class MacFileDrops"] {
+        assert_eq!(swift.matches(part).count(), 1, "{part}");
+    }
+
+    let refusals = admit_plan(&app(picker), dir.path(), true).err().unwrap();
+    let refusal = (refusals.iter())
+        .find(|r| r.key.as_deref() == Some("host.macos.unpresented-control.file"))
+        .unwrap();
+    assert_eq!(refusal.sites.len(), 1);
+    assert!(refusal.message.contains("Origin"), "{}", refusal.message);
 }
 
 #[cfg(target_os = "macos")]

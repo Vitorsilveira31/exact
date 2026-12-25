@@ -39,6 +39,7 @@ pub(crate) struct Features {
     select: bool,
     toggles: bool,
     slider: bool,
+    text_selection: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -92,6 +93,8 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
+        let text_selection = exact_core_plan::uses_text_selection(plan);
+        flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
@@ -119,6 +122,7 @@ impl Features {
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
+            text_selection,
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -207,6 +211,7 @@ impl Features {
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.tap_positions, "gestures", "TapPositions"),
