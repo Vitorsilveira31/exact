@@ -4428,6 +4428,7 @@ grow = [
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
   [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
+  [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
 ]
 
 [[piece]]
@@ -4659,6 +4660,7 @@ grow = [
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
 ]
 
 [[piece]]
