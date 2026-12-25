@@ -189,7 +189,9 @@ fn implementation(
     let root = Path::new("modules").join(slug(id)?);
     let provider = root.join(target.as_str());
     let shared = root.join("apple");
-    for file in files {
+    // A build script can look for a folder that holds no file.
+    let folders = library.iter().filter(|path| path.is_dir()).cloned();
+    for file in files.into_iter().chain(folders) {
         let path = relative(app, &file);
         if !path.starts_with(&provider)
             && !(target.is_apple() && path.starts_with(&shared))
@@ -207,6 +209,8 @@ fn implementation(
             let link = mac_framework_alias(&file)?;
             digest.update(b"framework-alias\0");
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
+        } else if file.is_dir() {
+            digest.update(b"folder\0");
         } else {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             digest.update(Sha256::digest(bytes));

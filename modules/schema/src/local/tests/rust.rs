@@ -163,13 +163,18 @@ fn a_release_covers_what_a_build_script_can_read() {
         ("tests/words.txt", true, true),
         (".words", true, true),
         ("Cargo.lock", true, true),
+        ("optional/", true, true),
         ("macros/Cargo.toml", false, true),
         ("target/debug/out", false, false),
         (".git/HEAD", false, false),
         (".exact/ios-cache/words.d", false, false),
     ] {
         let before = record(&repository.0);
-        repository.file(&format!("crates/reader/{file}"), "");
+        if file.ends_with('/') {
+            fs::create_dir(reader.join(file)).unwrap();
+        } else {
+            repository.file(&format!("crates/reader/{file}"), "");
+        }
         assert_eq!(before != record(&repository.0), covered, "{file}");
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
