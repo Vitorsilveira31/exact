@@ -488,14 +488,17 @@ import ExactAppModules
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
-@main @MainActor struct Host {
-  static var begun = 0
+@MainActor final class Calls {
+  var begun = 0
+}
 
+@main @MainActor struct Host {
   static func main() async throws {
+    let calls = Calls()
     let owner = NSObject()
     let host = AppModuleHost.owned(by: owner)
     @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
-      begun += 1
+      calls.begun += 1
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
       let input = try JSONEncoder().encode(args)
@@ -529,7 +532,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
           }
         }
       }
-      while begun < 102 { await Task.yield() }
+      while calls.begun < 102 { await Task.yield() }
       group.cancelAll()
       try await group.waitForAll()
     }
