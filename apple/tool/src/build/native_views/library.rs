@@ -293,15 +293,19 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let nearest = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
-        // What the build makes has a path relative to its folder. A script can lead one out of it.
-        let made = stage.with_file_name("target");
-        let read = recorded(&text).filter_map(|path| match path.is_absolute() {
-            true => Some(path),
-            false => nearest(&made.join(path)),
-        });
-        let read: BTreeSet<_> = read
-            .filter(|path| !path.starts_with(stage) && !path.starts_with(&made))
+        // What the build makes in its own folders is no input. A script can lead a path out of them
+        // by `..` or a link, so look at where the path ends.
+        let target = stage.with_file_name("target");
+        let inside = |path: &Path| path.starts_with(stage) || path.starts_with(&target);
+        let leaves = |path: &Path| path.is_symlink() || path.ends_with("..");
+        let made = |path: &Path| match path.canonicalize() {
+            _ if !inside(path) => false,
+            Ok(place) => inside(&place),
+            Err(_) => !path.ancestors().any(leaves),
+        };
+        let read: BTreeSet<_> = recorded(&text)
+            .map(|path| target.join(path))
+            .filter(|path| !made(path))
             .collect();
         let reported: BTreeSet<_> = read.iter().flat_map(|path| path.canonicalize()).collect();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
@@ -324,16 +328,20 @@ impl Library {
             }
         }
         // `folder/../file` fails without that folder, so the release has to cover something there.
-        // It does not cover the name of the folder that holds the app and its crates.
+        // It does not cover the name of the folder that holds the app and its crates, or of one
+        // above it.
         let home = local::rust::home(&self.directory, &self.inputs)?;
         let stays = |above: &Path| {
             let folder = above.parent().and_then(|path| path.canonicalize().ok());
             folder.is_some_and(|folder| {
-                folder != home && self.inputs.iter().any(|input| input.starts_with(&folder))
+                folder != home
+                    && folder.starts_with(&home)
+                    && self.inputs.iter().any(|input| input.starts_with(&folder))
             })
         };
         // A script can also name a missing file, so the release has to cover the folder where that
         // one would appear. A link could lead elsewhere later.
+        let nearest = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
         let covered = |path: &Path| {
             nearest(path).is_some_and(|place| self.inputs.contains(&place))
                 && path.ancestors().filter(|p| p.ends_with("..")).all(stays)
