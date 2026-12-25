@@ -64,6 +64,17 @@ pub fn textarea(plan: &Plan) -> bool {
     textareas(plan).next().is_some()
 }
 
+pub fn textarea_input(plan: &Plan) -> bool {
+    textareas(plan).any(|node| {
+        node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == EventKind::Input
+                && (handles(plan, &node, EventKind::Selectionchange)
+                    || plan.takes_record(std::iter::once(handler), 1, |_| true))
+        })
+    })
+}
+
 pub fn search_field(plan: &Plan) -> bool {
     field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
 }
@@ -83,13 +94,27 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
     })
 }
 
-/// AppKit also styles read-only previews.
+/// AppKit also styles read-only previews. The editor's reader finds the atoms of a plain field.
 pub fn markdown_editor(plan: &Plan) -> bool {
-    markdown_fields(plan).next().is_some()
+    markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
+}
+
+/// The field offers block moves with `-exact-block-handles`, which lowers to a reserved key.
+pub fn block_handles(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-block-handles")
+}
+
+/// A field offers block moves, or an action names one with a literal, as for the web.
+pub fn block_moves(plan: &Plan) -> bool {
+    block_handles(plan)
+        || (plan.strings.iter()).any(|s| matches!(s, "moveBlockUp" | "moveBlockDown"))
+            && exact_core_plan::any_command(plan, |name, _| name == "format")
 }
 
 pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     use exact_plan::{EventKind, Opcode as Op, Value};
+    // Pills are a part of the editor, also in a field that is read only.
+    return_if!(exact_core_plan::field_atoms(plan) => true);
     markdown_fields(plan).any(|node| {
         let prop = |id| crate::admit::last_prop(plan, &node, id);
         let literal = |b| exact_core_plan::literal_value(plan, &b);

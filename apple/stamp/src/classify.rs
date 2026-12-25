@@ -920,7 +920,7 @@ pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static
 pub fn unlinked_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::atom_faces(plan).then_some((
         "prop.atomFaces",
-        "Omit `atomFaces` to show each link's text, or build a standalone UIKit app.",
+        "Omit `atoms` and `atomFaces` to show each link's text, or build a standalone app.",
     ))
 }
 

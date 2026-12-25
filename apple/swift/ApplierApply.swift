@@ -30,8 +30,10 @@ extension SessionView {
     let inheritResize =
       prevAnim
       && (animatingKeyboardResize(self) || resizingWindowOwner(self) || animatingSheetResize(self))
+    nativeViewAnimations(self, prevAnim)
     UIView.setAnimationsEnabled(false)
     defer { UIView.setAnimationsEnabled(prevAnim) }
+    defer { nativeViewAnimations(self, false) }
     #if NOTES && DEVELOPMENT && !RESIDENT
       let previous = try beginWork()
       defer {
@@ -1309,6 +1311,7 @@ private func retireVideo(_: some UIView, _: UIView, keepingDisplay: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }
 private func nativeViewFace(_: some UIView, _: UInt32) {}
+private func nativeViewAnimations(_: some UIView, _: Bool) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func withHatchFrame(

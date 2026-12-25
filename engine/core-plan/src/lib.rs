@@ -458,6 +458,14 @@ pub fn atom_faces(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AtomFaces)
 }
 
+/// Whether a field supplies them, which draws and edits its atoms as pills.
+pub fn field_atoms(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == exact_schema::NodeType::TextInput as u8
+            && sites::node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::AtomFaces))
+    })
+}
+
 pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
@@ -733,6 +741,8 @@ impl Links {
                 .filter(|rule| {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
+                        // A terminal cell has one size.
+                        && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
                         && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
@@ -758,7 +768,7 @@ impl Links {
                     "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),

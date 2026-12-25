@@ -486,9 +486,8 @@ final class CanvasHandoffTest {
         owner(ACTION_UP, 260);
         scrollFrame(false);
         expect(list.getScrollY() == 100, "stop of the drag");
-        var step = MotionEvent.obtain(1L, time, ACTION_SCROLL, 80, 300, 0);
-        step.wheelForTest = -130;
-        expect(canvas.scrollByWheel$main(step, false) && list.getScrollY() == 230, "wheel step");
+        wheel(-130);
+        expect(list.getScrollY() == 230, "wheel step");
         canvas.getWheelEnd$main().run();
         scrollFrame(false);
         expect(list.getScrollY() == 200, "stop of the wheel");
@@ -618,7 +617,7 @@ final class CanvasHandoffTest {
 
     static CanvasContactTest contact() {
         var f = new CanvasHandoffTest(false);
-        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports);
+        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports, f.commits);
     }
 
     private void registerSheet(boolean present) {
@@ -763,7 +762,7 @@ final class CanvasHandoffTest {
         send(ACTION_UP, 11, 100, -1, 0);
         var frame = canvas.frameForTest;
         scene.setRevision(scene.getRevision() + 1);
-        publishList(true);
+        publishList(12);
         expect(frame != null && list.getScrollY() == 40 && sent.stream().noneMatch(
                 r -> r.getCompleted() || Integer.valueOf(7).equals(r.getSequence())),
                 "the correction must wait for the fling " + sent);
@@ -869,18 +868,69 @@ final class CanvasHandoffTest {
         freshTap();
     }
 
+    // The first row bounds the list, not the offset at which the gesture began.
+    private void fastScrollStopsAtFirstRow(float shift, boolean wheel, boolean lifted) {
+        list.setScrollY(shift < 0 ? 200 : 0);
+        mountList(new ArrayList<>());
+        VelocityTracker.yForTest.put(7, 2000f);
+        if (wheel) wheel(-40);
+        else {
+            owner(ACTION_DOWN, 316);
+            owner(ACTION_MOVE, 260);
+        }
+        if (lifted) owner(ACTION_UP, 260);
+        publishList(shift);
+        if (wheel) wheel(500);
+        else {
+            if (!lifted) owner(ACTION_UP, 260);
+            scrollFrame(false);
+        }
+        expect(list.getScrollY() == -shift && scene.getPlacements$main().shownScrollY(scene, list) == 0,
+                "wrong start after " + shift);
+    }
+
+    private void wheel(float up) {
+        var step = MotionEvent.obtain(1L, time, ACTION_SCROLL, 80, 300, 0);
+        step.wheelForTest = up;
+        expect(canvas.scrollByWheel$main(step, false), "wheel step");
+    }
+
+    // A reveal animates in the new document, without the pending correction.
+    private void revealIgnoresOldStart() {
+        list.setScrollY(200);
+        mountList(new ArrayList<>());
+        VelocityTracker.yForTest.put(7, 0f);
+        owner(ACTION_DOWN, 316);
+        owner(ACTION_MOVE, 260);
+        owner(ACTION_UP, 260);
+        publishList(-160);
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setWidth(100);
+        row.setHeight(32);
+        row.setY(20);
+        list.setChildren(new int[]{5});
+        scene.getNodes().put(5, row);
+        var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
+        canvas.revealRows$main(batch.flip(), true);
+        scrollFrame(true);
+        expect(list.getScrollY() == 130, "the correction bounded a reveal");
+        scrollFrame(false);
+        expect(list.getScrollY() == 20, "the reveal missed its row");
+    }
+
     private void mountList(List<ListReport> sent) {
         var placement = scene.getPlacements$main();
         placement.attach(report -> { sent.add(report); return Unit.INSTANCE; }, node -> Unit.INSTANCE);
-        publishList(false);
+        publishList(0);
         sent.clear();
     }
 
-    private void publishList(boolean correct) {
+    private void publishList(float shift) {
         var placement = scene.getPlacements$main();
         var mounts = ByteBuffer.allocate(36).putInt(0x504c5845).putInt(1)
-                .putInt(3).putInt(list.getGeneration()).putInt(correct ? 7 : 0);
-        if (correct) mounts.putInt(1).putInt(1).putInt(11).putFloat(12);
+                .putInt(3).putInt(list.getGeneration()).putInt(shift != 0 ? 7 : 0);
+        if (shift != 0) mounts.putInt(1).putInt(1).putInt(11).putFloat(shift);
         placement.read(scene, mounts.flip(), new int[0]);
         placement.commit(scene);
     }
@@ -984,7 +1034,7 @@ final class CanvasHandoffTest {
         list.setFlags(0);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0));
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0));
         scene.getMotionIds$main().add(fading.getId());
         SceneMetadataKt.rebuildGestureAncestors(scene);
         if (kind == KIND_VIDEO) {
@@ -1064,7 +1114,7 @@ final class CanvasHandoffTest {
             host.bindings.put(4, binding);
 
             var timing = new CanvasTiming(0, 1, 0, 0, 0, 0, 0);
-            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0));
+            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0));
             scene.getMotionIds$main().add(1);
             scene.setGesturesVersion(1);
             Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
@@ -1143,17 +1193,17 @@ final class CanvasHandoffTest {
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
         box.setWidth(200);
         box.setHeight(80);
-        // A choice of none must seed both properties for a later timed change.
-        var row = ByteBuffer.allocate(72).putInt(0x4e544f4d).putInt(1).putInt(1);
+        // A choice of none must seed each property for a later timed change.
+        var row = ByteBuffer.allocate(76).putInt(0x4e544f4d).putInt(1).putInt(1);
         row.putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1);
-        row.putInt(16 | 32).put(new byte[24]).putFloat(0).putFloat(0);
+        row.putInt(16 | 32 | 256).put(new byte[24]).putFloat(0).putFloat(0).putFloat(5);
         CanvasMotionKt.readMotion(scene, row.flip());
         scene.setGesturesVersion(1);
         canvas.syncGesturesFromScene$main();
-        expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0")), "missing initial style values");
+        expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);
@@ -1169,17 +1219,23 @@ final class CanvasHandoffTest {
         Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
         scene.setGesturesVersion(2);
         canvas.syncGesturesFromScene$main();
-        expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0")), "missing timed targets");
+        expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0", "2:0:375.0")), "missing timed targets");
         Native.received.clear();
         var draw = new android.graphics.Canvas();
         canvas.draw(draw);
         expect(!list.getInAlphaLayer$main(), "glass lost blur during the delay");
 
-        Native.style = new double[]{10, 5, 1, 0, 0.5, Double.NaN, 25, 12.5};
+        Native.style = new double[]{10, 5, 1, 90, 0.5, Double.NaN, 25, 12.5};
         android.view.Choreographer.tick();
         var sample = canvas.gestureTransform$main(1);
         expect(sample.getTx() == -60 && sample.getTy() == -15, "translation applied twice");
-        expect(sample.getRotateDeg() == 15 && sample.getOpacityOverride() == 0.5f, "lost fade on rotation");
+        expect(sample.getRotateDeg() == 90 && sample.getOpacityOverride() == 0.5f, "lost the angle or the fade");
+        box.setFlags(FLAG_PRESSABLE);
+        box.setOpacity(1);
+        // The box is 80 wide and 200 high now, with its centre at 160, 55.
+        expect(CanvasPointerKt.hitTest(canvas, 160, 140, 0, false).getPressableId() == 1
+                && CanvasPointerKt.hitTest(canvas, 240, 55, 0, false).getPressableId() == 0, "a press missed the turned box");
+        box.setOpacity(0);
         draw.ops.clear();
         canvas.draw(draw);
         expect(box.getRenderNode() == null && list.getInAlphaLayer$main(), "cached fade or missing glass fallback");
@@ -1187,9 +1243,10 @@ final class CanvasHandoffTest {
         expect(video.equals(List.of(60f)), "video missed the frame " + video);
 
         android.animation.ValueAnimator.enabled = false;
-        Native.style = new double[]{20, 10, 1, 0, 0, Double.NaN, 50, 25};
+        Native.style = new double[]{20, 10, 1, 375, 0, Double.NaN, 50, 25};
         android.view.Choreographer.tick();
-        expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0")), "disabled tracks still running");
+        expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0", "2:-1:375.0")), "disabled tracks still running");
+        expect(canvas.gestureTransform$main(1).getRotateDeg() == 15, "a whole turn stayed at rest");
         expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
     }
 
@@ -1250,16 +1307,17 @@ final class CanvasHandoffTest {
     // The ripple draws on a layer of its own, at the place of the press.
     private void rippleWhileItsPanelMoves() {
         try {
-            var target = ExactCanvasView.class.getDeclaredField("rippleNodeId");
-            target.setAccessible(true);
+            var field = ExactCanvasView.class.getDeclaredField("ripple");
+            field.setAccessible(true);
+            var ripple = (PressRipple) field.get(canvas);
             var panel = scene.getNodes().get(1);
             owner(ACTION_DOWN, 300);
             panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
             canvas.layoutFrame$main();
-            expect(target.getInt(canvas) == 3, "a panel that grows below its button dropped the ripple");
+            expect(ripple.getTargetId() == 3, "a panel that grows below its button dropped the ripple");
             panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
             canvas.layoutFrame$main();
-            expect(target.getInt(canvas) == 0, "the ripple stayed where the button was");
+            expect(ripple.getTargetId() == 0, "the ripple stayed where the button was");
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -1372,6 +1430,12 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().flingAfterLift();
         new CanvasHandoffTest().hiddenPlacementFling(true);
         new CanvasHandoffTest().hiddenPlacementFling(false);
+        for (var wheel : List.of(false, true)) {
+            new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(80, wheel, false);
+            new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(-160, wheel, false);
+        }
+        new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(-160, false, true);
+        new CanvasHandoffTest(false).revealIgnoresOldStart();
         new CanvasHandoffTest().sheetTakeover();
         new CanvasHandoffTest().cancelledOwnerSnap();
         new CanvasHandoffTest().cancelledOwnerFling();

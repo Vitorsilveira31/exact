@@ -125,6 +125,15 @@ impl FontSize {
     pub fn leading(self) -> Option<f32> {
         (self.leading_bits != u32::MAX).then(|| f32::from_bits(self.leading_bits))
     }
+    /// The same font at another size in 1/64 px. The line height follows the size where the
+    /// style states it as a number.
+    pub fn resized(mut self, units: i32, start: crate::style_ir::named::FontStart) -> Self {
+        let points = units as f32 / 64.;
+        self.units = units;
+        self.point_bits = points.to_bits();
+        self.leading_bits = start.line_height(points).map_or(u32::MAX, f32::to_bits);
+        self
+    }
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
@@ -358,6 +367,10 @@ pub struct Extended {
 const HORIZONTAL_SCROLL: u8 = 1 << 7;
 // Taking the bottom edge can leave a fitted route’s frame unchanged.
 const IGNORES_BOTTOM: u8 = 1 << 6;
+// These bits belong to typography and pointer events on the layout wire.
+// Keep the vertical boundary policy here only for native change detection.
+const OVERSCROLL_Y: u8 = 3 << 2;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y;
 
 impl Extended {
     #[cfg(exact_native)]
@@ -372,7 +385,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
-            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
+            || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
     }
@@ -380,7 +393,7 @@ impl Extended {
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
+            | (self.edge_flags & !EXTRA_EDGES)
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6
@@ -536,6 +549,9 @@ pub(crate) struct LayoutRow {
     space: Constraints,
     #[cfg(exact_typography)]
     content_baseline: u32,
+    /// The size of a line that shrank to its box (`text-fit`), in 1/64 px, or zero.
+    #[cfg(exact_text_fit)]
+    shrunk: i32,
     rect: Rect,
     baseline: i32,
     interior: Option<Box<[LayoutInterior; 1]>>,
@@ -543,8 +559,11 @@ pub(crate) struct LayoutRow {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 216 } else { 208 }
-        + if cfg!(exact_inline_atoms) { 8 } else { 0 };
+    let layout = if cfg!(any(exact_typography, exact_text_fit)) {
+        216
+    } else {
+        208
+    } + if cfg!(exact_inline_atoms) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     assert!(core::mem::size_of::<Extended>() <= 120);
 };
@@ -954,6 +973,8 @@ impl LayoutSeam {
             space,
             #[cfg(exact_typography)]
             content_baseline: 0,
+            #[cfg(exact_text_fit)]
+            shrunk: 0,
             rect: Rect::default(),
             baseline: 0,
             interior: None,
@@ -1384,6 +1405,8 @@ impl LayoutSeam {
         let first_line = cur.content_baseline == points(delta.first_line).to_bits();
         #[cfg(not(exact_typography))]
         let first_line = true;
+        #[cfg(exact_text_fit)]
+        let first_line = first_line && cur.shrunk == delta.shrunk;
         if cur.rect == delta.rect
             && cur.baseline == delta.baseline
             && cur.participates == delta.participates
@@ -1409,6 +1432,10 @@ impl LayoutSeam {
         #[cfg(exact_typography)]
         {
             r.content_baseline = points(delta.first_line).to_bits();
+        }
+        #[cfg(exact_text_fit)]
+        {
+            r.shrunk = delta.shrunk;
         }
         Ok(())
     }

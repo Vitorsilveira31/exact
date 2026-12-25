@@ -342,10 +342,19 @@ fn requires_a_per_app_reader(source: &str, prop: &str, reason: &str) {
 #[test]
 fn only_atom_faces_link_the_pill_and_the_image_loader() {
     let source = include_str!("../../tests/fields/atoms.contract");
-    let plain = source
-        .replace(" atomFaces=faces", "")
-        .replace(" atomFaces=[]", "");
-    for (text, atoms) in [(plain.as_str(), false), (source, true)] {
+    let without = |source: &str| {
+        let source = source.replace(" atomFaces=faces", "");
+        source.replace(" atomFaces=[]", "")
+    };
+    let fields = include_str!("../../tests/fields/field-atoms.contract");
+    let (plain, plain_fields) = (
+        without(source),
+        without(fields).replace(" atoms=\"who at\"", ""),
+    );
+    for (text, fields, atoms) in [
+        (plain.as_str(), plain_fields.as_str(), false),
+        (source, fields, true),
+    ] {
         let plan = contract::compile(text).unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
@@ -360,10 +369,19 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
             false,
             &mut sources,
         );
-        for file in ["AtomText.swift", "AtomCopy.swift"] {
+        for file in ["AtomPill.swift", "AtomText.swift", "AtomCopy.swift"] {
             assert_eq!(sources.iter().any(|s| s.ends_with(file)), atoms, "{file}");
         }
         assert_eq!(own.image_readers(&plan, false, None).0, atoms);
+        for resident in [false, true] {
+            let mut hooks = SwiftHooks {
+                resident,
+                ..SwiftHooks::default()
+            };
+            let fields = contract::compile(fields).unwrap();
+            hooks.select_plan_readers(&fields, &own, false);
+            assert_eq!(hooks.field_atoms, atoms, "resident: {resident}");
+        }
         own.config.catalogue = "rust-native".into();
         own.config.target = "aarch64-apple-ios".into();
         own.config.piece = "session".into();

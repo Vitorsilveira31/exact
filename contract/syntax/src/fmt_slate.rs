@@ -628,10 +628,13 @@ fn rewrite_block_head_text(head: &str) -> String {
 // A route named `answer` or `request` goes straight to its quoted path.
 // A test step has a source kind or HTTP method before the first quote.
 fn is_json_step(code: &str) -> bool {
-    let Some((prefix, _)) = code.split_once('"') else {
+    let Some((prefix, rest)) = code.split_once('"') else {
         return false;
     };
     let mut words = prefix.split_ascii_whitespace();
+    if words.clone().next_back() == Some("emit") {
+        return rest.contains(" with ");
+    }
     matches!(words.next(), Some("answer" | "request"))
         && words
             .next()

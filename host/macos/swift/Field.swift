@@ -413,7 +413,7 @@ class SceneTextAreaView: NSTextView {
       if !newValue, confirmMarkedText(self) {
         // The page hears of no composition that a disabled field ends.
         _ = composition.take()
-        formatting?.refresh()
+        restyle()
       }
     }
     didSet { if isEditable, !oldValue { resumeDraft() } }
@@ -576,9 +576,11 @@ class SceneTextAreaView: NSTextView {
   override func keyDown(with event: NSEvent) {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
     if plainPaste(event, modifiers) { return }
-    if event.keyCode == 48 && (modifiers == .control || modifiers == [.control, .shift]) {
-      modifiers.contains(.shift)
-        ? window?.selectKeyView(preceding: self) : window?.selectKeyView(following: self)
+    let plainTab = macKeyboardNavigation && (modifiers.isEmpty || modifiers == .shift)
+    if event.keyCode == 48,
+      modifiers == .control || modifiers == [.control, .shift] || (plainTab && !hasMarkedText())
+    {
+      window?.moveFocus(from: self, backward: modifiers.contains(.shift), host)
       return
     }
     super.keyDown(with: event)
@@ -592,7 +594,7 @@ class SceneTextAreaView: NSTextView {
     if redo { editorUndo.redo() } else { editorUndo.undo() }
     writingValue = false
     syncPlaceholderVisibility()
-    publishEdit()
+    publishEdit(redo ? "historyRedo" : "historyUndo")
     return true
   }
 
@@ -618,7 +620,7 @@ class SceneTextAreaView: NSTextView {
     restoreSelection(prev)
     writingValue = false
     syncPlaceholderVisibility()
-    formatting?.refresh()
+    restyle()
   }
 
   override func didChangeText() {
@@ -628,9 +630,13 @@ class SceneTextAreaView: NSTextView {
     publishEdit()
   }
 
-  private func publishEdit() {
-    formatting?.refresh()
+  func publishEdit(_ kind: String? = nil, data: String? = nil) {
+    restyle()
     publishDraftChange()
+  }
+
+  private func restyle() {
+    if let formatting { formatting.refresh() } else { markAtoms(self) }
   }
 
   override func becomeFirstResponder() -> Bool {
@@ -645,11 +651,14 @@ class SceneTextAreaView: NSTextView {
   override func resignFirstResponder() -> Bool {
     let composing = confirmMarkedText(self)
     guard super.resignFirstResponder() else { return false }
-    formatting?.refresh()
+    restyle()
     finishDraft(changeOnly || composing ? editSource : nil)
     return true
   }
 }
+
+/// AtomTextArea.swift marks the atoms of a plain field.
+@inline(__always) private func markAtoms<T>(_: T) {}
 
 @MainActor protocol SceneAreaFormatting: NSTextViewDelegate {
   func refresh()
@@ -773,7 +782,6 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     writingSettings = nil
     nextKeyView = nil
     appearance = nil
-    setAccessibilityIdentifier("")
     if host.session != nil { host.fieldViews.scroll = self }
   }
 
@@ -948,7 +956,9 @@ extension MacTextDraft {
     let previous = lastAuthoredValue
     guard host.readsField(id), !macSameUTF8(value, previous) else { return true }
     lastAuthoredValue = value
-    if host.deliverFieldText(nodeId: id, value: value) { return true }
+    if macPostEdit(self, host, value) ?? host.deliverFieldText(nodeId: id, value: value) {
+      return true
+    }
     lastAuthoredValue = previous
     return false
   }

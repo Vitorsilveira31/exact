@@ -87,7 +87,7 @@ component App:
       text "Milk" testId="milk"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. In a window that does not match, a row in `@media` changes nothing: a `column` with `flex-direction="row"` for wide windows is a column in a narrow one. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it.
 
 ### Choose a style from state
 
@@ -191,8 +191,8 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `:hover`, `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
-| `:active` with `background-color` | Yes | Yes | Not yet | Not yet | Refused |
-| `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Not yet | Refused |
+| `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
+| `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
@@ -264,6 +264,40 @@ component App:
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
+## Style or press words in a paragraph
+
+Put `text` inside a `text`. Each inner `text` keeps its own font, color and action, and the words wrap as one paragraph:
+
+```contract
+component Entry:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column padding=16 gap=12:
+      text:
+        text "Read the "
+        text "house rules" role="link" color="LinkText" press=show
+        text ", fill in the "
+        text "marked" font-weight=600 background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields, or ask for "
+        text "help" href="https://example.com/help"
+        text "."
+      if shown:
+        text "No shoes on the mats."
+```
+
+A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
+
+| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- |
+| Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
+| `background-color` | Yes | Not drawn | Not drawn | Yes |
+| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
+| `press` with `role="button"` | Yes | No | No | No |
+
+`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
@@ -331,7 +365,7 @@ The button is as wide as the longest of these titles and its own, in its current
 
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
-- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role is refused with `lower-attr-value`, and another name for a role, such as `gearshape`, warns with `lower-symbol-alias`.
+- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
@@ -491,7 +525,7 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 | `-exact-safe-area-corners-inset-<edge>`, `-exact-layout-margins-corners-inset-<edge>`, `-exact-readable-content-corners-inset-<edge>` | The same region, also clear of the display's or window's corners. |
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
 ```contract
 type Viewport = {

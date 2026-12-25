@@ -20,6 +20,7 @@ pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
     pub(in crate::build) picked_files: bool,
+    documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     healthkit: bool,
@@ -33,6 +34,7 @@ pub struct Packages {
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
     background_modes: BTreeSet<String>,
+    live_activities: bool,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -135,7 +137,11 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    resolve(plan, app, Target::Macos)
+    let mut packages = resolve(plan, app, Target::Macos)?;
+    packages.documents = contract::Manifest::read(app)?
+        .host("macos")
+        .contains_key("document");
+    Ok(packages)
 }
 
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
@@ -310,6 +316,7 @@ fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
+        result.live_activities |= access.live_activities;
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -623,7 +630,8 @@ impl Packages {
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
-        if !self.can_reuse_host() {
+        // A reused link restores the executable alone.
+        if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
             return Ok(None);
         }
         for provider in &self.providers {
@@ -736,6 +744,7 @@ impl Packages {
     pub(in crate::build) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
         opts.usage_descriptions.extend(self.purposes.clone());
         opts.add_background_modes(self.background_modes.iter().cloned());
+        opts.live_activities |= self.live_activities;
         opts.authentication_schemes = self.callbacks.iter().cloned().collect();
         for scheme in self.url_schemes() {
             opts.add_url_scheme(&scheme);
@@ -880,6 +889,7 @@ impl Packages {
             search.extend(graph.build(ctx, &self.lock, &mut args)?);
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;
+            graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
             return Ok((args, search));
         }
         let separate = !matches!(mode, Composition::Embedded);
@@ -908,6 +918,7 @@ impl Packages {
         }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
+        graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
         if !separate {
             args.extend_from_slice(&search);
         }
@@ -1065,6 +1076,9 @@ impl Packages {
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
+            }
+            if self.documents {
+                runtime.push(sdk.join("ExactDocuments.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));

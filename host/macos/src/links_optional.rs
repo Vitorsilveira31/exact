@@ -481,11 +481,12 @@ struct MacSectionHeaders {
   // A parent gesture must also keep the nested document under the pointer.
   let path = macScrollPath(target)
   guard !path.contains(where: macScrollIsLive) else { return }
+  let (owner, box) = (target as? SceneLinkTextView)?.inlineBox ?? (target, target.bounds)
   for case let scroll as SceneScrollView in path {
     // AppKit counts the clip insets. Only the document's share scrolls away.
     let credit = scroll.documentCredit
     let doc = scroll.flippedDoc
-    var rect = doc.convert(target.bounds, from: target)
+    var rect = doc.convert(box, from: owner)
     rect.origin.x -= credit.left
     rect.origin.y -= credit.top
     rect.size.width += credit.left + credit.right
@@ -541,6 +542,7 @@ struct MacSectionHeaders {
   scroll.host = host
   let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
   scroll.reportAxis = extent?.report_axis ?? 0
+  scroll.overscrollY = extent?.overscroll_y ?? 0
 "#,
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
         optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
@@ -875,7 +877,7 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 "#);
     if !selected.worker_engine || !selected.dialogs {
-        swift_sources!(swift; !selected.worker_engine && selected.native_hints && (selected.dialogs || selected.editor_keys) => [r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
+        swift_sources!(swift; !selected.worker_engine && selected.native_hints && (selected.dialogs || selected.editor_keys || selected.keyboard_navigation) => [r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
   var dec = ExactSceneNativeDecision()
   guard exact_session_native_decision(session, &dec), dec.request == reqId, dec.node == nodeId else {
     return true

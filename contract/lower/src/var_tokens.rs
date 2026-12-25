@@ -161,6 +161,11 @@ impl Tokens {
         self.matching(&kinds)
     }
 
+    /// The checked kind of a design token, for editor queries.
+    pub fn kind(&self, name: &str) -> Option<forma::Kind> {
+        self.names.iter().find(|(n, _)| n == name)?.1
+    }
+
     fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
         self.names
             .iter()

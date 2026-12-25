@@ -5,6 +5,7 @@ pub(super) mod clipboard;
 mod dialog;
 mod interrupted;
 mod leaves;
+mod live;
 mod load;
 mod network;
 mod placement;
@@ -19,6 +20,8 @@ mod zoom;
 use super::*;
 use exact_engine_api::Reply;
 use exact_plan::Value;
+use live::live_mail;
+pub(super) use live::{live_bridge, live_entry, window_input};
 
 fn fetch(store: &mut store::Store, split: usize, start: usize) -> Vec<Value> {
     let args = Value::list(vec![
@@ -288,6 +291,7 @@ fn exercise_scroll_actions(worker: bool) {
         button "Missing" press=seek("absent", 2) testId="missing"
         button "Reveal" press=reveal testId="reveal"
         button "Nudge" press=nudge testId="nudge"
+        scroll width=10 height=10 overscroll-behavior-y=(stage == 0 ? "contain" : stage == 1 ? "none" : "auto") testId="edge"
       scroll width=240 height=40 flex-shrink=0 display="flex" overflow-x="auto" overflow-y="auto" flex-direction=(stage == 1 ? "column" : "row") scroll=paged testId="inset-strip"
         background-color=(stage == 0 ? "rgba(255, 0, 0, 0.5)" : "transparent") border-radius=(stage == 0 ? 8 : 0)
         -exact-scroll-content-inset="10px 84px 10px 16px"
@@ -666,6 +670,12 @@ fn exercise_keys(worker: bool) {
         include_str!("keys.contract"),
         include_str!("KeysWindow.swift"),
     );
+    exercise_list_fixture(
+        worker,
+        "Tab",
+        include_str!("tab.contract"),
+        include_str!("TabWindow.swift"),
+    );
     // A key handler can remove the focused editor without requesting focus or blur.
     exercise_list_fixture(
         worker,
@@ -873,7 +883,7 @@ pub(super) fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    if case == "Spring" || case == "Share" {
+    if matches!(case, "Spring" | "Share" | "Atoms" | "FieldAtoms") {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
             dir.join("assets/sender.png"),
@@ -887,10 +897,13 @@ pub(super) fn exercise_list_fixture(
     }
     let mut manifest = serde_json::json!({
         "lang": language,
-        "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
+        "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Tab" {
+        manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"orders-demo","url":"/open?source=%s"},
@@ -1051,127 +1064,6 @@ fn mail_replay_attaches_to_the_shipping_entry() {
     ] {
         assert_eq!(fixture.matches(required).count(), 1, "{required}");
     }
-}
-
-// An empty AppKit scroll queue does not tell us whether the engine has
-// finished publishing the last scroll. Use the existing worker barrier.
-pub(super) fn live_bridge(root: &Path, worker: bool) -> PathBuf {
-    let bridge = root.join("MailBridge.h");
-    let query = if worker {
-        r#"bool exact_worker_settled(void *, bool);
-static inline bool mailSessionSettled(void *session) {
-  return exact_worker_settled(session, true);
-}"#
-    } else {
-        "static inline bool mailSessionSettled(void *session) { return true; }"
-    };
-    fs::write(&bridge, format!("#include \"Bridge.h\"\n{query}\n")).unwrap();
-    bridge
-}
-
-// Keep the selected window's responder overrides in both exercises.
-pub(super) fn window_input(root: &Path, superclass: &str) -> PathBuf {
-    let input = root.join("Input.swift");
-    let source = include_str!("../../swift/Input.swift");
-    let base = "class ExactWindow: NSWindow";
-    assert_eq!(source.matches(base).count(), 1);
-    fs::write(
-        &input,
-        source.replace(base, &format!("class ExactWindow: {superclass}")),
-    )
-    .unwrap();
-    input
-}
-
-// The opt-in replay and trackpad tests use a foreground NSWindow.
-pub(super) fn live_entry(source: String) -> String {
-    let policy = "app.setActivationPolicy(";
-    let activate = "win.makeKeyAndOrderFront(nil)\n      NSApp.activate(ignoringOtherApps: true)";
-    let boot = "    view.bootIfNeeded()";
-    for anchor in [policy, activate, boot, "  private var window: ExactWindow?"] {
-        assert_eq!(source.matches(anchor).count(), 1, "{anchor}");
-    }
-    source
-        .replace(
-            "  private var window: ExactWindow?",
-            "  var mailLive: MailLive?\n  private var window: ExactWindow?",
-        )
-        .replace(
-            policy,
-            "app.setActivationPolicy(!MailLive.foreground ? .accessory : ",
-        )
-        .replace(
-            boot,
-            &format!("{boot}\n    defer {{\n      mailLive = MailLive(win, view)\n      mailLive!.start()\n    }}"),
-        )
-        .replace(
-            activate,
-            &format!("if MailLive.foreground {{\n        {activate}\n      }} else {{ win.orderFront(nil) }}"),
-        )
-}
-
-fn live_mail(app: &Path, out: &Path, mode: &str, worker: bool) {
-    let home = build_window_fixture(
-        app,
-        out,
-        "MailBench",
-        include_str!("MailLive.swift"),
-        WindowMode::Live,
-    );
-    let bundle = home.path().join("MailBench.app");
-    assert!(Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&bundle)
-        .status()
-        .unwrap()
-        .success());
-    if mode == "stage" {
-        eprintln!("Staged MailBench.app in {}", home.keep().display());
-        return;
-    }
-    let physical = mode == "physical";
-    let arg = match mode {
-        "physical" => Some("--trackpad"),
-        "replay" => Some("--replay"),
-        "acceleration" => Some("--exact-background"),
-        _ => None,
-    };
-    run_window(&home, "MailBench", arg);
-    let bytes = fs::read(home.path().join("report.json")).unwrap();
-    let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    fs::write(out.join("live.json"), &bytes).unwrap();
-    eprintln!("{}", String::from_utf8_lossy(&bytes));
-    assert_eq!(report["worker"], worker);
-    assert_eq!(report["repeat"]["dispatch"]["n"], 64);
-    assert_eq!(report["repeat"]["to_next_target"]["n"], 64);
-    assert_eq!(report["hidden"], mode == "acceleration");
-    if matches!(mode, "replay" | "acceleration") {
-        let count = if mode == "replay" { 400 } else { 254 };
-        assert_eq!(report["sweep"]["dispatch"]["n"], count);
-        assert_eq!(report["sweep"]["to_next_target"]["n"], count);
-        assert_eq!(
-            report["frame_intervals"]["n"],
-            report["callback_intervals"]["n"]
-        );
-        assert!(report["callback_intervals"]["n"].as_u64().unwrap() >= count);
-        assert!(report["offset"].as_f64().unwrap().abs() <= 1.0);
-        assert_eq!(report["idle_scroll_posts"], 0);
-        assert!(report["peak_offset"].as_f64().unwrap() > 6_000.);
-        assert_eq!(report["occluded_frames"], 0);
-        assert_eq!(report["settled"], true);
-    }
-    if physical {
-        assert!(report["drag"]["dispatch"]["n"].as_u64().unwrap() > 0);
-        assert!(report["clip"]["to_commit"]["n"].as_u64().unwrap() > 0);
-        assert_eq!(
-            report["clip"]["to_commit"]["n"],
-            report["clip"]["to_next_target"]["n"]
-        );
-        assert_eq!(report["valid_scroll"], true);
-        assert_eq!(report["settled"], true);
-    }
-    assert_eq!(report["missed_moves"], 0);
-    assert_eq!(report["uncovered_frames"], 0);
 }
 
 #[test]

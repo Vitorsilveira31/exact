@@ -273,8 +273,10 @@ pub(super) struct SwiftHooks {
     pub textarea: bool,
     pub field_selection: bool,
     pub field_decorations: bool,
+    pub field_atoms: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
+    pub field_atom_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -505,6 +507,7 @@ impl SwiftHooks {
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
             atom_checks, "atoms", "AtomChecks";
+            field_atom_checks, "field-atoms", "FieldAtomChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -610,11 +613,19 @@ struct HistoryPop {
                 else "typealias ExactSduiHostRef = Void\n";
         }
         out.push_str("extension SessionView {\n");
-        let field = if self.field_decorations {
-            "fieldFace(id); (views[id] as? DecoratedTextArea)?.applyDecorations();"
-        } else {
-            swift(self.field, "fieldFace(id);", "")
-        };
+        let field = [
+            (self.field, "fieldFace(id);"),
+            (
+                self.field_decorations,
+                " (views[id] as? DecoratedTextArea)?.applyDecorations();",
+            ),
+            (
+                self.field_atoms,
+                " (views[id] as? AtomTextArea)?.applyAtoms();",
+            ),
+        ]
+        .map(|(linked, call)| swift(linked, call, ""))
+        .concat();
         let button = match (self.button, self.images) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
@@ -635,7 +646,6 @@ struct HistoryPop {
         }
         methods! { out;
             self.appearance, "style(_ id: UInt32)";
-            self.appearance, "refreshAppearance()";
             self.appearance, "mountOrder(_ roots: [UInt32]) -> [UInt32]", "snapshot?.subtree(roots) ?? []";
         }
         super::world::emit_view_hooks(out, self);

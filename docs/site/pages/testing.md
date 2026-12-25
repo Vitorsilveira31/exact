@@ -139,6 +139,9 @@ test "Look up a label":
 These steps answer one-shot calls in ordinary apps. The reply must fit
 the declared type. Use `null` for a command with no result. To fail a
 call once, use `fail call "normalize" as unavailable times 1`.
+To test an app that branches on a failure’s `code`, use
+`fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
+ASCII characters and no spaces in the code (`reason` stays empty).
 
 For local notifications, set `prefer permission.notifications granted`
 or `prefer permission.notifications denied`. The permission belongs to
@@ -187,16 +190,76 @@ point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
 `down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
 100 ms later. Coordinates are relative to the view.
 
-A handwriting pad can send two events. Map `down` and `move` to
-`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
-After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
-`tap "pad"` and check `expect text "result" == "Hello"`.
-
 Hostless `exact test` and the authored tests in `exact verify` check the
 event arguments against the handler. Use a regular file of at most 64 KiB
 without symlinks in the module path. Omit it to leave the view without
 simulated gestures. Run the app on the target host to check its gesture
 recognizer and accessible name.
+
+### Send an event from a view
+
+Some events follow no gesture. A handwriting pad reports each stroke, and
+its recognizer answers later. Use `emit` to send such an event as the view.
+It needs no `views.test.json`.
+
+```text
+type Reading = { request: number, text: string }
+module:
+  view handwriting-pad:
+    prop request: number
+    event strokes(count: number)
+    event recognized(result: Reading)
+```
+
+The app gives each letter a new `request`. The pad returns it with the match,
+and the app ignores a match for another request:
+
+```text
+action recognize(result: Reading):
+  if result.request == request:
+    answer = result.text
+    answers = answers + 1
+```
+
+To test a late match, keep it with `defer emit` and deliver it with
+`release emit`:
+
+```contract-test
+test "a late match for an earlier letter stays hidden":
+  emit "pad" strokes with 2
+  expect text "count" == "2"
+  defer emit "pad" recognized with {"request": 1, "text": "A"} as first
+  tap "b"
+  tap "a"
+  release emit first
+  expect tree missing "answer"
+  emit "pad" recognized with {"request": 3, "text": "A"}
+  expect text "answer" == "A"
+  expect state answers == 1
+```
+
+The event goes through the attribute that binds it, such as
+`recognized=recognize`. If the app loses that binding, or if the event's name
+or payload does not match the module, `exact test` names the line and runs no
+test.
+
+An event belongs to the view that was mounted at the `defer emit` step. If the
+app has removed that view, a device drops the event, and so does the test. Say
+that you expect it:
+
+```contract-test
+test "a match for a closed pad is dropped":
+  defer emit "pad" recognized with {"request": 1, "text": "A"} as first
+  tap "toggle"
+  tap "toggle"
+  release emit first expect refusal
+  expect tree missing "answer"
+```
+
+Here `toggle` closes the pad and opens it again. The
+[whole example](../../@main/session/tests/fixtures/handwriting/app.contract)
+also runs in `exact verify`. Neither command runs the recognizer. Test that on
+the device.
 
 ### Test an account collection
 

@@ -86,6 +86,7 @@ pub(crate) fn with_text_styles(
     let mut stack: Vec<(&Node, bool, Option<&str>)> =
         root.view.iter().rev().map(|n| (n, false, None)).collect();
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
+    let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
     while let Some((node, in_root, back)) = stack.pop() {
         match node {
@@ -100,8 +101,11 @@ pub(crate) fn with_text_styles(
                 let span = node.span();
                 let fresh = seen.insert((span.source_id, span.line, span.col, span.end_col));
                 // @ref LLP 1116.007 D3.1 — a symbol by another spelling than its role.
-                if let (true, "image", Some(source)) = (fresh, tag.as_str(), positional.first()) {
-                    out.extend(crate::symbols::image_source(cx, source, &mut platform));
+                let image = positional.first().filter(|_| tag == "image");
+                let tip = attrs.iter().find(|a| a.name == "tipImage");
+                for source in image.into_iter().chain(tip.map(|a| &a.value)) {
+                    let said = crate::symbols::aliases(cx, source, &mut platform, &mut symbols);
+                    out.extend(said);
                 }
                 out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
@@ -153,6 +157,7 @@ pub(crate) fn with_text_styles(
             }
         }
     }
+    crate::symbols::in_data(cx, checked.file, &mut platform, &mut symbols, &mut out);
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
     out.extend(screens::screen_by_state(checked));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.

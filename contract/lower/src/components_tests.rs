@@ -1313,3 +1313,31 @@ component Frame:
         assert_eq!(plan.component_uses.len(), shared, "{word}");
     }
 }
+
+/// A state that a color reads starts from what its component is given, so the props that its start
+/// value reads count as the color's own. A length can stay in a shared body.
+#[test]
+fn a_color_reads_the_props_that_its_state_starts_from() {
+    for (start, style, shared) in [
+        ("name", "background-color", 0),
+        ("(size > 1 ? \"red\" : name)", "background-color", 0),
+        ("\"red\"", "background-color", 2),
+        ("name", "height", 2),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      Dot(name="red", size=1)
+      Dot(name="blue", size=2)
+component Dot(name: string, size: number):
+  state start = {start}
+  state room = size
+  view:
+    column width=room {style}=start
+"#
+        );
+        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), shared, "{start} {style}");
+    }
+}
