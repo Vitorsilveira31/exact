@@ -4820,6 +4820,7 @@ grow = [
   [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [47, "An Android app can play, schedule and change its own short sounds."],
+  [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
 ]
 
 [[piece]]
