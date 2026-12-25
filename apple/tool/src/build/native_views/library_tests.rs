@@ -557,7 +557,13 @@ fn a_dependency_generates_code_from_its_own_files() {
     }
     std::os::unix::fs::symlink("list/a.txt", app.join("words/link")).unwrap();
     std::os::unix::fs::symlink("words", app.join("alias")).unwrap();
-    for outside in ["../shared", "../absent.txt", "link", "../alias/list/a.txt"] {
+    for outside in [
+        "../shared",
+        "../absent.txt",
+        ".exact/absent.txt",
+        "link",
+        "../alias/list/a.txt",
+    ] {
         let error = build(outside).unwrap_err();
         let expected = format!("{outside}, which the release does not cover");
         assert!(error.contains(&expected), "{error}");

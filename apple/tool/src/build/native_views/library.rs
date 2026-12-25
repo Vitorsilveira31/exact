@@ -320,7 +320,9 @@ impl Library {
         // one would appear.
         let covered = |path: &Path| {
             let place = path.ancestors().find_map(|p| p.canonicalize().ok());
-            place.is_some_and(|place| known.contains(&place)) && !linked(path, &home)
+            place.is_some_and(|place| known.contains(&place))
+                && !linked(path, &home)
+                && !local::rust::left_out(path)
         };
         for path in read {
             let named = local::rust::named(&path)?;

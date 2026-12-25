@@ -215,7 +215,7 @@ fn implementation(
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
         } else if file.is_dir() {
             digest.update(b"folder\0");
-        } else if link.is_none() || file.exists() {
+        } else if file.is_file() || !library.contains(&file) {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             digest.update(Sha256::digest(bytes));
         }

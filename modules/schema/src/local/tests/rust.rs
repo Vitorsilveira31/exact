@@ -1,5 +1,5 @@
 use super::*;
-use crate::local::rust::{inputs, named, selected, staged_manifest};
+use crate::local::rust::{inputs, left_out, named, selected, staged_manifest};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -158,13 +158,12 @@ fn a_release_covers_what_a_build_script_can_read() {
     let repository = repository();
     let reader = repository.0.join("crates/reader");
     repository.file("crates/reader/build.rs", "");
-    // The build refuses the package inside the crate when the script names their folder.
     for (file, covered, checked) in [
         ("tests/words.txt", true, true),
         (".words", true, true),
         ("Cargo.lock", true, true),
         ("optional/", true, true),
-        ("macros/Cargo.toml", false, true),
+        ("macros/Cargo.toml", true, true),
         ("target/debug/out", false, false),
         (".git/HEAD", false, false),
         (".exact/ios-cache/words.d", false, false),
@@ -178,6 +177,16 @@ fn a_release_covers_what_a_build_script_can_read() {
         assert_eq!(before != record(&repository.0), covered, "{file}");
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
+    }
+    // The build asks this about a file that a script names before it exists.
+    for (file, out) in [
+        ("absent/target/flag", false),
+        ("target/flag", true),
+        (".Exact/flag", true),
+        (".ds_store", true),
+    ] {
+        let path = repository.0.join("crates/words").join(file);
+        assert_eq!(left_out(&path), out, "{file}");
     }
     // Each link moves between two equal files, two equal folders or two names of nothing.
     repository.file("crates/words/one/a", "");
@@ -200,7 +209,8 @@ fn a_release_covers_what_a_build_script_can_read() {
     // Any new file counts in the folders of this crate, and only there.
     let reader = reader.canonicalize().unwrap();
     let inputs = inputs(repository.0.join(PROVIDER).parent().unwrap()).unwrap();
-    let mut folders = inputs.iter().filter(|path| path.is_dir()).peekable();
+    let folders = inputs.iter().filter(|path| path.is_dir());
+    let mut folders = folders.filter(|path| !path.is_symlink()).peekable();
     assert!(folders.peek().is_some());
     assert!(folders.all(|folder| folder.starts_with(&reader)));
 }

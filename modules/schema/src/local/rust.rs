@@ -45,7 +45,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         }
         let mut manifest = read(&dir.join("Cargo.toml"))?;
         let skip = if scripted(&dir, &manifest) {
-            unread
+            generated
         } else {
             uncompiled
         };
@@ -98,6 +98,16 @@ pub fn named(path: &Path) -> Result<BTreeSet<PathBuf>, String> {
         files.insert(path.to_owned());
     }
     Ok(files)
+}
+
+/// Whether the release would leave out what appears at `path` later. A Mac ignores case.
+pub fn left_out(path: &Path) -> bool {
+    let mut missing = path.ancestors().take_while(|path| !path.exists());
+    missing.any(|path| {
+        let name = path.file_name().unwrap_or_default();
+        let mut same = KEPT.iter().filter(|kept| name.eq_ignore_ascii_case(kept));
+        same.any(|kept| generated(path, kept, 0))
+    })
 }
 
 /// The nearest folder that holds the app and the crates in the `inputs` of its provider in `dir`.
@@ -315,16 +325,12 @@ fn uncompiled(path: &Path, name: &str, depth: u8) -> bool {
         || path.join("Cargo.toml").exists()
 }
 
-/// What the build script of a crate reads only if it names a folder: another package inside the
-/// crate. It can read every other file there.
-fn unread(path: &Path, name: &str, depth: u8) -> bool {
-    generated(path, name, depth) || path.join("Cargo.toml").exists()
-}
+/// What Git, Finder, Exact and Cargo keep in a folder.
+const KEPT: [&str; 5] = [".git", ".DS_Store", ".exact", ".exact3", "target"];
 
-/// What Git, Finder, Cargo and Exact keep in a folder.
+/// Whether `path` is in `KEPT`. Only a folder with a manifest has Cargo's.
 fn generated(path: &Path, name: &str, _: u8) -> bool {
-    matches!(name, ".git" | ".DS_Store" | ".exact" | ".exact3")
-        || (name == "target" && path.with_file_name("Cargo.toml").exists())
+    KEPT.contains(&name) && (name != "target" || path.with_file_name("Cargo.toml").exists())
 }
 
 /// Add the files and links under `dir` but those that `skip` leaves out, and each folder where it
@@ -348,7 +354,7 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Res
         }
         if path.is_dir() {
             tree(&path, files, depth + 1, skip)?;
-        } else if path.is_file() || (path.is_symlink() && !path.exists()) {
+        } else {
             files.insert(path);
         }
     }
