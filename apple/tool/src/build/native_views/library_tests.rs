@@ -705,21 +705,23 @@ fn a_build_reads_nothing_else_through_its_own_folder() {
     let app = app.path().canonicalize().unwrap();
     let library = library(&app, "notes", PROVIDER);
     let out = app.join("target/out");
-    fs::create_dir_all(&out).unwrap();
-    fs::write(out.join("words.rs"), "").unwrap();
+    fs::create_dir_all(out.join("links")).unwrap();
+    write(&out, &[("words.rs", ""), ("folder/words.rs", "")]);
     for (link, to) in [
-        ("same.rs", "words.rs"),
-        ("notes", "../../modules/notes/rust"),
-        ("later.rs", "../../absent.rs"),
+        ("target/out/notes", "../../modules/notes/rust"),
+        ("target/out/later.rs", "../../absent.rs"),
+        // The first of these leads out of the build's folder, and the other one back.
+        ("target/out/links/choice.rs", "../../../choice.rs"),
+        ("choice.rs", "target/out/words.rs"),
     ] {
-        std::os::unix::fs::symlink(to, out.join(link)).unwrap();
+        std::os::unix::fs::symlink(to, app.join(link)).unwrap();
     }
     let check = |path: &Path| {
         let record = app.join("notes.d");
         fs::write(&record, format!("notes.a: {}\n", path.display())).unwrap();
         library.check_inputs(&record, "", &app.join("stage"), &BTreeMap::new())
     };
-    for path in ["words.rs", "absent.rs", "same.rs", "../out/words.rs"] {
+    for path in ["words.rs", "absent.rs", "folder", "../out/words.rs"] {
         check(&out.join(path)).unwrap();
     }
     let source = "modules/notes/rust/lib.rs";
@@ -731,6 +733,8 @@ fn a_build_reads_nothing_else_through_its_own_folder() {
         PathBuf::new(),
         out.join("notes/lib.rs"),
         out.join("later.rs"),
+        out.join("links/choice.rs"),
+        out.join("links"),
         out.join("../..").join(source),
         out.join("absent/../../..").join(source),
         out.join("../../modules/../target/out/words.rs"),

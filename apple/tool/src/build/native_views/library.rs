@@ -293,19 +293,20 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
+        let read: BTreeSet<_> = recorded(&text).collect();
         // What the build makes in its own folders is no input. A script can lead a path out of them
-        // by `..` or a link, and back, so look at each step.
+        // by `..` or a link, and back, so look at each step and take no link.
         let target = stage.with_file_name("target");
         let inside = |path: &Path| path.starts_with(stage) || path.starts_with(&target);
-        let stays = |step: &Path| match step.canonicalize() {
-            Ok(place) => inside(&place),
-            Err(_) => !step.is_symlink() && !step.ends_with(".."),
+        let stays = |step: &Path| {
+            !step.is_symlink()
+                && (!step.ends_with("..") || step.canonicalize().is_ok_and(|place| inside(&place)))
         };
         let made = |path: &Path| {
             inside(path) && path.ancestors().take_while(|step| inside(step)).all(stays)
         };
-        let read: BTreeSet<_> = recorded(&text).filter(|path| !made(path)).collect();
-        let reported: BTreeSet<_> = read.iter().flat_map(|path| path.canonicalize()).collect();
+        let others = read.iter().filter(|path| !made(path));
+        let reported: BTreeSet<_> = others.flat_map(|path| path.canonicalize()).collect();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -353,9 +354,9 @@ impl Library {
                 && !path.ancestors().any(Path::is_symlink)
                 && !local::rust::left_out(path)
         };
-        for path in read {
-            let named = local::rust::named(&path)?;
-            if let Some(file) = named.iter().find(|file| !covered(file)) {
+        for path in &read {
+            let named = local::rust::named(path)?;
+            if let Some(file) = named.iter().find(|file| !made(file) && !covered(file)) {
                 return Err(format!(
                     "{} reads {}, which the release does not cover. Keep the file itself, not a link, in the crate that reads it, use a direct path to it, and name each local crate in Cargo.toml",
                     self.directory.display(),
