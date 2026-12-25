@@ -154,8 +154,10 @@ pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
     for (_, table) in dependencies(&mut manifest) {
         for (_, entry) in table.iter_mut() {
             if let Some(path) = entry.get_mut("path") {
-                let named = path.as_str().ok_or("a dependency's path is a string")?;
-                *path = Toml::String(utf8(&absolute(&dir.join(named))?)?.into());
+                let named = dir.join(path.as_str().ok_or("a dependency's path is a string")?);
+                // Cargo reports an absent crate that it needs.
+                let place = named.canonicalize().unwrap_or(named);
+                *path = Toml::String(utf8(&place)?.into());
             }
         }
     }
@@ -263,6 +265,7 @@ fn local_crates(
             _ => true,
         };
         for (name, entry) in table.iter() {
+            let optional = entry.get("optional").and_then(Toml::as_bool) == Some(true);
             let (base, entry) = match entry.get("workspace") {
                 Some(_) => match shared.get("dependencies").and_then(|d| d.get(name)) {
                     Some(entry) => (root.as_path(), entry),
@@ -271,7 +274,11 @@ fn local_crates(
                 None => (dir, entry),
             };
             if let Some(path) = entry.get("path").and_then(Toml::as_str) {
-                found.push((base.join(path), runs));
+                let dir = base.join(path);
+                // An optional crate can be absent while no feature takes it.
+                if !optional || dir.join("Cargo.toml").exists() {
+                    found.push((dir, runs));
+                }
             }
         }
     }

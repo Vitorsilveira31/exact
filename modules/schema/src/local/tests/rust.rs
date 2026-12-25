@@ -38,6 +38,8 @@ reader = { path = "../../../../../crates/reader" }
 kit = { path = "../../../../../crates/kit" }
 [patch.crates-io]
 lines = { path = "../../../../../crates/lines" }
+[workspace.dependencies]
+absent = { path = "../../../../../crates/absent" }
 [profile.release]
 opt-level = "s"
 "#,
@@ -48,11 +50,11 @@ opt-level = "s"
     for (path, text) in [
         (
             "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nwords = { path = \"crates/words\" }\n",
+            "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nwords = { path = \"crates/words\" }\nabsent = { path = \"crates/absent\" }\n",
         ),
         (
             "crates/reader/Cargo.toml",
-            "[package]\nname = \"reader\"\n[dependencies]\nwords.workspace = true\n[dev-dependencies]\nsamples = { path = \"../samples\" }\n[target.'cfg(unix)'.dev-dependencies]\nsamples = { path = \"../samples\" }\n",
+            "[package]\nname = \"reader\"\n[dependencies]\nwords = { workspace = true, optional = true }\nabsent = { workspace = true, optional = true }\n[dev-dependencies]\nsamples = { path = \"../samples\" }\n[target.'cfg(unix)'.dev-dependencies]\nsamples = { path = \"../samples\" }\n",
         ),
         (".cargo/config.toml", ""),
         ("rust-toolchain.toml", ""),
