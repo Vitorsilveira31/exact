@@ -899,7 +899,7 @@ static OPEN: extern \"C\" fn() = open;
     isolate(&archive, target, "13.0", "LocalNotes", &app.join("notes.o")).unwrap();
     let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);
     args.extend([path("host.c"), path("notes.o")]);
-    args.extend(libraries);
+    args.extend(libraries.split_whitespace().map(str::to_owned));
     crate::run("xcrun", &args).unwrap();
     assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
 }
