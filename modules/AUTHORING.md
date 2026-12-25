@@ -1084,6 +1084,12 @@ SwiftPM ignores that SDK's lock when building the app. Exact builds the
 selected products together for each target. Both iOS and macOS read
 `modules/Package.resolved` with automatic resolution disabled.
 
+Set the minimum OS each library supports in its `Package.swift`. For
+example, a package using SQLiteData 1.13.0 can declare
+`platforms: [.iOS(.v16), .macOS(.v13)]`. SwiftPM builds each dependency
+at its own minimum. The provider and app keep the app’s `minimumOS`,
+which must be high enough to use the selected products.
+
 To create the shared lock, give SwiftPM one temporary package that
 depends on every selected product. Start with an empty `.exact/SwiftPins/`
 in your app and save this as `.exact/SwiftPins/Package.swift`. Replace
@@ -1245,12 +1251,13 @@ let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply
 ### Stream a Swift fetch model
 
 On iOS and macOS 26 or later, expose one [SQLiteData model per window](https://exact.expo.dev/docs/platforms/macos#open-a-persistent-store-while-windows-load).
-Set each target's `minimumOS` to `"26.0"`. Build the example's `WordKit`
-for each target, add `"local/words"` to `packages` and start the account
-before creating the providers. Keep the dependencies' own deployment
-targets. For example, building `PerceptionCore` 2.0.12 at iOS 26 can
-fail on its obsolete `Bindable` declaration. Build the SQLiteData
-dependencies for iOS 16 and link them into `WordKit` at iOS 26.
+Set each target's `minimumOS` to `"26.0"`. If you put the example's
+`WordKit` in `SDK/WordKit/`, declare `platforms: [.iOS("26.0"), .macOS("26.0")]`
+in its `Package.swift`. [Pin the dependencies](#pin-swift-dependencies)
+and let SwiftPM build them at their own minimums. This lets
+`PerceptionCore` 2.0.12 use `Bindable`, which is obsolete on iOS 17 and
+macOS 14. Add `"local/words"` to `packages` and start the account before
+creating the providers.
 
 Use this declaration in `modules/words/module.contract`.
 
@@ -1378,11 +1385,10 @@ with a nullable value. Pass `tag: nil` explicitly there.
 
 ### Keep SQLiteData dependencies inside a static framework
 
-If a dependency needs an earlier deployment target than the app,
-build the query and conversion together in a static framework. For
-example, with SQLiteData 1.13.0 and Swift 6.4, building for macOS 13
-avoids an availability error in `PerceptionCore` while the app targets
-macOS 14.
+To hide the package’s imports from the provider, build the query and
+conversion together in a static framework. If you only need an earlier
+deployment target, [declare it in the package](#pin-swift-dependencies)
+and import `Lexicon` directly.
 
 Create `WordReader/` next to `Lexicon/`. In `WordReader/Package.swift`,
 enable library evolution so the public interface can omit the internal

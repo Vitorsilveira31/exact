@@ -538,6 +538,7 @@ grow = [
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
 ]
 
 [[piece]]
@@ -2793,7 +2794,7 @@ grow = [
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
-  [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
@@ -3364,6 +3365,7 @@ grow = [
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
     [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
   [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
+  [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
 ]
 
 [[piece]]
@@ -4177,7 +4179,6 @@ grow = [
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
-  [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
@@ -4227,7 +4228,6 @@ grow = [
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
-  [9, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
