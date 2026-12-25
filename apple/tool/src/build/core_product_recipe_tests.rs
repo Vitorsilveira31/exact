@@ -112,6 +112,8 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
   action seen(i: number, e: IntersectionObserverEntry):
     if e.isIntersecting:
       last = i
+  action sized(width: number, height: number):
+    last = width
   view:
     scroll height=200:
       for i in range(40) key=i:
@@ -119,22 +121,32 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
           text `Row ${i}`
 "#;
     let dir = tempfile::tempdir().unwrap();
-    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+    for (binding, key) in [
+        (" intersect=seen(i)", Some("handlers.event.intersect")),
+        (" resize=sized", Some("handlers.event.resize")),
+        ("", None),
+    ] {
+        let listens = key.is_some();
         let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
         crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
         let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
         assert_eq!(origin.is_err(), listens);
         if let Err(errors) = origin {
-            assert!(errors.iter().any(|error| error.key.as_deref()
-                == Some("handlers.event.intersect")
-                && error.message.contains("standalone UIKit")));
+            assert!(errors
+                .iter()
+                .any(|error| error.key.as_deref() == key
+                    && error.message.contains("standalone UIKit")));
         }
         let mut selected = Selected::of(&BuildAction::Link);
         selected
             .select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(selected.config.geometry_observers, listens);
-        assert_eq!(crate::selection::reports(&plan), listens);
+        // Scrolling moves an element without a change of its size.
+        assert_eq!(
+            crate::selection::reports(&plan),
+            binding.contains("intersect")
+        );
         let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
         assert_eq!(inputs.shown, listens);
         let mut swift = String::new();
@@ -740,7 +752,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
@@ -749,6 +761,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     ] {
         let mut host = Selected::of(&action);
         host.config.sheet_return = host.module_host;
+        host.config.app_http = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -759,6 +772,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
                 host.config.sheet_return,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_http")),
+                host.config.app_http,
                 "{piece}"
             );
             let features: Vec<_> = args

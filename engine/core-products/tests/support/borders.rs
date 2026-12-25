@@ -17,18 +17,13 @@ fn android_list_borders() {
             }
         };
         let refusal = exact_core_link::android_presenter_refusals(&plan).next();
-        let reason = refusal.as_ref().map(|r| r.key.as_str());
-        assert_eq!(
-            reason,
-            (expected == "refuse").then_some("host.android.border-pattern"),
-            "{name}\n{src}"
-        );
+        assert_eq!(refusal.map(|r| r.key), None, "{name}\n{src}");
         assert_eq!(
             exact_core_link::plan_uses_border_patterns(&plan),
-            refusal.is_some(),
-            "{name}"
+            expected == "pattern",
+            "{name}\n{src}"
         );
-        if expected == "refuse" {
+        if expected == "pattern" {
             counts[1] += 1;
         } else {
             counts[2] += 1;

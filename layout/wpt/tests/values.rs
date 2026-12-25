@@ -874,6 +874,14 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "contain-intrinsic-width" | "contain-intrinsic-height" => {
             value == "none" || matches!(dimension(value), Some((n, "px")) if n >= 0.)
         }
+        "zoom" => {
+            value == "normal"
+                || number(value).is_some_and(|n| n >= 0.)
+                || value
+                    .strip_suffix('%')
+                    .and_then(number)
+                    .is_some_and(|n| n >= 0.)
+        }
         "box-sizing" => one_of(value, "border-box content-box"),
         "border-spacing" => {
             (1..=2).contains(&words.len())

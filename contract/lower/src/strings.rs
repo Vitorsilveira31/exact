@@ -177,8 +177,8 @@ impl<'a> Lowerer<'a> {
 
     /// Keep data-only tables for locale selection, direction and exactTime.
     pub(super) fn bake_texts(&mut self) -> Result<(), LowerError> {
-        if self.date_fields.styles != 0 {
-            self.b.date_styles(self.date_fields.styles);
+        if self.format_fields.styles != 0 {
+            self.b.date_styles(self.format_fields.styles);
         }
         let Some(strings) = &self.types.shapes.strings else {
             return Ok(());
@@ -201,7 +201,7 @@ impl<'a> Lowerer<'a> {
         let slot = self.locale_slot()?;
         let formats = self.format.flatten();
         let records = formats
-            .and_then(|_| crate::formats::records_for(names.iter().copied(), self.date_fields));
+            .and_then(|_| crate::formats::records_for(names.iter().copied(), self.format_fields));
         let direction = icu_locale::LocaleDirectionality::new_extended();
         for (i, locale) in names.into_iter().enumerate() {
             let table = &strings.tables[locale];

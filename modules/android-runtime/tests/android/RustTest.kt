@@ -109,11 +109,10 @@ private fun aCancelledCallLeavesTheThreadToTheNext() {
     // The first call starts the thread, so all the calls after it wait.
     val running = session.call("wait")
     session.waits()
-    val waiting = (1..31).map { session.call("count") }
-    check(session.call("count").declined()) { "more calls wait than the queue holds" }
+    val waiting = (1..100).map { session.call("count") }
     running.lease.close()
     check(running.bytes().contentEquals(byteArrayOf(3)))
-    check(waiting.map { it.number() } == (1..31).map { it.toDouble() })
+    check(waiting.map { it.number() } == (1..100).map { it.toDouble() })
 
     val last = session.call("wait")
     val behind = session.call("count")
@@ -121,7 +120,7 @@ private fun aCancelledCallLeavesTheThreadToTheNext() {
         last.lease.close()
         check(behind.declined()) { "a waiting call ran after its session closed" }
     }
-    check(session.counted() == "31") { "the provider outlived its session" }
+    check(session.counted() == "100") { "the provider outlived its session" }
     check(session.call("count").declined()) { "a closed session answered" }
 }
 
@@ -142,12 +141,32 @@ private fun aProviderEndsOnItsOwnThread() = repeat(300) {
     check(session.counted() == "0") { session.counted() }
 }
 
+/** A record's bytes hold its fields by name, and its constructor takes them as declared. */
+private fun aRecordKeepsItsDeclaredOrder() {
+    val session = Session("order")
+    val later = Arguments(session.call("after", module = "clock") {
+        list(listOf("UTC"), 1) { zone ->
+            record(1) {
+                record(3) {
+                    number(21.0)
+                    boolean(true)
+                    text(zone)
+                }
+            }
+        }
+    }.bytes())
+    later.record(3) { check(later.number() == 22.0 && !later.boolean() && later.text() == "UTC") }
+    later.end()
+    session.close()
+}
+
 fun main() {
     // A failed check must also end the program while a provider's thread runs.
     Thread.setDefaultUncaughtExceptionHandler { _, failure ->
         failure.printStackTrace()
         Runtime.getRuntime().halt(1)
     }
+    aRecordKeepsItsDeclaredOrder()
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

@@ -45,7 +45,9 @@ final class TextMeasurementResources {
     _ resolveFont: (ExactSceneResolvedStyle) -> UIFont
   ) -> ExactSceneMetrics {
     var baseline: CGFloat = 0
-    var height: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let authored = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let gap = lineRoom(authored)
+    var height = fixedLine(authored)
     #if DEVELOPMENT
       if ProcessInfo.processInfo.arguments.contains("line-height-drawn-not-measured") {
         height = nil
@@ -137,7 +139,7 @@ final class TextMeasurementResources {
       paragraph = buildParagraph()
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
-    let final = prewrap ? prewrappedLayout(paragraph) : paragraph
+    let final = spaceLines(prewrap ? prewrappedLayout(paragraph) : paragraph, gap)
     let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
     if useBounds {
       let box = CGSize(
@@ -147,7 +149,7 @@ final class TextMeasurementResources {
         with: box, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
       ).size
       let h =
-        height.flatMap { $0 > 0 && m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil }
+        height.flatMap { $0 > 0 && m.height > 0 ? wholeLines(m.height, $0, gap) : nil }
         ?? m.height
       let mh = fittedHeight(h)
       // TextKit keeps the inline advance of preserved editor lines between physical pixels.

@@ -1182,11 +1182,27 @@ pub(crate) fn device_cargo(
             "rustc",
             &strings(&["--print", "sysroot"]),
         )?;
-        std_sources(Path::new(&sysroot))?;
+        let library = std_sources(Path::new(&sysroot))?;
+        if args.iter().any(|arg| arg == "--offline") {
+            fetch_std_crates(workspace, &library)?;
+        }
     }
     let bytes = DeviceWrapper::read(workspace)?;
     let wrapper = DeviceWrapper::publish(workspace, &workspace.join(snapshots), &bytes)?;
     archive_command(args, &wrapper, &wrapper.digest)
+}
+
+/// Downloads the crates that the standard library itself depends on. The toolchain's own lock file
+/// names them, so a fetch of the checkout leaves them out and an offline build finds none. With
+/// all of them in Cargo's home this uses no network.
+fn fetch_std_crates(workspace: &Path, library: &Path) -> Result<()> {
+    let manifest = library.join("Cargo.toml");
+    let manifest = manifest.to_str().ok_or("toolchain path is not UTF-8")?;
+    let mut cargo = tool_command("cargo");
+    // The library's manifests use features that the pinned stable Cargo takes only with this.
+    cargo.env("RUSTC_BOOTSTRAP", "1");
+    let args = strings(&["fetch", "--locked", "--manifest-path", manifest]);
+    run_recipe_command(workspace, cargo, "cargo", &args).map(drop)
 }
 
 /// What `input-check` reads: the acceptance examples and both catalogues, optimized for the

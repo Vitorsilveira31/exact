@@ -99,6 +99,8 @@ impl Resources {
                 .args(["--proguard-minimal-keep-rules", "--proguard"])
                 .arg(dir.join("layouts.pro"))
                 .arg(archive);
+            let sounds = dir.join(super::channels::SOUNDS);
+            link.args(sounds.exists().then_some(sounds));
             for ext in [".json", ".ttf", ".otf"] {
                 link.args(["-0", ext]);
             }
@@ -285,7 +287,12 @@ impl Receipt {
 
     pub(crate) fn verify(mut self, manifest: Option<&[u8]>, modules: Option<&[u8]>) -> Result<()> {
         let Some(bytes) = manifest else {
-            let own = |name: &String| name == "resources.arsc" || name.contains("/exact_app_icon.");
+            let sounds = format!("res/raw/{}", super::channels::SOUND);
+            let own = |name: &String| {
+                name == "resources.arsc"
+                    || name.contains("/exact_app_icon.")
+                    || name.starts_with(&sounds)
+            };
             if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());
             }

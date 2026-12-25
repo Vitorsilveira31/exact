@@ -363,7 +363,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a sta
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. The sources that `dataActor` names can send one on any call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 
@@ -404,6 +404,8 @@ Check what the server applied and reconcile your app’s state before retrying. 
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global.
+
+Builds for iOS, macOS and Android let a package call `Math.random()` when `app.ts` declares the `crypto.random` grant. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds, `exact test` and apps with `dataActor` do not allow the call, and they refuse `bignumber.js`.
 
 `app.ts` declares grants in one export, one grant on each line:
 
@@ -447,4 +449,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
 
-An app-owned module can answer its `async` and `read` operations in Rust on [iOS, macOS and Android](../../@main/modules/AUTHORING.md#write-a-provider-in-rust), [Linux and Windows](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host). On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
+An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux and Windows. On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

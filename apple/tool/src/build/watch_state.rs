@@ -22,7 +22,7 @@ impl Selected {
         if states.is_empty() {
             return Ok(());
         }
-        manifest.admit_watch_sync()?;
+        manifest.admit_watch_sync(false)?;
         self.own.get_or_insert(Own::Core);
         self.config.watch_state = true;
         let app = manifest.json["app"]["id"].as_str();

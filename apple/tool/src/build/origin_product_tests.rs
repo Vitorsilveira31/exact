@@ -19,15 +19,27 @@ fn only_a_collection_on_the_device_gets_the_preference_store() {
 }
 
 #[test]
-fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
-    for mac_type_select in [false, true] {
-        let flags = origin_product::target_flags(&CoreArchivePlan {
+fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
+    let parts: [(fn(&mut CoreArchivePlan), &str); 6] = [
+        (|p| p.mac_table = true, "exact_mac_table"),
+        (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.mac_focus = true, "exact_mac_focus"),
+        (|p| p.mac_characters = true, "exact_mac_characters"),
+        (|p| p.select_control = true, "exact_select_control"),
+        (|p| p.list_selection = true, "exact_list_selection"),
+    ];
+    for (select, flag) in parts {
+        let mut plan = CoreArchivePlan {
             appkit_host: true,
             catalogue: "rust-native".into(),
-            mac_type_select,
             ..Default::default()
-        });
-        assert_eq!(flags.contains(&"exact_mac_type_select"), mac_type_select);
+        };
+        assert!(!origin_product::target_flags(&plan).contains(&flag));
+        select(&mut plan);
+        assert!(
+            origin_product::target_flags(&plan).contains(&flag),
+            "{flag}"
+        );
     }
 }
 

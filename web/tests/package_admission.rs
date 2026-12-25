@@ -63,7 +63,7 @@ fn static_publication_preserves_manifest_admission_issues() {
 }
 
 #[test]
-fn a_rostered_clipboard_writer_ships_only_when_the_page_can_call_it() {
+fn copy_text_ships_its_line_and_no_rostered_package() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
@@ -97,16 +97,9 @@ component App:
             fragment: None,
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let adapter = include_bytes!("../../modules/packages/clipboard/web/clipboard.mjs");
         let html = fs::read_to_string(out.join("index.html")).unwrap();
-        assert_eq!(html.contains("import(\"./exact-modules."), active);
-        let published = html
-            .split_once("import(\"./exact-pkg/clipboard/")
-            .map(|(_, rest)| {
-                let name = rest.split('"').next().unwrap();
-                fs::read(out.join("exact-pkg/clipboard").join(name)).unwrap()
-            });
-        assert_eq!(published.as_deref(), active.then_some(adapter.as_slice()));
+        assert_eq!(html.contains("clipboard.writeText("), active);
+        assert!(!out.join("exact-pkg").exists());
     }
 }
 

@@ -151,3 +151,34 @@ fn an_edit_stays_in_a_grid_item_with_an_image() {
     let after = &charges(vec![image, half])[3..];
     assert!(after.iter().all(|&charge| charge < 10), "{after:?}");
 }
+
+/// The maximum width of an image is what it adds to its container. Its height, rounded, would
+/// give back less, and the row would break its line. The numbers are Chromium's and Firefox's.
+#[test]
+fn an_image_of_a_percentage_width_adds_its_whole_maximum_to_a_wrapping_row() {
+    let mut narrow = sized(LengthValue::Percent(0.5), LengthValue::Auto);
+    (narrow.min_size[0], narrow.max_size[0]) = (px(0.), px(30.));
+    narrow.flex_shrink = 0.;
+    narrow.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let image = |source| Node(narrow.clone(), source, vec![]);
+    let mut wrapping = flex(FlexDirection::Row);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let beside = node(sized(px(40.), px(50.)), vec![]);
+    let row = node(wrapping, vec![image(loaded(90, 2)), beside]);
+    let root = node(flex(FlexDirection::Row), vec![row]);
+    assert_fresh(
+        root.clone(),
+        &[Edit::Text(2, UNLOADED), Edit::Text(2, loaded(90, 2))],
+    );
+    let space = ConstraintSpace {
+        available: [Available::Definite(units(320)), Available::MaxContent],
+        percent_basis: [Some(units(320)), None],
+        ..Default::default()
+    };
+    let (boxes, _) = turns(&space, &root, &[], Lay::Fresh);
+    let widths: Vec<_> = boxes[0].iter().map(|b| (b.1.x, b.2.width)).collect();
+    let expected = [(0, 320), (0, 70), (0, 30), (30, 40)];
+    assert_eq!(widths, expected.map(|(x, w)| (units(x), units(w))));
+}

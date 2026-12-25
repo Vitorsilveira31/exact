@@ -186,6 +186,52 @@ component App:
 }
 
 #[test]
+fn seeded_module_link_runs_app_code_only_with_the_carrier_and_the_code() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  resource loud = shout("tea") as shape string
+  action copy:
+    copyText(loud)
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let code = app.path().join("app.ts");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (written, carrier) in [(true, true), (true, false), (false, true)] {
+            if written {
+                fs::write(&code, "export const shout = (word: string) => word;\n").unwrap();
+            } else {
+                fs::remove_file(&code).unwrap();
+            }
+            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            if !carrier {
+                let host = wire["hosts"][0].as_object_mut().unwrap();
+                host.remove("module_app_code").unwrap();
+            }
+            let result = classify_template(app.path(), sdk, &serde_json::from_value(wire).unwrap());
+            assert!(!result.stampable);
+            assert_eq!(result.module_link, written && carrier, "{sdk:?}");
+            let gap = result
+                .native_reasons
+                .iter()
+                .find(|r| r.kind == "app_code_unsupported");
+            assert_eq!(gap.is_some(), written && !carrier, "{sdk:?}");
+            assert!(gap.is_none_or(
+                |r| r.detail.contains("`app.ts`") && r.detail.contains("Update the pack")
+            ));
+        }
+    }
+}
+
+#[test]
 fn module_link_names_readers_that_require_a_standalone_build() {
     let app = TempDir::new().unwrap();
     write_hello_app(

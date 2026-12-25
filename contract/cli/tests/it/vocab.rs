@@ -92,11 +92,13 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     let out = stdout(&vocab(&[
         "ScrollEvent",
         "TapEvent",
+        "PanEvent",
         "sequence",
         "keyframes",
     ]));
     for expected in [
         "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
         "sequence: the recipe docs/recipes/sequencer.md",

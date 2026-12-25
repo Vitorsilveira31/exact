@@ -66,6 +66,9 @@ component App
       scroll width=200 height=100 flex-shrink=0 overflow-x="auto" overflow-y="auto" scrollLeft=left scrollTop=top testId="pane"
         -exact-scroll-content-inset="10px 15px 20px 5px"
         column width=500 height=500 flex-shrink=0
+      scroll testId="chart" width=200 height=40 flex-shrink=0 overflow-x="scroll" overflow-y="hidden" scroll-start="end"
+        row width=600 height=40 flex-shrink=0
+          text `${count} weeks`
       text `${ends}:${moves}:${observed}` testId="events"
       text `${count}` testId="count"
       text `${requested}` testId="request"

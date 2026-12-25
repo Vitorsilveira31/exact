@@ -2,19 +2,20 @@
 use super::{finding, run};
 
 #[test]
-fn ios_admits_http_sources_beside_swift() {
+fn ios_admits_http_sources_and_app_code_beside_swift() {
     let app = br#"use read from "local/meter"
 source word() -> string:
   url "https://example.org/word"
 component App:
   resource answer = word() as shape string
+  resource loud = shout(answer) as shape string else empty()
   mutation level as shape string
   action start:
     send level = read()
   view:
     column:
       button "Read" press=start
-      text (pending(answer) ? "Wait" : "Ready")
+      text loud
 "#;
     let files: &[(&str, &[u8])] = &[
         (
@@ -23,14 +24,20 @@ component App:
         ),
         ("app.contract", app),
         (
+            "app.ts",
+            b"export const shout = (word: string) => word.toUpperCase();\n",
+        ),
+        (
             "modules/meter/module.contract",
             b"module:\n  async read() -> string\n",
         ),
         ("modules/meter/ios/Meter.swift", b"import ExactAppModules\n"),
     ];
+    let tools = exact_js_ts_build::Tools::resolve().is_ok();
     for argv in ["exact check ios", "exact check ios --strict"] {
-        let out = run(argv, files).0;
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let mut out = run(argv, files).0;
+        out.findings
+            .retain(|found| tools || found.id != "contract-ts-tools-missing");
         assert!(out.findings.is_empty(), "{:?}", out.findings);
     }
 }

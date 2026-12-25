@@ -1,6 +1,9 @@
 use crate::PresenterRefusal;
-use exact_core_plan::{vocab::NodeType, AdmissionSite};
-use exact_plan::{BindingsRow, EventKind, Plan};
+use exact_core_plan::{
+    vocab::{NodeType, PropId},
+    AdmissionSite, BindingKey,
+};
+use exact_plan::{BindingsId, BindingsRow, EventKind, Plan};
 use std::collections::BTreeSet;
 
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
@@ -134,10 +137,31 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     );
     if is_origin {
         report(
+            exact_core_plan::file_inputs(plan)
+                .map(AdmissionSite::Node)
+                .collect(),
+            "host.macos.unpresented-control.file",
+            "a macOS Origin app cannot hand picked files to its server",
+            "Remove the file input from the macOS view.",
+        );
+        report(
             crate::video_control_sites(plan).collect(),
             "host.macos.video-controls",
             "macOS Origin products do not yet present native video playback controls (`controls`)",
             "set `controls=false` or remove `controls` in a macOS Origin app",
+        );
+        let file_target = |b: BindingsRow| {
+            b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")
+        };
+        report(
+            (0..)
+                .zip(plan.bindings.iter())
+                .filter(|(_, b)| file_target(*b))
+                .map(|(id, _)| AdmissionSite::Binding(BindingsId(id)))
+                .collect(),
+            "host.macos.file-drops",
+            "A macOS Origin app cannot receive files that a person drags from Finder.",
+            "Remove `dropAccept=\"x-exact/file\"`, or receive the files in an app without a collection.",
         );
     }
     let mut wheels = BTreeSet::new();

@@ -32,6 +32,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
             "fonts/NormalLine",
+            "fonts/LineRoom",
         ]
         .map(|name| read(&format!("{name}.swift")))
         .join("\n"),
@@ -40,6 +41,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "import UIKit\n",
             &read("worker/NormalLine.swift"),
             &read("worker/PrewrapHints.swift"),
+            &read("worker/LineRoom.swift"),
         ]
         .concat(),
         read("swift/TextStyle.swift"),
@@ -50,6 +52,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             ),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
+            include_str!("LineRoom.swift"),
             include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
@@ -79,7 +82,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         (LABELS, "font.leading > 0", "font.leading > 99", "FAIL: line gap over"),
         (LABELS, "label.font, line, label", "label.font, height, label", "FAIL: line gap drew"),
         (LABELS, "paragraph = styled(line)", "paragraph = styled(nil)", "FAIL: line gap drew"),
-        (LABELS, "height ?? normalLineHeight(font)", "height", "FAIL: line gap below"),
+        (LABELS, ") ?? normalLineHeight(font)", ")", "FAIL: line gap below"),
         (LABELS, "if line != next {", "if false {", "FAIL: mixed line gap"),
         (MEASURE, "p.field == 0, ", "", "FAIL: text area"),
         (
@@ -114,6 +117,15 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "func unusedParagraph",
             "FAIL: off-main: a pre-wrapped path",
         ),
+        (MEASURE, "paragraph, gap)", "paragraph, 0)", "FAIL: line room over"),
+        (LABELS, "paragraphText(content, white), gap)", "paragraphText(content, white), 0)", "FAIL: line room drew"),
+        (LABELS, "spaceLines(paragraph, gap)", "spaceLines(paragraph, 0)", "FAIL: line room drew"),
+        (LABELS, "? wholeLines(fit, line, gap)", "? wholeLines(fit, line, 0)", "FAIL: line room drew"),
+        (LABELS, "fixedLine(height) ?? normalLineHeight(font)", "height ?? normalLineHeight(font)", "FAIL: line room between"),
+        (LABELS, "p.lineSpacing = lineRoom(height)", "p.lineSpacing = 0", "FAIL: text area with room"),
+        (LABELS, "? nil : CGFloat(line) / 64", "? nil : nil", "FAIL: line room over"),
+        (WORKER, "if gap > 0 {", "if false {", "FAIL: worker line room"),
+        (WORKER, "lines + gap * CGFloat(n - 1)", "lines", "FAIL: worker line room"),
         (
             MEASURE,
             "minimum ? width : Float(measured.width)",

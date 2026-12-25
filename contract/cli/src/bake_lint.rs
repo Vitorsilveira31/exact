@@ -56,7 +56,7 @@ pub(crate) fn lint_at(
                 if matches!(s.overflow_y, Overflow::Hidden) {
                     continue;
                 }
-                let unbounded = matches!(s.height, Dimension::Auto)
+                let unbounded = matches!(s.height, Dimension::Auto | Dimension::Intrinsic(_))
                     && matches!(s.max_height, Dimension::Auto | Dimension::Intrinsic(_))
                     && s.flex_grow == 0.0;
                 if !unbounded {

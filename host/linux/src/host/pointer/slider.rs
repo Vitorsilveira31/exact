@@ -22,8 +22,6 @@ impl Slider {
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// Read the applied form, including disabled controls. A drag preview stays local.
     pub fn slider_value(&self, node: u32) -> Option<SliderValue> {

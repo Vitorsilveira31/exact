@@ -369,7 +369,7 @@ pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
     }
 }
 
-fn app_manifest(app: &Path) -> Result<contract::Manifest> {
+pub(crate) fn app_manifest(app: &Path) -> Result<contract::Manifest> {
     app_json(app)?;
     contract::Manifest::read(app)
 }

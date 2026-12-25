@@ -314,9 +314,15 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
     && macStableSingleLine(line, text: text)
 }
 
-private func macParagraphStyle(_ height: CGFloat) -> NSMutableParagraphStyle {
+// An app that puts room between its lines links the concrete overloads.
+@inline(__always) func lineRoom<T>(_: T) -> CGFloat { 0 }
+@inline(__always) func fixedLine<T>(_ height: T) -> T { height }
+
+private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
-  (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
+  let fixed = fixedLine(height) ?? 0
+  (style.minimumLineHeight, style.maximumLineHeight) = (fixed, fixed)
+  style.lineSpacing = lineRoom(height)
   return style
 }
 
@@ -475,6 +481,7 @@ func macLineBaseline(_ ascent: CGFloat, _ descent: CGFloat, _ lineHeight: CGFloa
 func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
 {
+  let lineHeight = fixedLine(lineHeight)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
@@ -524,6 +531,7 @@ func measureMacLabel(
 }
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
+  let lineHeight = fixedLine(lineHeight)
   let asc = CTFontGetAscent(font)
   let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
   let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
@@ -550,13 +558,14 @@ private func measureMacLines(
   let lineCount = CFArrayGetCount(rawLines)
   guard lineCount > 0 else { return emptyMacMetrics(font, lineHeight) }
   var (maxLineW, totalH, firstBaseline): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
-  for i in 0..<(clamp > 0 ? min(clamp, lineCount) : lineCount) {
+  let shown = clamp > 0 ? min(clamp, lineCount) : lineCount
+  for i in 0..<shown {
     let metrics = macLineMetrics(
       unsafeBitCast(CFArrayGetValueAtIndex(rawLines, i), to: CTLine.self), lineHeight)
     (maxLineW, totalH) = (max(maxLineW, metrics.width), totalH + metrics.height)
     if i == 0 { firstBaseline = metrics.baseline }
   }
-  let h = Float(totalH)
+  let h = Float(totalH + lineRoom(lineHeight) * CGFloat(shown - 1))
   return ExactSceneMetrics(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }
@@ -789,12 +798,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var origins = [CGPoint](repeating: .zero, count: limit)
     CTFrameGetLineOrigins(frame, CFRange(location: 0, length: limit), &origins)
 
-    var content = CGSize.zero
+    let (fixed, gap) = (fixedLine(label.lineHeight), lineRoom(label.lineHeight))
+    var content = CGSize(width: 0, height: gap * CGFloat(max(0, limit - 1)))
     for i in origins.indices {
       origins[i].y = pathHeight - origins[i].y
-      if label.lineHeight != nil || center {
-        let metrics = macLineMetrics(lines[i], label.lineHeight)
-        if let height = label.lineHeight { origins[i].y = CGFloat(i) * height + metrics.baseline }
+      if fixed != nil || center {
+        let metrics = macLineMetrics(lines[i], fixed)
+        if let height = fixed { origins[i].y = CGFloat(i) * (height + gap) + metrics.baseline }
         content.width = max(content.width, metrics.width)
         content.height += metrics.height
       }

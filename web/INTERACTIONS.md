@@ -118,7 +118,7 @@ Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` o
 
 ## Show a tooltip
 
-On the web and macOS, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. You can reuse the same id in every copy of a component and every keyed row.
+On the web, macOS and Linux, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. You can reuse the same id in every copy of a component and every keyed row.
 
 ```text
 component App:
@@ -132,7 +132,7 @@ component App:
 
 Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. Pressing the button with Enter or Space cancels the delay or closes the hint and runs the usual action. Touch does not start a hover timer.
 
-Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. AppKit uses the system tooltip delay for each setting you omit. The other `web_tooltips` options below apply only on the web.
+Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. For each setting you omit, macOS uses its system tooltip delay and Linux waits 500 ms, as GTK does. On Linux the delays come with the installed app, and a live update does not change them. The other `web_tooltips` options below apply only on the web.
 
 On the web you can also give the hint `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
 

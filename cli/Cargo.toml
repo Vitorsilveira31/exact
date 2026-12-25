@@ -28,7 +28,7 @@ contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-delivery = { path = "../delivery" }
-exact-engine-carrier = { path = "../engine/carrier" }
+exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 toml = "1"
 syn = { version = "2", features = ["full", "extra-traits"] }
 exact-static-web = { path = "../web", features = ["packed-toolchain"] }

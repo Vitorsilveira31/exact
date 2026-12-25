@@ -166,6 +166,15 @@ impl<'a> Overflow<'a> {
                 .iter()
                 .all(|case| matches!(*case, (Some("hidden" | "clip"), Some("auto" | "scroll"))))
     }
+
+    /// Whether every case scrolls along `x` and clips `y`.
+    pub(crate) fn clipped_horizontal(&self) -> bool {
+        !self.0.is_empty()
+            && self
+                .0
+                .iter()
+                .all(|case| matches!(*case, (Some("auto" | "scroll"), Some("hidden" | "clip"))))
+    }
 }
 
 #[cfg(test)]

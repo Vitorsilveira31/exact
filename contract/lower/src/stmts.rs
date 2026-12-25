@@ -17,6 +17,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EFFECTS: &str = "@local/effects";
 
+/// The mutation that receives `name`, a local module's operation called as a statement.
+pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::MutationsId> {
+    let module = plan.module_named(name)?;
+    if !plan.str(module.package).starts_with("local/") {
+        return None;
+    }
+    let receiver = |m: &exact_plan::MutationsRow| plan.str(m.name) == EFFECTS;
+    let index = plan.mutations.iter().position(receiver);
+    let index = index.expect("the action declared its effect receiver");
+    Some(exact_plan::MutationsId(index as u32))
+}
+
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
 pub fn merge_updates<'a>(
@@ -314,17 +326,7 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let argc = arguments(argc, span)?;
         self.record_host_call(action, asm, span);
-        let plan = self.b.plan();
-        if plan
-            .module_named(name)
-            .is_some_and(|m| plan.str(m.package).starts_with("local/"))
-        {
-            let index = plan
-                .mutations
-                .iter()
-                .position(|m| plan.str(m.name) == EFFECTS)
-                .expect("the action declared its effect receiver");
-            let mutation = exact_plan::MutationsId(index as u32);
+        if let Some(mutation) = local_effect(self.b.plan(), name) {
             asm.send(mutation, self.b.str(name), argc);
             return Ok(());
         }

@@ -194,7 +194,7 @@ pub(super) fn infer_call(
                     && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal" || s == "percent");
                 let no_third_arg_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact");
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "file");
                 if fraction_style {
                     if let Expr::Str(..) = arg {
                         literals::currency_code(args, span)?;

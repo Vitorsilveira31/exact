@@ -85,8 +85,6 @@ impl Covered {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Whether a covered entry holds a scroller, given its slot and its host node.
     pub(super) fn covers(&self, id: SlotId, node: u32) -> bool {
@@ -183,9 +181,57 @@ where
         scene
             .walk_projection(None, alloc::borrow::Cow::Borrowed(&tables))
             .ok()?;
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        scene.inherit_modal_panels(view.scene.snapshot());
         let result = read(scene.snapshot());
         cache.set(Some((base.head, scene)));
         Some(result)
+    }
+
+    pub(super) fn slot_inert(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        slot: SlotId,
+    ) -> bool {
+        if SELECT & exact_core_plan::CARRIED == 0 {
+            return false;
+        }
+        let inert = PropId::Inert as u16;
+        #[cfg(not(exact_core_product))]
+        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
+        let mut cur = Some(slot);
+        while let Some(id) = cur {
+            let Some(row) = reader.get(id) else {
+                break;
+            };
+            if row.properties.flag(inert) == Some(true) {
+                return true;
+            }
+            #[cfg(exact_native)]
+            if self.view.sites.dialogs
+                && self
+                    .view
+                    .numbers
+                    .held(id)
+                    .is_some_and(|node| self.view.scene.snapshot().modal_dialog(node))
+            {
+                return false;
+            }
+            if self.view.is_active_modal_slot(reader, id) {
+                return false;
+            }
+            #[cfg(not(exact_core_product))]
+            if top.is_some()
+                && matches!(
+                    crate::screen::dialog(&row, top.map(String::as_str)),
+                    Some((_, true))
+                )
+            {
+                return false;
+            }
+            cur = row.layout.and_then(|l| l.parent);
+        }
+        false
     }
 
     fn judged(&self, id: SlotId, node: u32) -> bool {
@@ -213,7 +259,7 @@ where
         // Authored inertness follows the live state. A clean scene already has it.
         let session = self.session.as_ref().expect("a mounted scroller");
         let dirty = self.view.status.dirty();
-        if dirty && self.view.slot_inert(&session.reader(), id) {
+        if dirty && self.slot_inert(&session.reader(), id) {
             return true;
         }
         let moved = match dirty {

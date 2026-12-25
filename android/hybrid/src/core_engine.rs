@@ -122,12 +122,19 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Video requires --cfg exact_video"
     } else if !cfg!(exact_audio) && native_tables::uses_audio(plan) {
         "Android node.Audio requires --cfg exact_audio"
+    } else if !(native && cfg!(exact_audio_reports)) && native_tables::uses_player_events(plan) {
+        "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
         "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_android_selection)
+        && exact_core_plan::uses_text_selection(plan)
+    {
+        "user-select=\"text\" requires --cfg exact_android_selection"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =
@@ -152,6 +159,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
     } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
         "Rebuild the Android host with compositionend or use submit on a single-line input."
+    } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
+        "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(debug_assertions)

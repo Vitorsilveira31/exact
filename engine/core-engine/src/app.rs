@@ -416,8 +416,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// Set or clear host-reported container bounds (in points) for a presented modal group
     /// (`modal_group != 0`), laying out that modal route subtree inside its sheet container
@@ -473,7 +471,10 @@ where
                     Verdict::Idle
                 }
             }
-            Err(_) => Verdict::CommitRefused,
+            Err(error) => {
+                self.explain_measure(exact_core_plan::ActionError::Core(error));
+                Verdict::CommitRefused
+            }
         }
     }
 

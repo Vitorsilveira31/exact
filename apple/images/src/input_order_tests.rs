@@ -671,7 +671,7 @@ component App:
                     exact_session_resize_native(raw, &sample, 0., ptr::null(), 0, ptr::null())
                 }
                 // Bypassing the publisher lets the sample retire the target first.
-                _ => session.base.report_layout(None, |engine| {
+                _ => session.base.report_layout(|engine| {
                     engine.resize_with_insets(sample.viewport(), sample.safe_area)
                 }),
             }
@@ -732,7 +732,7 @@ component App
         sample.safe_area.top = 24.;
         assert_eq!(
             s.base
-                .report_layout(Some(id), |engine| engine.update_owner(id, Some(sample))),
+                .report_layout(|engine| engine.update_owner(id, Some(sample))),
             1
         );
         s.publish();
@@ -761,7 +761,7 @@ component App
                 ),
                 _ => s
                     .base
-                    .report_layout(Some(id), |engine| engine.update_owner(id, Some(sample))),
+                    .report_layout(|engine| engine.update_owner(id, Some(sample))),
             }
         };
         assert_eq!(result, 1, "{path}");

@@ -21,6 +21,7 @@ internal class CanvasHitResult(
     val scrollables = ArrayList<Int>(4)
     val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
+    var textId = 0
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
     var hitAny: Boolean = false
@@ -335,6 +336,12 @@ private fun hitTestNode(
     ) {
         if (!pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
         if (!node.isDisabled) out.nativeViewId = node.id
+        out.hitAny = true
+        out.include(node)
+        return true
+    }
+    if (TEXT_SELECTION && node.isSelectable) {
+        out.textId = node.id
         out.hitAny = true
         out.include(node)
         return true

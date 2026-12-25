@@ -185,6 +185,9 @@ pub struct HostTemplate {
     /// The module SDK includes the development readers and HTTP transport (LLP 1242 D4).
     #[serde(default)]
     pub module_readers: bool,
+    /// The module SDK runs `app.ts` (LLP 1242 D4).
+    #[serde(default)]
+    pub module_app_code: bool,
     /// The device template links the readers that the module SDK has (LLP 1242 D4).
     #[serde(default)]
     pub plan_readers: bool,
@@ -505,6 +508,7 @@ impl HostPackManifest {
                 images: true,
                 custom_fonts: true,
                 module_readers: true,
+                module_app_code: true,
                 plan_readers: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),

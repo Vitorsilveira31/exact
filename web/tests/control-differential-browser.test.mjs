@@ -167,7 +167,10 @@ test('native editor findings at activation, delivery and publication', async () 
         }
         if (id === 'editor-cold-route' && mode === 'release') {
           const html = await Bun.file(resolve(root,'sites',id,mode,'index.html')).text();
-          if (/<script\b/.test(html)) problems.push(`${key}: the delivered HTML contains a script`);
+          const listener = await Bun.file(new URL('../src/back-reload.js', import.meta.url)).text();
+          const scripts = html.match(/<script\b[^]*?<\/script>/g) ?? [];
+          if (scripts.join() !== `<script>${listener}</script>`)
+            problems.push(`${key}: the delivered HTML contains a script beside the listener for Back after a reload`);
         }
       } catch (error) {
         problems.push(`${key} failed to reach its assertion: ${error.message}`);

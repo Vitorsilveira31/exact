@@ -41,8 +41,15 @@ fn seeded_active_workspace_survives_pressure_and_is_evicted_after_unlock() {
     let (b, second) = slot(2);
     assert_eq!(fs::read(a.join("in-use")).unwrap(), b"one");
     drop(guard);
+    // Older versions used the whole key as the name.
+    let whole = dir.path().join("a".repeat(64));
+    let other = dir.path().join("somebody-elses-x");
+    fs::create_dir(&whole).unwrap();
+    fs::create_dir(&other).unwrap();
     let (c, _third) = slot(3);
-    assert!(!a.exists());
+    assert!(!a.exists() && !whole.exists());
+    assert_eq!(c.file_name().unwrap().len(), 16);
+    assert!(other.exists());
     assert!(b.exists() && c.exists());
     drop(second);
 }

@@ -17,6 +17,8 @@ pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 pub const DATE_STYLES: &str = "// standalone date styles\n";
 /// The whole date with its weekday is a form of its own.
 pub const FULL_DATES: &str = "// full dates\n";
+/// The units of `formatNumber`'s `"file"`.
+pub const FILE_SIZES: &str = "// file sizes\n";
 
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
@@ -28,6 +30,9 @@ pub const FUNCTION_SUFFIX: &str = "+functions";
 pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
+
+/// Select the visit-owned receiver and its plan rows together.
+pub const ROUTE_RESULTS: &str = "// route results\n";
 
 /// Per-send local keys for parallel mutations.
 pub const SEND_KEYS: &str = ".with_send_keys()";
@@ -79,16 +84,20 @@ pub struct Archive {
     pub dates: bool,
     /// Format whole dates with their weekday.
     pub full_dates: bool,
+    /// Format a count of bytes with its unit.
+    pub file_sizes: bool,
     /// Read the first day of the person's week.
     pub first_day: bool,
     /// Let an action choose the language.
     pub locale_choice: bool,
+    /// Deliver a typed result to a routed screen.
+    pub route_results: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 11] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 13] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -98,8 +107,10 @@ impl Archive {
             (&mut self.scalars, SCALAR_SUFFIX),
             (&mut self.dates, DATE_SUFFIX),
             (&mut self.full_dates, "+full-dates"),
+            (&mut self.file_sizes, "+file-sizes"),
             (&mut self.first_day, "+first-day"),
             (&mut self.locale_choice, "+locale-choice"),
+            (&mut self.route_results, "+route-results"),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }
@@ -108,6 +119,7 @@ impl Archive {
     pub fn links(&self, marker: &str) -> bool {
         match marker {
             FULL_DATES => self.full_dates,
+            FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             _ => true,

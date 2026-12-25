@@ -24,7 +24,7 @@ The first run can take several minutes to prepare the Simulator host. `exact dev
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator.
 
-For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md), keep `exact dev ios` running. Changing a Contract label or event handler reuses the linked executable. Changing the Swift source links a new one. If you built the CLI from source, each invocation needs Git and the Exact checkout to prepare the module SDK.
+For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md), keep `exact dev ios` running. Changing a Contract label, an event handler or `app.ts` reuses the linked executable. Changing the Swift source links a new one. If you built the CLI from source, each invocation needs Git and the Exact checkout to prepare the module SDK.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to open the web build and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
@@ -37,7 +37,6 @@ The app sends its own requests, so its HTTP data sources and `app.ts` work as th
 The development host cannot do everything a built app can. `exact dev ios` stops with `dev.refused` for features the interactive Simulator host does not link, such as:
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
-- `app.ts` in an app that has its own Swift or Rust module. Build a standalone app to run both. `exact check ios` warns about it.
 - Swift files outside a declared module.
 - `keychainGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
 - `wakelock`, `scroll-start="end"`, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections or declared game worlds.
@@ -124,9 +123,11 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
 
-The device and Simulator templates support HTTP data sources, links, menus, dialogs, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK supports the same features when the app needs a Swift or Rust module, a custom URL scheme or Simulator associated domains. Older packs may lack these features.
+The device and Simulator templates support HTTP data sources, links, menus, dialogs, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK supports the same features and `app.ts` when the app needs a Swift or Rust module, a custom URL scheme or Simulator associated domains. Older packs may lack these features.
 
-An `app.ts`, Swift files outside a module, collections, canvas worlds, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
+An app whose `app.json` has an `auth` block needs no host pack. In a [clone](../start.md#install-exact) on a Mac with Xcode, `exact build ios` links it from source for `--sdk simulator`, the default for such an app, or `--sdk device --unsigned`. See [Keep records per account](../sign-in.md#keep-records-per-account).
+
+In other apps, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
 
 A stamped app keeps one scene on iPad. When a button calls `openWindow`, the route opens in the current window. A route with [`split`](../navigation.md#show-a-list-beside-its-detail) also shows one screen at a time, in this app and in `exact dev ios`. To try a second scene or a split in the iPad Simulator, build a standalone `core` app from the root of the clone.
 

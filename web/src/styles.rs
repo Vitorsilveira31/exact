@@ -7,11 +7,11 @@
 //! `web/tests/styles-browser.test.mjs`; its recorded verdicts are
 //! `web/tests/styles-chrome.json`.
 
-use crate::control_emission::{choose, when};
+pub(crate) use super::state_paint::*;
+pub(crate) use super::style_insets::*;
+use crate::control_emission::choose;
 use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-use cssparser::{Parser, ParserInput, Token};
-use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -25,255 +25,6 @@ pub(crate) fn html_css(css: &str, context: HtmlCss) -> Cow<'_, str> {
         HtmlCss::Attribute => super::escape(css).into(),
         HtmlCss::StyleElement if css.contains('<') => css.replace('<', "\\3c ").into(),
         HtmlCss::StyleElement => css.into(),
-    }
-}
-
-#[derive(Default)]
-struct LengthReads {
-    percent: bool,
-    local_inset: u32,
-    container: bool,
-    invalid: Option<String>,
-}
-
-impl LengthReads {
-    fn of(css: &str) -> Self {
-        let mut reads = Self::default();
-        reads.record(&mut Parser::new(&mut ParserInput::new(css)));
-        reads
-    }
-
-    fn record(&mut self, parser: &mut Parser<'_, '_>) {
-        while let Ok(token) = parser.next() {
-            let var = match token {
-                Token::Dimension { unit, .. } => {
-                    self.container |=
-                        exact_kernel_style::style::calc::ContainerUnit::parse(unit).is_some();
-                    continue;
-                }
-                Token::Percentage { .. } => {
-                    self.percent = true;
-                    continue;
-                }
-                Token::Function(name) => name.eq_ignore_ascii_case("var"),
-                Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
-                    false
-                }
-                _ => continue,
-            };
-            let _ = parser.parse_nested_block(|nested| {
-                if var {
-                    let invalid = match nested.try_parse(|p| p.expect_ident_cloned()) {
-                        Ok(name)
-                            if name == KEYBOARD_BOTTOM || name
-                                .strip_prefix(LOCAL_PREFIX)
-                                .and_then(Edge::from_name)
-                                .is_some() =>
-                        {
-                            self.local_inset |= 1;
-                            None
-                        }
-                        Ok(name) => {
-                            if let Some((source, _)) = name.strip_prefix("--").and_then(InlineInset::parse) {
-                                self.local_inset |= inline_bit(source);
-                                None
-                            } else if exact_kernel_style::style::env::window_inset(&name).is_some()
-                                || exact_kernel_style::style::env::BAR_INSETS.contains(&name.as_ref())
-                            {
-                                // Leave the fallback intact for measurements the browser doesn't supply.
-                                None
-                            } else if let Some((region, edge)) = name.strip_prefix('-').and_then(Region::from_name) {
-                                self.local_inset |= region_bit(region, edge);
-                                None
-                            } else {
-                                Some(format!("unmapped custom property {name}; use a declared token or an Exact local inset"))
-                            }
-                        }
-                        Err(_) => Some("var() needs a custom property name".into()),
-                    };
-                    if self.invalid.is_none() {
-                        self.invalid = invalid;
-                    }
-                }
-                self.record(nested);
-                Ok::<_, cssparser::ParseError<'_, ()>>(())
-            });
-        }
-    }
-}
-
-// Bit zero selects the ordinary owner rules. Other bits request a region alias.
-fn region_bit(region: Region, edge: Edge) -> u32 {
-    2 << (region as u8 * 4 + edge as u8)
-}
-
-// Bits 1 through 20 select physical region aliases. The next six
-// select direction-sensitive aliases at owner and direction boundaries.
-const INLINE: u32 = 1 << 21;
-fn inline_bit(source: InlineInset) -> u32 {
-    match source {
-        InlineInset::SafeArea => INLINE,
-        InlineInset::Region(r) => INLINE << (1 + r as u8),
-        InlineInset::Window { .. } => 0,
-    }
-}
-
-pub(crate) fn reads_local_inset(css: &str) -> u32 {
-    LengthReads::of(css).local_inset
-}
-
-enum LengthEnd {
-    Boundary,
-    OpenComment,
-    Invalid,
-}
-
-// A separator must have the same token boundary after a length as it has alone.
-// CSS Syntax treats EOF as an implicit end for comments and nested values.
-fn length_end(css: &str) -> LengthEnd {
-    let probe = format!("{css};");
-    let mut input = ParserInput::new(&probe);
-    let mut parser = Parser::new(&mut input);
-    while let Ok(token) = parser.next_including_whitespace_and_comments().cloned() {
-        let at_end = parser.position().byte_index() == probe.len();
-        match token {
-            Token::Semicolon if at_end => return LengthEnd::Boundary,
-            Token::Comment(_) if at_end => return LengthEnd::OpenComment,
-            Token::Semicolon => break,
-            token if token.is_parse_error() => break,
-            _ => {}
-        }
-    }
-    LengthEnd::Invalid
-}
-
-pub(crate) fn length_template(shape: &str) -> Option<Cow<'_, str>> {
-    // The parser can fold the sample to a single length. The page writes
-    // the original expression, so its final delimiter must survive too.
-    if !matches!(length_end(shape), LengthEnd::Boundary) {
-        return None;
-    }
-    if !shape.contains("-exact-") {
-        return Some(Cow::Borrowed(shape));
-    }
-    let mut css = String::with_capacity(shape.len());
-    exact_kernel_style::style::env::browser_css_text(shape, &mut css);
-    Some(Cow::Owned(css))
-}
-
-fn comparison_css(
-    plan: &crate::plan::Plan,
-    id: StyleId,
-    mut css: String,
-) -> Result<String, String> {
-    let property = css_name(id);
-    let end = match length_end(&css) {
-        LengthEnd::OpenComment => {
-            css.push_str("*/");
-            length_end(&css)
-        }
-        end => end,
-    };
-    if !matches!(end, LengthEnd::Boundary) {
-        return Err(format!(
-            "{property}: close the CSS function, block or string before the end of the length"
-        ));
-    }
-    let reads = LengthReads::of(&css);
-    if let Some(reason) = reads.invalid {
-        return Err(format!("{property}: {reason}"));
-    }
-    if reads.container {
-        plan.facts.container_units.set(true);
-    }
-    if reads.local_inset != 0 {
-        let selected = &plan.facts.local_insets;
-        selected.set(selected.get() | reads.local_inset);
-    }
-    Ok(css)
-}
-
-// The browser lifts these elements out of a container that may have cleared its edges.
-const TOP_LAYER: &str = ":where(:modal,:popover-open)";
-
-/// Returns whether a selector reads direction from the inline style.
-pub(crate) fn local_insets(
-    css: &mut String,
-    selector: &str,
-    selected: u32,
-    sheet: Option<&str>,
-) -> bool {
-    use std::fmt::Write;
-    write!(css, "{selector},{TOP_LAYER}{{").unwrap();
-    for edge in Edge::ALL.map(Edge::name) {
-        write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
-    }
-    region_aliases(css, selected);
-    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
-    if let Some(sheet) = sheet {
-        // The compact sheet starts below the unsafe band. The centered card clears all edges.
-        write!(css, ":where([data-route-modal]{sheet}){{").unwrap();
-        write!(css, "{LOCAL_PREFIX}top:0px;").unwrap();
-        for edge in ["right", "bottom", "left"] {
-            write!(
-                css,
-                "{LOCAL_PREFIX}{edge}:var(--sheet-clear,env(safe-area-inset-{edge},0px));"
-            )
-            .unwrap();
-        }
-        region_aliases(css, selected);
-        css.push('}');
-    }
-    let logical = selected >= INLINE;
-    if logical {
-        inline_insets(css, selector, selected, sheet);
-    }
-    logical
-}
-
-// A sheet may inherit direction but supply a different safe area. A child
-// can do the reverse. Rebind aliases only at those two kinds of boundary.
-fn inline_insets(css: &mut String, root: &str, selected: u32, sheet: Option<&str>) {
-    use std::fmt::Write;
-    let mut boundaries = root.to_string();
-    if let Some(sheet) = sheet {
-        write!(boundaries, ",[data-route-modal]{sheet}").unwrap();
-    }
-    for style in [false, true] {
-        for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
-            let selector = if style {
-                format!("[style*='direction:{dir}'],[style*='direction: {dir}']")
-            } else {
-                format!("[dir={dir}],[dir=auto]:dir({dir})")
-            };
-            write!(css, ":where({selector}){{--exact-inline-rtl:{rtl}}}").unwrap();
-            write!(boundaries, ",{selector}").unwrap();
-        }
-    }
-    write!(css, ":where({boundaries}),{TOP_LAYER}{{").unwrap();
-    for source in std::iter::once(InlineInset::SafeArea).chain(Region::ALL.map(InlineInset::Region))
-    {
-        if selected & inline_bit(source) == 0 {
-            continue;
-        }
-        let prefix = source.prefix();
-        for (side, ltr, rtl) in [("start", "left", "right"), ("end", "right", "left")] {
-            write!(css, "--{prefix}{side}:calc((1 - var(--exact-inline-rtl,0))*var({LOCAL_PREFIX}{ltr}) + var(--exact-inline-rtl,0)*var({LOCAL_PREFIX}{rtl}));").unwrap();
-        }
-    }
-    css.push('}');
-}
-
-// Inherited custom properties have already resolved var() at their declaring element.
-fn region_aliases(css: &mut String, selected: u32) {
-    use std::fmt::Write;
-    for region in Region::ALL {
-        for edge in Edge::ALL {
-            if selected & region_bit(region, edge) != 0 {
-                let name = edge.name();
-                write!(css, "-{}{name}:var({LOCAL_PREFIX}{name});", region.prefix()).unwrap();
-            }
-        }
     }
 }
 
@@ -291,287 +42,6 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
         StyleId::HitSlopLeft => Some(("::before", StyleId::PaddingLeft)),
         _ => None,
     }
-}
-
-/// Whether the colour of a field's hint can differ between fields or turns. The field then prints
-/// it as a custom property, which its `::placeholder` rule reads.
-pub(crate) fn changing_hint(plan: &crate::plan::Plan, b: &exact_plan::BindingsRow) -> bool {
-    b.kind == exact_plan::BindingKind::Style
-        && b.id == StyleId::PlaceholderColor as u16
-        && crate::expr::constant(plan, b.expr, &Default::default()).is_none()
-}
-
-pub(crate) fn state_paint(
-    plan: &crate::plan::Plan,
-    site: usize,
-    property: u16,
-    choice: &str,
-    selector: &str,
-    css: &str,
-) -> String {
-    // State paint wins over inline base declarations. Plan order puts
-    // keyboard focus above hover, then press above both.
-    let declaration = css.trim_end_matches(';');
-    let world = plan
-        .facts
-        .worlds
-        .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
-    let selector = match selector {
-        ":focus-visible" if world => {
-            ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
-        }
-        ":active" if world && property == StyleId::Cursor as u16 => {
-            ":has(>canvas[data-world-pressed])"
-        }
-        _ => selector,
-    };
-    format!(
-        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
-    )
-}
-
-/// Adds a rule of one block, into the last block when that has the same selector.
-fn add_state_rule(rules: &mut String, rule: &str) {
-    let (open, body) = rule.split_at(rule.find('{').expect("a rule has a block") + 1);
-    let last = rules.rfind(open).map(|at| &rules[at + open.len()..]);
-    if last.is_some_and(|last| last.find('}').is_some_and(|at| at + 1 == last.len())) {
-        rules.pop();
-        rules.push(';');
-        rules.push_str(body);
-    } else {
-        rules.push_str(rule);
-    }
-}
-
-/// The rules of `sites`, where controls whose rules differ only in their number share one copy.
-/// An element has one number, so only the order within a control's own rules counts.
-pub(crate) fn shared_control_paint<'a>(
-    sites: impl Iterator<Item = (&'a usize, &'a String)>,
-) -> String {
-    let mut shared = std::collections::BTreeMap::<String, (&str, Vec<String>)>::new();
-    for (site, rules) in sites {
-        let owner = format!(r#"[data-exact-control="{site}"]"#);
-        let (_, owners) = shared
-            .entry(rules.replace(&owner, "&"))
-            .or_insert((rules, Vec::new()));
-        owners.push(owner);
-    }
-    let rules = shared
-        .into_values()
-        .map(|(rules, owners)| match &owners[..] {
-            [_] => rules.to_owned(),
-            _ => rules.replace(&owners[0], &format!(":is({})", owners.join(","))),
-        });
-    rules.collect()
-}
-
-/// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
-/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
-/// `opacity` written on the button is inline, so it wins.
-fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
-    use super::props::has_prop;
-    use exact_kernel_style::{NodeType, PropId};
-    node.node_type == NodeType::Pressable as u8
-        && !has_prop(plan, site, PropId::Href)
-        && !has_prop(plan, site, PropId::DisabledStyled)
-        && can_disable(plan, site, node)
-}
-
-fn can_disable(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
-    use super::props::has_prop;
-    use exact_kernel_style::PropId;
-    let grouped = || {
-        crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
-            let site = id.0 as usize;
-            has_prop(plan, site, PropId::Disabled)
-                && super::props::literal(plan, site, PropId::SemanticTag).as_deref()
-                    == Some("fieldset")
-        })
-    };
-    has_prop(plan, site, PropId::Disabled) || grouped()
-}
-
-/// Whether every button that can be disabled takes this look, with no hover or focus look beside
-/// it, so that one default serves them all. An embedded view can stand beside buttons of the page
-/// around it, and a block menu disables buttons of its own.
-fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Census) -> bool {
-    let own_look = |(site, node): (usize, exact_plan::NodesRow)| {
-        crate::expr::dataset::block_handles(plan, site) == Ok(true)
-            || can_disable(plan, site, &node)
-                && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
-                && (!dims_disabled(plan, site, &node)
-                    || plan.looks.iter().any(|look| look.node.0 as usize == site))
-    };
-    *plan.facts.dims_alike.get_or_init(|| {
-        census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
-    })
-}
-
-pub(crate) fn control_paint(
-    plan: &crate::plan::Plan,
-    census: &mut crate::census::Census,
-) -> Result<(), (usize, String)> {
-    use exact_plan::Value::Number;
-    let paint = |census: &mut crate::census::Census,
-                 site: usize,
-                 selector: &str,
-                 b: exact_plan::BindingsRow| {
-        let value = crate::expr::constant(plan, b.expr, &Default::default())
-            .ok_or_else(|| (site, format!("a literal {selector} style")))?;
-        // Contract divides a pressed scale by the element's own; the `scale` property takes the product.
-        let own = (selector == ":active" && b.id == StyleId::Scale as u16)
-            .then(|| exact_plan::NodesId(site as u32))
-            .and_then(|id| crate::mode::style(plan, &plan.node(id), StyleId::Scale))
-            .and_then(|own| crate::expr::constant(plan, own.expr, &Default::default()));
-        let value = match (&value, own) {
-            (Number(press), Some(Number(own))) => Number(press * own),
-            _ => value,
-        };
-        let tuples = crate::mode::control_tuples(plan, exact_plan::NodesId(site as u32));
-        let (css, _) =
-            crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
-        census.paired_paint |= css.paired;
-        if selector == "::before" {
-            let (_, length) = css
-                .text
-                .split_once(':')
-                .ok_or_else(|| (site, "an explicit button gutter".to_owned()))?;
-            return Ok(Some(length.trim_end_matches(';').to_owned()));
-        }
-        let rule = census.control_paint.entry(site).or_default();
-        if selector == "::placeholder" {
-            rule.push_str(&format!(
-                r#"[data-exact-control="{site}"]{selector}{{{}opacity:1}}"#,
-                css.text
-            ));
-        } else {
-            // Only the wrapper paints the authored focus ring.
-            if selector == ":focus-visible"
-                && b.id == StyleId::OutlineStyle as u16
-                && !matches!(value.as_str(), Some("none" | "hidden"))
-                && plan
-                    .facts
-                    .worlds
-                    .admits(plan, &plan.node(exact_plan::NodesId(site as u32)))
-            {
-                rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
-            }
-            if !css.text.is_empty() {
-                add_state_rule(
-                    rule,
-                    &state_paint(plan, site, b.id, "", selector, &css.text),
-                );
-            }
-        }
-        Ok(None)
-    };
-    for look in plan.looks.iter() {
-        let site = look.node.0 as usize;
-        let selector = match look.state {
-            1 => ":hover",
-            2 => ":focus-visible",
-            _ => return Err((site, "a supported control state".into())),
-        };
-        // After a tap, a touch screen leaves `:hover` on the control until the next one.
-        let hover = when(selector == ":hover");
-        let open = hover("@media (any-hover:hover){");
-        census.control_paint.entry(site).or_default().push_str(open);
-        for id in look.bindings.iter() {
-            paint(census, site, selector, plan.binding(id))?;
-        }
-        census
-            .control_paint
-            .entry(site)
-            .or_default()
-            .push_str(hover("}"));
-    }
-    for (site, node) in plan.view_nodes() {
-        if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
-            let rule = census.control_paint.entry(site).or_default();
-            rule.push_str(&format!(
-                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
-            ));
-        }
-        let mut slop = std::collections::BTreeMap::new();
-        // Ease a press as iOS does. `:where` lets the element's own `transition` win.
-        let mut eased = Vec::new();
-        for mut b in crate::plan::bindings(plan, &node) {
-            if b.kind == exact_plan::BindingKind::Style {
-                if b.id == StyleId::Appearance as u16
-                    && super::props::literal(plan, site, exact_kernel_style::PropId::Type)
-                        .as_deref()
-                        == Some("number")
-                    && crate::expr::constant(plan, b.expr, &Default::default())
-                        .is_some_and(|v| matches!(v.as_str(), Some("textfield" | "none")))
-                {
-                    let rule = census.control_paint.entry(site).or_default();
-                    for part in ["inner", "outer"] {
-                        rule.push_str(&format!("input[data-exact-control=\"{site}\"][type=number]::-webkit-{part}-spin-button{{-webkit-appearance:none;margin:0}}"));
-                    }
-                }
-                if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
-                    if matches!(property, StyleId::Scale | StyleId::Opacity) {
-                        eased.push(format!("{} .12s ease-out", css_name(property)));
-                    }
-                    if changing_hint(plan, &b) {
-                        // Without a colour, `revert` gives the browser's own hint back.
-                        census.control_paint.entry(site).or_default().push_str(&format!(
-                            r#"[data-exact-control="{site}"]{selector}{{color:var({},revert);opacity:1}}"#,
-                            css_name(StyleId::PlaceholderColor)
-                        ));
-                        continue;
-                    }
-                    if crate::bindings::styles::live_choice(plan, &b) {
-                        // The live template selects a rule for each mounted instance.
-                        continue;
-                    }
-                    b.id = property as u16;
-                    if let Some(length) = paint(census, site, selector, b)? {
-                        slop.insert(property, length);
-                    }
-                }
-            } else if super::props::dataset(&b) {
-                for (property, value) in
-                    crate::expr::dataset::surface_parts(plan, b.expr).map_err(|why| (site, why))?
-                {
-                    if property == contract_lower::dataset::FRAME_SIZING {
-                        census.frame_sizing.record(plan, site, &node);
-                        continue;
-                    }
-                    super::props::surface_paint(plan, census, site, b, property, value)
-                        .map_err(|why| (site, why))?;
-                }
-            }
-        }
-        if !eased.is_empty() {
-            let rule = census.control_paint.entry(site).or_default();
-            rule.push_str(&format!(
-                r#"@media (prefers-reduced-motion:no-preference){{:where([data-exact-control="{site}"]){{transition:{}}}}}"#,
-                eased.join(",")
-            ));
-        }
-        if !slop.is_empty() {
-            use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
-            let [top, right, bottom, left] = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]
-                .map(|side| slop.get(&side).map_or("0px", String::as_str));
-            let (tag, _) = super::nodes::plan_element(plan, &node).map_err(|why| (site, why))?;
-            if tag != "button" || top != bottom || left != right {
-                return Err((site, "a button with symmetric hit slop".into()));
-            }
-            let owner = format!(r#"[data-exact-control="{site}"]"#);
-            // A visible hint ignores pointer input and can use ::before for blur.
-            let gutter = crate::control_emission::pick(
-                census.tooltips.show_shortcuts && material_hint(plan, site),
-                ":not([data-tooltip-shortcut])",
-            );
-            // Absolute 100% spans the padding box. Inherit the border widths
-            // and add the gutter without changing layout or covering children.
-            census.control_paint.entry(site).or_default().push_str(&format!(
-                r#":where({owner}){{position:relative;isolation:isolate}}{owner}{gutter}::before{{content:"";position:absolute;z-index:-1;top:50%;left:50%;translate:-50% -50%;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;padding:{top} {left}}}"#
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// SVG tiles and filter regions take their bounds from XML attributes.
@@ -709,7 +179,7 @@ fn manual_tooltip(plan: &crate::plan::Plan, site: usize) -> bool {
         && super::props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
 }
 
-fn material_hint(plan: &crate::plan::Plan, site: usize) -> bool {
+pub(super) fn material_hint(plan: &crate::plan::Plan, site: usize) -> bool {
     use exact_kernel_style::PropId::{BackgroundMaterial, Popover};
     super::props::has_prop(plan, site, BackgroundMaterial)
         && (super::props::literal(plan, site, Popover).as_deref() == Some("hint")
@@ -787,11 +257,14 @@ pub(crate) struct LayoutDefaults {
     button: bool,
     rule: bool,
     description: bool,
+    summary: bool,
     disabled: bool,
 }
 
 // Browsers drop the block margins of a list inside another list.
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
+// A block would start below the marker of a `summary`, and so would the box of a line clamp.
+const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c]{display:-webkit-inline-box!important;margin-block:0;max-width:calc(100% - 1.5em);vertical-align:top}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -806,6 +279,22 @@ impl crate::census::Census {
         use StyleId::*;
         self.layout_defaults.disabled |=
             dims_disabled(plan, site.0 as usize, &plan.node(site)) && dims_alike(plan, self);
+        // A split template can mount in a document that never visited this route.
+        let shared = self.region_template && (plan.facts.tx_split || self.shared_region_url);
+        let share = |rules: &str| {
+            let rule = format!("@layer{{{rules}}}");
+            plan.facts.part_rules.borrow_mut().insert(rule);
+        };
+        let node = plan.node(site);
+        if crate::disclosure::label(plan, &node) {
+            if shared {
+                share(SUMMARY);
+            } else {
+                self.layout_defaults.summary = true;
+            }
+            let clamped = crate::mode::style(plan, &node, LineClamp).is_some();
+            return Some(if clamped { "c" } else { "s" });
+        }
         // The embedding page can choose either axis as the block axis.
         if heading
             && ![MarginTop, MarginBottom, MarginLeft, MarginRight]
@@ -821,7 +310,6 @@ impl crate::census::Census {
             self.layout_defaults.rule = true;
             Some("r")
         } else if tag == "dl" {
-            let node = plan.node(site);
             // Media lowering can replace a choice with its initial literal.
             let fixed = |id| {
                 !self.pointer.style(site.0, id)
@@ -836,12 +324,8 @@ impl crate::census::Census {
             {
                 return None;
             }
-            // A split template can mount in a document that never visited this route.
-            if self.region_template && (plan.facts.tx_split || self.shared_region_url) {
-                plan.facts
-                    .part_rules
-                    .borrow_mut()
-                    .insert(format!("@layer{{{DESCRIPTION}}}"));
+            if shared {
+                share(DESCRIPTION);
             } else {
                 self.layout_defaults.description = true;
             }
@@ -860,6 +344,7 @@ impl LayoutDefaults {
         self.button |= other.button;
         self.rule |= other.rule;
         self.description |= other.description;
+        self.summary |= other.summary;
         self.disabled |= other.disabled;
     }
 
@@ -870,6 +355,7 @@ impl LayoutDefaults {
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
+        css.push_if(self.summary, SUMMARY);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.

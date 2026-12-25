@@ -522,6 +522,7 @@ class SceneControlView: MacInterestControl {
   private var pressed = false
   private var face: MacButtonFace?
   private(set) var choiceSelected = false
+  var symbol: NSImage? { face?.cell.image }
 
   // Native selection also affects the bezel of an ordinary button.
   override func setAccessibilitySelected(_ value: Bool) {

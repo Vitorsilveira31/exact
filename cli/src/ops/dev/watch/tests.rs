@@ -211,6 +211,30 @@ fn new_imports_on_both_targets_respect_the_timestamp_margin() {
 
 #[cfg(unix)]
 #[test]
+fn every_file_of_a_linked_module_is_watched() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let module = root.join("shared/meter");
+    fs::create_dir_all(module.join("web")).unwrap();
+    fs::write(module.join("module.contract"), "module:\n").unwrap();
+    fs::write(root.join("package.json"), r#"{"workspaces":["app"]}"#).unwrap();
+    fs::create_dir_all(root.join("app/modules")).unwrap();
+    std::os::unix::fs::symlink(&module, root.join("app/modules/meter")).unwrap();
+    // The names of other links say nothing about a module.
+    std::os::unix::fs::symlink(&root, root.join("app/modules/all")).unwrap();
+    let mut watch = InputWatch::new(&root.join("app"));
+    watch.rebuild(false, |_| panic!("nothing changed"));
+    let mut builds = 0;
+    fs::write(root.join("shared/notes.txt"), "").unwrap();
+    watch.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 0);
+    fs::write(module.join("web/helper.mjs"), "").unwrap();
+    watch.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_new_input_that_changed_during_the_build_needs_another() {
     use std::{os::unix::fs::symlink, time::Instant};
     type Change = fn(&Path) -> std::io::Result<()>;

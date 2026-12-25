@@ -177,14 +177,20 @@ pub(crate) fn settle(host: &mut Host) -> Result<(), String> {
 /// generation differs by construction, even for two sessions with the same id.
 #[cfg(exact_native)]
 pub(crate) fn present_one(host: &mut Host) -> Vec<u8> {
-    let mut revision = host.engine.take_revision().unwrap().unwrap();
+    present_next(host).unwrap()
+}
+
+/// The next revision, applied and acknowledged, or `None` where the edits change no row.
+#[cfg(exact_native)]
+pub(crate) fn present_next(host: &mut Host) -> Option<Vec<u8>> {
+    let mut revision = host.engine.take_revision().unwrap()?;
     let h = revision.header;
     host.scene.apply(&revision).unwrap();
     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
     assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
     assert!(host.engine.take_revision().unwrap().is_none());
     revision.header.generation = 0;
-    serde_json::to_vec(&revision).unwrap()
+    Some(serde_json::to_vec(&revision).unwrap())
 }
 
 pub(crate) fn booted(plan: &Plan) -> Host {

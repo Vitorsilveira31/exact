@@ -15,6 +15,7 @@ pub mod links;
 mod links_desktop;
 mod links_optional;
 mod links_router;
+mod links_window;
 mod menu_titles;
 mod native_views;
 pub mod package;

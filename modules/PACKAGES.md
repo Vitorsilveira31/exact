@@ -29,7 +29,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS apps without collections can call `scheduleLocal`.
+- Standalone macOS and Android apps without collections can call
+  `scheduleLocal`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -104,7 +105,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
+| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording` and `scheduleLocal` |
 | macOS | `getInfo`, `getNetwork`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -112,7 +113,7 @@ one, such as `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
-there, and ask for permission to notify: `scheduleLocal` with
+there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl` is a Contract option.
 
 You can leave out an optional field. An absent field in a reply is
@@ -726,8 +727,8 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS apps
-without collections support `scheduleLocal`. Linux also supports device-local
+The web supports local reminders and Web Push. Standalone macOS and Android
+apps without collections support `scheduleLocal`. Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -739,7 +740,7 @@ registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool` and `tapUrl: string` (Linux) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux) and `channelId: string` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -764,8 +765,52 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-The notification belongs to the current session. On Linux, installed apps
-can leave reminders with a destination on screen after the session ends.
+The notification belongs to the current session. On Android and in apps
+installed on Linux, reminders with a destination stay on screen after the
+session ends.
+
+On Android, explain `android.permission.POST_NOTIFICATIONS` under
+`permissions` in `app.json`. Android 13 and later show the
+[system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+after a press that passes `requestPermission=true`. Earlier versions allow
+notifications from installation. The call fails while notifications are
+off for the app or for the channel. A reminder shows at once. Reuse an id
+to replace a reminder.
+
+A reminder shows on an Android channel with the app's name. To give some
+reminders their own importance and sound, declare a channel in `app.json`
+and pass its id, as in `channelId="urgencies"`:
+
+```json
+{
+  "host": {
+    "android": {
+      "notificationChannels": [
+        { "id": "urgencies", "name": "Urgencies", "importance": "high", "sound": "assets/urgency.wav" }
+      ]
+    }
+  }
+}
+```
+
+`importance` is `min`, `low`, `default` or `high`, and defaults to
+`default`. The last two make a sound: the one that `sound` names, or the
+phone's own. The compiler refuses a literal id that `app.json` does not
+declare, and a computed one fails the call.
+
+Android [keeps a channel's importance and sound](https://developer.android.com/develop/ui/views/notifications/channels#UpdateChannel)
+once the app has posted a reminder, and the person can change them in
+Settings. To change them in an update, declare a channel with a new id.
+You can replace the contents of the sound file. To change the channel with
+the app's name, declare one with the id `default`. Other hosts ignore
+`channelId`.
+
+Pass `tapUrl=path("note", note.id)` to open a declared route when the
+person taps the reminder. The path reaches the running app as an external
+navigation, or starts the app there. If the installed version no longer has
+the route, the app starts at its start page. Without `tapUrl`, a tap only
+opens the app. Android 16 shows two or more reminders of an app as one
+bundle, and a tap on the closed bundle also opens only the app.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to

@@ -585,6 +585,7 @@ css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html	pass	8	1
 css/css-sizing/min-max-width-contribution-box-sizing.html	pass	4	1
 css/css-sizing/percentage-height-replaced-content-in-auto-cb.html	pass	1	1
 css/css-sizing/percentage-min-width.html	pass	1	1
+css/css-sizing/replaced-fractional-height-from-aspect-ratio.html	pass	1	1
 css/css-sizing/replaced-keyword-max-width-contribution.html	pass	3	1
 css/css-sizing/replaced-min-width-greater-than-max-width.html	pass	1	1
 css/css-sizing/stretch/aspect-ratio-1.html	pass	4	1

@@ -67,6 +67,52 @@ fn seeded_url_namings_that_keep_the_url_are_refused() {
         .all(|u| u.starts_with(&"a".repeat(65)) || u.starts_with('x')));
 }
 
+/// A link or an old reminder can name a page that the installed version does not have.
+#[test]
+fn a_launch_at_a_missing_page_opens_the_start_page() {
+    let routed = r#"routes nav:
+  home "/"
+  note "/notes/:id: uint"
+component App:
+  view:
+    text `${top(nav).name}`
+"#;
+    let open = |source: &str, url: &str| {
+        let app =
+            super::AndroidApp::from_bytes(&contract::compile(source).unwrap().encode()).unwrap();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let insets = crate::SafeAreaInsets::default();
+        crate::Session::new_in_app(
+            &app,
+            1,
+            true,
+            false,
+            url,
+            None,
+            viewport,
+            insets,
+            crate::FixedMeasure,
+            || {},
+        )
+        .map(|session| exact_engine_api::Engine::url(&session.engine))
+    };
+    for (url, opened) in [
+        ("/notes/7", "/notes/7"),
+        ("/gone", "/"),
+        ("/notes/seven", "/"),
+        ("/notes/7?gone=1", "/"),
+        ("//elsewhere", "/"),
+    ] {
+        assert_eq!(open(routed, url).as_deref(), Ok(opened), "{url}");
+    }
+    assert!(open(routed, "javascript:alert(1)").is_err());
+    assert!(open("component App\n  view\n    text \"x\"\n", "/gone").is_ok());
+}
+
 /// A window that refuses a URL names its scheme and none of its path or
 /// query, whether it refuses at boot or on a later open.
 #[test]
@@ -83,7 +129,7 @@ fn a_refused_url_is_named_by_its_scheme_alone() {
             font: 16.0,
         };
         let insets = crate::SafeAreaInsets::default();
-        let refused = crate::Session::new_in_app(
+        let booted = crate::Session::new_in_app(
             &app,
             1,
             true,
@@ -94,14 +140,16 @@ fn a_refused_url_is_named_by_its_scheme_alone() {
             insets,
             crate::FixedMeasure,
             || {},
-        )
-        .err()
-        .expect("a plan without routes refuses the URL");
-        assert!(refused.contains(named), "{refused}");
-        assert!(
-            !refused.contains("private") && refused.len() < 400,
-            "{refused}"
         );
+        // A path opens the start page instead.
+        if !url.starts_with('/') {
+            let refused = booted.err().expect("a plan without routes refuses the URL");
+            assert!(refused.contains(named), "{refused}");
+            assert!(
+                !refused.contains("private") && refused.len() < 400,
+                "{refused}"
+            );
+        }
         let mut session = crate::Session::new_in_app(
             &app,
             2,

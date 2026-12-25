@@ -37,6 +37,20 @@ fn seeded_button_fill_keeps_theme_motion_off_authored_colors() {
 }
 
 #[test]
+fn a_corner_can_have_another_radius_down_than_across() {
+    let mut css = String::new();
+    let paint = exact_scene::Paint {
+        top_left_x: 8.,
+        top_left_y: 20.,
+        bottom_right_x: 16.,
+        bottom_right_y: 12.,
+        ..Default::default()
+    };
+    push_radii(&mut css, &paint);
+    assert_eq!(css, "border-radius: 8px 0px 16px 0px / 20px 0px 12px 0px;");
+}
+
+#[test]
 fn seeded_insets_skip_empty_edges_and_keep_paint_order() {
     let mut css = String::from("border-radius: 4px;");
     let mut paint = exact_scene::Paint {

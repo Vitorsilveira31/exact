@@ -444,7 +444,7 @@ export async function engine({
                 }
               }
               else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
-              else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
+              else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }
           }
@@ -466,7 +466,10 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
+      // A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
+      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)) e.preventDefault(); };
       const stopTracking = () => {
+        scope.removeEventListener('dragstart', keepPointer, true);
         for (const type of GP_SAMPLES) scope.removeEventListener(type, onPointer, true);
         for (const pointer of contacts) {
           if (el.hasPointerCapture?.(pointer)) el.releasePointerCapture(pointer);
@@ -487,6 +490,7 @@ export async function engine({
           }
           /*}else{*//*}surface*/if (!contacts) {
             contacts = new Set();
+            scope.addEventListener('dragstart', keepPointer, true);
             for (const type of GP_SAMPLES) scope.addEventListener(type, onPointer, true);
           }
           contacts.add(pointer);

@@ -296,6 +296,8 @@ const NAMELESS: u8 = 4;
 const WIDTHS: u8 = 8;
 /// An earlier turn began the record.
 const EARLIER: u8 = 16;
+/// A positioned box may have left since the last run.
+const LEFT: u8 = 32;
 
 impl ObservedNode {
     /// Whether the layouts among the answers are not all of the run `run_serial`, so that
@@ -309,8 +311,18 @@ impl ObservedNode {
     pub(super) fn set_run(&mut self, serial: u64, known: bool) {
         if serial != self.run_serial {
             self.run_serial = serial;
-            self.flags = self.flags & !NAMELESS | if known { 0 } else { NAMELESS };
+            self.flags = self.flags & !(NAMELESS | LEFT) | if known { 0 } else { NAMELESS };
         }
+    }
+    /// Whether an edit since the box's last run may have taken a positioned box from it. The
+    /// next run then has a serial of its own even if it lays out as many boxes, so that the
+    /// record of the one that left is not taken for a question of the accepted layout.
+    #[inline(always)]
+    pub(crate) fn left(&self) -> bool {
+        self.flags & LEFT != 0
+    }
+    pub(crate) fn set_left(&mut self) {
+        self.flags |= LEFT;
     }
     #[inline(always)]
     pub(crate) fn set_mixed(&mut self, mixed: bool) {

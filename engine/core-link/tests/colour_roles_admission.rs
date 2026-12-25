@@ -649,8 +649,11 @@ fn open_srgb_matches_literal_css_and_refuses_malformed_values() {
 
 #[test]
 fn appkit_links_open_placeholder_colour_without_other_paint() {
+    // The placeholder takes no system colour. A token with one keeps the other links.
     let plan = contract::compile(
-        r##"component App
+        r##"theme:
+  quiet="-exact-secondary-label"
+component App
   state ink = "#146428"
   action change(next: string)
     ink = next
@@ -664,6 +667,8 @@ fn appkit_links_open_placeholder_colour_without_other_paint() {
     let links = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
     assert!(links.contains("dynamic_bound_with"));
     assert!(links.contains("parse_scalar_open_with::<false>"));
+    let refusal = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
+    assert!(refusal.contains("placeholder-color"), "{refusal}");
 
     use exact_core_plan::{parse_scalar_open_with, Declaration};
     use exact_plan::{BindingKind, Value};

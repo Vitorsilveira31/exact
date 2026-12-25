@@ -27,6 +27,9 @@ pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 /// delayed reminder when its alarm fires. An app linking `local` merges it into its
 /// application manifest (`exact_module_schema::android::assemble_android_manifest`).
 pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
+/// The provider that an app's build links for `scheduleLocal`. It needs no receiver.
+pub const ANDROID_SOURCE: &str = include_str!("../android/ReminderProvider.kt");
+pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_notifications";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -561,13 +564,19 @@ pub fn schema() -> ModuleSchema {
                         name: "tapUrl".into(),
                         ty: TypeRef::String { max_bytes: Some(2048) },
                         optional: true,
-                        doc: "Local application path opened by a Linux reminder.".into(),
+                        doc: "Local application path that a tap opens on Android and Linux.".into(),
+                    },
+                    FieldDecl {
+                        name: "channelId".into(),
+                        ty: TypeRef::String { max_bytes: Some(128) },
+                        optional: true,
+                        doc: "Android channel that app.json declares. Other hosts ignore it.".into(),
                     },
                     FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,
-                        doc: "Ask for permission from a foreground user action on web and Apple.".into(),
+                        doc: "Ask for permission from a foreground user action on web, Apple and Android.".into(),
                     },
                 ],
                 result: TypeRef::Unit,

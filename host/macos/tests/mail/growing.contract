@@ -8,6 +8,9 @@ component App:
   state spaced = "Wave spaced"
   action space(v: string):
     spaced = v
+  state lines = "One\nTwo\nThree"
+  action line(v: string):
+    lines = v
   state code = "123456"
   action enter(v: string):
     code = v
@@ -57,6 +60,8 @@ component App:
         textarea id="message" testId="message" aria-label="Message body" value=saved input=save field-sizing="content" max-height=(short ? 31 : 32) rows=1 resize="none" width="100%" box-sizing="border-box" flex="none" padding=0 border-width=0 font-size=13 line-height="16px"
         textarea testId="rich" aria-label="Formatted draft" value=rich input=write markup="markdown" field-sizing="content" resize="none" width=240 max-height=(short ? 68 : 90) padding=0 border-width=0 font-size=15 line-height="22.75px" letter-spacing=1
         textarea testId="decimal" aria-label="Plain draft" value=rich input=write field-sizing="content" width=240 flex="none" padding=0 border-width=0 font-size=14 line-height=1.55
+        textarea testId="natural" aria-label="Natural" value=lines input=line field-sizing="content" position="absolute" left=260 top=120 width=60 padding=0 border-width=0 font-size=14
+        textarea testId="roomy" aria-label="Roomy" value=lines input=line field-sizing="content" position="absolute" left=330 top=120 width=60 padding=0 border-width=0 font-size=14 line-height="-exact-gap(4px)"
         textarea testId="spaced" aria-label="Spaced draft" value=spaced input=space field-sizing="content" rows=1 position="absolute" left=260 top=0 width=130 padding=0 border-width=0 font-size=14 line-height="20px" letter-spacing=(narrow ? 0 : 3)
         input testId="code" aria-label="Code" value=code input=enter placeholder="000000" position="absolute" left=400 top=0 width=160 padding=0 border-width=0 font-size=14 text-align="center" letter-spacing=(narrow ? 0 : 8)
         input testId="plain" aria-label="Plain" value="123456" position="absolute" left=400 top=40 width=160 padding=0 border-width=0 font-size=14

@@ -26,9 +26,9 @@ beforeAll(async()=>{
    body=text.replace(anchor,"if(!hostMutations)throw Error('Style provenance requires MutationObserver');"+anchor);
   }
   if(scanSeed&&!path.endsWith('.js')){
-   const text=body.toString(),anchor='    hostStyleVisits++;\n    const first=numeric';
-   expect(text.split(anchor).length-1,'scan seed anchor').toBe(1);
-   body=text.replace(anchor,'    for(const node of hostNodes)hostStyleVisits++;\n'+anchor);
+   const text=body.toString(),anchor=/(?=hostStyleVisits\+\+;\s*const first=numeric)/g;
+   expect(text.match(anchor)?.length,'scan seed anchor').toBe(1);
+   body=text.replace(anchor,'for(const node of hostNodes)hostStyleVisits++;');
   }
   return new Response(body,{headers:{'content-type':path.endsWith('.js')?'text/javascript':'text/html'}});
  }});

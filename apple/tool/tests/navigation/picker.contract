@@ -1,12 +1,13 @@
 use { edit, Crop } from "local/cropper"
 routes nav:
-  home "/":
+  tab home "/":
     full "/full" fullscreen
     bar "/bar" fullscreen
     pane "/pane" modal detents="large"
     form "/form" modal detents="large":
       detail "/form/detail"
       options "/form/options" modal detents="50%,large"
+  tab library "/library"
 component App:
   state draft = 0
   state outcome = "new"
@@ -56,6 +57,7 @@ component App:
               text "Open form"
             button "Expand bar" press=expandBar
             button "Open pane" press=openPane
+            text (failed(result) ? "Picker refused" : outcome)
         if e.name == "full":
           column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 navigationBar="none" padding=80 background-color="white" inert=pending(result):
             button "Choose" press=attach
@@ -68,6 +70,8 @@ component App:
               button "Bar choose" press=attach
             text (failed(result) ? "Picker refused" : outcome)
             button "Return" press=close
+            row role="toolbar" toolbarPlacement="bottom":
+              button "Tool choose" press=attach
         if e.name == "pane":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" background-color="white":
             header:
@@ -99,12 +103,20 @@ component App:
               button "Leave" press=leave
             text `Draft ${draft} ${pending(result) ? "pending" : failed(result) ? "failed" : outcome}`
             button "Dialog" commandfor="editor" command="show-modal"
-            dialog id="editor" aria-label="Editor" width=300 height=260:
-              column height=50
-              if !pending(result):
-                row:
-                  button "Add" press=attach
-              button "Close" commandfor="editor" command="close"
+            column inert=pending(result):
+              dialog id="editor" aria-label="Editor" width=300 height=260:
+                column height=50
+                if !pending(result):
+                  row:
+                    button "Add" press=attach
+                button "Close" commandfor="editor" command="close"
       column id="banner" popover="manual" position="absolute" top=85 left=0 right=0 background-color="white" padding=16:
         button "Pick" press=attach
         text (pending(result) ? "Picking" : outcome)
+      row role="tablist" height=50:
+        button role="tab" aria-selected=true press=attach:
+          image "symbol:home" width=22 height=22
+          text "Home"
+        button role="tab" aria-selected=false disabled=true:
+          image "symbol:person" width=22 height=22
+          text "Library"

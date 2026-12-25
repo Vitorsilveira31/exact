@@ -6,7 +6,7 @@ use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
 use crate::ROW;
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{Engine, Event, ScrollMotion, ScrollPosition};
 use exact_scene::Kind;
 use unicode_segmentation::UnicodeSegmentation;
@@ -19,8 +19,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Handle a decoded keyboard input against the presented frame (LLP 1211 D5).
     pub fn handle_key(&mut self, key: Key) -> Result<After, String> {

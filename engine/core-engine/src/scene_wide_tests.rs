@@ -1,25 +1,33 @@
 //! Check the applied tables and the retained projection after each edit.
 use super::*;
 use crate::failure_tests::{Host, Op};
-use crate::kept_tests::{booted, present_one, settle};
+use crate::kept_tests::{booted, present_next, present_one, settle};
 
-/// Press on both hosts, and return what the delta projected, copied and compared.
-fn compare(delta: &mut Host, whole: &mut Host, step: &'static str) -> [u64; 3] {
+/// Press on both hosts, and return what the delta projected, copied and compared, and how many
+/// rows it read from the core.
+fn compare(delta: &mut Host, whole: &mut Host, step: &'static str) -> [u64; 4] {
     let press = |host: &mut Host| {
         let before = host.engine.table_work().unwrap();
         assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)", "{step}");
+        let reads = |host: &Host| {
+            let core = host.engine.session.as_ref().unwrap().core();
+            core.counters().reader_row_reads
+        };
+        let read = reads(host);
         let bytes = present_one(host);
+        let read = reads(host) - read;
         let after = host.engine.table_work().unwrap();
         let work = [
             after.sites_projected - before.sites_projected,
             after.bytes_copied - before.bytes_copied,
             after.entries_compared - before.entries_compared,
+            read,
         ];
         (bytes, work)
     };
     let (bytes, work) = press(delta);
     let (reference, walk) = press(whole);
-    let ([projected, copied, _], [full, walked, _]) = (work, walk);
+    let ([projected, copied, ..], [full, walked, ..]) = (work, walk);
     assert_eq!(bytes, reference, "{step}");
     assert_eq!(delta.scene.tables(), whole.scene.tables(), "{step}");
     if cfg!(debug_assertions) {
@@ -210,7 +218,7 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
         assert_eq!(delta.scene.tables().sides.chrome, bars);
         work
     });
-    assert_eq!(work[0], work[1], "projected, copied and compared");
+    assert_eq!(work[0], work[1], "projected, copied, compared and read");
     // A release build counts nothing.
     assert!(work[0][0] > 0 || !cfg!(debug_assertions));
 }
@@ -390,6 +398,12 @@ fn pager_settles(pages: usize, key: &str, content: &str) {
 }
 
 fn boot_pager(plan: &Plan, pages: usize, seed: Seed) -> Host {
+    let host = boot_ios(plan, seed);
+    assert_eq!(host.scene.tables().sides.snapareas.len(), pages);
+    host
+}
+
+fn boot_ios(plan: &Plan, seed: Seed) -> Host {
     let mut inputs = crate::failure_tests::test_host(Viewport {
         width: 480.,
         height: 420.,
@@ -407,7 +421,6 @@ fn boot_pager(plan: &Plan, pages: usize, seed: Seed) -> Host {
         last: None,
     };
     settle(&mut host).unwrap();
-    assert_eq!(host.scene.tables().sides.snapareas.len(), pages);
     host
 }
 
@@ -440,18 +453,19 @@ fn scroll_pager(host: &mut Host, offset: &str) {
 
 #[test]
 fn clock_and_scrollend_edits_keep_unrelated_page_rows() {
-    clock_pager("", "");
+    clock_pager("", "", "");
 }
 
 #[test]
 fn clock_and_scrollend_edits_keep_unrelated_navigation_rows() {
     clock_pager(
         "routes nav:\n  home \"/\"\n",
+        " navigationBack=\"back\"",
         " navigationKey=`${top(nav).id}` navigationBar=\"auto\"",
     );
 }
 
-fn clock_pager(routes: &str, bar: &str) {
+fn clock_pager(routes: &str, root: &str, bar: &str) {
     let mut compared = None;
     for pages in [3, 91] {
         let width = pages * 360;
@@ -472,7 +486,7 @@ fn clock_pager(routes: &str, bar: &str) {
   task clock when true key=ticks:
     after(1000, tick)
   view:
-    main:
+    main{root}:
       column{bar}:
         header:
           text `Diary ${{title}}` role="heading" aria-level=1
@@ -607,5 +621,256 @@ fn structural_edits_keep_snap_rows_in_scroller_coordinates() {
         for step in ["toggle", "move", "axes", "axes", "space", "move", "toggle"] {
             compare(&mut delta, &mut whole, step);
         }
+    }
+}
+
+/// A page with a snap pager and three reorder lists: a plain one, one that shares its items
+/// and can be empty, and a grouped one. Its buttons change a row beside, above or inside them. `ROWS` is the length of the page beside them.
+const LISTS: &str = r#"component App:
+  state note = "a"
+  state notes = ["x"]
+  state tall = false
+  state off = false
+  state gone = false
+  state pad = 0
+  state inset = 0
+  state gap = 0
+  state snapping = true
+  state centered = false
+  state pages = 3
+  state body = "b"
+  state items = ["a", "b", "c"]
+  state grown = false
+  state named = true
+  state gripped = true
+  state agents = ["p", "q"]
+  state fixed = 0
+  state bin = []
+  state top = 0
+  state lent = true
+  action moved(item: string, before: string?, e: ReorderEvent):
+    note = item
+  action retext:
+    note = `${note}!`
+  action put:
+    notes = notes.concat([`n${notes.length}`])
+  action drop:
+    notes = notes.slice(1)
+  action stretch:
+    tall = !tall
+  action disable:
+    off = !off
+  action hide:
+    gone = !gone
+  action shift:
+    pad = 12 - pad
+  action space:
+    inset = 7 - inset
+  action part:
+    gap = 5 - gap
+  action snap:
+    snapping = !snapping
+  action align:
+    centered = !centered
+  action page:
+    pages = 7 - pages
+  action write:
+    body = `${body} b`
+  action turn:
+    items = items.slice(1).concat(items.slice(0, 1))
+  action push:
+    items = items.length > 4 ? ["a", "b", "c"] : items.concat([`i${items.length}`])
+  action empty:
+    items = items.length == 0 ? ["a", "b"] : items.slice(0, 0)
+  action grow:
+    grown = !grown
+  action rename:
+    named = !named
+  action grip:
+    gripped = !gripped
+  action enlist:
+    agents = agents.length > 3 ? ["p", "q"] : agents.concat([`g${agents.length}`])
+  action swap:
+    agents = agents.slice(1).concat(agents.slice(0, 1))
+  action fix:
+    fixed = fixed == 2 ? 0 : fixed + 1
+  action clash:
+    agents = agents.length == 2 ? ["p", "q", "q"] : ["p", "q"]
+  action fill:
+    bin = bin.length == 0 ? ["z"] : bin.slice(1)
+  action raise:
+    top = 9 - top
+  action lend:
+    lent = !lent
+  view:
+    column width=300:
+BUTTONS      column:
+        for n in range(ROWS) key=n:
+          text `Row ${n}`
+      text note
+      column:
+        for n in notes key=n:
+          row height=20:
+            text n
+      column padding-top=(tall ? 30 : 10):
+        text "Tall"
+      column margin-left=pad:
+        scroll overflow-x="auto" overflow-y="hidden" width=200 height=100 scroll-snap-type=(snapping ? "x mandatory" : "none")SPACING:
+          row height=100:
+            row height=100 flex-shrink=0 margin-left=pad:
+              for i in range(pages) key=i:
+                column width=200 height=100 flex-shrink=0 scroll-snap-align=(i == 0 && centered ? "center" : "start")MARGIN:
+                  text body width=60
+                  column:
+                    text "Foot"
+      if lent:
+        list id="bin" virtualized=true reorderGroup="board" reorderdrop=moved estimated-item-height=40 height=80 padding-top=top:
+          for item in bin key=item:
+            column height=40:
+              box reorderFor="bin" width=24 height=24
+              text item
+      column inert=off display=(gone ? "none" : "flex"):
+        list id=(named ? "todo" : "other") virtualized=true estimated-item-height=40 height=200:
+          for item in items key=item:
+            column height=(grown ? 50 : 40):
+              if gripped:
+                box reorderFor="todo" width=24 height=24
+              text `${item} ${body}`
+        list id="agents" height=400 listStyle="inset-grouped" reorderdrop=moved:
+          section:
+            row:
+              text body
+          section:
+            for agent in agents key=agent:
+              row height=60:
+                box reorderFor="agents" width=44 height=44 touch-action="none" aria-disabled=(fixed == 2 || fixed == 1 && agent == "p")
+                text agent
+"#;
+
+/// The steps of [`LISTS`]. The first five leave every snap and reorder row as it is.
+const STEPS: [&str; 26] = [
+    "retext", "put", "drop", "stretch", "write", "disable", "hide", "shift", "space", "part",
+    "snap", "align", "page", "turn", "push", "empty", "grow", "rename", "grip", "enlist", "swap",
+    "fix", "clash", "fill", "raise", "lend",
+];
+
+fn lists(rows: usize, spacing: bool) -> Plan {
+    let buttons: String = (STEPS.iter())
+        .map(|step| {
+            format!("      button press={step} testId=\"{step}\":\n        text \"{step}\"\n")
+        })
+        .collect();
+    let write = |name: &str, value| match spacing {
+        true => format!(" scroll-{name}-left={value}"),
+        false => String::new(),
+    };
+    let source = LISTS
+        .replace("BUTTONS", &buttons)
+        .replace("ROWS", &rows.to_string())
+        .replace("SPACING", &write("padding", "inset"))
+        .replace("MARGIN", &write("margin", "gap"));
+    contract::compile(&source).unwrap()
+}
+
+/// Presses one or two random buttons before each frame, on an engine that publishes the
+/// changes and on one that walks the whole scene. Returns the first step where they differ.
+fn random_steps(seed: u64, stand: bool) -> Option<String> {
+    let mut state = seed;
+    let mut below = |n| {
+        state = (state.wrapping_mul(6_364_136_223_846_793_005)).wrapping_add(1);
+        (state >> 33) as usize % n
+    };
+    let plan = lists(4, seed % 2 == 0);
+    let mut delta = boot_ios(&plan, Seed::None);
+    let mut whole = boot_ios(&plan, Seed::FullProjection);
+    delta.engine.view.sites.defects.stand = stand;
+    let mut taken = Vec::new();
+    for _ in 0..80 {
+        for _ in 0..=below(2) {
+            let step = STEPS[below(STEPS.len())];
+            taken.push(step);
+            for host in [&mut delta, &mut whole] {
+                assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)", "{step}");
+            }
+        }
+        let (next, reference) = (present_next(&mut delta), present_next(&mut whole));
+        let held = |host: &Host| {
+            let last = host.engine.view.last.as_ref().unwrap();
+            (last.tables.clone(), last.rows.image())
+        };
+        if next != reference
+            || delta.scene.tables() != whole.scene.tables()
+            || held(&delta) != held(&whole)
+        {
+            return Some(format!("seed {seed}: {taken:?}"));
+        }
+        taken.push("|");
+    }
+    None
+}
+
+#[test]
+fn random_edits_publish_the_snap_and_reorder_rows_of_a_whole_walk() {
+    for seed in 0..12 {
+        assert_eq!(random_steps(seed, false), None);
+    }
+    // Rows that stand whatever changed are seen to be wrong.
+    assert!((0..2).all(|seed| random_steps(seed, true).is_some()));
+}
+
+/// An empty list that shares its items has a reorder row and no handle. Without a paint order
+/// in the app, nothing but its group makes a new one read the page again.
+#[test]
+fn an_empty_list_with_a_group_publishes_its_reorder_row_when_it_arrives() {
+    let plan = contract::compile(
+        r#"component App:
+  state lent = false
+  state bin: string[] = []
+  action moved(item: string, before: string?, e: ReorderEvent):
+    lent = true
+  action lend:
+    lent = !lent
+  view:
+    column width=300:
+      button press=lend testId="lend":
+        text "Lend"
+      for n in range(20) key=n:
+        text `Row ${n}`
+      if lent:
+        list id="bin" virtualized=true reorderGroup="board" reorderdrop=moved estimated-item-height=40 height=80:
+          for item in bin key=item:
+            column height=40:
+              box reorderFor="bin" width=24 height=24
+              text item
+"#,
+    )
+    .unwrap();
+    let mut delta = boot_ios(&plan, Seed::None);
+    let mut whole = boot_ios(&plan, Seed::FullProjection);
+    assert!(!delta.engine.view.sites.stacking);
+    for rows in [1, 0, 1] {
+        compare(&mut delta, &mut whole, "lend");
+        assert_eq!(delta.scene.tables().sides.reorders.len(), rows);
+    }
+}
+
+/// A change that no pager or reorder list reads is published from its own rows, whatever the
+/// length of the page. It can move them or change a text inside them. A list whose handles are
+/// all disabled stands as well.
+#[test]
+fn an_edit_beside_a_pager_and_reorder_lists_costs_the_same_in_a_page_of_any_length() {
+    for (spacing, locked) in [(false, false), (true, false), (false, true)] {
+        let work = [40, 400].map(|rows| {
+            let plan = lists(rows, spacing);
+            let mut delta = boot_ios(&plan, Seed::None);
+            let mut whole = boot_ios(&plan, Seed::FullProjection);
+            for step in ["fix", "fix"].iter().filter(|_| locked) {
+                compare(&mut delta, &mut whole, step);
+            }
+            [0, 1, 2, 3, 4].map(|step| compare(&mut delta, &mut whole, STEPS[step]))
+        });
+        assert_eq!(work[0], work[1], "projected, copied, compared and read");
+        // A release build counts nothing.
+        assert!(work[0][0][0] > 0 || !cfg!(debug_assertions));
     }
 }

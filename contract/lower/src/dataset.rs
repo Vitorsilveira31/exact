@@ -578,16 +578,33 @@ impl Lowerer<'_> {
                 gesture_ok = true;
             }
         }
-        if !gesture_attr.is_some_and(|g| matches!(g.value, Expr::Str(..))) {
-            if let Some(a) = attrs.iter().find(|a| {
-                a.name == "dblclick"
+        let literal = gesture_attr.is_some_and(|g| matches!(g.value, Expr::Str(..)));
+        // A layout pan has no clause, so its release carries only the velocity.
+        let layout_pan = attrs.iter().any(|a| a.name == "pan");
+        for (event, scalars, unmet, message) in [
+            (
+                "dblclick",
+                0,
+                !literal,
+                r#"`dblclick` with a `TapEvent` needs a literal tap declaration. Use `gesture="tap(taps=2)"` on this element."#,
+            ),
+            (
+                "panrelease",
+                2,
+                !literal || layout_pan,
+                r#"`panrelease` with a `PanEvent` needs a literal pan declaration and no `pan` handler. Use `gesture="pan(y)"` on this element."#,
+            ),
+        ] {
+            let takes_record = |a: &&Attr| {
+                a.name == event
                     && self
                         .handler_target(a)
-                        .is_ok_and(|(_, args, _, params)| params.len() > args.len())
-            }) {
+                        .is_ok_and(|(_, args, _, params)| params.len() > args.len() + scalars)
+            };
+            if let Some(a) = attrs.iter().find(takes_record).filter(|_| unmet) {
                 self.errors.push(LowerError {
                     id: "lower-gesture-handler",
-                    message: r#"`dblclick` with a `TapEvent` needs a literal tap declaration. Use `gesture="tap(taps=2)"` on this element."#.into(),
+                    message: message.into(),
                     span: a.span,
                 });
             }
@@ -930,9 +947,18 @@ component Photo(onZoom: action(TapEvent)):
         )
         .unwrap();
         let conflict = own.replace("action zoom:", "action zoom(e: TapEvent):");
-        let error = check(&conflict).unwrap_err();
-        assert_eq!(error.id, "type-handler-payload");
-        assert!(error.message.contains("rename") && error.message.contains("TapEvent"));
+        let pan = own
+            .replace("TapEvent", "PanEvent")
+            .replace("dblclick", "panrelease")
+            .replace("tap(taps=2)", "pan");
+        let own_pan = pan.replace("action zoom:", "action zoom(vx: number, vy: number):");
+        check(&own_pan).unwrap();
+        let pan_conflict = own_pan.replace("vy: number", "vy: number, e: PanEvent");
+        for (source, record) in [(conflict, "TapEvent"), (pan_conflict, "PanEvent")] {
+            let error = check(&source).unwrap_err();
+            assert_eq!(error.id, "type-handler-payload");
+            assert!(error.message.contains("rename") && error.message.contains(record));
+        }
         let unrelated = "component App:\n  state point: TapEvent = 3\n  view:\n    text \"Hi\"\n";
         assert_eq!(check(unrelated).unwrap_err().id, "type-unknown");
     }
@@ -965,8 +991,12 @@ component Photo(onZoom: action(TapEvent)):
     scale = s
   action zoom(e: TapEvent)
     scale = e.offsetX + e.offsetY
+  action drop(id: number, vx: number, vy: number, e: PanEvent)
+    count = e.clause == 1 ? id + e.dy : e.dx
   view
     column
+      column gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)" panrelease=drop(7)
+        text "Page"
       column gesture="tap(taps=2)" dblclick=zoom
         text "Zoom"
       column gesture="swipe(both, knee=64, commit=110)" swiperight=onRight swipeleft=onLeft
@@ -983,6 +1013,17 @@ component Photo(onZoom: action(TapEvent)):
             r#"gesture=(count == 0 ? "tap(taps=2)" : "swipe(left)")"#,
         ] {
             let bad = ok.replace(r#"gesture="tap(taps=2)""#, gesture);
+            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
+        }
+        // Only a clause of a literal declaration has the travel and index of a `PanEvent`.
+        let pans = r#"gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)""#;
+        for gesture in [
+            "".to_string(),
+            r#"gesture="tap(taps=2)""#.into(),
+            r#"gesture=(count == 0 ? "pan(x)" : "pan(y)")"#.into(),
+            format!("{pans} pan=onDetent"),
+        ] {
+            let bad = ok.replace(pans, &gesture);
             assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
         }
         let plan = lower_src(ok).expect("valid gesture commit pairings must lower");

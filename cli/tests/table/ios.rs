@@ -183,6 +183,25 @@ fn ios_accepts_intersection_list_edges_and_offsets() {
 }
 
 #[test]
+fn ios_accepts_the_measured_size_of_a_container_and_a_label() {
+    let source = r#"component App:
+  state w = 0
+  state tab = 0
+  action sized(width: number, height: number):
+    w = width
+  action labelled(width: number, height: number):
+    tab = width
+  view:
+    column resize=sized:
+      text `${w}`
+      text "Today" align-self="flex-start" resize=labelled
+      view width=tab height=2 background-color="AccentColor"
+"#;
+    let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+}
+
+#[test]
 fn module_refusal_names_only_unlinked_calls_and_explains_the_repair() {
     let entry = br#"use PhotoAsset, pickMedia as attach from "@exact/photos"
 use scheduleLocal from "@exact/notifications"

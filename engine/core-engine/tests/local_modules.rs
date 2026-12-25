@@ -1,7 +1,7 @@
 #![cfg(all(exact_native, feature = "app-modules"))]
 //! Exercise app-owned provider calls and typed view events through a published plan.
 
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs};
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{
     Answered, Calls, Deadlines, Engine, Event, Measurement, Metrics, Question, Reply,

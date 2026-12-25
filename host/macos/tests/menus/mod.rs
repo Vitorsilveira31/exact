@@ -663,12 +663,11 @@ fn deferred_context_menus() {
     }
 }
 
-#[test]
-#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
-fn loaded_module_can_present_menus() {
+/// An app whose module draws an empty view.
+fn exercise_module(contract: &str, target: &str, swift: &str, visible: bool) {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
-    std::fs::write(dir.join("app.contract"), include_str!("presenter.contract")).unwrap();
+    std::fs::write(dir.join("app.contract"), contract).unwrap();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"name":"Presenter","id":"org.example.presenter"},"modules":["sample-menu"]}"#,
@@ -680,11 +679,28 @@ fn loaded_module_can_present_menus() {
         include_str!("Presenter.swift"),
     )
     .unwrap();
-    exercise_window(
-        dir,
-        &workspace_root().join("target/macos-presenter"),
-        "Presenter",
+    let out = workspace_root().join("target").join(target);
+    exercise_window(dir, &out, "Presenter", swift, visible);
+}
+
+#[test]
+#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
+fn loaded_module_can_present_menus() {
+    exercise_module(
+        include_str!("presenter.contract"),
+        "macos-presenter",
         include_str!("PresenterWindow.swift"),
         false,
+    );
+}
+
+#[test]
+#[ignore = "opens a window, two dialogs and a popover and tabs out of the fields of a module"]
+fn tab_leaves_a_module_for_the_control_beside_it() {
+    exercise_module(
+        include_str!("module-tab.contract"),
+        "macos-module-tab",
+        include_str!("ModuleTabWindow.swift"),
+        true,
     );
 }

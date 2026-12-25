@@ -21,7 +21,19 @@ pub(crate) fn documents(
     app: &Path,
     origin: bool,
 ) -> Result<Vec<(usize, String)>, String> {
-    exact_core_link::reader::documents(plan, app, origin, "macOS", true)
+    exact_core_link::reader::documents(
+        plan,
+        app,
+        origin,
+        "macOS",
+        &[
+            EventKind::Load,
+            EventKind::Message,
+            EventKind::Close,
+            EventKind::Navigate,
+        ],
+        false,
+    )
 }
 
 pub(crate) fn bundle(docs: &[(usize, String)], resources: &Path) -> Result<(), String> {

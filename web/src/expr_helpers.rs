@@ -202,6 +202,24 @@ helpers! {
     ),
     LocalDay => include_str!("local-day.js"),
     LocalNumber => include_str!("local-number.js"),
+    Bytes => include_str!("file-size.js"),
+    FileSize => concat!(
+        "const $fileSize=n=>$bytes(n,(x,i)=>Intl.NumberFormat('en-US').format(x)+' '+",
+        "(i?' KMGTP'[i]+'B':Math.abs(x)===1?'byte':'bytes'));",
+    ),
+    // A fraction takes the first form of its unit, a whole number that of its plural category.
+    LocalForm => concat!(
+        "const $localForm=(x,letters,[other,words],l)=>{const n=Math.abs(x);",
+        "return (words?.[n%1?'':letters[n<200?n:100+n%100]]??other).replace('{#}',()=>$localNumber(x,'decimal','',l))};",
+    ),
+    LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names[l].file[0],$names[l].file[i+1],l));",
+    Elapsed => include_str!("duration.js"),
+    Duration => concat!(
+        "const $duration=(ms,style,units)=>$elapsed(ms,units,(parts,minus)=>(minus?'-':'')+parts.map(([n,i])=>",
+        "Intl.NumberFormat('en-US').format(n)+' '+(style==='long'?['hour','minute','second'][i]+(n===1?'':'s'):",
+        "['hr','min','sec'][i])).join(style==='long'?', ':' '));",
+    ),
+    LocalDuration => include_str!("local-duration.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -253,6 +271,10 @@ pub(crate) fn call_form(
             Stdlib::FormatDateRange => ("$localRange({0},{1},{2},{3})", LocalRange),
             Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
             Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
+            Stdlib::FormatDuration => ("$localDuration({0},{1},{2},{3})", LocalDuration),
+            Stdlib::FormatNumber if is_text(1, "file") => {
+                ("$localFileSize({0},{3})", LocalFileSize)
+            }
             _ => ("$localNumber({0},{1},{2},{3})", LocalNumber),
         };
         return (Disposition::Lowered(form), Some(helper));
@@ -267,6 +289,9 @@ pub(crate) fn call_form(
         if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
             return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
         }
+    }
+    if f == Stdlib::FormatNumber && is_text(1, "file") {
+        return (Disposition::Lowered("$fileSize({0})"), Some(FileSize));
     }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
@@ -327,6 +352,7 @@ pub(crate) fn call_form(
         Stdlib::FormatShortcut => Some(Shortcut),
         Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
+        Stdlib::FormatDuration => Some(Duration),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
         _ => None,
@@ -336,14 +362,14 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u64,
+    bits: u128,
     mapped: bool,
 }
 
 impl Helpers {
     pub(crate) fn with(mut self, helper: Helper) -> Self {
         use Helper::*;
-        self.bits |= 1 << helper as u8;
+        self.bits |= 1 << helper as u32;
         match helper {
             Sin | Cos => self.with(Trig),
             Trig => self.with(MsunNotice),
@@ -360,6 +386,11 @@ impl Helpers {
             LocalDate | LocalRange => self.with(Date).with(Fill),
             LocalTime => self.with(Fill),
             LocalDay => self.with(LocalTime),
+            FileSize => self.with(Bytes),
+            Duration => self.with(Elapsed),
+            LocalDuration => self.with(Elapsed).with(LocalForm),
+            LocalForm => self.with(LocalNumber),
+            LocalFileSize => self.with(Bytes).with(LocalForm),
             _ => self,
         }
     }
@@ -370,7 +401,7 @@ impl Helpers {
     }
 
     pub(crate) fn has(self, helper: Helper) -> bool {
-        self.bits & (1 << helper as u8) != 0
+        self.bits & (1 << helper as u32) != 0
     }
 
     pub(crate) fn union(self, other: Self) -> Self {

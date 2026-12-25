@@ -28,24 +28,24 @@ function build(publisher, dir, out) {
 
 function fixture(publisher, dir, rows, routed) {
   const source = readFileSync(join(startup, 'app.contract'), 'utf8');
-  const rowStart = '              column\n                button press=increment testId="activation-0"';
+  const rowStart = '              column:\n                button press=increment testId="activation-0":';
   expect(source.split(rowStart)).toHaveLength(2);
-  const actions = Array.from({length: rows}, (_, i) => `  action row${i}\n    count = count + 1\n`).join('');
+  const actions = Array.from({length: rows}, (_, i) => `  action row${i}:\n    count = count + 1\n`).join('');
   const view = Array.from({length: rows}, (_, i) => [
-    '              column',
-    `                button press=row${i} testId="activation-${i}"`,
+    '              column:',
+    `                button press=row${i} testId="activation-${i}":`,
     '                  text `${count}`',
   ].join('\n')).join('\n');
-  let program = edit(source.split(rowStart)[0], '  action refuse\n', actions + '  action refuse\n') + view + '\n';
+  let program = edit(source.split(rowStart)[0], '  action refuse:\n', actions + '  action refuse:\n') + view + '\n';
   if (routed) {
-    program = edit(program, '  tab search "/search"', '  tab search "/catalog/search"\n    results "/catalog/results/:term"');
-    program = edit(program, '    if e.name == "search"', '    if e.name == "search" or e.name == "results"');
-    const main = '  view\n    main navigationKey=`${top(nav).id}`';
-    program = edit(program, main, '  action follow(url: string)\n    nav = go(nav, url)\n' + main + ' navigate=follow');
+    program = edit(program, '  tab search "/search"\n', '  tab search "/catalog/search":\n    results "/catalog/results/:term"\n');
+    program = edit(program, 'if e.name == "search":', 'if e.name == "search" || e.name == "results":');
+    const main = '  view:\n    main navigationKey=`${top(nav).id}`';
+    program = edit(program, main, '  action follow(url: string):\n    nav = go(nav, url)\n' + main + ' navigate=follow');
   }
   writeFileSync(join(dir, 'app.contract'), program);
   const manifest = JSON.parse(readFileSync(join(startup, 'app.json'), 'utf8'));
-  writeFileSync(join(dir, 'app.json'), JSON.stringify({...manifest, web_activation: 'inline'}));
+  writeFileSync(join(dir, 'app.json'), JSON.stringify(manifest));
   const out = join(dir, 'publication');
   const html = build(publisher, dir, out);
   const match = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1);
@@ -63,14 +63,14 @@ function fixture(publisher, dir, rows, routed) {
     if (tag) deferred = {html, tag: tag[0], path: '/' + tag[1], integrity: tag[2],
       script: readFileSync(join(out, tag[1]), 'utf8')};
   }
-  return {html, tag: match[0], body, deferred, bytes: Buffer.byteLength(body), rows};
+  return {out, html, tag: match[0], body, deferred, bytes: Buffer.byteLength(body), rows};
 }
 
 const compress = body => brotliCompressSync(body, {params: {
   [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 22,
 }});
 
-function serve({html: document, tag, body, deferred}) {
+function serve({out, html: document, tag, body, deferred}) {
   const publish = script => ({
     path: '/activation-' + createHash('sha256').update(script).digest('hex') + '.js',
     integrity: 'sha256-' + createHash('sha256').update(script).digest('base64'),
@@ -105,7 +105,10 @@ function serve({html: document, tag, body, deferred}) {
       return document ? new Response(document, {headers: htmlHeaders}) : new Response(null, {status: 400});
     }
     const asset = Object.values(assets).find(asset => asset?.path === path);
-    return asset ? new Response(asset.body, {headers: jsHeaders}) : new Response(null, {status: 404});
+    if (asset) return new Response(asset.body, {headers: jsHeaders});
+    // The activation imports the regions of the publication by their own addresses.
+    const region = /^\/regions\/[\w-]+\.js$/.test(path) && readFileSync(join(out, path));
+    return region ? new Response(compress(region), {headers: jsHeaders}) : new Response(null, {status: 404});
   }});
 }
 
@@ -127,8 +130,8 @@ function observe() {
   addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => {
     firstRow.disconnect();
     reading.activation = performance.getEntriesByName('activated')[0]?.startTime;
-    reading.live = [...document.querySelectorAll('[data-testid^="activation-"]')].filter(n => n.onclick).length;
-    reading.scripts = performance.getEntriesByType('resource').filter(entry => entry.name.endsWith('.js'))
+    reading.rows = document.querySelectorAll('[data-testid^="activation-"]').length;
+    reading.scripts = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/activation-'))
       .map(({name, transferSize}) => ({name, transferSize}));
   })), {once: true});
 }
@@ -166,19 +169,24 @@ async function sample(chrome, url, mode, fixture, trace) {
         expression: 'globalThis.deliveryReading', returnByValue: true,
       });
       reading = result.value;
-      if (reading?.live != null && reading.fcp != null && reading.firstRow != null) break;
+      if (reading?.rows != null && reading.fcp != null && reading.firstRow != null) break;
       await Bun.sleep(20);
     } while (Date.now() < deadline);
     const where = reading?.firstRow != null ? url : JSON.stringify((await call('Runtime.evaluate', {
       expression: '({url:location.href, state:document.readyState, reading:globalThis.deliveryReading})', returnByValue: true,
     })).result.value);
-    expect(reading?.live, where).toBe(fixture.rows);
+    expect(reading?.rows, where).toBe(fixture.rows);
     expect(reading.errors, where).toEqual([]);
     for (const metric of ['activation', 'fcp', 'firstRow'])
       expect(Number.isFinite(reading[metric]), `${metric} ${where}`).toBe(true);
     expect(reading.scripts.length, url).toBe(mode === 'inline' ? 0 : 1);
     const {metrics} = await call('Performance.getMetrics');
     reading.foreground = metrics.find(metric => metric.name === 'ScriptDuration').value * 1000;
+    const pressed = await call('Runtime.evaluate', {
+      expression: `(row=>{row.click();return row.textContent;})(document.querySelector('[data-testid="activation-${fixture.rows - 1}"]'))`,
+      returnByValue: true,
+    });
+    expect(pressed.result.value, where).toBe('1');
     reading.tasks = reading.tasks.filter(([start]) => start <= Math.max(reading.activation, reading.firstRow));
     return {reading, events};
   } finally {

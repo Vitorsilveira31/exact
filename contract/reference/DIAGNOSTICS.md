@@ -511,7 +511,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`
 ```
 
 ### `syntax-expected-attr`
@@ -636,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -5515,6 +5515,25 @@ component NotFound:
 4:3 [route-redirect] Redirect /notes/:id to note and route note both match /notes/0. Choose disjoint patterns.
 ```
 
+### `route-result`
+
+```text
+Declare the result parameter type, as in `action choose(value: string)`.
+Name an action of this visit with one typed parameter that writes local state, such as `result=choose`.
+No push supplies a result action for `…`. Add `result=choose` on push or use plain Back.
+Push a named destination with a route component, as in `push(nav, path("pick"), result=choose)`.
+The result has type `…`. Return `…` to match the receiving action.
+Use `result` in a route component or open a visit-local `dialog`.
+Use a receiving action on the routed editor that reads only local state and its result parameter.
+Use the same result type for every push of `…`.
+```
+
+### `route-result-target`
+
+```text
+`…` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly.
+```
+
 ### `route-root`
 
 ```contract
@@ -6697,6 +6716,21 @@ component App:
 12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
 ```
 
+### `lower-details`
+
+```contract
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"
+```
+
+```text
+4:13 [lower-details] `open` and `toggle` of a `details` come together, so that state follows the disclosure: write `details open=expanded toggle=changed:` with `summary "…"` as its first child, and set the state with `expanded = e.newState == "open"` in `action changed(e: ToggleEvent)`.
+```
+
 ### `lower-dialog-role`
 
 ```contract
@@ -6788,7 +6822,7 @@ component App:
 ```
 
 ```text
-8:3 warning [lower-first-page-only] `terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`
+8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`
 ```
 
 ### `lower-flex-basis`
@@ -8356,6 +8390,19 @@ component App:
 5:7 warning [lower-scroll-grows] this `column` is at least as tall as its content, so the `scroll` at line 6 inside it is too and never scrolls: a flex item's minimum height is its content's unless it scrolls itself (CSS `min-height: auto`). Write `min-height=0` on this `column`
 ```
 
+### `lower-scroll-start`
+
+```contract
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+```
+
+```text
+3:12 [lower-scroll-start] `scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x="scroll" overflow-y="hidden"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)
+```
+
 ### `lower-scroll-unbounded`
 
 ```contract
@@ -9029,6 +9076,30 @@ pre-expansion vNext node survived into lowering
 `is` outcome test survived into lowering
 ```
 
+### `lower-unheard-failure`
+
+```contract
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+```
+
+```text
+8:3 warning [lower-unheard-failure] nothing reads the failure of `sent`. `then` runs only after a good answer, so after a lost connection the person who pressed hears nothing, and any state set for the request stays set. Add `on failed(e):` that says what happened and sets the state back, or show `failed(sent)`
+```
+
 ### `lower-uninlined-use`
 
 ```text
@@ -9307,6 +9378,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
@@ -9384,7 +9456,7 @@ On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. R
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
+Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -11562,6 +11634,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```

@@ -1,6 +1,6 @@
 //! Resolve a flat shortcut menu in the opener's visit or the window (LLP 1197 D1).
 use super::*;
-use exact_core_engine::terminal_menus::Occurrence;
+use exact_core_engine::terminal_menus::{Binding, Occurrence};
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Owner {
@@ -33,29 +33,49 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn shortcut_owner(&self, node: u32) -> Option<Owner> {
         if !self.enabled(node) || self.inert(node) {
             return None;
         }
-        let scene = &self.snapshot;
-        let opener = self.companion.mounted(scene, node)?;
-        let name = self.companion.nodes.get(&node)?.context_popover.as_ref()?;
-        let root = self.companion.resolve_id(
-            scene,
-            opener,
-            name,
-            |to| self.companion.window_menu(to),
-            |id| self.navigation.covered(scene, id),
-        )?;
-        let menu = self.companion.nodes.get(&root.node)?;
-        (menu.auto_menu && self.companion.menu_root(root.node)).then(|| Owner {
-            opener,
-            root,
-            name: name.clone(),
+        let menu = self.context_binding(node, [0; 4])?;
+        Some(Owner {
+            opener: menu.opener,
+            root: menu.root,
+            name: self.companion.nodes.get(&node)?.context_popover.clone()?,
         })
+    }
+
+    fn context_binding(&self, node: u32, anchor: [i32; 4]) -> Option<Binding> {
+        let scene = &self.snapshot;
+        let covered = |id| self.navigation.covered(scene, id);
+        self.companion.context_binding(scene, node, anchor, covered)
+    }
+
+    /// Ask for the context menu of `hit` in a window that draws the menu itself.
+    /// The menu opens at `anchor` unless the action calls `preventDefault()`.
+    pub fn ask_context(&mut self, hit: u32, anchor: [i32; 4]) -> Result<(), String> {
+        if self.inert(hit) {
+            return Ok(());
+        }
+        let (action, owner) = self.companion.context_owners(&self.snapshot, hit);
+        let asked = owner.and_then(|n| self.context_binding(n, anchor));
+        if let Some(node) = action {
+            self.prevented = false;
+            self.engine.terminal_context_menu(node)?;
+            self.settle()?;
+            if self.prevented {
+                return Ok(());
+            }
+        }
+        // The action can rename the opener or take the menu away.
+        let shown = owner.and_then(|n| self.context_binding(n, anchor));
+        if let Some(menu) = shown.filter(|menu| asked.as_ref() == Some(menu)) {
+            self.dismiss_menu(0);
+            self.menus.activate(menu);
+            self.project_panes();
+        }
+        Ok(())
     }
 
     pub(super) fn read_shortcut(&self, owner: Owner) -> Option<Shortcut> {
@@ -83,7 +103,10 @@ where
             {
                 return None;
             }
-            actions.push((label, self.enabled(node) && !scene.authored_inert(node)));
+            actions.push((
+                label,
+                self.enabled(node) && !self.companion.authored_inert(scene, node),
+            ));
         }
         Some(Shortcut {
             owner,

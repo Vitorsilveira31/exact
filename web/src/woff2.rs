@@ -44,7 +44,7 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 /// The WOFF2 file for `sfnt`, a TrueType or OpenType font, or why it cannot be read.
-pub(crate) fn encode(sfnt: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(sfnt: &[u8], quality: brotlic::Quality) -> Result<Vec<u8>, String> {
     let truncated = || "its table directory is truncated".to_string();
     let flavor = u32_at(sfnt, 0).ok_or_else(truncated)?;
     if flavor == u32::from_be_bytes(*b"ttcf") {
@@ -149,7 +149,7 @@ pub(crate) fn encode(sfnt: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
     let encoder = brotlic::BrotliEncoderOptions::new()
-        .quality(brotlic::Quality::best())
+        .quality(quality)
         .mode(brotlic::CompressionMode::Font)
         .size_hint(stream.len() as u32)
         .build()

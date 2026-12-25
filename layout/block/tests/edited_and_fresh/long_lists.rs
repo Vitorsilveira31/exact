@@ -575,3 +575,140 @@ fn a_block_resized_back_measures_only_the_edited_texts() {
         assert_eq!(back, 1, "{edited}");
     }
 }
+
+/// A grid finds the height of its row before it stretches an item to it. That measurement lays
+/// out what is in the item, and the item at the row's height takes it. The box of a percentage
+/// height has the grid measure the item.
+#[test]
+fn a_stretched_item_lays_out_its_content_once() {
+    let row = || block(vec![text(style(Display::Block), 2)]);
+    let share = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let list = || {
+        (0..100)
+            .map(|_| row())
+            .chain([node(share.clone(), vec![row()])])
+    };
+    let item = || block(vec![block(vec![block(list().collect())])]);
+    let beside = || node(sized(px(4.), px(9.)), vec![]);
+    let of = |tree| assert_fresh(tree, &[Edit::Text(5, 17)]);
+    let alone = of(block(vec![item(), beside()]));
+    let stretched = of(node(grid(Display::Grid, 2), vec![item(), beside()]));
+    for (stretched, alone) in stretched.iter().flatten().zip(alone.iter().flatten()) {
+        assert!(stretched * 4 <= alone * 5, "{stretched} {alone}");
+    }
+}
+
+/// A column finds the height of its content, and is then laid out at the height it is given.
+/// The second layout takes the texts of the first.
+#[test]
+fn a_column_measured_first_lays_out_its_content_once() {
+    let page = |height| {
+        let rows = || (0..100).map(|_| text(style(Display::Block), 2)).collect();
+        let list = node(flex(FlexDirection::Column), rows());
+        let growing = BoxStyle {
+            flex_grow: 1.,
+            flex_basis: LengthValue::Percent(0.),
+            ..flex(FlexDirection::Column)
+        };
+        let port = BoxStyle {
+            size: [px(300.), height],
+            ..flex(FlexDirection::Column)
+        };
+        let port = node(port, vec![node(growing, vec![list])]);
+        assert_fresh(block(vec![port]), &[Edit::Text(5, 17)])[0][0]
+    };
+    let [given, automatic] = [px(500.), LengthValue::Auto].map(page);
+    assert!(given * 4 <= automatic * 5, "{given} {automatic}");
+}
+
+/// The fast path declines the innermost row for its alignment. A resize tries the columns
+/// around it once, and the next resizes do not.
+#[test]
+fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let nested = |align_items| {
+        let line = BoxStyle {
+            align_items,
+            ..flex(FlexDirection::Row)
+        };
+        let mut inner = node(line, vec![words(2), words(1)]);
+        for _ in 0..6 {
+            let list = node(
+                flex(FlexDirection::Column),
+                (0..10).map(|_| words(3)).collect(),
+            );
+            inner = node(flex(FlexDirection::Column), vec![list, inner]);
+        }
+        let edits = [290., 280., 270., 260., 250.].map(|width| Edit::Style(0, page(width)));
+        assert_fresh(node(page(300.), vec![inner]), &edits)
+    };
+    let [declined, taken] = [AlignItems::LastBaseline, AlignItems::FlexStart].map(nested);
+    let [work, steps] = declined;
+    assert!(work[2] * 4 < work[1] * 3 && work[1] < steps[1], "{work:?}");
+    assert!(work[2] * 3 < taken[0][2] * 5, "{work:?} {taken:?}");
+}
+
+/// A resize that changes only the height leaves the rows of a list where they are, though the
+/// fast path declines one of them.
+#[test]
+fn a_resize_in_height_after_one_in_width_patches_a_list() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width, height| BoxStyle {
+        size: [px(width), px(height)],
+        ..flex(FlexDirection::Row)
+    };
+    let line = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let mut rows: Vec<_> = (0..40).map(|_| block(vec![words(3)])).collect();
+    rows.push(node(line, vec![words(2), words(1)]));
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let list = node(growing, rows);
+    let sizes = [(290., 400.), (280., 400.), (280., 500.), (280., 450.)];
+    let edits = sizes.map(|(width, height)| Edit::Style(0, page(width, height)));
+    let [work, _] = assert_fresh(node(page(300., 400.), vec![list]), &edits);
+    assert!(work[3] * 2 < work[2], "{work:?}");
+}
+
+/// Every resize lays out the column twice, the second time as high as its neighbour. Its second
+/// layout only places it again, after which the next resize still leaves out the fast path.
+#[test]
+fn a_column_placed_again_stays_declined_for_its_styles() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let line = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let mut inner: Vec<_> = (0..12).map(|_| words(3)).collect();
+    inner.push(node(line, vec![words(2), words(1)]));
+    let sibling = node(growing.clone(), (0..30).map(|_| words(3)).collect());
+    let edits: Vec<_> = (1..12)
+        .map(|n| Edit::Style(0, page(400. - n as f32)))
+        .collect();
+    let [work, _] = assert_fresh(
+        node(page(400.), vec![node(growing, inner), sibling]),
+        &edits,
+    );
+    assert!(
+        work[3..].iter().all(|&work_done| work_done < work[1]),
+        "{work:?}"
+    );
+}

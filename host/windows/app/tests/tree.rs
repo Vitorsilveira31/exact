@@ -46,9 +46,10 @@ const PAGE: &str = r##"component App:
               text "Old" display="none"
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
-      dialog id="ask" aria-label="Sure?":
-        button command="close" commandfor="ask" testId="yes":
-          text "Yes"
+      column inert=true:
+        dialog id="ask" aria-label="Sure?":
+          button command="close" commandfor="ask" testId="yes":
+            text "Yes"
 "##;
 
 fn read(display: &mut Display<Standard>) -> Watch {
@@ -194,6 +195,8 @@ fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
         outline(&tree),
         [(Kind::Dialog, "Sure?"), (Kind::Button, "Yes")]
     );
+    let yes = named(&tree, "Yes");
+    assert!(yes.enabled && yes.focusable);
     act(&mut display, &watch, "Yes", Action::Press);
     named(&watch.tree(), "People");
 }

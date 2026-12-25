@@ -4,7 +4,7 @@ package exact.android
 import java.nio.ByteBuffer
 
 internal const val HIT_SLOP = false
-typealias HitSlopHost = ShadowHost
+typealias HitSlopHost = BorderHost
 
 internal fun SceneState.removeHitSlop(node: SceneNode) {}
 internal fun SceneState.readHitSlop(node: SceneNode, buf: ByteBuffer) {}

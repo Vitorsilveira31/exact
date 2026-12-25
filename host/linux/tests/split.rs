@@ -46,8 +46,8 @@ impl Driver {
 
 #[test]
 #[cfg(all(
-    target_os = "macos",
-    target_arch = "aarch64",
+    any(target_os = "macos", target_os = "linux"),
+    target_pointer_width = "64",
     not(any(
         feature = "desktop-audio",
         feature = "loopback",
@@ -64,7 +64,10 @@ fn unsplit_hello_keeps_its_storage() {
     let hello = "component Hello:\n  view:\n    text \"Hello world\"\n";
     let d = Driver::launch(hello, "/", 667);
     assert!(std::mem::size_of_val(d.host.companion()) <= 104);
-    assert!(std::mem::size_of_val(&d.host) <= 7064);
+    // The engine for Linux also caches the sites of repeated rows inline.
+    let cache = if cfg!(target_os = "linux") { 32 } else { 0 };
+    let size = std::mem::size_of_val(&d.host) - cache;
+    assert!(size <= 6800, "the host takes {size} bytes inline");
 }
 
 #[test]

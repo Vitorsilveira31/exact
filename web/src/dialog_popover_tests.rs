@@ -321,3 +321,36 @@ fn a_prop_dialog_id_folds_for_close_as_for_show_modal() {
     assert!(page.contains("[openBrowserDialog,\"confirm\"]"));
     assert!(page.contains("[closeBrowserDialog,\"confirm\"]"));
 }
+
+/// Only a page with a bound dialog ships the close counter and the fresh opening. The first two
+/// spellings need the binding alone, the last also needs an exit animation.
+#[test]
+fn a_page_without_a_bound_dialog_omits_its_script() {
+    let page = |bind: &str, open: &str, exit: &str, development| {
+        published(
+            &format!(
+                "keyframes out:\n  to opacity=0\n\ncomponent App:\n  state pending: string? = none\n  state closed = false\n  action ask:\n    pending = some(\"A\")\n{open}  action dismiss:\n    pending = none\n    close(\"remove\")\n  action finish:\n    closed = true\n  view:\n    column:\n      button \"Ask\" press=ask\n      dialog id=\"remove\"{bind} close=finish aria-label=\"Remove\"{exit}:\n        button \"Dismiss\" press=dismiss\n"
+            ),
+            development,
+            None,
+        )
+    };
+    let shipped = |page: &str| {
+        ["newState==='closed'", "const replaced=", "endBoundExit"]
+            .map(|spelling| page.contains(spelling))
+    };
+    let exit = " -exact-exit-animation=\"out 40ms linear both\"";
+    for development in [false, true] {
+        let open = "    showModal(\"remove\")\n";
+        assert_eq!(shipped(&page("", open, "", development)), [false; 3]);
+        assert_eq!(shipped(&page("", open, exit, development)), [false; 3]);
+        assert_eq!(
+            shipped(&page(" bind=pending", "", "", development)),
+            [true, true, false]
+        );
+        assert_eq!(
+            shipped(&page(" bind=pending", "", exit, development)),
+            [true; 3]
+        );
+    }
+}

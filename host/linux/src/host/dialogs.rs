@@ -21,8 +21,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {
@@ -106,6 +104,7 @@ where
             flags & flag::DISABLED == 0
                 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0
                 && self.inside(node, dialog)
+                && !self.companion.authored_inert(&self.snapshot, node)
                 && !meta.is_some_and(|m| m.negative_tab_index)
         };
         let order = self.snapshot.all_reading_order();

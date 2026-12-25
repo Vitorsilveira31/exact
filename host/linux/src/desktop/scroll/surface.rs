@@ -113,11 +113,14 @@ fn plain(c: &Control) -> bool {
         && c.meta.opacity == 1.
         && !c.meta.mouse_press
         && !c.meta.has_hover
+        && !layers::asks_context(&c.meta)
         && !c.meta.has_gesture
         && !c.meta.has_key
         && !c.meta.height_owner
         && !c.meta.height_drag
         && c.meta.popover.is_none()
+        && c.meta.interest.is_none()
+        && c.meta.described_by.is_none()
         && !c.meta.toggle
         && !c.meta.pointer_ignored
         && !c.meta.negative_tab_index

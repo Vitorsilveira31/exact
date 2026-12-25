@@ -322,8 +322,6 @@ pub(crate) fn requests(row: &exact_core::scene_delta::TextNode) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// The committed wake result, stamped with the session's incarnation and revision.
     pub fn wakelock(&self) -> Wakelock {

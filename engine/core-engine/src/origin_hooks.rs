@@ -46,8 +46,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The session identifier this engine was constructed with.
     pub fn session(&self) -> u64 {

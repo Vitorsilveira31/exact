@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn a_function_shows_its_signature_rules_and_example() {
     let out = stdout(&vocab(&["formatNumber"]));
-    assert!(out.starts_with("formatNumber: standard function\n  signature: formatNumber(number, \"compact\" | \"decimal\" | \"currency\" | \"percent\"[, \"USD\" | "), "{out}");
+    assert!(out.starts_with("formatNumber: standard function\n  signature: formatNumber(number, \"compact\" | \"decimal\" | \"currency\" | \"percent\" | \"file\"[, \"USD\" | "), "{out}");
     assert!(out.contains("Intl.NumberFormat"), "{out}");
     assert!(out.contains("format locale"), "{out}");
     assert!(

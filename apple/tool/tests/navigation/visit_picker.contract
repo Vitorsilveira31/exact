@@ -1,0 +1,37 @@
+routes nav:
+  edit "/" Editor:
+    pick "/pick" modal Picker
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Editor(visitId: string):
+  state deck = "Inbox"
+  state title = "Draft"
+  action choose(value: string):
+    deck = value
+  action leave:
+    nav = back(nav)
+  action show:
+    nav = push(nav, path("pick"), result=choose)
+  view:
+    column:
+      input bind=title aria-label="Title" testId=`title-${visitId}`
+      text `${title} / ${deck}` testId=`draft-${visitId}`
+      button "Leave" press=leave testId=`leave-${visitId}`
+      button "Pick" press=show testId=`show-${visitId}`
+
+component Picker(visitId: string):
+  action select:
+    nav = back(nav, result="Travel")
+  action cancel:
+    nav = back(nav)
+  action edit:
+    nav = push(nav, path("edit"))
+  view:
+    column:
+      button "Travel" press=select testId=`select-${visitId}`
+      button "Cancel" press=cancel testId=`cancel-${visitId}`
+      button "Edit again" press=edit testId=`edit-${visitId}`

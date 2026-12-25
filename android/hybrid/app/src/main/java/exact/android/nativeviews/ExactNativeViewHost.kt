@@ -1044,6 +1044,7 @@ internal class ExactNativeViewHost private constructor(
             cBottom = node.borderColorBottom,
             cLeft = node.borderColorLeft,
         )
+        if (BORDER_PATTERNS) binding.container.setBorderPatterns(scene.borderPattern(node))
         val prevExcl = binding.canvasPunchExclusions
         val nextExcl = backdropPlan.canvasPunchExclusions
         val punchExclChanged = prevExcl.size != nextExcl.size ||

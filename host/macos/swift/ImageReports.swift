@@ -51,6 +51,10 @@ func configureMacButtonSymbol(
     }
   }
 
+  // A chosen button draws its own fill in the room of the bezel that it replaces.
+  let bordered = cell.isBordered
+  if view.selectedBezel { cell.isBordered = true }
+  defer { cell.isBordered = bordered }
   view.fitBezel()
   // The symbol belongs to the cell. Its intrinsic box includes the title and
   // platform spacing, independent of the frame that Core eventually assigns.

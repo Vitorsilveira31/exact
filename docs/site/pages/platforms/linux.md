@@ -61,7 +61,7 @@ A built or installed app keeps its data, including root state declared with `per
 
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
-Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch.
+Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
 ## Show HEIC and AVIF photos
 

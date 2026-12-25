@@ -68,6 +68,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
+| `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
@@ -121,6 +122,46 @@ and its `then` action waits. `clock settle` lets other work finish.
 `exact test --json` lists the held reply counts by line and slot in
 `held_sends`. Release delivers each live reply in the order it became
 ready. A reload clears the deferral and discards its replies.
+
+## Check the screen while a read is pending
+
+A search shows a skeleton until its results arrive. In a test the reply
+lands at once. To see the skeleton, hold the reply of the function that
+the resource calls with `defer call` and its name.
+
+```contract
+type Results = { rows: string[] }
+
+component App:
+  state query = ""
+  resource found = search(query) as shape Results else empty(rows=[])
+  view:
+    column:
+      input(testId="query", bind=query, aria-label="Search")
+      if pending(found):
+        text "Loading" testId="search-skeleton"
+      for row in found.rows key=row:
+        text row
+```
+
+```contract-test
+test "A search shows its skeleton":
+  answer source "search" with {"rows": []}
+  defer call "search"
+  type "query" "bread"
+  clock settle
+  expect tree has "search-skeleton"
+  release call "search"
+  expect tree missing "search-skeleton"
+```
+
+- `defer call` takes the exported name of a function in `app.ts` or of a package operation that `app.contract` calls. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
+- A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
+- `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
+- To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
+- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
+- These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
 
 ## Answer a source or module
 
@@ -527,7 +568,7 @@ The function gets its reply before `fetch` returns. To test the screen while the
 
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`, and `exact test` refuses an app that declares `dataActor`.
 
 ```contract
 type Item = { title: string }

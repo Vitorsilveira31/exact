@@ -712,6 +712,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
+    assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
@@ -921,6 +922,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        (r#"text "Price" user-select="text""#, false),
         (PARAGRAPH, false),
     ] {
         let features = Features::for_plan(&hello_plan(dir.path(), body));
@@ -933,6 +935,16 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let selects = body.contains("user-select");
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_selection"),
+            selects,
+            "{body}"
+        );
+        assert_eq!(has("TextSelection.kt"), selects, "{body}");
+        assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
     }
 }
 
@@ -1235,23 +1247,36 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_hit_slop_and_press_feedback_ship_their_readers() {
+fn each_box_feature_ships_only_its_own_reader() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (style, slop, press) in [
-        ("", false, false),
-        (r#" -exact-hit-slop="0 0 0 4px""#, true, false),
-        (" -exact-press-opacity=0.5", false, true),
+    let solid = r#" border="1px solid red""#;
+    let dashed = r#" border="1px solid red" border-top-style="dashed""#;
+    let shadow = r#" box-shadow="0 1px 2px red""#;
+    let slop = r#" -exact-hit-slop="0 0 0 4px""#;
+    let features = [
+        ("geometry/HitSlop.kt", "HitSlopStub.kt"),
+        ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
+        ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
+        ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
+    ];
+    for (style, selected) in [
+        ("", None),
+        (solid, None),
+        (slop, Some(0)),
+        (dashed, Some(1)),
+        (shadow, Some(2)),
+        (" -exact-press-opacity=0.5", Some(3)),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("geometry/HitSlop.kt"), slop);
-        assert_eq!(has("HitSlopStub.kt"), !slop);
-        assert_eq!(has("press/PressFeedback.kt"), press);
-        assert_eq!(has("PressFeedbackStub.kt"), !press);
+        for (i, (source, stub)) in features.into_iter().enumerate() {
+            assert_eq!(has(source), selected == Some(i), "{source}{style}");
+            assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
+        }
     }
 }
 

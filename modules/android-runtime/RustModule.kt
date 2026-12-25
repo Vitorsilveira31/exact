@@ -3,7 +3,7 @@ package exact.android.app
 import exact.android.ExactModuleContext
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -13,10 +13,10 @@ import kotlin.coroutines.suspendCoroutine
 internal abstract class RustModule(private val slug: String) : AutoCloseable {
     private val provider = AtomicLong()
 
-    // One call runs and 31 wait. The thread has the stack that Rust gives to its own, and it frees
-    // the provider as it ends, because that can take long. A call that arrives while the session closes
-    // can start a second thread, so only one of them takes the provider.
-    private val calls = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(31)) {
+    // One call runs and the others wait. The thread has the stack that Rust gives to its own, and it
+    // frees the provider as it ends, because that can take long. A call that arrives while the session
+    // closes can start a second thread, so only one of them takes the provider.
+    private val calls = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue()) {
         Thread(null, { it.run(); provider.getAndSet(0).let { own -> if (own != 0L) free(own) } }, slug, 2L shl 20)
     }
 

@@ -66,7 +66,7 @@ const TRANSFORM_RELEASE_ARGS: &[&str] = &[
 ];
 const TRANSFORM_GEOMETRY_ARGS: &[&str] =
     &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"];
-const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]"];
+const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail.slice(2,5)"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
@@ -127,7 +127,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Media }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
-        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
+        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(&["e.detail[0]", "e.detail[1]"]), attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Refresh => Disposition::Lowered(Lowered { dom: "refresh", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
@@ -570,6 +570,7 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
@@ -583,6 +584,7 @@ pub(crate) fn runtime_for_plan(
         },
     )
 }
+const DIALOG_CLOSE: &str = "n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});";
 const INPUT_START: &str = "if(row.event[0]==='input'){n.onbeforeinput=()=>{n._eventEnding=false};n.addEventListener('compositionstart',()=>{n._eventEnding=false;n._eventComposing=true";
 const INPUT_COMMIT: &str = "});n.addEventListener('compositionend',e=>{n._eventComposing=false;";
 const INPUT_END: &str = "});n.addEventListener('input',e=>{if(e.isComposing||n._eventComposing)return;if(n._eventEnding){n._eventEnding=false;return}run(e)});return;}";
@@ -887,7 +889,15 @@ fn runtime_for(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
     );
-    out.push_if(kinds.contains(&EventKind::Close), "if(row.event[0]==='close'){n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});return;}");
+    if kinds.contains(&EventKind::Close) {
+        out.push_str("if(row.event[0]==='close'){");
+        if hooks.bound_dialog {
+            out.push_str(&compact_script(include_str!("dialog-close.js")));
+        } else {
+            out.push_str(DIALOG_CLOSE);
+        }
+        out.push_str("return;}");
+    }
     if !hooks.page_events.is_empty() {
         removal.push_str(&hooks.page_events);
         out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once, rejectionMessage } from './differential.mjs';
 
+const backReload = readFileSync(new URL('../../src/back-reload.js', import.meta.url), 'utf8');
 const names = (first, count, start = 0) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${start + i}`));
 // A request route splits the release scripts. Navigation hands the lists to the shared script.
 const routes = `routes nav:
@@ -247,14 +248,14 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await report()).toBe('2/1/0/1');
     })), 60000);
 
-  test('a split site leaves a complete fixed list script-free', async () => {
+  test('a split site leaves a complete fixed list with only the listener for Back after a reload', async () => {
     for (const count of [0, 6]) {
       const short = list(`range(${count})`, 'text `r${name}` height=40 testId="long-row"');
       await publish(short, 'release', read => {
         const html = read('index.html');
         expect(html.match(/data-testid="long-row"/g) ?? []).toHaveLength(count);
         expect(html.match(/role="listitem"/g) ?? []).toHaveLength(count);
-        expect(html.includes('<script')).toBe(false);
+        expect(html.match(/<script[^]*?<\/script>/g)).toEqual([`<script>${backReload}</script>`]);
       });
     }
   }, 60000);

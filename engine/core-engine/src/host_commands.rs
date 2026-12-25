@@ -374,8 +374,6 @@ fn reveal<const DATA: bool, const SELECT: u32>(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
@@ -415,7 +413,7 @@ where
             return;
         };
         let appkit = cfg!(exact_host_appkit);
-        let apple = appkit || self.links.uikit_scene();
+        let apple = appkit || self.admitted.links().uikit_scene();
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]

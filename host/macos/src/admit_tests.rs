@@ -21,6 +21,25 @@ fn macos_refuses_a_dblclick_position_after_bound_arguments() {
 }
 
 #[test]
+fn macos_refuses_a_pan_event_after_bound_arguments() {
+    let src = r#"component App:
+  state x = 0
+  action settle(n: number, vx: number, vy: number, e: PanEvent):
+    x = n + e.dx
+  view:
+    box gesture="pan(x)" panrelease=settle(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let errors = check(src).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("PanEvent")
+        && e.guidance
+            .as_deref()
+            .is_some_and(|g| g.contains("without gesture"))));
+    check(&src.replace(", e: PanEvent", "").replace("e.dx", "vx")).unwrap();
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0

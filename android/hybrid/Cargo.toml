@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 status-bar = []
+border-patterns = []
 box-shadows = []
 hit-slop = []
 press = []
@@ -100,6 +101,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_video)',
   'cfg(exact_now_playing)',
   'cfg(exact_audio)',
+  'cfg(exact_audio_reports)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_route_sheets)',
@@ -107,6 +109,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_select_control)',
   'cfg(exact_android_toggles)',
   'cfg(exact_keyboard_dismissal)',
+  'cfg(exact_android_selection)',
   'cfg(exact_android_slider)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',
@@ -140,5 +143,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

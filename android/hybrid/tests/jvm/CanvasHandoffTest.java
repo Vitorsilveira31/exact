@@ -1373,8 +1373,25 @@ final class CanvasHandoffTest {
         }));
     }
 
+    private static void selections() {
+        SdkLevel.at(30, () -> TextSelectionTestKt.testTextSelection(scene -> {
+            var context = new ScrollContext();
+            context.getResources().getDisplayMetrics().density = 1f;
+            var board = new android.content.ClipboardManager();
+            context.services.put(android.content.ClipboardManager.class, board);
+            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                    (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
+                    (r, i, g, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+            view.setSizeForTest(400, 700);
+            view.setAttachedToWindowForTest(true);
+            return new kotlin.Pair<>(view, () -> board.copied);
+        }));
+    }
+
     static void run() {
         sliders();
+        selections();
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);

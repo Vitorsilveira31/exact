@@ -7,7 +7,7 @@ enum AlertClose {
 typealias AlertDelivery = (NativeTarget, @escaping (AlertClose) -> Void) -> Bool
 
 // A replacement node cannot supply the revision for the original presentation's Close.
-@MainActor private func dialogTarget(_ held: NativeTarget, in host: SessionView) -> NativeTarget? {
+@MainActor func dialogTarget(_ held: NativeTarget, in host: SessionView) -> NativeTarget? {
   guard let scene = host.snapshot else { return nil }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
     guard scene.authority?.same(as: held.authority) == true else { return nil }
@@ -36,13 +36,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       else { return }
       DialogHost.scheduleAlertActionDeduplication(alert)
     }
-    private func identifierAction(_ id: UInt32, _ action: UIAlertAction?) {
+    func identifierAction(_ id: UInt32, _ action: UIAlertAction?) {
       identifierActions[id] = action
       if action != nil { setTestIdentifier(id, host?.testIdentifier(id)) }
     }
     private func clearIdentifierActions() { identifierActions.removeAll() }
   #else
-    @inline(__always) private func identifierAction(_: UInt32, _: UIAlertAction?) {}
+    @inline(__always) func identifierAction(_: UInt32, _: UIAlertAction?) {}
     @inline(__always) private func clearIdentifierActions() {}
   #endif
   var actionShapes: [UInt32: [String]] = [:]
@@ -71,17 +71,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     pendingShowOrder.removeAll { $0 == id }
     pendingShows[id] = nil
     replacing.remove(id)
-  }
-  private func actionEnabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
-    guard let row = s.node(node), row.flags & SceneFlag.disabled == 0 else { return false }
-    #if AUTHORED_INERT
-      #if RESIDENT && !CANVAS
-        if host.authoredInert != true { return true }
-      #endif
-      return !s.inert(node)
-    #else
-      return true
-    #endif
   }
   private func setController(_ id: UInt32, _ vc: UIViewController?) {
     if let old = controllers[id] { controllerIDs.removeValue(forKey: ObjectIdentifier(old)) }
@@ -537,54 +526,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
   }
 
-  func add(_ part: ExactSceneDialogPart, to alert: UIAlertController, in s: Snapshot) -> Bool {
-    guard let host else { return false }
-    let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
-    guard let captured = s.nativeTarget(part.node) else {
-      host.refuse("alert action disappeared; publish a whole revision")
-      return false
-    }
-    let target = captured.target
-    let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
-      guard let self, let host = self.host else { return }
-      let current = host.snapshot
-      let valid =
-        alert != nil && self.controllers[part.owner] === alert
-        && current?.node(target.node).map {
-          $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
-        } == true && current?.inert(target.node) == false
-      guard valid || self.allowsRetiredAlertHandler(),
-        let action = dialogTarget(captured, in: host)
-      else { return }
-      #if DEVELOPMENT || ACCEPTANCE
-        self.handlerPresentations.append(alert?.presentingViewController != nil)
-      #endif
-      let close = { [weak self, weak alert] (timing: AlertClose) in
-        guard let self, let alert, self.controllers[part.owner] === alert else { return }
-        self.close(part.owner, timing: timing)
-      }
-      _ = deliver(action, close)
-    }
-    handlers[part.node] = handler
-    let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
-      handler { target, close in self?.deliverAlert(target, then: close) == true }
-    }
-    action.isEnabled = actionEnabled(part.node, in: s, host: host)
-    identifierAction(part.node, action)
-    alert.addAction(action)
-    installDefault(part, action, on: alert)
-    return true
-  }
   func make(_ id: UInt32) -> UIViewController? {
     guard let host = host, let s = host.snapshot, let r = row(id) else { return nil }
     if r.kind == 0 || r.kind == 2 {
-      let message = parts(id).filter {
-        $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
-      }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
       let alert = UIAlertController(
-        title: text(id),
-        message: message,
-        preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+        title: nil, message: nil, preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+      setWords(id, alert, in: s)
       #if FIELD
         let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
         if let fieldID {
@@ -593,6 +540,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       #endif
       for part in alertActions(id) where !add(part, to: alert, in: s) { return nil }
       if r.kind == 2 {
+        if !alert.actions.contains(where: { $0.style == .cancel }) { addCancel(id, to: alert) }
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
       return alert
@@ -845,11 +793,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         root.frame.origin = dialogOrigin(id, s.node(id)?.frame ?? root.frame)
       }
       if let alert = controllers[id] as? UIAlertController {
-        alert.title = text(id)
-        alert.message = parts(id).filter {
-          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
-        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
-        if alert.actions.count == actionParts.count {
+        setWords(id, alert, in: s)
+        // The host's own Cancel comes after the authored actions.
+        if actionShapes[id] == shape {
           for (action, part) in zip(alert.actions, actionParts) {
             let enabled = actionEnabled(part.node, in: s, host: host)
             if action.isEnabled != enabled {
@@ -1011,52 +957,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       stopFollowingAnchor(controller)
       queueShow()
     }
-  }
-  private static func scheduleAlertActionDeduplication(_ alert: UIAlertController) {
-    guard #available(iOS 17.0, *), alert.presentingViewController != nil, !alert.isBeingDismissed
-    else { return }
-    deduplicateAlertActionViews(alert)
-    DispatchQueue.main.async { [weak alert] in
-      if let alert, alert.presentingViewController != nil, !alert.isBeingDismissed {
-        deduplicateAlertActionViews(alert)
-      }
-    }
-  }
-  /// On iOS 27 an alert action can have two nested buttons in the automation tree.
-  /// Keep the accessible outer button and leave VoiceOver's hierarchy intact.
-  @available(iOS 17.0, *)
-  static func deduplicateAlertActionViews(_ alert: UIAlertController) {
-    guard let root = alert.viewIfLoaded else { return }
-    var pending = root.subviews
-    while let sub = pending.popLast() {
-      if sub is UITextInput { continue }
-      if sub.isAccessibilityElement, sub.accessibilityTraits.contains(.button),
-        onlyDuplicateButtons(in: sub)
-      {
-        sub.automationElements = []
-        continue
-      }
-      pending.append(contentsOf: sub.subviews)
-    }
-  }
-  private static func onlyDuplicateButtons(in button: UIView) -> Bool {
-    let id = button.accessibilityIdentifier.flatMap { $0.isEmpty ? nil : $0 }
-    let label = button.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 }
-    guard id != nil || label != nil else { return false }
-    var found = false
-    var stack = button.subviews
-    while let child = stack.popLast() {
-      if child is UITextInput { return false }
-      stack.append(contentsOf: child.subviews)
-      guard child.accessibilityTraits.contains(.button) else { continue }
-      if let id, let other = child.accessibilityIdentifier, !other.isEmpty {
-        guard id == other else { return false }
-      } else if label == nil || child.accessibilityLabel != label {
-        return false
-      }
-      found = true
-    }
-    return found
   }
   func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
   private func focusSheet(_ phase: String, _ target: NSObject?) {

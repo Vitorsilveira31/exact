@@ -1035,9 +1035,8 @@ component App
           text "Should stay closed when unmounted"
       button commandfor="sheet-inert" command="show-modal" press=inertSheet testId="open-inert"
         text "Open & Inert"
-      column inert=makeInert
-        dialog id="sheet-inert" closedby="any" testId="dlg-inert"
-          text "Should stay closed when inert"
+      dialog id="sheet-inert" inert=makeInert closedby="any" testId="dlg-inert"
+        text "Should stay closed when inert"
       button commandfor="alert-a" command="show-modal" testId="open-alert"
         text "Open Alert"
       dialog id="alert-a" role="alertdialog" aria-label="Confirm" testId="dlg-alert"

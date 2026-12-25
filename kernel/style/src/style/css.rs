@@ -76,8 +76,8 @@ pub fn relative_into(out: &mut String, unit: Unit, value: f32, hairline: Option<
             out.push_str(unit.name());
         }
         Unit::Ramp(_) if hairline.is_none() => return false,
-        // Admission refuses it on the web.
-        Unit::System => return false,
+        // Admission refuses these on the web.
+        Unit::System | Unit::Concentric | Unit::LineGap => return false,
         Unit::TextStyle(_) | Unit::Ramp(_) => {
             let medium = relative::MEDIUM;
             number_into(

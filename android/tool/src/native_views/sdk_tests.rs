@@ -529,6 +529,33 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
         files,
         fs::read_to_string(shifted.join("ExactResources.json")).unwrap()
     );
+
+    // A channel's sound joins the libraries' resources, stored as the final link stores it.
+    fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.sdk","name":"SDK"},"packages":["local/one","local/two","@exact/notifications"],
+"link":["local/one","local/two"],"grants":["notifications.deliver"],"permissions":{"android.permission.POST_NOTIFICATIONS":"Tells you about an alarm."},
+"host":{"android":{"notificationChannels":[{"id":"alarms","name":"Alarms","sound":"assets/alarm.wav"}]}}}"#).unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/alarm.wav"), [0; 4096]).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="a", title="Look", channelId="alarms")
+  view:
+    button "Remind" press=remind
+"#,
+    )
+    .unwrap();
+    let ringing = tmp.path().join("ringing");
+    crate::native_views_tests::stage_package(&root, &ringing);
+    let files = fs::read_to_string(ringing.join("ExactResources.json")).unwrap();
+    let inventory: serde_json::Value = serde_json::from_str(&files).unwrap();
+    let sound = inventory["files"]["res/raw/exact_sound_423c13f0ca66593d.wav"].as_str();
+    assert!(
+        sound.is_some_and(|entry| entry.starts_with("0:")),
+        "{files}"
+    );
 }
 
 #[test]

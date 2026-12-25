@@ -127,6 +127,9 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
+    pub fn links(&self) -> &crate::Links {
+        &self.links
+    }
     /// The constructs admission counted.
     pub fn used(&self) -> &crate::Counts {
         &self.used

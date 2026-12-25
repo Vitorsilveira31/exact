@@ -1144,9 +1144,9 @@ fn failure_kind_refusals_list_the_words_of_the_requested_family() {
 }
 
 #[test]
-fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
+fn deferred_replies_print_their_selector_and_refuse_a_bad_count() {
     let tests = contract::tests(
-        "test \"late\"\n  defer fetch \"/a\" method GET\n  release fetch \"/a\" method GET times 2\n  release fetch \"/a\"\n",
+        "test \"late\"\n  defer fetch \"/a\" method GET\n  release fetch \"/a\" method GET times 2\n  release fetch \"/a\"\n  defer call \"load\"\n  release call \"load\" times 2\n  release call \"load\"\n",
     )
     .unwrap();
     let json = contract::tests_json(&tests);
@@ -1154,16 +1154,23 @@ fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
         r#"{"op":"defer-fetch","prefix":"/a","method":"GET","line":2}"#,
         r#"{"op":"release-fetch","prefix":"/a","method":"GET","times":2,"line":3}"#,
         r#"{"op":"release-fetch","prefix":"/a","line":4}"#,
+        r#"{"op":"defer-call","source":"load","line":5}"#,
+        r#"{"op":"release-call","source":"load","times":2,"line":6}"#,
+        r#"{"op":"release-call","source":"load","line":7}"#,
     ] {
         assert!(json.contains(step), "{json}");
     }
     for (step, why) in [
         (
-            "defer call \"a\"",
-            "`defer` takes `send`, `fetch` or `emit`",
+            "defer timer \"a\"",
+            "`defer` takes `send`, `fetch`, `call` or `emit`",
         ),
         (
             "release fetch \"/a\" times 0",
+            "takes a positive whole number",
+        ),
+        (
+            "release call \"a\" times 0",
             "takes a positive whole number",
         ),
         ("defer fetch \"/a\" method HEAD", "a request takes a method"),

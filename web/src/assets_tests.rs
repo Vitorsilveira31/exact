@@ -490,3 +490,130 @@ component Badge(source: string):
         refused.findings
     );
 }
+
+const SQUARE: &[u8] = include_bytes!("../../layout/corpus/data/flow-square.ttf");
+
+/// `source` with two fonts. The second has another byte in its name.
+fn with_fonts(source: &str) -> (tempfile::TempDir, crate::Build) {
+    let fonts = "font \"One\" = \"assets/One.ttf\"\nfont \"Two\" = \"assets/Two.ttf\"\n";
+    let (temp, request) = crate::regressions_tests::fixture(&format!("{fonts}{source}"));
+    let assets = request.app.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let mut two = SQUARE.to_vec();
+    two[1000] ^= 1;
+    fs::write(assets.join("One.ttf"), SQUARE).unwrap();
+    fs::write(assets.join("Two.ttf"), two).unwrap();
+    (temp, request)
+}
+
+/// The argument of `Label` excludes its other text, which a build checks apart.
+const EXCLUDED: &str = r#"component App:
+  view:
+    Label(large=true)
+component Label:
+  props:
+    large: bool
+  view:
+    column:
+      if large:
+        text "Large" font-family="One"
+      else:
+        text "Small" font-family="Two"
+"#;
+
+#[test]
+fn only_a_published_site_gets_the_smallest_fonts() {
+    let (_temp, mut request) = with_fonts(EXCLUDED);
+    let (best, worst) = (brotlic::Quality::best(), brotlic::Quality::worst());
+    for (development, check_only, quality) in [
+        (false, false, best),
+        (true, false, worst),
+        (false, true, worst),
+    ] {
+        request.development = development;
+        let mut census = crate::census::Census::default();
+        census.check_only = check_only;
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        for name in ["assets/One.", "assets/Two."] {
+            let font = fs::read(request.app.join(format!("{name}ttf"))).unwrap();
+            let mut files = site.files.iter();
+            let (path, file) = files.find(|(path, _)| path.starts_with(name)).unwrap();
+            assert!(path.ends_with(".woff2"), "{path}");
+            assert!(*file == crate::woff2::encode(&font, quality).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_page_that_is_emitted_twice_encodes_each_font_once() {
+    let mut source = String::from("routes nav:\n  home \"/\"\n");
+    for page in 0..8 {
+        source += &format!("    page{page} \"/{page}\"\n");
+    }
+    source += r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text `${count}` font-family="One"
+      button "Add" press=add font-family="Two"
+"#;
+    let (_temp, mut request) = with_fonts(&source);
+    request.development = false;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":true}}"#;
+    fs::write(request.app.join("app.json"), manifest).unwrap();
+    let mut census = crate::census::Census::default();
+    crate::prepare_recorded(&request, &mut census).unwrap();
+    // This is the work of the second time. The first time also hashed the encoded fonts.
+    assert_eq!(census.asset_work, (2, 2 * SQUARE.len()));
+}
+
+#[test]
+fn an_image_that_becomes_an_icon_is_checked_as_one() {
+    let picture = r#"    column:
+      image "assets/picture.png" alt="Picture" width=16 height=16
+      Label(large=true)"#;
+    let (temp, mut request) = with_fonts(&EXCLUDED.replace("    Label(large=true)", picture));
+    // The start of a PNG gives its size, so a page can show it. Its pixels are missing.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0\x1f\xf3\xffa";
+    fs::write(request.app.join("assets/picture.png"), png).unwrap();
+    let mut session = crate::DevSession::default();
+    request.out = temp.path().join("first");
+    let first = crate::build_dev(&request, &mut session);
+    assert_eq!(first.exit_code, 0, "{:?}", first.findings);
+    let manifest =
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"icons":[{"src":"assets/picture.png"}]}"#;
+    fs::write(request.app.join("app.json"), manifest).unwrap();
+    request.out = temp.path().join("second");
+    let second = crate::build_dev(&request, &mut session);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot be decoded");
+    assert!(second.findings.iter().any(refused), "{:?}", second.findings);
+}
+
+#[test]
+fn an_edit_leaves_the_fonts_that_it_did_not_change_unread() {
+    let (temp, mut request) = with_fonts(EXCLUDED);
+    let mut session = crate::DevSession::default();
+    let mut build = |out: &str, request: &mut crate::Build| {
+        request.out = temp.path().join(out);
+        let result = crate::build_dev(request, &mut session);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    };
+    build("first", &mut request);
+    // A build that read these files again would refuse them. Their time and size say no change.
+    for name in ["assets/One.ttf", "assets/Two.ttf"] {
+        let path = request.app.join(name);
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, vec![0; SQUARE.len()]).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+    }
+    let entry = request.app.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, source.replace("Large", "Larger")).unwrap();
+    build("second", &mut request);
+}

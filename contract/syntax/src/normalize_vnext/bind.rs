@@ -1,8 +1,8 @@
-//! `bind=` on controls, keyed lists and component calls (LLP 1259.003).
+//! `bind=` on controls, dialogs, keyed lists and component calls (LLP 1259.003).
 
 use crate::ast::{Attr, Component, Expr, Node, Stmt, TypeExpr};
 use crate::parser::SyntaxError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const LIST_PRESS: &str = "@__list_press";
 
@@ -13,12 +13,25 @@ pub(super) type ComponentPairs = BTreeMap<String, (String, String, TypeExpr)>;
 pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result<(), SyntaxError> {
     let mut bindings = Bindings {
         pairs,
-        states: c.states.iter().map(|s| s.name.as_str()).collect(),
+        dialogs: BTreeMap::new(),
+        generated: Vec::new(),
+        persist: c.persist.iter().map(|p| p.name.as_str()).collect(),
+        states: c
+            .states
+            .iter()
+            .map(|s| (s.name.as_str(), &s.expr))
+            .collect(),
         setters: BTreeMap::new(),
         list_press: None,
     };
     bindings.nodes(&mut c.view)?;
     c.actions.extend(bindings.setters.into_values());
+    if !bindings.dialogs.is_empty() {
+        for action in &mut c.actions {
+            bind_writes(&mut action.body, &bindings.dialogs);
+        }
+        c.actions.extend(bindings.generated);
+    }
     c.actions
         .extend(bindings.list_press.map(|span| crate::Action {
             name: LIST_PRESS.into(),
@@ -32,12 +45,168 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
 
 struct Bindings<'a> {
     pairs: &'a ComponentPairs,
-    states: BTreeSet<&'a str>,
+    dialogs: BTreeMap<String, String>,
+    generated: Vec<crate::Action>,
+    persist: Vec<&'a str>,
+    states: BTreeMap<&'a str, &'a Expr>,
     setters: BTreeMap<(String, String), crate::Action>,
     list_press: Option<crate::Span>,
 }
 
+// A write evaluates its argument once. The generated setter compares it with the
+// opening item. The close action clears the slot itself, without another close command.
+fn bind_writes(body: &mut [Stmt], dialogs: &BTreeMap<String, String>) {
+    for stmt in body {
+        match stmt {
+            Stmt::Assign { target, expr, span } => {
+                if let Some(name) = dialogs.get(target) {
+                    *stmt = Stmt::Command {
+                        name: name.clone(),
+                        args: vec![expr.clone()],
+                        span: *span,
+                    };
+                }
+            }
+            Stmt::If {
+                then, otherwise, ..
+            } => {
+                bind_writes(then, dialogs);
+                bind_writes(otherwise, dialogs);
+            }
+            Stmt::Match { some, none, .. } => {
+                bind_writes(&mut some.1, dialogs);
+                bind_writes(none, dialogs);
+            }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    bind_writes(&mut arm.body, dialogs);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Bindings<'_> {
+    fn dialog(&mut self, attrs: &mut Vec<Attr>, pos: usize) -> Result<(), SyntaxError> {
+        let span = attrs[pos].span;
+        let invalid = || {
+            bind_error(span, "For dialog `bind`, declare an optional state in this component, such as `state pending: string? = none`.")
+        };
+        let Expr::Ident(slot, _) = &attrs[pos].value else {
+            return Err(invalid());
+        };
+        let Some(Expr::Typed(value, ty @ TypeExpr::Option(..), _)) = self.states.get(slot.as_str())
+        else {
+            return Err(invalid());
+        };
+        if !matches!(**value, Expr::None(_)) {
+            return Err(invalid());
+        }
+        // A restored item would sit behind a closed dialog.
+        if self.persist.contains(&slot.as_str()) {
+            return Err(bind_error(
+                span,
+                format!("A dialog `bind` lasts for one opening. Remove `persist` from `{slot}`."),
+            ));
+        }
+        let Some(Expr::Str(id, _)) = attrs.iter().find(|a| a.name == "id").map(|a| &a.value) else {
+            return Err(bind_error(
+                span,
+                "Give the dialog with `bind` a literal `id`.",
+            ));
+        };
+        if id.is_empty() || attrs.iter().any(|a| a.name == "popover") {
+            return Err(bind_error(
+                span,
+                "Use dialog `bind` on a modal with a nonempty `id` and remove `popover`.",
+            ));
+        }
+        let setter = format!("{}{slot}", super::BOUND_DIALOG_SET);
+        if self.dialogs.insert(slot.clone(), setter.clone()).is_some() {
+            return Err(bind_error(
+                span,
+                "Use a separate state for each dialog `bind`.",
+            ));
+        }
+        let current = Expr::Ident(slot.clone(), span);
+        let next = Expr::Ident(Expr::BIND_PARAM.into(), span);
+        let different =
+            |a: Expr, b: Expr| Expr::Binary(crate::BinOp::Ne, Box::new(a), Box::new(b), span);
+        let when = |cond, then| Stmt::If {
+            cond,
+            then,
+            otherwise: vec![],
+            span,
+        };
+        let present = |item, name: &str| {
+            when(
+                different(item, Expr::None(span)),
+                vec![Stmt::Command {
+                    name: name.into(),
+                    args: vec![Expr::Str(id.clone(), span)],
+                    span,
+                }],
+            )
+        };
+        let store = |expr| Stmt::Assign {
+            target: slot.clone(),
+            expr,
+            span,
+        };
+        self.generated.push(crate::Action {
+            name: setter,
+            params: vec![crate::Param {
+                name: Expr::BIND_PARAM.into(),
+                ty: Some(ty.clone()),
+                span,
+            }],
+            requires: vec![],
+            body: vec![when(
+                different(current.clone(), next.clone()),
+                vec![
+                    present(current.clone(), "close"),
+                    present(next.clone(), "showModal"),
+                    store(next),
+                ],
+            )],
+            span,
+        });
+
+        let name = format!("{}{slot}", super::BOUND_DIALOG_CLOSE);
+        // Clear first, so that an item assigned by the authored close action stays.
+        let mut finish = vec![store(Expr::None(span))];
+        if let Some(close) = attrs.iter_mut().find(|a| a.name == "close") {
+            let Expr::Ident(action, _) = &close.value else {
+                return Err(bind_error(
+                    close.span,
+                    "For dialog `bind`, use a named close action such as `close=finish`.",
+                ));
+            };
+            finish.push(Stmt::Command {
+                name: action.clone(),
+                args: vec![],
+                span: close.span,
+            });
+            close.value = Expr::Ident(name.clone(), span);
+        } else {
+            attrs.push(Attr {
+                name: "close".into(),
+                value: Expr::Ident(name.clone(), span),
+                span,
+                written: false,
+            });
+        }
+        self.generated.push(crate::Action {
+            name,
+            params: vec![],
+            requires: vec![],
+            body: vec![when(different(current, Expr::None(span)), finish)],
+            span,
+        });
+        Ok(())
+    }
+
     fn expand(
         &mut self,
         attrs: &mut Vec<Attr>,
@@ -62,7 +231,7 @@ impl Bindings<'_> {
         let Expr::Ident(slot, _) = base else {
             return Err(invalid());
         };
-        if !self.states.contains(slot.as_str()) {
+        if !self.states.contains_key(slot.as_str()) {
             return Err(invalid());
         }
         let path = field.map_or_else(|| slot.clone(), |name| format!("{slot}.{name}"));
@@ -135,7 +304,7 @@ impl Bindings<'_> {
     /// the attributes that expose its selection.
     fn list_row(&mut self, bind: &Attr, children: &mut [Node]) -> Result<(), SyntaxError> {
         let span = bind.span;
-        if !matches!(&bind.value, Expr::Ident(name, _) if self.states.contains(name.as_str())) {
+        if !matches!(&bind.value, Expr::Ident(name, _) if self.states.contains_key(name.as_str())) {
             return Err(bind_error(
                 span,
                 "List `bind` needs a state of this component. A field of that state cannot hold the selection",
@@ -186,7 +355,7 @@ impl Bindings<'_> {
     ) -> Result<(), SyntaxError> {
         let hidden: Vec<_> = names
             .into_iter()
-            .filter_map(|n| self.states.take(n.as_str()))
+            .filter_map(|n| self.states.remove_entry(n.as_str()))
             .collect();
         self.nodes(body)?;
         self.states.extend(hidden);
@@ -205,7 +374,9 @@ impl Bindings<'_> {
                     if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
                         let span = attrs[pos].span;
                         refuse_explicit_pair(tag, attrs, span)?;
-                        if tag == "list" {
+                        if tag == "dialog" {
+                            self.dialog(attrs, pos)?;
+                        } else if tag == "list" {
                             self.list_row(&attrs[pos], children)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
@@ -333,7 +504,7 @@ fn control_pair(
         _ => {
             return Err(bind_error(
                 span,
-                format!("`bind=` on `{tag}` requires an `input`, `textarea`, `select` or virtualized `list`"),
+                format!("`bind=` on `{tag}` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`"),
             ))
         }
     })

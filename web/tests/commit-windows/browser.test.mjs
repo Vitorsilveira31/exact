@@ -16,8 +16,8 @@ const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
 const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keyed', 'failure-refresh', 'failure-viewport'];
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
-  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', 'leaving', 'leaving-large', 'leaving-viewport',
-  'leaving-split', 'leaving-range', ...failures];
+  'dialog-cache', 'dialog-rows', 'dialog-scope', 'dialog-next', 'dialog-mounted', 'dialog-order', 'dialog-clock', 'leaving',
+  'leaving-large', 'leaving-viewport', 'leaving-split', 'leaving-range', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;

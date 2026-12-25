@@ -349,9 +349,9 @@ class NativeSwitchesTest {
         assertEquals(1, switches().size)
     }
 
-    /** A first byte of 0x80 announces a shadow. */
+    /** A first byte of 0x80 announces a shadow. A field tag ends the list. */
     private fun shadow(node: SceneNode, tag: Int) = with(scene) {
-        val wire = ByteBuffer.allocate(21).put(tag.toByte())
+        val wire = ByteBuffer.allocate(22).put(tag.toByte())
         for (value in listOf(0f, 2f, 4f, 0f)) wire.putFloat(value)
         readShadow(node, wire.putInt(Color.BLACK).rewind() as ByteBuffer)
     }

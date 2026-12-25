@@ -1,6 +1,6 @@
 //! The active surface for authored taps, dialog commands and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
-use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
+use super::{CoreEngine, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::native_tables::is_popover_hide_action;
@@ -24,7 +24,8 @@ fn nonempty(value: Option<&Value>) -> Option<&Text> {
 struct Surface<'a> {
     reader: &'a ReaderProjection,
     modal: Option<&'a str>,
-    visit: Option<SlotId>,
+    /// The navigation visits around it, nearest first.
+    visits: Vec<SlotId>,
     dialog: Option<(SlotId, bool)>,
     menu: Option<(SlotId, u32)>,
 }
@@ -34,7 +35,7 @@ impl<'a> Surface<'a> {
         let mut surface = Self {
             reader,
             modal,
-            visit: None,
+            visits: Vec::new(),
             dialog: None,
             menu: None,
         };
@@ -42,7 +43,7 @@ impl<'a> Surface<'a> {
         while let Some(row) = at.and_then(|slot| reader.get(slot)) {
             let props = &row.properties;
             if props.string(StringProperty::NavigationKey).is_some() {
-                surface.visit.get_or_insert(row.id);
+                surface.visits.push(row.id);
             }
             surface.dialog = surface
                 .dialog
@@ -55,9 +56,10 @@ impl<'a> Surface<'a> {
         surface
     }
 
-    fn contains(&self, slot: SlotId) -> bool {
+    /// Whether `slot` is in one of these visits, or in one inside them.
+    fn holds(&self, slot: SlotId) -> bool {
         let other = Self::at(self.reader, slot, self.modal);
-        self.visit == other.visit && self.dialog == other.dialog
+        other.visits.ends_with(&self.visits) && self.dialog == other.dialog
     }
 
     fn active(&self) -> bool {
@@ -96,7 +98,7 @@ impl<'a> Surface<'a> {
                                         || s.eq_ignore_ascii_case("toggle-popover")
                                 })
                             }))
-                }) && self.contains(row.id)
+                }) && self.holds(row.id)
             })
     }
 
@@ -107,16 +109,24 @@ impl<'a> Surface<'a> {
     }
 
     fn target(&self, name: &Text) -> Option<TextNode> {
-        let mut matches = self.named(name).filter(|row| self.contains(row.id));
-        let root = matches.next()?;
-        (matches.next().is_none() && auto_menu(&root.properties)).then_some(root)
+        // A menu in the nearest visit goes before one around it, as on a host.
+        let mut named: Vec<_> = self
+            .named(name)
+            .map(|row| (Self::at(self.reader, row.id, self.modal), row))
+            .filter(|(at, _)| self.visits.ends_with(&at.visits) && self.dialog == at.dialog)
+            .collect();
+        named.sort_by_key(|(at, _)| core::cmp::Reverse(at.visits.len()));
+        let mut named = named.into_iter();
+        let (at, root) = named.next()?;
+        let alone = named
+            .next()
+            .is_none_or(|(next, _)| next.visits != at.visits);
+        (alone && auto_menu(&root.properties)).then_some(root)
     }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn top_modal(&self) -> Option<&str> {
         self.session
@@ -155,7 +165,7 @@ where
 
     pub(crate) fn focusable_mount(&self, id: SlotId) -> Option<u32> {
         let reader = self.session.as_ref()?.reader();
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return None;
         }
         self.visible_mount(id)
@@ -175,7 +185,7 @@ where
                         .string(StringProperty::Id)
                         .is_some_and(|id| id == name.as_str())
                         && self.dialog_target(&row.properties, true)
-                        && !self.view.slot_inert(&reader, row.id)
+                        && !self.slot_inert(&reader, row.id)
                         && self.visible_mount(row.id).is_some()
                 });
             let Some(dialog) = dialog else {
@@ -269,7 +279,7 @@ where
             let menu = match target {
                 Some(name) => {
                     let root = self.surface(&reader, id).target(name)?;
-                    if self.view.slot_inert(&reader, root.id) {
+                    if self.slot_inert(&reader, root.id) {
                         return Some(Verdict::Dropped);
                     }
                     Some((root.id, root.mount_generation))
@@ -318,8 +328,8 @@ where
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),
-            Some((Kind::Button, _))
-        ) || self.view.slot_inert(&reader, root.id)
+            Some((Kind::Button | Kind::Pressable, _))
+        ) || self.slot_inert(&reader, root.id)
         {
             return (!has_press).then_some(Verdict::CommitRefused);
         }

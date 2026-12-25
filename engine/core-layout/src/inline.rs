@@ -511,6 +511,9 @@ impl CoreLayoutDriver {
                 && inline.native_hyphens.is_some_and(|value| {
                     style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))
                 }))
+            // The host's paragraph opens the lines of a font.
+            && !(cfg!(any(exact_tier2_text, test))
+                && style.text.start.line_height(1.).is_some_and(|height| height < 0.))
     }
 
     // A style change can move a live paragraph between the two solvers.

@@ -216,12 +216,12 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
     assert!(data.unwrap().is_empty());
     for (body, reason) in [
-        (r#""terms.html""#, "explicit empty sandbox"),
+        (r#""terms.html""#, "needs sandbox=\"\""),
         (
             r#""terms.html" sandbox="allow-scripts""#,
-            "explicit empty sandbox",
+            "with a message handler",
         ),
-        (r#""https://example.com" sandbox="""#, "a local HTML file"),
+        (r#""http://example.com" sandbox="""#, "an HTTPS address"),
         (r#""../terms.html" sandbox="""#, "a local HTML file"),
         (r#""missing.html" sandbox="""#, "cannot read"),
         (r#""long.html" sandbox="""#, "at most 1 MB"),
@@ -244,6 +244,88 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
         found[0].message.contains("a window with a frame"),
         "{found:?}"
     );
+}
+
+#[test]
+fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
+    let page = |frame: &str| {
+        let source = format!("component App:\n  state first = true\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    first = false\n  view:\n    iframe {frame} width=300 height=200\n");
+        contract::compile(&source).unwrap()
+    };
+    let packed = |frame: &str| {
+        let plan = page(frame);
+        let runner = admit(&plan, &App::default()).unwrap();
+        assert_eq!(runner, Runner::Web, "{frame}");
+        Art::collect(Path::new(env!("CARGO_MANIFEST_DIR")), &plan)
+            .map(|art| assert!(art.documents.is_empty(), "{frame}"))
+            .map_err(|all| all[0].message.clone())
+    };
+    for frame in [
+        r#""https://example.com" sandbox="""#,
+        r#""https://example.com/a?b#c" sandbox="allow-scripts" load=hear("loaded")"#,
+        r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
+    ] {
+        packed(frame).unwrap_or_else(|e| panic!("{frame}: {e}"));
+    }
+    // The browser keeps cookies for the app.
+    let shows = page(r#""https://example.com" sandbox="""#);
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = describe(folder.path(), false).unwrap();
+    let found = encode(&app, &shows, &Art::default()).err();
+    assert!(found.as_ref().is_some_and(|e| e.contains("Set app.id")));
+    app.id = "org.example.status".into();
+    encode(&app, &shows, &Art::default()).unwrap();
+    for (frame, reason) in [
+        (r#""https://example.com""#, "with a web page needs sandbox"),
+        (
+            r#""https://example.com" sandbox="allow-scripts" message=hear"#,
+            "Only a document of the app exchanges messages",
+        ),
+        (
+            r#""https://example.com" sandbox="allow-scripts allow-same-origin""#,
+            "with a web page needs sandbox",
+        ),
+        (
+            r#""https://example.com" sandbox="" navigate=hear("gone")"#,
+            "`navigate=`",
+        ),
+    ] {
+        let found = packed(frame).unwrap_err();
+        assert!(found.contains(reason), "{frame}: {found}");
+    }
+}
+
+#[test]
+fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
+    let page = |frame: &str| {
+        let source = format!("component App:\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    postMessage(data, \"page\")\n  view:\n    iframe \"data:text/html,A\" id=\"page\" {frame}\n");
+        contract::compile(&source).unwrap()
+    };
+    let packed = |frame: &str| {
+        let plan = page(frame);
+        assert_eq!(
+            admit(&plan, &App::default()).unwrap(),
+            Runner::Web,
+            "{frame}"
+        );
+        Art::collect(Path::new(env!("CARGO_MANIFEST_DIR")), &plan)
+            .map_err(|all| all[0].message.clone())
+    };
+    packed(r#"sandbox="allow-scripts" message=hear close=hear("closed")"#).unwrap();
+    for (frame, reason) in [
+        (r#"sandbox="" message=hear"#, "with a message handler"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" message=hear"#,
+            "with a message handler",
+        ),
+        (
+            r#"sandbox="allow-scripts" message=hear navigate=hear("gone")"#,
+            "`navigate=`",
+        ),
+    ] {
+        let found = packed(frame).unwrap_err();
+        assert!(found.contains(reason), "{frame}: {found}");
+    }
 }
 
 #[test]
@@ -343,8 +425,14 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
-    let window = using("reload()");
-    assert_eq!(window, "Windows does not run the command `reload` yet.");
+    // Only an `iframe` loads again.
+    let app = using("reload()");
+    assert_eq!(
+        app,
+        "Windows does not run `reload` with these arguments yet."
+    );
+    let zoom = using("setPageZoom(1.5)");
+    assert_eq!(zoom, "Windows does not run the command `setPageZoom` yet.");
 }
 
 /// The runner sends these with the rules of LLP 1271.004 D3, and no others.

@@ -462,6 +462,21 @@ internal class BoxPath : Path() {
         edge.addRoundRect(left, top, right, bottom, radii, Direction.CW)
         op(edge, Op.DIFFERENCE)
     }
+
+    /** Becomes the area of a border with the outer corners [radii], which end as the inner ones. */
+    fun setBorderRing(wPx: Float, hPx: Float, bt: Float, br: Float, bb: Float, bl: Float, radii: FloatArray) {
+        reset()
+        addRoundRect(0f, 0f, wPx, hPx, radii, Direction.CW)
+        insetRadii(radii, wPx, hPx, bt, br, bb, bl)
+        val innerW = wPx - bl - br
+        val innerH = hPx - bt - bb
+        if (innerW <= 0f || innerH <= 0f) return
+        if (radiiFit(radii, innerW, innerH)) {
+            addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Direction.CCW)
+        } else {
+            subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
+        }
+    }
 }
 
 /** [path] and the outer [radii] are scratch space. Pass null for square corners. */
@@ -479,10 +494,15 @@ internal fun drawBoxBorders(
     cLeft: Int,
     radii: FloatArray?,
     path: BoxPath,
-    strokePaint: Paint,
+    strokePaint: BorderStroke,
     fillPaint: Paint,
 ) {
     if (bt <= 0f && br <= 0f && bb <= 0f && bl <= 0f) return
+    if (BORDER_PATTERNS && strokePaint.patterns != 0 && drawBorderPatterns(
+            canvas, wPx, hPx, floatArrayOf(bt, br, bb, bl), intArrayOf(cTop, cRight, cBottom, cLeft), radii,
+            path, strokePaint, fillPaint,
+        )
+    ) return
     val uniformWidth = bt == br && br == bb && bb == bl && bt > 0f
     val uniformColor = cTop == cRight && cRight == cBottom && cBottom == cLeft
     val uniformRadius = radii == null || radii.all { it == radii[0] }
@@ -503,18 +523,7 @@ internal fun drawBoxBorders(
     val oneInk = inked(bt, cTop) && inked(br, cRight) && inked(bb, cBottom) && inked(bl, cLeft)
     if (radii != null && oneInk && (ink ushr 24) != 0) {
         // One path, because drawing the edges apart leaves a line along sides without a border.
-        path.reset()
-        path.addRoundRect(0f, 0f, wPx, hPx, radii, Path.Direction.CW)
-        val innerW = wPx - bl - br
-        val innerH = hPx - bt - bb
-        if (innerW > 0f && innerH > 0f) {
-            insetRadii(radii, wPx, hPx, bt, br, bb, bl)
-            if (radiiFit(radii, innerW, innerH)) {
-                path.addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Path.Direction.CCW)
-            } else {
-                path.subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
-            }
-        }
+        path.setBorderRing(wPx, hPx, bt, br, bb, bl, radii)
         fillPaint.color = ink
         canvas.drawPath(path, fillPaint)
         return

@@ -93,3 +93,24 @@ const STACK: usize = if cfg!(debug_assertions) {
 } else {
     256 << 10
 };
+
+/// A row in a block of vertical text is as wide as its content (CSS Writing Modes 4 §7.3) and
+/// stands at the block's right edge. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_row_in_a_block_of_vertical_text_is_as_wide_as_its_content() {
+    let mut block = style(Display::Block);
+    block.writing.mode = WritingMode::VerticalRl;
+    block.size[1] = px(100.);
+    let mut item = style(Display::Block);
+    item.size = [px(40.), px(10.)];
+    let row = node(style(Display::Flex), vec![node(item, vec![])]);
+    assert_boxes(
+        node(style(Display::Block), vec![node(block, vec![row])]),
+        &[
+            [0., 0., 320., 10.],
+            [0., 0., 100., 10.],
+            [60., 0., 40., 10.],
+            [0., 0., 40., 10.],
+        ],
+    );
+}

@@ -114,9 +114,12 @@ pub(crate) fn prepare_for(
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
         let outer_fit = census.embed.is_some();
+        let assets = census.asset_cache.clone();
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            // Files that the last build published need no new check.
+            census.asset_cache.clone_from(&assets);
             census.outer_fit = outer_fit;
             prepare_for(
                 options,
@@ -137,11 +140,13 @@ pub(crate) fn prepare_for(
         }
     }
     let mut router_cache = plan::RouterCache::default();
+    let mut faces = assets::Faces::new(!(census.check_only || options.development));
     let mut prepare = |census: &mut census::Census, entries| {
         prepare_inner(
             options,
             census,
             &mut router_cache,
+            &mut faces,
             recording,
             entries,
             drawing_transport,

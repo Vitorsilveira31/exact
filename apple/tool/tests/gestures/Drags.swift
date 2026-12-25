@@ -262,6 +262,15 @@ final class Observe: XCTestCase {
     expect("second finger", [1: 1])
     try drag("Pan", [CGVector(dx: 60, dy: 0)])
     expect("pan", [4: 1])
+    let panned = app.staticTexts["panned"]
+    XCTAssertEqual(numbers(panned.label).first, 0, panned.label)
+    // The pan that begins keeps the drag through a change of course.
+    try drag("Pan", [y(60), CGVector(dx: 60, dy: 60)])
+    expect("pan down, then across", [4: 1])
+    let travel = numbers(panned.label)
+    XCTAssertEqual(travel.first, 1, panned.label)
+    XCTAssertEqual(travel[1], 60, accuracy: 2, panned.label)
+    XCTAssertTrue((1...30).contains(travel[2]), panned.label)
     try drag("Photo", [CGVector(dx: 60, dy: 0)])
     expect("photo", [3: 1])
     try drag("Photo", [CGVector(dx: 60, dy: 0), .zero])

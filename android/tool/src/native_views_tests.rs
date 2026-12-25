@@ -1042,7 +1042,7 @@ fn android_plan(app: &std::path::Path) -> exact_plan::Plan {
     compile.compiled.0.unwrap().0
 }
 
-fn stage_package(app: &std::path::Path, out: &std::path::Path) {
+pub(crate) fn stage_package(app: &std::path::Path, out: &std::path::Path) {
     stage_android_native_views(&android_plan(app), app, out).unwrap();
 }
 
@@ -1099,7 +1099,7 @@ fn location_asks_for_the_approximate_permission_it_explains() {
     assert!(manifest.contains("android.permission.ACCESS_COARSE_LOCATION"));
     assert!(!manifest.contains("android.permission.ACCESS_FINE_LOCATION"));
     assert!(read("calls.kt").contains(
-        r#""local/@exact/location/getCurrentPosition") setOf("android.permission.ACCESS_COARSE_LOCATION")"#
+        r#""local/@exact/location/getCurrentPosition" -> setOf("android.permission.ACCESS_COARSE_LOCATION")"#
     ));
 
     let copy = dir.path().join("unexplained");
@@ -1119,6 +1119,26 @@ fn location_asks_for_the_approximate_permission_it_explains() {
 }
 
 #[test]
+fn a_kotlin_record_is_constructed_in_its_declared_order_and_read_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/android-runtime/tests/notes");
+    let out = dir.path().join("notes");
+    stage_package(&app, &out);
+    let source = std::fs::read_dir(&out)
+        .unwrap()
+        .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
+        .find(|text| text.contains("class `Reading`"))
+        .unwrap();
+    for code in [
+        "data class `Reading`(val `zone`: String, val `at`: Double, val `exact`: Boolean)",
+        "`Reading`(`at` = args.number(), `exact` = args.boolean(), `zone` = args.text())",
+    ] {
+        assert!(source.contains(code), "{code}\n{source}");
+    }
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn recording_level_through_generated_calls() {
     run_generated_calls("media", "meter", "exact.android.RecordingTestKt");
@@ -1134,6 +1154,12 @@ fn network_changes_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn reminders_through_generated_calls() {
+    run_generated_calls("notifications", "ring", "exact.android.ReminderTestKt");
 }
 
 #[test]

@@ -11,6 +11,7 @@ pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
+mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;
@@ -110,6 +111,7 @@ mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
+mod scroll_start;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
@@ -199,6 +201,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
@@ -223,6 +226,7 @@ fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
     router_cache: &mut plan::RouterCache,
+    faces: &mut assets::Faces,
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
@@ -485,13 +489,14 @@ fn prepare_inner(
         &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
+        faces,
         resolve,
     )
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
     if standalone && collected.reads > 0 {
-        let icons = admitted.check_icons(app, "web");
+        let icons = admitted.check_files(app, "web");
         icons.map_err(input_error("Export the icon again as a PNG"))?;
     }
     #[cfg(test)]
@@ -1045,6 +1050,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
+            plan.facts.modules.local_workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
@@ -1170,7 +1176,7 @@ fn prepare_inner(
                 &import_map,
                 false,
                 false,
-                false,
+                plan.facts.modules.local_workers,
                 &collected.head_sources,
             )
             .map_err(input_error("Check host.web.head in app.json"))?,
@@ -1181,6 +1187,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
+        local_workers: plan.facts.modules.local_workers,
         regions: census.regions.clone(),
         reader_policies: if reader {
             let docs = document_files.into_iter().collect::<Vec<_>>();

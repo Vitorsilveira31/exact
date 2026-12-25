@@ -223,7 +223,7 @@ fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
 }
 
 fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
-    let lit = (super::THEME.colour)(plan, name)?;
+    let lit = theme_colour_value(plan, name)?;
     let mut patch = StyleProps::default();
     let b = BindingsRow {
         kind: exact_plan::BindingKind::Style,
@@ -232,7 +232,10 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
         written: true,
     };
     set_binding_style(&mut patch, &b, &Value::str(lit), plan).ok()?;
-    literal_pair(patch.text_color)
+    match patch.text_color {
+        ColorValue::Role(role) => resolve_role_pair(plan, role),
+        colour => literal_pair(colour),
+    }
 }
 
 /// Each fixed colour of the theme, by its name.
@@ -255,6 +258,7 @@ pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p s
                 ColorValue::parse_light_dark(css),
                 Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
             )
+            || roles::role(css).is_some_and(|role| !roles::tint(role))
     })
 }
 
@@ -677,6 +681,7 @@ fn set(
                 K::LineHeight => StyleValue::Em(n.to_bits()),
                 _ => StyleValue::Factor(n.to_bits()),
             },
+            Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {

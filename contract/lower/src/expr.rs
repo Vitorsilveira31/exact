@@ -900,9 +900,12 @@ fn compile_call(
     }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
-            l.date_fields.select(style);
+            l.format_fields.select(style);
         }
-        l.date_fields.ranges |= f == Stdlib::FormatDateRange;
+        l.format_fields.ranges |= f == Stdlib::FormatDateRange;
+        l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.file_sizes |= f == Stdlib::FormatNumber
+            && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
     }
     asm.call(f);

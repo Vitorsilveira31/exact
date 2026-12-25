@@ -329,6 +329,9 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     }
     adapter.extend(crate::css_sheet::anchors(plan, "r"));
     adapter.extend(plan.facts.motion.closing_script("r"));
+    if crate::scroll_start::selected(plan) {
+        adapter.push_str(&crate::scroll_start::embedded());
+    }
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }
@@ -338,6 +341,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
             "r,routeEmbedAc.signal",
             !plan.disabled_fieldsets().is_empty(),
         ));
+    }
+
+    if page.boot.disclosure {
+        adapter.push(';');
+        adapter.push_str(&crate::disclosure::install("r,routeEmbedAc.signal"));
     }
 
     let form_ref = if crate::control::submit::needed(plan) {

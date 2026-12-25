@@ -45,8 +45,10 @@ class MacGrowingArea: MacGrowingBase {
   func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
-    let height = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) } ?? 0
+    let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let height = fixedLine(authored) ?? 0
     let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = lineRoom(authored)
     paragraph.minimumLineHeight = height
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }

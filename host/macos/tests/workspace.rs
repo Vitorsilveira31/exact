@@ -519,6 +519,8 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
         ("text \"Meaning\"", "button press=sort(\"reads\"):\n                        text \"A\"\n                      button press=sort(\"last\"):\n                        text \"B\""),
         ("text w.meaning", "button press=select(w.id, w.meaning):\n                          text w.meaning"),
         ("button press=select(w.id, w.meaning)", "column"),
+        ("td display=(oneLevel ? \"none\" : \"flex\"):", "td:"),
+        ("td:\n                        button", "td display=\"none\":\n                        button"),
     ] {
         let bad = source.replacen(old, new, 1);
         assert_ne!(bad, source);
@@ -557,7 +559,7 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
                 explicit
             );
             assert_eq!(
-                swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\"]"),
+                swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\",\"level\"]"),
                 explicit
             );
         }

@@ -65,8 +65,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn height_binding(&self, handle: u32) -> Option<Binding> {
         self.engine

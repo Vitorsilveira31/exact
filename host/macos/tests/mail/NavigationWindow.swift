@@ -601,6 +601,11 @@ extension ExactMacAppDelegate {
     paneWindow.resignKey()
     expectMore("DMSKU")
     paneWindow.becomeKey()
+    // The system's words for a header button without a title, in the language of the app.
+    let words =
+      expectsWorker
+      ? (close: "إغلاق", cancel: "إلغاء", done: "تم")
+      : (close: "閉じる", cancel: "キャンセル", done: "完了")
     func labels() -> [String] { paneWindow.toolbar?.items.map(\.label) ?? [] }
     func checkKeys(_ expected: String) {
       until("sheet keys \(expected)") {
@@ -664,7 +669,7 @@ extension ExactMacAppDelegate {
         precondition(paneWindow.makeFirstResponder(nil))
         sendKey("\u{1B}", code: 53, to: paneWindow)
       } else {
-        button(paneWindow, "Cancel").performClick(nil)
+        button(paneWindow, words.cancel).performClick(nil)
       }
       until("one discard prompt") {
         if find("editor") == nil { fatalError("Lost the edited sheet on escape=\(escape)") }
@@ -898,7 +903,7 @@ extension ExactMacAppDelegate {
     until("proof restored") { find("page") == nil && !proof.isHidden && labels() == ["Finish"] }
     button(paneWindow, "Finish").performClick(nil)
     until("editor after proof") {
-      find("proof") == nil && !editor.isHidden && labels() == ["Cancel", "Save"]
+      find("proof") == nil && !editor.isHidden && labels() == [words.cancel, "Save"]
     }
     checkPresentation(editor.superview === pane && paneWindow.title == "Compose")
     checkEdges(23, proofSize)
@@ -914,7 +919,7 @@ extension ExactMacAppDelegate {
     let save = button(paneWindow, "Save")
     precondition(host.performAccessiblePress(find("choose")!))
     until("address") { mounted("address") != nil }
-    guard editor.isHidden, !labels().contains("Save"), labels().contains("Accept") else {
+    guard editor.isHidden, !labels().contains("Save"), labels().contains(words.done) else {
       fatalError("covered modal page hidden=\(editor.isHidden), toolbar \(labels())")
     }
     precondition(paneWindow.defaultButtonCell == nil, "Address inherited Save")
@@ -987,7 +992,10 @@ extension ExactMacAppDelegate {
       let nested = confirmation.superview as? AppRoutePane
     else { fatalError("Missing nested sheet") }
     precondition(macInputWindow(host) === inner && inner.title == "Confirm address")
-    precondition(inner.toolbar?.items.map(\.label) == ["Close"])
+    // A name of the app's own replaces the system's word, in the overflow menu too.
+    precondition(
+      inner.toolbar?.items.map(\.label) == ["Leave"]
+        && inner.toolbar?.items.first?.menuFormRepresentation?.title == "Leave")
     checkTracking(nested, covered: pane)
     precondition(inner.makeFirstResponder(nil))
     sendKey("j", code: 38, to: paneWindow)
@@ -1013,8 +1021,8 @@ extension ExactMacAppDelegate {
     precondition(!host.attachRoute(owner, to: nested))
     precondition(!host.detachRoute(owner, from: nested))
     precondition(address.superview === pane && editor.superview === pane)
-    precondition(labels().contains("Accept") && !labels().contains("Close"))
-    _ = button(inner, "Close")
+    precondition(labels().contains(words.done) && !labels().contains("Leave"))
+    _ = button(inner, "Leave")
     _ = NSApp.sendAction(oldBack.action!, to: oldBack.target, from: oldBack)
     precondition(macInputWindow(host) === inner)
     sendKey("\u{1B}", code: 53, to: inner)
@@ -1037,7 +1045,7 @@ extension ExactMacAppDelegate {
     precondition(paneWindow.firstResponder === lock, "Lost focus after nested sheet")
     sendKey("j", code: 38, to: paneWindow)
     checkKeys("EjAjCjCTabAj")
-    precondition(mounted("address") === address && labels().contains("Accept") && editor.isHidden)
+    precondition(mounted("address") === address && labels().contains(words.done) && editor.isHidden)
     let visit = host.snapshot!.entries.first { $0.node == addressKey.node }!.visit
 
     // A generation-only replacement retains its entry and removes the old node.
@@ -1079,7 +1087,7 @@ extension ExactMacAppDelegate {
     checkKeys("EjAjCjCTabAj")
     paneWindow.toolbar?.validateVisibleItems()
     precondition(paneWindow.toolbar?.items.first === item && item.isEnabled)
-    let retiredAccept = button(paneWindow, "Accept")
+    let retiredAccept = button(paneWindow, words.done)
     precondition(host.performAccessiblePress(find("use-recent")!))
     until("replace the address page") {
       mounted("recent")?.bounds.size == allocation.size && find("address") == nil
@@ -1090,7 +1098,7 @@ extension ExactMacAppDelegate {
       recentID != addressKey.node, replacement.node == recentID, recent.superview === pane,
       recent.window === paneWindow,
       address.window == nil, host.routeOwners.pane(addressKey.node, addressKey.generation) == nil,
-      paneWindow.title == "Recent", labels().contains("All"), !labels().contains("Accept")
+      paneWindow.title == "Recent", labels().contains("All"), !labels().contains(words.done)
     else { fatalError("same visit failed to transfer the address page") }
     precondition(
       host.routeOwners.pane(recentID, host.snapshot!.node(recentID)!.generation) === pane)
@@ -1256,7 +1264,7 @@ extension ExactMacAppDelegate {
       host.routeOwners.pane(restored, current.generation) === pane,
       mounted("address")?.window === paneWindow, recent.window == nil
     else { fatalError("returning to all addresses lost the sheet") }
-    precondition(paneWindow.title == "Address" && labels().contains("Accept"))
+    precondition(paneWindow.title == "Address" && labels().contains(words.done))
     precondition(paneWindow.defaultButtonCell == nil, "Address inherited All")
     paneWindow.setContentSize(allocation.size)
     paneWindow.layoutIfNeeded()
@@ -1287,7 +1295,7 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(find("compose")!))
     until("new sheet") { mounted("editor")?.window?.sheetParent === window }
     let clean = mounted("editor")!.window!
-    button(clean, "Cancel").performClick(nil)
+    button(clean, words.close).performClick(nil)
     until("clean Cancel") { clean.sheetParent == nil && macInputWindow(host) === window }
     precondition(appOpenDialogsCount(host) == 0 && host.performAccessiblePress(find("compose")!))
     until("edit a subject") { mounted("editor")?.window?.sheetParent === window }

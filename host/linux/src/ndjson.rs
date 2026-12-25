@@ -2,7 +2,7 @@
 use crate::{reads::refused, HttpAnswer};
 use exact_core_engine::{
     stream::{Record, ResponseStream},
-    Capability, CoreEngine, DataPath,
+    Capability, CoreEngine,
 };
 use exact_core_link::PostStream;
 use exact_engine_api::{FailureKind, Reply, Ticket, Verdict, Work};
@@ -56,10 +56,7 @@ impl Streams {
     pub(crate) fn release<const D: bool, const E: bool, const R: bool, const S: u32>(
         &mut self,
         engine: &mut CoreEngine<D, E, R, S>,
-    ) -> Vec<Work<Capability>>
-    where
-        CoreEngine<D, E, R, S>: DataPath,
-    {
+    ) -> Vec<Work<Capability>> {
         if self
             .active
             .as_ref()
@@ -149,7 +146,11 @@ impl Streams {
         }
     }
 
-    pub(crate) fn deliver(&mut self, engine: &mut impl DataPath, batch: Batch) -> Option<Resume> {
+    pub(crate) fn deliver<const D: bool, const E: bool, const R: bool, const S: u32>(
+        &mut self,
+        engine: &mut CoreEngine<D, E, R, S>,
+        batch: Batch,
+    ) -> Option<Resume> {
         let active = self
             .active
             .as_mut()

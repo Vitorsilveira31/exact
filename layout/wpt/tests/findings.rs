@@ -8,6 +8,25 @@ use crate::{
     Outcome,
 };
 
+#[test]
+fn zoomed_float_wrap_keeps_the_target_on_the_next_line() {
+    let page = r#"<div style="position:relative;width:254px;zoom:0.8">
+        <canvas style="float:left;width:30%" width="1" height="1"></canvas>
+        <canvas style="float:left;width:30%" width="708" height="708"></canvas>
+        <canvas id="target" style="float:left;width:60%" width="2" height="1"
+            data-offset-x="0"></canvas>
+    </div>"#;
+    admit(page, "<script>checkLayout('#target')</script>");
+
+    // A size changes with the scale, and an automatic width comes from an unscaled container.
+    for page in [
+        r#"<div id="t" style="width:100px;zoom:2" data-expected-bounding-client-rect-width="200"></div>"#,
+        r#"<div style="zoom:2"><div id="t" data-offset-x="0"></div></div>"#,
+    ] {
+        refuse(page, CHECK, "zoom geometry");
+    }
+}
+
 mod alignment;
 pub(crate) mod auto_placement;
 mod baselines;

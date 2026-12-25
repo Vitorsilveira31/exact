@@ -144,14 +144,14 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" testId="editor" keydown=editorKey:
             header:
               if draft == "":
-                button "Cancel" id="cancel" press=previous testId="cancel-edit"
+                button id="cancel" press=previous testId="cancel-edit" -exact-button-role="close"
               else:
-                button "Cancel" id="cancel" commandfor="discard" command="show-modal" testId="cancel-edit"
+                button id="cancel" commandfor="discard" command="show-modal" testId="cancel-edit" -exact-button-role="cancel"
               h1 "Compose"
               if draft == "":
-                button "Save" press=previous testId="save" disabled=true -exact-return-presses="default"
+                button "Save" press=previous testId="save" disabled=true -exact-return-presses="default" -exact-button-role="confirm"
               else:
-                button "Save" press=previous testId="save" -exact-return-presses="default"
+                button "Save" press=previous testId="save" -exact-return-presses="default" -exact-button-role="confirm"
             column testId="local-top" position="absolute" top=0 left=0 width=4 height="var(--exact-safe-area-inset-top, 0px)" pointer-events="none"
             column testId="window-top" position="absolute" top=0 left=5 width=4 height="env(safe-area-inset-top)" pointer-events="none"
             link href="/compose/proof" testId="open-proof":
@@ -247,8 +247,7 @@ component App:
               button id="cancel" press=previous disabled=paused testId="cancel":
                 text "Compose"
               h1 "Address"
-              button press=previous testId="accept":
-                text "Accept"
+              button press=previous testId="accept" -exact-button-role="confirm"
             column position="absolute" left=0.3125 top=100 width=8 height=8 background-color="red" testId="pixel"
             button press=pause testId="lock":
               text "Toggle Back"
@@ -260,8 +259,7 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 background-color="light-dark(#ff0000, #0000ff)" testId="confirmation" keydown=confirmKey:
             header:
               h1 "Confirm address"
-              button press=previous testId="close-confirmation":
-                text "Close"
+              button press=previous testId="close-confirmation" aria-label="Leave" -exact-button-role="close"
         if e.name == "map":
           column navigationKey=`${e.id}` position="absolute" inset=0 -exact-safe-area-ignore="container":
             button aria-label="Map" appearance="none" press=tap("M") testId="map" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard"

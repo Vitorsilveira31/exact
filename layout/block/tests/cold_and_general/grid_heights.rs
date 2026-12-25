@@ -77,3 +77,43 @@ fn a_grid_without_percentages_ignores_the_height_around_it() {
         }
     }
 }
+
+/// A grid is held at its maximum height. A line of a wrapping column that then stretches it to
+/// another width sizes its row again, down to the least height of the item, 40px, and an item
+/// 60px high is centred over that. The numbers are Chromium's. In a new width they are also
+/// Firefox's, which gives them at the same width too.
+#[test]
+fn a_grid_at_its_maximum_height_sizes_its_row_again_in_a_wider_line() {
+    let grid = |width, align_self| {
+        let mut held = style(Display::Grid);
+        held.max_size[1] = px(20.);
+        (held.align_items, held.align_self) = (AlignItems::Center, align_self);
+        let mut item = style(Display::Block);
+        item.min_size[1] = px(40.);
+        let mut inside = style(Display::Block);
+        inside.size = [px(width), px(60.)];
+        node(held, vec![node(item, vec![node(inside, vec![])])])
+    };
+    let column = |flex_wrap, grid| {
+        let mut column = style(Display::Flex);
+        (column.flex_direction, column.flex_wrap) = (FlexDirection::Column, flex_wrap);
+        node(column, vec![grid])
+    };
+    let boxes = |grid: f32, y: f32, inside: f32| {
+        [
+            [0., 0., 320., 20.],
+            [0., 0., grid, 20.],
+            [0., y, grid, 60.],
+            [0., 0., inside, 60.],
+        ]
+    };
+    let (stretched, start) = (AlignSelf::Auto, AlignSelf::FlexStart);
+    for (wrap, width, align, expected) in [
+        (FlexWrap::Wrap, 100., stretched, boxes(320., -10., 100.)),
+        (FlexWrap::Wrap, 320., stretched, boxes(320., 0., 320.)),
+        (FlexWrap::Wrap, 100., start, boxes(100., 0., 100.)),
+        (FlexWrap::Nowrap, 100., stretched, boxes(320., 0., 100.)),
+    ] {
+        assert_boxes(column(wrap, grid(width, align)), &expected);
+    }
+}

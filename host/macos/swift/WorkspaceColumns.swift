@@ -34,10 +34,15 @@ extension MacDataTable {
   func page(_ root: UInt32, _ snapshot: Snapshot, _ changed: Set<UInt32>?) -> UInt32? {
     let groups = snapshot.children(root)
     guard groups.count == 2, let row = snapshot.firstChild(groups[0]) else { return nil }
+    var refit = false
+    defer { if refit { fit() } }
     for (key, id) in zip(macTableIDs, snapshot.children(row)) {
-      guard let cell = table.tableColumn(withIdentifier: .init(key))?.headerCell as? MacTableHeading
+      guard let column = table.tableColumn(withIdentifier: .init(key)),
+        let cell = column.headerCell as? MacTableHeading
       else { continue }
       if let changed, cell.nodes.contains(id), cell.nodes.isDisjoint(with: changed) { continue }
+      let hidden = snapshot.displayNone(id)
+      if column.isHidden != hidden { (column.isHidden, refit) = (hidden, true) }
       let contents = snapshot.subtree([id])
       cell.nodes = Set(contents)
       cell.actionNode = snapshot.children(id).compactMap { snapshot.node($0) }.first {

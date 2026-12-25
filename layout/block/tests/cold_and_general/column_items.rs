@@ -118,3 +118,41 @@ fn a_table_holds_a_column_to_the_width_of_its_cells() {
         }
     }
 }
+
+/// A line of text shrinks from 200 by 16 to half of its wrapping column, 100 by 8. That makes the
+/// column 24px high, and one that cannot shrink is measured again at this height, with the text at
+/// its own size: it breaks into two lines. Chromium does the same (`text-fit: shrink`).
+#[test]
+fn a_text_that_shrinks_to_half_its_column_breaks_it() {
+    for limit in [false, true] {
+        for (flex_shrink, expected) in [
+            (1., [[200., 24.], [100., 8.], [0., 8.]]),
+            (0., [[300., 24.], [150., 12.], [175., 0.]]),
+        ] {
+            let mut line = style(Display::Block);
+            let width = match limit {
+                false => &mut line.size[0],
+                true => &mut line.max_size[0],
+            };
+            *width = LengthValue::Percent(0.5);
+            let mut block = style(Display::Block);
+            block.size = [px(100.), px(16.)];
+            let mut column = style(Display::Flex);
+            (column.flex_direction, column.flex_wrap) = (FlexDirection::Column, FlexWrap::Wrap);
+            column.flex_shrink = flex_shrink;
+            let column = node(column, vec![shrinking_line(line), node(block, vec![])]);
+            let row = node(style(Display::Flex), vec![column]);
+            let [[w, h], [line_w, line_h], [x, y]] = expected;
+            assert_boxes(
+                node(style(Display::Flex), vec![row]),
+                &[
+                    [0., 0., 320., 24.],
+                    [0., 0., 200., 24.],
+                    [0., 0., w, h],
+                    [0., 0., line_w, line_h],
+                    [x, y, 100., 16.],
+                ],
+            );
+        }
+    }
+}

@@ -291,3 +291,95 @@ fn a_sheet_with_a_video_fills_the_window() {
     assert_eq!(app.sheets(), []);
     assert_eq!(app.placed("draft"), (true, false));
 }
+
+#[test]
+fn a_modal_dialog_keeps_input_when_its_page_locks() {
+    let source = r#"component App:
+  state locked = false
+  action lock:
+    locked = true
+  view:
+    column:
+      button "Open" commandfor="draft" command="show-modal" testId="open"
+      column inert=locked testId="page":
+        dialog id="draft" testId="draft":
+          button "Attach" press=lock testId="attach"
+          button "Close" commandfor="draft" command="close" testId="close"
+"#;
+    let panel = source.replace("dialog id", r#"dialog popover="manual" id"#);
+    let menu = panel.replace("show-modal", "show-popover");
+    let pages = if cfg!(exact_android_canvas) {
+        &[source, &panel, &menu][..]
+    } else {
+        &[source][..]
+    };
+    for &page in pages {
+        let mut app = App::open(page, "/", false);
+        app.press("open");
+        app.press("attach");
+        assert!(app.1.nodes[&app.node("page")].inert);
+        let popover = page.contains("show-popover");
+        assert_eq!(app.1.nodes[&app.node("close")].inert, popover);
+        if !popover {
+            assert_eq!(
+                app.1.dialogs.as_ref().unwrap().open_stack,
+                [app.node("draft")]
+            );
+            app.press("close");
+            app.press("open");
+            assert!(!app.1.nodes[&app.node("close")].inert);
+            if page == panel {
+                let mut scene = app.0.snapshot().clone();
+                let dialog = app.node("draft");
+                assert!(!scene.dialog_can_open(dialog, false));
+                let tables = scene.tables();
+                let mut header = scene.header;
+                header.revision += 1;
+                header.base = 0;
+                header.whole = 1;
+                header.tables = 0;
+                let whole = exact_scene::encode_iter(
+                    header,
+                    &tables.roots,
+                    tables.items.iter(),
+                    &tables.sides,
+                    vec![],
+                )
+                .unwrap();
+                scene.apply(&whole).unwrap();
+                assert!(!scene.inert(dialog));
+            }
+            app.press("close");
+        }
+        assert!(app.1.dialogs.as_ref().unwrap().open_stack.is_empty());
+    }
+}
+
+#[cfg(all(exact_android_canvas, exact_android_toggles))]
+#[test]
+fn a_toggle_in_a_modal_panel_works_over_a_locked_page_each_time_it_opens() {
+    let source = r#"component App:
+  state on = false
+  action set(next: bool):
+    on = next
+  view:
+    column:
+      button "Open" commandfor="panel" command="show-modal" testId="open"
+      column inert=true:
+        dialog id="panel" popover="manual" testId="page-panel":
+          input type="checkbox" switch checked=on change=set aria-label="Sync" testId="sync"
+          button "Close" commandfor="panel" command="close" testId="close"
+"#;
+    let mut app = App::open(source, "/", false);
+    let sync = app.node("sync");
+    for on in [true, false] {
+        assert!(app.1.nodes[&sync].inert);
+        app.press("open");
+        assert_eq!(app.placed("panel"), (false, true));
+        assert!(!app.1.nodes[&sync].inert);
+        app.press("sync");
+        let flags = app.1.nodes[&sync].flags;
+        assert_eq!(flags & exact_android::FLAG_AX_CHECKED != 0, on);
+        app.press("close");
+    }
+}

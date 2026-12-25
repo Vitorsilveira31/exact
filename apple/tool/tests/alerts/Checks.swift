@@ -340,16 +340,36 @@ final class AlertChecks {
       action("Keep here")
     case 11:
       state("keep|3")
-      press("Name")
+      press("Send")
     case 12:
+      check(titles == ["Message", "Print", "Cancel"], "no way out of \(titles)")
+      check(alert?.title == nil && alert?.message == nil, "an empty title or message on opening")
+      opened = alert
+      update("Move action")
+    case 13:
+      check(alert === opened, "an unrelated edit replaced the sheet")
+      check(alert?.title == nil && alert?.message == nil, "an empty title or message after an edit")
+      covers = 0
+      update("Add copy")
+    case 14:
+      shownAgain(["Message", "Print", "Copy", "Cancel"])
+      update("Add decline")
+    case 15:
+      shownAgain(["Message", "Print", "Copy", "Not now"])
+      opened = nil
+      action("Copy")
+    case 16:
+      state("share|4")
+      press("Name")
+    case 17:
       field?.insertText("!")
       opened = alert
       update("Add prompt action")
-    case 13:
+    case 18:
       let expected = ["Close name", "Keep name", "Share name"]
       check(alert === opened && titles == expected, "added to \(titles)")
       update("Rename action")
-    case 14:
+    case 19:
       check(
         host.failure?.text?.contains("an open alert with a text field cannot rename") == true,
         "refusal: \(host.failure?.text ?? "none")")

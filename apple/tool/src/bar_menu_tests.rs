@@ -299,12 +299,10 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "popovertarget=\"other\" testId",
         ),
         ("action=\"hide\"", "action=\"show\""),
-        ("header:", "column:"),
         ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"More\" display=(checked ? \"flex\" : \"none\")"),
         ("h2 \"Page\"", "for name in [\"Lake\", \"City\"] key=name:\n              h2 name"),
         ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"Second\""),
         ("main:", "main:\n      column contextmenu=toggle contextPopover=\"choices\":\n        text \"Context\""),
-        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
         ("header:", "header display=\"none\":"),
         (
             "button popovertarget=",
@@ -317,6 +315,15 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             admit_ios_plan(&plan, dir.path(), false).is_err(),
             "{from} -> {to}"
         );
+    }
+    // Without a bar the button opens the same menu from the page.
+    for (from, to) in [
+        ("header:", "column:"),
+        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
+    ] {
+        let plan = compile(&source.replace(from, to));
+        admit_ios_plan(&plan, dir.path(), false)
+            .unwrap_or_else(|e| panic!("{from} -> {to}: {e:?}"));
     }
 }
 

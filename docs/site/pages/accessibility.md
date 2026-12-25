@@ -52,8 +52,11 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. The web refuses an image with neither. The other hosts accept it without a warning, so check the web even if you do not ship it.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. macOS reads a heading as plain text, so VoiceOver on a Mac cannot jump between them.
-- Name a control with `aria-label` in an app that ships on Linux, which refuses `aria-labelledby`. On iOS, macOS and Android, `aria-labelledby` works for the literal `id` of a `text` in the same part of the view. They ignore any other `id` without a message, and the control has no name.
-- `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Put help that everyone needs in visible text.
+- Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
+- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.
+- The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
+- These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
+- `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Linux and Windows refuse both. Put help that everyone needs in visible text.
 
 ## Read a title before the label above it
 
@@ -90,20 +93,20 @@ The source is drawn above the title. VoiceOver reads the title, the source and t
 
 ## States
 
-A state that a host does not pass on is silent there, even though `exact check` accepts it. Linux is stricter and refuses most of the ones it cannot use.
+A state that a host does not pass on is silent there, even though `exact check` accepts it. Linux and Windows are stricter and refuse most of the ones they cannot use.
 
-| Attribute | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `disabled` | Yes | Yes | Yes | Yes | Yes |
-| `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role |
-| `aria-expanded` | Yes | No | No | Android 16 and later | Yes |
-| `aria-invalid` | Yes | No | No | Yes | On fields |
-| `aria-busy` | Yes | No | No | No | Yes |
-| `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused |
-| `aria-multiselectable`, `aria-readonly` | Yes | No | No | No | Refused |
-| `aria-posinset`, `aria-setsize` | Yes | No | No | No | Refused |
-| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | No | Refused |
-| `aria-roledescription` | Yes | No | No | No | Refused |
+| Attribute | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
+| `aria-expanded` | Yes | No | No | Android 16 and later | Yes | On pressable controls |
+| `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
+| `aria-busy` | Yes | No | No | No | Yes | No |
+| `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
+| `aria-multiselectable`, `aria-readonly` | Yes | No | No | No | Refused | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | No | No | Refused | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | No | Refused | Refused |
+| `aria-roledescription` | Yes | No | No | No | Refused | Refused |
 
 - Use `disabled`, not `aria-disabled`.
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
@@ -257,7 +260,7 @@ component App:
 
 ## Windows and the terminal
 
-The Windows preview exposes only its text field to Narrator: no buttons, text or announcements. Do not rely on it for people who use a screen reader.
+Packaged Windows apps expose text, headings, fields and controls through UI Automation. `exact check windows` refuses `aria-live`, and Narrator qualification is still open.
 
 A terminal app is characters on a grid. A screen reader reads what the terminal shows, with no names or roles from your app.
 

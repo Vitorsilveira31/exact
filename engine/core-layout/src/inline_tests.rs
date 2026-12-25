@@ -518,6 +518,49 @@ fn flex_item_intrinsic_size_keywords_shrink_wrap_to_content() {
     );
 }
 
+/// Room between lines comes from the host's paragraph, which measures such a text.
+#[test]
+fn the_host_measures_a_text_with_room_between_its_lines() {
+    use exact_core::style_ir::{
+        named::line_and_room, StyleOperand, StylePropId, StyleSite, StyleValue,
+    };
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let heights = seen.clone();
+    let mut session = exact_core::layout_seam::SessionInputs {
+        measure: Some(Rc::new(move |r| {
+            heights.borrow_mut().push(r.leading);
+            [80., 20., 15.]
+        })),
+        ..1.into()
+    }
+    .session();
+    let driver = with_typography(attach_shaper(driver_all_tier2(), shaper).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
+    let line = |units| Some(StyleOperand::Value(StyleValue::Length(units)));
+    let (root, text) = session
+        .turn(|turn| {
+            let space = Constraints::new(120 * 64, 600 * 64);
+            let site = StyleSite::default;
+            let root = turn.layout_node("", None, LayoutKind::Container, space, site())?;
+            turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(24 * 64))?;
+            let none = Constraints::default();
+            let text = turn.layout_node("One", Some(root), LayoutKind::Text, none, site())?;
+            Ok((root, text))
+        })
+        .unwrap();
+    assert!(session.glyph_lines(text).is_some() && seen.borrow().is_empty());
+    for units in [!(4 * 64), 24 * 64, !(4 * 64)] {
+        session
+            .turn(|turn| turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(units)))
+            .unwrap();
+        assert_eq!(session.glyph_lines(text).is_none(), units < 0);
+    }
+    let seen = seen.borrow();
+    let gap = |height: &Option<f32>| height.map(line_and_room) == Some((None, 4.));
+    assert!(!seen.is_empty() && seen.iter().all(gap));
+}
+
 #[test]
 fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
     use exact_core::style_ir::{StyleOperand, StylePropId, StyleSite, StyleValue};

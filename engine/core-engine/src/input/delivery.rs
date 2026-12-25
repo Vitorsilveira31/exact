@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     #[cfg(any(exact_native, exact_engine_development))]
     pub(in super::super) fn deliver_key(

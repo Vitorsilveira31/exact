@@ -40,7 +40,7 @@ fn declaration(id: &str) -> Option<&'static str> {
         .find_map(|(name, text)| (*name == id).then_some(*text))
 }
 
-/// An option that only Linux uses, where TypeScript cannot make the call.
+/// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
 pub(super) fn contract_only(id: &str, field: &str) -> bool {
     id == "@exact/notifications" && field == "tapUrl"
 }

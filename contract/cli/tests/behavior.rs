@@ -209,7 +209,7 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for target in ["web", "windows", "macos", "linux"] {
+        for target in ["web", "windows", "macos", "android", "linux"] {
             match contract::check_plan_target(&plan, target, Some(&map), path) {
                 Ok(()) => admitted.push((target, imports)),
                 Err(errors) => {
@@ -234,6 +234,7 @@ component App:
         [
             ("web", "scheduleLocal"),
             ("macos", "scheduleLocal"),
+            ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
             ("web", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
@@ -252,8 +253,10 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for host in ["ios", "macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
     }

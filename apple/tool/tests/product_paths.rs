@@ -73,6 +73,15 @@ fn install_link_tools(tools: &Path) {
         r#"
 pieces="session shown"
 case " $* " in
+  " fetch "*"/toolchain/lib/rustlib/src/rust/library/Cargo.toml ")
+    touch "$EXACT_APPLE_TOOLS/std-crates"
+    exit 0 ;;
+esac
+# An offline build finds the crates of the standard library only after that fetch.
+case " $* " in
+  *" --offline "*" -Zbuild-std="*) test -f "$EXACT_APPLE_TOOLS/std-crates" ;;
+esac
+case " $* " in
   *" -p exact-apple-account-origin "*)
     printf '%s\n' "$@" > "$EXACT_APPLE_TOOLS/account-args"
     pieces=account_origin ;;

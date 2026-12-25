@@ -12,9 +12,7 @@ use crate::measure::CellPlatform;
 use crate::paint::{paint, scroll_port, PaintContext, Painted};
 use crate::surface::TerminalCapabilities;
 use crate::{COLUMN, ROW};
-use exact_core_engine::{
-    Capability, CoreEngine, DataPath, TerminalCompanion, TerminalSurfaceSample,
-};
+use exact_core_engine::{Capability, CoreEngine, TerminalCompanion, TerminalSurfaceSample};
 use exact_core_plan::Links;
 use exact_engine_api::{
     Acknowledgement, Call, CallFailure, CallFailureKind, Engine, Event, Reply, Viewport, Work,
@@ -164,8 +162,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Boot a terminal plan with product-scoped `links` generated at build time via
     /// `exact_core_link::emit_terminal` (or `emit_terminal_module`).

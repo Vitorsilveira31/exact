@@ -230,7 +230,11 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
         )
         .replace(
             "/*widgets*/",
-            pick(crate::press_keys::selected(plan), ",[data-exact-press]"),
+            &(pick(crate::press_keys::selected(plan), ",[data-exact-press]").to_owned()
+                + pick(
+                    crate::disclosure::selected(plan),
+                    crate::disclosure::PRESSED,
+                )),
         )
         .replace("/*replay*/", &replay(plan, true))
         .replace("/*note*/", NOTE_EDIT)

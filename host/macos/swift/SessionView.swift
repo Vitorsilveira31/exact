@@ -64,6 +64,7 @@ final class SessionView: SessionViewBase {
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
+  let importedFiles = MacImportedFiles()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
@@ -182,6 +183,7 @@ final class SessionView: SessionViewBase {
   func teardownForTermination() {
     retired = true
     fileDrops.close()
+    importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
     retirePointerAndSheets()
@@ -226,6 +228,7 @@ final class SessionView: SessionViewBase {
       pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
+      prepareMacNativeTab(self, event)
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
         owner === macInputWindow(self)

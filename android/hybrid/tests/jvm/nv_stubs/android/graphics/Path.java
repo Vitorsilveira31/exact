@@ -44,6 +44,13 @@ public class Path {
         lastRoundRect = new RectF(left, top, right, bottom);
         lastRadii = radii != null ? Arrays.copyOf(radii, radii.length) : null;
     }
+    public void offset(float dx, float dy) {
+        var box = lastRoundRect;
+        box.set(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy);
+    }
+    public void computeBounds(RectF out, boolean exact) {
+        out.set(lastRoundRect);
+    }
     public void transform(Matrix matrix) {
         transformed = true;
         if (lastRoundRect != null && matrix != null) {

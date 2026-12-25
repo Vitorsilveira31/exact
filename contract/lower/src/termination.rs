@@ -788,6 +788,17 @@ impl<'a> Pass<'a> {
             self.sites
                 .push((Site::Sequence(SequencesId(i as u32)), steps, ONE));
         }
+        for row in &plan.route_results {
+            let action = row.action;
+            let steps = self.argument_steps(
+                row.args.iter(),
+                Scope {
+                    action: Some(action),
+                    ..Scope::default()
+                },
+            );
+            self.sites.push((Site::Action(action), steps, ONE));
+        }
         for (i, row) in plan.route_guards.iter().enumerate() {
             let _ = self.clock_steps(Kind::RouteGuard, i, [row.predicate]);
         }

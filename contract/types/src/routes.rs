@@ -11,6 +11,8 @@ pub use reserved::{
 };
 #[path = "routes_guards.rs"]
 mod guards;
+#[path = "routes_results.rs"]
+pub(crate) mod results;
 #[path = "routes_sheets.rs"]
 mod sheets;
 pub(super) use guards::{check_link_attrs, check_route_guards};

@@ -359,3 +359,73 @@ style B:
         }
     }
 }
+
+/// A chart of months over a grid, in one scroller that opens at the newest week.
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_sideways_scroll_opens_at_its_trailing_edge_once() {
+    for direction in ["ltr", "rtl"] {
+        opens_at_its_trailing_edge(direction);
+    }
+}
+
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+fn opens_at_its_trailing_edge(direction: &str) {
+    let source = r#"component App:
+  state wide = 100
+  state count = 4
+  action load:
+    wide = 600
+  action more:
+    count = count + 1
+  action grow:
+    wide = 660
+  action fit:
+    wide = 100
+  view:
+    column width=200:
+      scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" height=80 direction="ltr":
+        view width=wide height=80:
+          text `${count}`
+      button "Load" press=load
+      button "More" press=more
+      button "Grow" press=grow
+      button "Fit" press=fit
+"#
+    .replace("ltr", direction);
+    let plan = contract::compile(&source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = exact_core_engine::CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let children = scene
+        .item(scene.tables().roots[0])
+        .unwrap()
+        .children
+        .clone();
+    let request = |scene: &Snapshot| {
+        scene
+            .row::<exact_scene::ScrollPosition>(children[0])
+            .map(|(row, _)| (row.axes, row.left, row.top))
+    };
+    // Nothing overflows yet, so there is no end to open at.
+    assert_eq!(request(&scene), None);
+    // A chart that fits again gives up its end, and opens there once more when it outgrows the box.
+    for button in [1, 2, 3, 4, 1] {
+        assert_eq!(
+            engine.post(Event::Press {
+                node: children[button]
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        // The hosts write a request only when it differs from the last one.
+        let end = (direction == "ltr" && button != 4).then_some((1, f32::MAX, 0.));
+        assert_eq!(request(&scene), end, "{direction} {button}");
+    }
+}

@@ -14,6 +14,8 @@ use std::time::Duration;
 
 #[path = "native_bar_identifiers/menus.rs"]
 mod menus;
+#[path = "native_bar_identifiers/outlet.rs"]
+mod outlet;
 #[path = "support/ui.rs"]
 mod ui;
 

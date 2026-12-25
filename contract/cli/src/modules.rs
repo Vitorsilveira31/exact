@@ -697,6 +697,42 @@ fn written_out(value: &Expr) -> Option<serde_json::Value> {
     })
 }
 
+/// Visit the name and the arguments of each call in the actions of `file`.
+pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr])) {
+    fn walk(body: &[Stmt], visit: &mut dyn FnMut(&str, &[Expr])) {
+        for stmt in body {
+            match stmt {
+                Stmt::Command { name, args, .. } => visit(name, args),
+                Stmt::Send { source, args, .. } => visit(source, args),
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    walk(then, visit);
+                    walk(otherwise, visit);
+                }
+                Stmt::Match { some, none, .. } => {
+                    walk(&some.1, visit);
+                    walk(none, visit);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, visit);
+                    }
+                }
+                Stmt::Call { body, .. } => walk(body, visit),
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
+            }
+        }
+    }
+    for action in file.components.iter().flat_map(|c| &c.actions) {
+        walk(&action.body, visit);
+    }
+}
+
 /// The app's declarations (LLP 1133.004 stage 2): every value written for
 /// an option that `declares`, kept on the name's row as `"declared":
 /// {option: [value, …]}`, each value once, in the order first written. A
@@ -705,76 +741,33 @@ fn written_out(value: &Expr) -> Option<serde_json::Value> {
 /// the platform keeps one definition of each.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
-    fn walk(
-        body: &[Stmt],
-        modules: &HashMap<String, ModuleDecl>,
-        found: &mut BTreeMap<String, Vec<(String, serde_json::Value, Span)>>,
-    ) {
-        for stmt in body {
-            let (name, args) = match stmt {
-                Stmt::Command { name, args, .. } => (name, args),
-                Stmt::Send { source, args, .. } => (source, args),
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, modules, found);
-                    walk(otherwise, modules, found);
-                    continue;
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, modules, found);
-                    walk(none, modules, found);
-                    continue;
-                }
-                Stmt::MatchArms { arms, .. } => {
-                    for arm in arms {
-                        walk(&arm.body, modules, found);
-                    }
-                    continue;
-                }
-                Stmt::Call { body, .. } => {
-                    walk(body, modules, found);
-                    continue;
-                }
-                Stmt::Let { .. }
-                | Stmt::Assign { .. }
-                | Stmt::Refresh { .. }
-                | Stmt::More { .. }
-                | Stmt::Retry { .. } => continue,
-            };
-            let Some(m) = modules.get(name.as_str()) else {
+    calls(file, &mut |name, args| {
+        let Some(m) = modules.get(name) else {
+            return;
+        };
+        let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
+        let declares = sub["declares"].as_object();
+        for arg in args {
+            let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
-            let declares = sub["declares"].as_object();
-            for arg in args {
-                let Expr::NamedArg(option, value, at) = arg else {
-                    continue;
-                };
-                // Target admission needs the presence of a destination even when
-                // the application computes the path at run time.
-                if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
-                    found.entry(m.name.clone()).or_default().push((
-                        option.clone(),
-                        true.into(),
-                        *at,
-                    ));
-                } else if declares.is_some_and(|d| d.contains_key(option)) {
-                    if let Some(v) = written_out(value) {
-                        found
-                            .entry(m.name.clone())
-                            .or_default()
-                            .push((option.clone(), v, *at));
-                    }
+            // Target admission needs the presence of a destination even when
+            // the application computes the path at run time.
+            if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
+                found
+                    .entry(m.name.clone())
+                    .or_default()
+                    .push((option.clone(), true.into(), *at));
+            } else if declares.is_some_and(|d| d.contains_key(option)) {
+                if let Some(v) = written_out(value) {
+                    found
+                        .entry(m.name.clone())
+                        .or_default()
+                        .push((option.clone(), v, *at));
                 }
             }
         }
-    }
-    for c in &file.components {
-        for a in &c.actions {
-            walk(&a.body, modules, &mut found);
-        }
-    }
+    });
     for (name, values) in found {
         let m = &modules[&name];
         let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();

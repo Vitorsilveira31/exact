@@ -664,3 +664,26 @@ fn a_rows_height_counts_the_repeated_rows_of_a_grid_as_wide_as_its_content() {
         }
     }
 }
+
+/// The `1fr` has a share of 42.99px, and is 43px wide with what the rounded track before it
+/// leaves. An item that needs 43px holds it at that width, and the other tracks share the rest
+/// (CSS Grid 2 §12.7.1), as in Chromium.
+#[test]
+fn a_minimum_over_an_exact_share_holds_its_track() {
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut grid = style(display);
+        grid.grid.columns = [2., 1., 2.].map(GridTrackSize::Fr).to_vec();
+        grid.gap[0] = px(2.);
+        grid.size[0] = px(14013. / 64.);
+        let mut item = style(Display::Block);
+        item.padding[1] = px(3.);
+        let empty = || node(style(Display::Block), vec![]);
+        let last = |path: &str, tree: &CanonicalTree| {
+            let boxes = boxes(tree);
+            assert_eq!(boxes[3][2], 5503. / 64., "{display:?} {path} {boxes:?}");
+        };
+        let root = node(grid, vec![empty(), text(item), empty()]);
+        last("general", &solve(&root, 1));
+        last("cold", &solve(&root, u32::MAX));
+    }
+}

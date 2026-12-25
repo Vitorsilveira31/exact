@@ -852,7 +852,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     private var clipCornerViaPath: Boolean = false
     private val cornerClipPath = Path()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val borderStrokePaint = BorderStroke(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val cutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF000000.toInt()
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
@@ -909,6 +909,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             borderColorLeft = cLeft
             invalidate()
         }
+    }
+
+    fun setBorderPatterns(patterns: Int) {
+        if (borderStrokePaint.patterns != patterns) invalidate()
+        borderStrokePaint.patterns = patterns
     }
 
     fun setBackdropLayers(

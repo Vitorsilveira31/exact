@@ -263,6 +263,26 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             state.running_action.set(caller);
             result.map_err(ActionError::Trap)?;
         }
+        #[cfg(exact_route_results)]
+        if let Ok(index) = plan
+            .route_results
+            .binary_search_by_key(&id.0, |row| row.action.0)
+        {
+            let row = &plan.route_results[index];
+            self.turn.result = Some(match row.receiver {
+                Some(action) => results::Intent::Push(action),
+                None => {
+                    let arg = row.args.iter().next().ok_or(ActionError::RouterRefused)?;
+                    let code = state
+                        .bodies
+                        .resolve(plan, plan.arg(arg).expr)
+                        .map_err(|_| ActionError::RouterRefused)?;
+                    results::Intent::Back(
+                        eval(state.run, &code, plan, self).map_err(ActionError::Trap)?,
+                    )
+                }
+            });
+        }
         Ok(())
     }
 

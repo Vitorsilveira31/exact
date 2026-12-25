@@ -176,12 +176,25 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
+    if map.is_none() && exact_core_plan::button_role(plan) {
+        if let Some(error) = button_role_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if map.is_none() && exact_core_plan::default_focus(plan) {
         if let Some(error) = default_focus_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
     check_target(plan, target, map.map(|m| m.parts().1), input)
+}
+
+pub(crate) fn button_role_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` has no system toolbar buttons. Remove `-exact-button-role` and give the button a title, or use the role in an iOS or macOS entry."),
+    }.into())
 }
 
 pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -193,11 +206,11 @@ pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileE
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (target != "linux" && local::routed_reminders(plan)).then(|| {
+    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
         name_error(
             "contract-module-target-unsupported",
             format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
             ),
             Span::default(),
         )
@@ -229,6 +242,30 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+/// Whether the plan holds a dialog bound to an item.
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a bound dialog.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == exact_plan::EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+}
+
+pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!(
+            "`{target}` does not support dialog `bind`. Use an explicit confirmation view."
+        ),
+        span,
+    }
+    .into()
 }
 
 pub(crate) fn can_read_split(target: &str) -> bool {
@@ -283,6 +320,9 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if sources.is_none() && target != "web" && binds_dialog(plan) {
+        return Err(vec![dialog_bind_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();

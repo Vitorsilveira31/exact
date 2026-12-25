@@ -237,7 +237,10 @@ impl Origin {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
             }
             (ORIGIN, Target::Resident) => {
-                format!("Apple's resident host does not yet carry the collection `{name}`.")
+                let account = compiled.plan.account_partition().is_some();
+                let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
+                let build = if account { build } else { "" };
+                format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }
             (ORIGIN, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")

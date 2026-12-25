@@ -16,6 +16,7 @@ routes nav:
   packages "/docs/packages" render=build
   builtins "/docs/builtins" render=build
   modules "/docs/modules" render=build
+  docsModulesUseOneModuleInSeveralApps "/docs/modules/use-one-module-in-several-apps" render=build
   docsModulesInstallADeviceModule "/docs/modules/install-a-device-module" render=build
   docsModulesHighlightTheSpokenText "/docs/modules/highlight-the-spoken-text" render=build
   docsModulesPortALabelScanner "/docs/modules/port-a-label-scanner" render=build

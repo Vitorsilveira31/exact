@@ -83,8 +83,6 @@ pub(super) fn mask(event: &mut Event) -> SecureEdit {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The canvas must project even changes that may leave the revision unchanged.
     #[cfg(exact_android_image_events)]
@@ -545,7 +543,7 @@ where
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {
                     return Verdict::CommitRefused;
                 };
-                if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
                 let paste = matches!(event, Event::Paste { .. });

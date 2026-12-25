@@ -542,6 +542,7 @@ fn main() {
         timeouts,
         scalars,
         dates,
+        route_results,
         send_keys,
         ..
     } = product::selected(".");
@@ -595,6 +596,7 @@ fn main() {
         schema.tables.retain(|t| t.name != "scalar_counts");
     }
     product::marked("exact_full_dates", product::code_links::FULL_DATES);
+    product::marked("exact_file_sizes", product::code_links::FILE_SIZES);
     println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
     if dates {
         println!("cargo:rustc-cfg=exact_date_styles");
@@ -603,6 +605,9 @@ fn main() {
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
+    }
+    if !route_results {
+        schema.tables.retain(|t| t.name != "route_results");
     }
     if !send_keys {
         schema.tables.retain(|t| !t.send_key_extension);

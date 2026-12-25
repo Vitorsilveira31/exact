@@ -2,7 +2,7 @@
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{Display, Record};
-use exact_windows_api::{describe, App};
+use exact_windows_api::{describe, keeps, App};
 use exact_windows_app::{
     saved::{Folder, Settings},
     Standard,
@@ -57,6 +57,44 @@ const COUNTER: &str = r#"component App:
       button press=more testId="more":
         text "More"
 "#;
+
+#[test]
+fn a_relaunch_opens_in_the_chosen_language() {
+    let tables = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../semantics/corpus/localized/texts.contract"
+    );
+    let source = r#"component App:
+  state first = t("plain")
+  action french:
+    setLocale("fr-CA")
+  action system:
+    setLocale("")
+  view:
+    column align-items="start":
+      text `${first} / ${t("plain")}` testId="told"
+      button press=french testId="french":
+        text "French"
+      button press=system testId="system":
+        text "System"
+"#;
+    let folder = tempfile::tempdir().unwrap();
+    for (press, opens, then) in [
+        ("french", "No placeholders", "Sans paramètres"),
+        ("system", "Sans paramètres", "No placeholders"),
+        ("system", "No placeholders", "No placeholders"),
+    ] {
+        let plan = contract::compile_path_source(tables.as_ref(), source).unwrap();
+        assert!(keeps(&App::default(), &plan), "the app opens a folder");
+        let kept = Some((folder.path(), silent as fn(&str)));
+        let mut display = launch(folder.path(), App::default(), plan, kept, || {});
+        let told = format!("{opens} / {opens}");
+        assert_eq!(display.host.text("told"), Some(told));
+        click(&mut display, press);
+        let told = format!("{opens} / {then}");
+        assert_eq!(display.host.text("told"), Some(told));
+    }
+}
 
 #[test]
 fn seeded_a_persisted_value_outlives_the_process_and_a_changed_type_does_not() {

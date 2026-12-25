@@ -1,0 +1,39 @@
+component App:
+  state sheet = false
+  state glass = false
+  state popover = false
+  state count = 0
+  action tap:
+    count = count + 1
+  action renewSheet:
+    sheet = true
+  action renewGlass:
+    glass = true
+  action renewPopover:
+    popover = true
+  view:
+    column gap=8 padding=20:
+      button "One" press=tap tabindex=0 testId="one"
+      button "Two" press=tap tabindex=0 testId="two"
+      sample-menu tabindex=-1 width=160 height=60 testId="aside"
+      button "Three" press=tap tabindex=0 testId="three"
+      button "Ask" commandfor="sheet" command="show-modal" testId="ask-sheet"
+      button "Shine" commandfor="glass" command="show-modal" testId="ask-glass"
+      button "Point" commandfor="popover" command="toggle-popover" testId="ask-popover"
+      dialog id="sheet" aria-label="Sheet" width=300 height=200 testId="sheet":
+        Choices(place="sheet", fresh=sheet, renew=renewSheet)
+      dialog id="glass" aria-label="Glass" width=300 height=200 backgroundMaterial="glass" testId="glass":
+        Choices(place="glass", fresh=glass, renew=renewGlass)
+      column id="popover" popover="auto" width=300 height=200 testId="popover":
+        Choices(place="popover", fresh=popover, renew=renewPopover)
+
+component Choices(place: string, fresh: bool, renew: action):
+  view:
+    column gap=8 padding=12:
+      sample-menu width=160 height=30 testId=`${place}-module`
+      if fresh:
+        button "New" press=renew tabindex=0 testId=`${place}-new`
+      else:
+        button "Old" press=renew tabindex=0 testId=`${place}-old`
+      sample-menu tabindex=-1 width=160 height=30 testId=`${place}-aside`
+      button "Last" press=renew tabindex=0 testId=`${place}-last`

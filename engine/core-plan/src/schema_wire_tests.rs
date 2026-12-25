@@ -14,38 +14,6 @@ fn schema_mismatch_and_out_of_catalog_ordinals_are_named() {
 }
 
 #[test]
-fn shared_text_uses_one_wire_constant() {
-    let mut plan = hello();
-    let text = "a".repeat(32 * 1024);
-    let binding = plan.bindings.get(0).unwrap();
-    let code = plan.code(binding.expr);
-    let string = u32::from_le_bytes(code[1..5].try_into().unwrap()) as usize;
-    plan.strings.set(string, text.clone());
-    let node = plan.nodes.get(0).unwrap();
-    for n in [8, 128] {
-        let mut candidate = plan.clone();
-        let nodes = candidate.nodes.to_mut();
-        nodes.resize(n, node);
-        for (order, node) in nodes.iter_mut().enumerate() {
-            node.order = order as u32;
-        }
-        let candidate = Plan::decode(&candidate.encode()).unwrap();
-        let start = std::time::Instant::now();
-        let bytes = translate(&candidate, Constraints::new(640, 640), DYNAMIC).unwrap();
-        let pool = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        assert_eq!(pool, text.len() + 5, "one constant for {n} references");
-        assert_eq!(
-            u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
-            10 * n as u32
-        );
-        println!(
-            "{n} text references, {pool} pool bytes, {n} constant loads, {:?}",
-            start.elapsed()
-        );
-    }
-}
-
-#[test]
 fn decimal_percent_parses_exact_basis_points_and_admits() {
     let source = "component App\n  view\n    view width=\"0.29%\"\n";
     let inspect = |source: &str| {

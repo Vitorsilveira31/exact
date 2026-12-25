@@ -69,6 +69,12 @@ impl Due {
     }
 }
 
+/// Whether a send can change what a server answers. A call to a module or the device cannot.
+#[cfg(exact_live_reads)]
+fn reaches_server(target: Option<Target>) -> bool {
+    matches!(target, Some(Target::Mutation { fetch: Some(_), .. }))
+}
+
 /// Only the host-send root includes the call encoder in a product.
 #[inline(never)]
 fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
@@ -268,7 +274,7 @@ pub struct MutationChanges<const F: usize> {
     drops: Vec<Capability>,
     refresh_writers: BTreeMap<usize, usize>,
     sent: u64,
-    /// A send was answered or withdrawn, so the server may have applied it.
+    /// A write was answered or could not leave.
     #[cfg(exact_live_reads)]
     ended: bool,
     pub value: Option<(SlotsId, Value)>,
@@ -458,7 +464,7 @@ impl<
             candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, Some(cause.clone()));
             #[cfg(exact_live_reads)]
             {
-                result.ended = true;
+                result.ended |= reaches_server(Some(target));
             }
         }
         if let Some((cap, value)) = landed {
@@ -474,7 +480,7 @@ impl<
             };
             #[cfg(exact_live_reads)]
             {
-                result.ended = true;
+                result.ended |= reaches_server(self.target(cap));
             }
             result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
             if candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, cause) {
@@ -644,10 +650,10 @@ impl<
         prepared.sends.try_reserve(changes.opens.len())?;
         #[cfg(exact_live_reads)]
         {
-            // Member reads share the send list, but only mutations supersede quiet polls.
-            let settled = changes.opens.is_empty();
-            prepared.write_settled =
-                (!settled || changes.ended || !changes.drops.is_empty()).then_some(settled);
+            let sent = changes.opens.iter().any(|(_, p)| p.fetch.is_some());
+            let withdrawn = |cap: &Capability| reaches_server(self.target(*cap));
+            let settled = changes.ended || !sent && changes.drops.iter().any(withdrawn);
+            prepared.write_settled = (sent || settled).then_some(settled);
         }
         for cap in changes.drops {
             prepared.retire(turn, cap)?;

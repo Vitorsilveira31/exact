@@ -369,6 +369,65 @@ private func checkAlphabeticEnd() {
   }
 }
 
+/// Room goes between lines only, and every line keeps the height that it has without the room.
+@MainActor
+private func checkLineRoom() {
+  let room: CGFloat = 4
+  for (text, size, count) in [
+    ("山", 13, 1), ("山\n川\n海", 13, 3), ("山\n川\n海", 28, 3), ("Daily goal", 40, 2),
+  ] {
+    let bytes = Array(text.utf8)
+    var run = ExactSceneMeasureRun()
+    run.text_count = UInt32(bytes.count)
+    run.style.size = Float(size)
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 300))
+    view.wantsLayer = true
+    let texts: [(Int, Bool, CGFloat?)] = [
+      (0, false, nil), (2, false, nil), (0, true, nil), (0, false, 50), (2, false, 50),
+      (0, true, 50),
+    ]
+    for (clamp, trim, line) in texts {
+      func lines(_ height: CGFloat?) -> (ExactSceneMetrics, [CGFloat]) {
+        var paragraph = ExactSceneMeasureParagraph()
+        (paragraph.strut.size, paragraph.clamp, paragraph.whitespace) = (
+          Float(size), UInt32(clamp), 3
+        )
+        paragraph.strut.line_height_set = height == nil ? 0 : 1
+        paragraph.strut.line_height = Float(height ?? 0)
+        if trim {
+          paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
+          paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
+        }
+        var result = ExactSceneMetrics()
+        measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, 160, &result)
+        view.configure(
+          text: text, font: .systemFont(ofSize: CGFloat(size)), lightInk: 0, darkInk: 0,
+          hasInk: false,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: height, clamp: clamp,
+          ellipsis: false, whitespace: 3)
+        view.setFrameSize(NSSize(width: 160, height: CGFloat(result.height)))
+        let label = view.label!
+        return (result, view.textLines(label, view.readerText(label)).1.map(\.y))
+      }
+      let bits = UInt32((line ?? 0) * 64) << 15 | UInt32(room * 64)
+      let ((own, closed), (open, opened)) = (
+        lines(line), lines(CGFloat(-Float(bitPattern: bits)))
+      )
+      let shown = clamp == 0 ? count : min(count, clamp)
+      precondition(closed.count == shown && opened.count == shown, "\(text) has \(shown) lines")
+      precondition(
+        abs(CGFloat(open.height - own.height) - room * CGFloat(shown - 1)) < 0.01
+          && open.baseline == own.baseline,
+        "\(text) of \(size) is \(open.height) high with room, \(own.height) without")
+      for i in 0..<shown {
+        precondition(
+          abs(opened[i] - closed[i] - room * CGFloat(i)) < 0.01,
+          "line \(i) of \(text) is at \(opened[i]), without room at \(closed[i])")
+      }
+    }
+  }
+}
+
 private final class BorderBox: SceneBoxView {
   private(set) var updates = 0
 
@@ -527,6 +586,7 @@ private func checkGlyphHits(_ host: SessionView, _ wire: String) {
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
   checkAlphabeticEnd()
+  checkLineRoom()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)

@@ -11,8 +11,10 @@ import kotlin.math.roundToInt
 internal const val BOX_SHADOWS = true
 
 open class ShadowHost : StatusHost() {
-    private data class Shadow(val dx: Float, val dy: Float, val blur: Float, val spread: Float, val color: Int)
-    private val shadows = HashMap<SceneNode, Shadow>()
+    private data class Shadow(
+        val inset: Boolean, val dx: Float, val dy: Float, val blur: Float, val spread: Float, val color: Int,
+    )
+    private val shadows = HashMap<SceneNode, List<Shadow>>()
     private val branches = HashSet<SceneNode>()
     internal var shadowOutset = 0f
     private var changed = false
@@ -26,10 +28,13 @@ open class ShadowHost : StatusHost() {
     }
 
     internal fun SceneState.readShadow(node: SceneNode, buf: ByteBuffer) {
-        val next = if (buf.get(buf.position()) == 0x80.toByte()) {
-            buf.get()
-            Shadow(buf.float, buf.float, buf.float, buf.float, buf.int)
-        } else null
+        var next: ArrayList<Shadow>? = null
+        // 0x80 starts an outer layer and 0x81 an inset one. The field tag that ends the list is smaller.
+        while (buf.get(buf.position()).toInt() and 0xfe == 0x80) {
+            val inset = buf.get().toInt() and 1 != 0
+            val layer = Shadow(inset, buf.float, buf.float, buf.float, buf.float, buf.int)
+            next = (next ?: ArrayList(1)).apply { add(layer) }
+        }
         if (next == shadows[node]) return
         if (next == null) shadows.remove(node) else shadows[node] = next
         changed = true
@@ -42,10 +47,16 @@ open class ShadowHost : StatusHost() {
         changed = false
         branches.clear()
         shadowOutset = 0f
-        for ((box, s) in shadows) {
-            // Keep scroll culling conservative even for a shadow offset past its caster.
-            val offset = maxOf(abs(s.dx), abs(s.dy))
-            shadowOutset = maxOf(shadowOutset, offset + s.spread.coerceAtLeast(0f) + 2 * s.blur)
+        for ((box, layers) in shadows) {
+            var outer = false
+            for (s in layers) {
+                if (s.inset) continue
+                outer = true
+                // Keep scroll culling conservative even for a shadow offset past its caster.
+                val offset = maxOf(abs(s.dx), abs(s.dy))
+                shadowOutset = maxOf(shadowOutset, offset + s.spread.coerceAtLeast(0f) + 2 * s.blur)
+            }
+            if (!outer) continue
 
             var n = box
             while (branches.add(n)) {
@@ -55,35 +66,62 @@ open class ShadowHost : StatusHost() {
         }
     }
 
+    // Outer layers go under the background and inset ones over it.
     // TextureView and native overlays apply both alpha samples outside the canvas, so they pass [overlay].
     internal fun drawShadow(
         canvas: Canvas, p: CanvasPrimitives, n: SceneNode, w: Float, h: Float, overlay: GestureController?,
+        inset: Boolean = false,
     ) {
-        val s = shadows[n] ?: return
+        val layers = shadows[n] ?: return
         val opacity = if (overlay == null) 1f else n.opacity * (overlay.transformFor(n.id)?.opacity ?: 1f)
-        val spread = s.spread * p.density
-        if (w <= 0 || h <= 0 || w + 2 * spread <= 0 || h + 2 * spread <= 0) return
+        // The first layer is on top.
+        for (i in layers.indices.reversed()) if (layers[i].inset == inset) drawLayer(canvas, p, n, layers[i], w, h, opacity)
+    }
+
+    private fun drawLayer(canvas: Canvas, p: CanvasPrimitives, n: SceneNode, s: Shadow, w: Float, h: Float, opacity: Float) {
         val alpha = ((s.color ushr 24) * opacity).roundToInt()
         if (alpha == 0) return
+        // An inset layer falls from the padding edge, and its spread narrows the opening.
+        val unit = if (s.inset) p.density else 0f
+        val left = n.borderLeft * unit
+        val top = n.borderTop * unit
+        val right = w - n.borderRight * unit
+        val bottom = h - n.borderBottom * unit
+        if (right <= left || bottom <= top) return
+        val spread = if (s.inset) -s.spread * p.density else s.spread * p.density
+        val open = right - left + 2 * spread > 0 && bottom - top + 2 * spread > 0
+        if (!open && !s.inset) return
+
         val color = (alpha shl 24) or (s.color and 0xffffff)
+        val x = s.dx * p.density
+        val y = s.dy * p.density
         val save = canvas.save()
         val path = p.roundPath(n, w, h)
-        canvas.clipOutPath(path)
-        if (spread != 0f) {
+        if (s.inset) canvas.clipPath(path) else canvas.clipOutPath(path)
+        if (s.inset || spread != 0f) {
             val radii = p.outerRadii(n)
-            insetRadii(radii, w, h, 0f, 0f, 0f, 0f)
+            insetRadii(radii, w, h, top, w - right, h - bottom, left)
+            path.rewind()
+            if (s.inset) {
+                path.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
+                canvas.clipPath(path)
+                path.rewind()
+                // The shape is a frame. Its outer edge stays out of sight, blur included.
+                val edge = abs(x) + abs(y) + abs(spread) + 2 * s.blur * p.density + 1f
+                path.addRect(left - edge, top - edge, right + edge, bottom + edge, Path.Direction.CW)
+            }
             for (i in radii.indices) {
                 // CSS Backgrounds 3 §6.1.1 tapers spread at small corners after fitting.
                 val r = radii[i]
                 val t = if (r < spread) 1f - r / spread else 0f
                 radii[i] = (r + spread * (1f - t * t * t)).coerceAtLeast(0f)
             }
-            path.rewind()
-            path.addRoundRect(-spread, -spread, w + spread, h + spread, radii, Path.Direction.CW)
+            if (open) path.addRoundRect(
+                left - spread, top - spread, right + spread, bottom + spread, radii,
+                if (s.inset) Path.Direction.CCW else Path.Direction.CW,
+            )
         }
         val paint = brush ?: Paint(Paint.ANTI_ALIAS_FLAG).also { brush = it }
-        val x = s.dx * p.density
-        val y = s.dy * p.density
         if (s.blur > 0f) {
             // Match CSS sigma (half the blur length) to Android's radius / sqrt(3) + 0.5.
             paint.color = Color.TRANSPARENT

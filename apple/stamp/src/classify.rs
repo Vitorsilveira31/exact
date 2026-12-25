@@ -398,6 +398,9 @@ pub(crate) fn classify_and_compile(
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
     let needs_link = local || links_writer || needs_entitlements || custom_scheme;
+    let app_code = ["app.ts", "app.ibc"]
+        .iter()
+        .any(|name| req.app_dir.join(name).is_file());
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -451,6 +454,9 @@ pub(crate) fn classify_and_compile(
                 unsupported("href_unsupported", "link href");
             }
         }
+        if needs_link && app_code && !host.module_app_code {
+            unsupported("app_code_unsupported", "`app.ts`");
+        }
         if needs_link && !host.module_readers {
             if full.handlers.iter().any(|h| h.event == Scrollend) {
                 unsupported("scrollend_unsupported", "scrollend");
@@ -489,6 +495,7 @@ pub(crate) fn classify_and_compile(
                 &reasons,
                 needs_link,
                 local,
+                app_code,
                 &packages,
                 &manifest.json,
             ),
@@ -577,7 +584,8 @@ pub fn unused_local_packages(
             return false;
         };
         let name = entry.file_name();
-        (kind.is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
+        // The interface above has checked where a link leads.
+        (entry.path().is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
             || (kind.is_file() && name == "Package.resolved")
     })
 }
@@ -796,6 +804,7 @@ fn module_link(
     reasons: &[NativeReason],
     needs_link: bool,
     local: bool,
+    app_code: bool,
     packages: &BTreeMap<&str, &str>,
     manifest: &serde_json::Value,
 ) -> bool {
@@ -819,6 +828,8 @@ fn module_link(
             _ => false,
         },
         "native_views_unsupported" => local,
+        // An SDK that cannot run the code adds a reason of its own.
+        "ibex_runtime_unlinked" | "app_data_source" => app_code,
         "surface_not_linked"
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
@@ -856,11 +867,19 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
-pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
-        "handlers.event.intersect",
-        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
-    ))
+/// Element size and visibility need the geometry observer (LLP 1258.003 D4).
+pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().find_map(|h| match h.event {
+        exact_plan::EventKind::Intersect => Some((
+            "handlers.event.intersect",
+            "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
+        )),
+        exact_plan::EventKind::Resize => Some((
+            "handlers.event.resize",
+            "Build a standalone UIKit app for `resize`. For the size of the window alone, read `exactViewport()`.",
+        )),
+        _ => None,
+    })
 }
 
 pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -1018,7 +1037,7 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
-        ("intersect_unlinked", unlinked_intersect(plan)),
+        ("geometry_unlinked", unlinked_geometry(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),

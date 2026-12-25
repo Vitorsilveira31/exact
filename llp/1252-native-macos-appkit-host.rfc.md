@@ -330,6 +330,7 @@ release window and a virtualized list on the worker.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
+   - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
    - Walk the snapshot's modal-aware reading order (`exact_snapshot_order`, `scene/src/read.rs:316` — which already handles open modal sheets escaping inert ancestors!) once top-down, carrying `inert`/`hidden` in O(N) with zero ancestor re-walks.
    - **Work law (`W10`):** Non-Tab key turns (`j`, `k`, `x`, `F13`, typing) execute **`0`** key-view-loop visits (`keyLoopRebuilds == 0`), verified by a counted test at 100 and 1,000 rows.
@@ -644,6 +645,35 @@ Validation may replace the button. If a scene disables an enabled
 action, a later scene cannot revive the pending Return. Escape follows
 `navigationBack` even when Cancel changes to a discard prompt.
 Check both engine owners in the mail navigation window.
+
+#### System buttons in a native header
+
+A `button` with a `press` handler or a command, directly in a native
+`header`, can say `-exact-button-role="close"`, `"cancel"` or
+`"confirm"`. The role supplies words, not behaviour. The app’s handler
+still dismisses, asks or saves.
+
+- Without a title or an image, UIKit draws its own
+  [system item](https://developer.apple.com/documentation/uikit/uibarbuttonitem/systemitem):
+  `close`, `cancel` or `done`. AppKit has no such toolbar item, so the
+  Mac shows the word on a text button.
+- The word is the system’s, in the language of the app. UIKit has it
+  in its own bundle. The Mac reads SwiftUI’s strings, which SwiftUI
+  uses for the same roles. AppKit’s word for Done is the French word
+  for Close.
+- A title replaces what the button shows. `aria-label` replaces the
+  word. UIKit keeps its symbol then, and the host gives the item an
+  overflow menu entry with that name.
+- A confirmation is prominent on iOS. Return needs the separate
+  `-exact-return-presses="default"`.
+
+Write the role literally, so that the compiler knows the button has a
+name. When a draft turns Close into Cancel, put one button in each arm
+of an `if`. In a header that is not the navigation bar, the buttons are
+drawn on the page, and one without a title would be empty. So the role
+needs the same proof as `requires="navigation-bar"`, in an app that
+declares `routes`. Other hosts have no system words for a toolbar button
+and refuse the role by name.
 
 #### Search in a native header
 

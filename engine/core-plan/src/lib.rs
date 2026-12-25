@@ -86,17 +86,6 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
-/// Guidance for targets that can select text at launch but cannot switch languages.
-pub fn locale_repair(key: &str) -> Option<&'static str> {
-    match key {
-        "command.setLocale" => Some("Omit `setLocale` and let the host choose the language."),
-        "header.format" => Some(
-            "Use the default en-US format on this target or omit the localized formatter calls.",
-        ),
-        _ => None,
-    }
-}
-
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     matches!(
@@ -108,7 +97,11 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
+// An Android build without this link carries no player that can report.
+const AUDIO_REPORTS: bool = cfg!(any(
+    exact_audio_reports,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -138,10 +131,10 @@ pub use sites::literal_text;
 pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, handles, keyboard_dismissal, mount_parents, needs_clips,
-    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
-    permanent_title, plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles,
-    BindingKey, Site,
+    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
+    mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle,
+    node_bindings, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -438,6 +431,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether a header button takes its words from the system.
+pub fn button_role(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ButtonRole)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
@@ -642,7 +640,9 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
+            || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
@@ -734,8 +734,7 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
-                let keeps = apple || host == AdmissionHost::Portable;
-                return metadata(SELECT & STATEFUL != 0 && keeps);
+                return metadata(SELECT & STATEFUL != 0);
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
@@ -760,7 +759,7 @@ impl Links {
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
-                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
@@ -905,7 +904,6 @@ pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
-use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;
 
@@ -937,11 +935,9 @@ mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;
 pub(crate) use admission_support::boot_refused;
+use admission_support::inspect_selected;
 pub use admission_support::AdmissionSite;
-use admission_support::{inspect, inspect_selected};
-pub use admission_support::{
-    needs_data, needs_failure_records, require_supported, translate, uses_data,
-};
+pub use admission_support::{needs_data, needs_failure_records, require_supported, uses_data};
 
 mod tabs;
 mod tier2;
@@ -951,6 +947,8 @@ mod optional;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
+#[cfg(test)]
+use exact_core::layout_seam::Constraints;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     DeliveredRegion, DELIVERED,

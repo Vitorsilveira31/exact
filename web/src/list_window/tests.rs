@@ -164,6 +164,34 @@ fn a_list_with_a_computed_or_relative_height_is_windowed() {
 }
 
 #[test]
+fn a_list_that_scrolls_with_the_page_is_windowed_under_content_sized_ancestors() {
+    for (wrapper, windowed) in [
+        ("", true),
+        (r#"max-height="max-content""#, true),
+        (r#"max-height="min-content""#, true),
+        (r#"height="fit-content""#, true),
+        (r#"max-height=" None ""#, true),
+        ("max-height=400", false),
+        ("height=400", false),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    column {wrapper}
+      list virtualized=true estimated-item-height=36 display="block" max-height="none"
+        for i in range(200) key=i
+          row height=36
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let document = windows(&plan).values().any(|window| window.document);
+        assert_eq!(document, windowed, "{wrapper}");
+    }
+}
+
+#[test]
 fn a_short_list_written_out_in_the_source_is_not_windowed() {
     let written = |count: usize| {
         let items: Vec<_> = (0..count).map(|i| i.to_string()).collect();
@@ -464,4 +492,116 @@ component Options(kind: string):
             assert_eq!(html.matches(slot).count(), 3, "{name} {development}");
         }
     }
+}
+
+#[test]
+fn only_a_smooth_reveal_of_a_measured_row_selects_the_glide() {
+    let smooth = r#", behavior="smooth""#;
+    for (command, list, height, glides) in [
+        (
+            format!(r#"scrollIntoView("rows", 50{smooth})"#),
+            "",
+            "",
+            true,
+        ),
+        (
+            r#"scrollIntoView("rows", 50)"#.into(),
+            r#"scroll-behavior="smooth""#,
+            "",
+            true,
+        ),
+        (r#"scrollIntoView("rows", 50)"#.into(), "", "", false),
+        (
+            r#"scrollIntoView("rows", 50, behavior="instant")"#.into(),
+            "",
+            "",
+            false,
+        ),
+        (
+            format!(r#"scrollIntoView("rows", 50{smooth})"#),
+            "",
+            "height=36",
+            false,
+        ),
+        (format!(r#"scrollIntoView("go"{smooth})"#), "", "", false),
+        // The word alone, as text of the page, asks for nothing.
+        (
+            r#"scrollIntoView("rows", 50)"#.into(),
+            r#"aria-label="smooth""#,
+            "",
+            false,
+        ),
+        (
+            r#"scrollIntoView("rows", 50)"#.into(),
+            r#"scroll-behavior="auto""#,
+            "",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"component App
+  action go
+    {command}
+  view
+    column
+      button "Go" press=go id="go"
+      list id="rows" virtualized=true height=360 {list}
+        for i in range(200) key=i
+          row {height}
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let case = format!("{command} {list} {height}");
+        assert_eq!(super::glides(&Plan::new(&compiled)), glides, "{case}");
+        let runtime = release(
+            false,
+            Selection {
+                glides,
+                ..selection(true)
+            },
+        );
+        assert_eq!(runtime.contains("state.glide"), glides, "{case}");
+    }
+}
+
+#[test]
+fn a_list_that_holds_its_end_selects_the_code_for_it() {
+    let source = |policy: &str| {
+        format!(
+            r#"component App:
+  state count = 20
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      list virtualized=true {policy} height=200 estimated-item-height=40:
+        for i in range(count) key=i:
+          text i.toString() height=40
+"#
+        )
+    };
+    for (policy, bits) in [
+        (r#"scroll-start="end" scrollFollowEnd=true"#, "windowHold:3"),
+        (r#"scroll-start="end""#, "windowHold:1"),
+        ("scrollFollowEnd=true", "windowHold:2"),
+    ] {
+        let html = crate::expr_tests::build(&source(policy)).unwrap();
+        assert!(html.contains(bits), "{policy} does not emit {bits}");
+        assert!(html.contains("function windowStay"), "{policy}");
+    }
+    // The defaults, written out, cost nothing.
+    let plain = crate::expr_tests::build(&source("")).unwrap();
+    assert!(!plain.contains("windowStay") && !plain.contains("windowHold"));
+    let written = source(r#"scroll-start="start" scrollFollowEnd=false"#);
+    assert_eq!(crate::expr_tests::build(&written).unwrap(), plain);
+    // An ordinary scroll has no window. The browser leaves its reader in place.
+    let scroll = source("").replace(
+        "list virtualized=true  height=200 estimated-item-height=40",
+        "scroll scrollFollowEnd=true height=200",
+    );
+    assert!(!crate::expr_tests::build(&scroll)
+        .unwrap()
+        .contains("windowHold"));
 }

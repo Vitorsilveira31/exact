@@ -112,6 +112,52 @@ fn a_post_s_date_and_count_are_formatted_in_the_view() {
     assert_eq!(text(&r, "stamp"), " at ");
 }
 
+#[test]
+fn a_length_of_time_is_shown_in_whole_units() {
+    for (call, shown) in [
+        (r#"0, "short""#, "0 min"),
+        (r#"0, "long", "hours-minutes-seconds""#, "0 seconds"),
+        (r#"999, "short""#, "0 min"),
+        (r#"-999, "short""#, "0 min"),
+        (r#"42000, "short""#, "42 sec"),
+        (r#"42000, "long", "minutes""#, "42 seconds"),
+        (r#"60000, "long""#, "1 minute"),
+        (r#"119999, "short""#, "1 min"),
+        (r#"3600000, "short""#, "1 hr"),
+        (r#"3660000, "short""#, "1 hr 1 min"),
+        (r#"3660000, "long""#, "1 hour, 1 minute"),
+        (r#"3660000, "short", "minutes""#, "61 min"),
+        (
+            r#"3661000, "long", "hours-minutes-seconds""#,
+            "1 hour, 1 minute, 1 second",
+        ),
+        (r#"3601000, "short", "hours-minutes-seconds""#, "1 hr 1 sec"),
+        (r#"90000000, "short""#, "25 hr"),
+        (r#"90000000, "long""#, "25 hours"),
+        (r#"-3660000, "short""#, "-1 hr 1 min"),
+        (r#"3600000000, "long""#, "1,000 hours"),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    text formatDuration({call}) testId=\"length\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let fonts = Kernel::with_monospace();
+        let r = Runner::boot(plan, NoData, fonts, Default::default(), "/").unwrap();
+        assert_eq!(text(&r, "length"), shown, "{call}");
+    }
+    for (call, listed) in [
+        (r#"1, "clock""#, r#""short"`, `"long""#),
+        (
+            r#"1, "short", "days""#,
+            r#""hours-minutes"`, `"hours-minutes-seconds"`, `"minutes""#,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    text formatDuration({call})\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "type-format-style", "{call}: {error}");
+        assert!(error.message.contains(listed), "{}", error.message);
+    }
+}
+
 /// D9: a style is a string literal the roster lists, written at the call.
 #[test]
 fn a_style_is_a_listed_literal() {
@@ -361,6 +407,7 @@ fn a_total_its_currency_and_a_share() {
       text formatNumber(249 / 250, "percent", 1) testId="progress"
       text formatNumber(249 / 250, "percent") testId="whole"
       text formatNumber(total, "decimal", 2) testId="cents"
+      text formatNumber(total * 1000, "file") testId="size"
 "#;
     let plan = contract::compile(src).unwrap();
     assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
@@ -379,6 +426,7 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(text(&r, "progress"), "99.6%");
     assert_eq!(text(&r, "whole"), "100%");
     assert_eq!(text(&r, "cents"), "1,481.47");
+    assert_eq!(text(&r, "size"), "1.5 MB");
     r.act("refund", vec![]).unwrap();
     assert_eq!(text(&r, "usd"), "-$5.00");
     for (call, says) in [
@@ -393,6 +441,18 @@ fn a_total_its_currency_and_a_share() {
         (
             r#"formatNumber(total, "currency", "XYZ")"#,
             r#"given `"XYZ"`"#,
+        ),
+        (
+            r#"formatNumber(total, "bytes")"#,
+            r#"`"file"`, written as a string literal; given `"bytes"`"#,
+        ),
+        (
+            r#"formatNumber(total, "file", 1)"#,
+            "the unit decides the fraction digits",
+        ),
+        (
+            r#"formatNumber(total, "file", "USD")"#,
+            "the unit decides the fraction digits",
         ),
         (r#"formatNumber(total, "money")"#, r#"given `"money"`"#),
         (
@@ -433,7 +493,7 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(e.id, "type-arity", "{e}");
     assert!(
         e.message.contains(
-            r#"formatNumber(number, "compact" | "decimal" | "currency" | "percent", "USD" | "EUR" | … | 0..=100?)"#
+            r#"formatNumber(number, "compact" | "decimal" | "currency" | "percent" | "file", "USD" | "EUR" | … | 0..=100?)"#
         ),
         "{e}"
     );

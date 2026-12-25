@@ -292,10 +292,15 @@ fn is_default(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
 }
 
+fn has_role(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node).any(|b| b.is_prop(PropId::ButtonRole))
+}
+
 pub fn alert_default(plan: &Plan) -> bool {
     in_alert(plan, |node| is_default(plan, node))
 }
 
+/// Whether a header button takes Return or has a system role.
 pub fn header_default(plan: &Plan) -> bool {
     if plan.router.is_none() {
         return false;
@@ -303,7 +308,8 @@ pub fn header_default(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mut selected = false;
     Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
-        if !selected && is_default(plan, &plan.node(child)) {
+        let node = plan.node(child);
+        if !selected && (is_default(plan, &node) || has_role(plan, &node)) {
             let header = plan.node(parent);
             selected = is_header(plan, &header) && projects_bar(plan, &header);
         }

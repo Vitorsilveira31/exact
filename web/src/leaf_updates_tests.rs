@@ -95,6 +95,24 @@ fn only_passive_resource_items_elide_scopes_in_release() {
 }
 
 #[test]
+fn a_list_that_reuses_its_elements_redraws_a_shared_text() {
+    let source = "component App:\n  state word = \"a\"\n  action next:\n    word = `${word}b`\n  view:\n    column:\n      list virtualized=true height=360 estimated-item-height=36:\n        for i in range(200) key=i:\n          row height=36:\n            text word\n      button \"Next\" press=next\n";
+    for source in [
+        source,
+        &source.replace(
+            "virtualized=true height=360 estimated-item-height=36",
+            "height=360",
+        ),
+    ] {
+        let compiled = fixture(source);
+        let plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        assert_eq!(enabled(&plan), !source.contains("virtualized"));
+        crate::expr_tests::build(source).unwrap();
+    }
+}
+
+#[test]
 fn only_the_row_of_a_component_depends_on_its_arguments() {
     // Two uses keep the component. The compiler inlines one.
     let rows = |label: &str| {

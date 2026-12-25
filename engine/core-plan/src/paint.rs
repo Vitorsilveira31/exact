@@ -55,6 +55,8 @@ pub enum PaintValue {
     Em(u32),
     Rem(u32),
     Percent(u32),
+    /// The least radius of a corner that follows the box around.
+    Concentric(u32),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -144,6 +146,9 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
+#[path = "paint/concentric.rs"]
+mod concentric;
+pub use concentric::{Concentric, Corners, Declared, Following};
 #[path = "gradients.rs"]
 mod gradients;
 pub use exact_schema::gradient as shape;
@@ -171,7 +176,8 @@ pub struct PaintInputs<'a> {
     pub symbol_rendering: u32,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
-    pub corners: [[f32; 2]; 4],
+    pub corners: Corners,
+    pub concentric: Concentric,
     pub corners_written: bool,
     pub placeholder: Option<[u32; 2]>,
     pub z_index: Option<i32>,
@@ -422,6 +428,11 @@ impl PaintOp {
         out.corners[i as usize] = [f32::from_bits(n); 2];
         out.corners_written = true;
     });
+    corner!(concentric, Concentric, |out, [n, _], [i, _], _| {
+        out.corners[i as usize] = [f32::from_bits(n); 2];
+        out.corners_written = true;
+        out.concentric.follow(i as u8);
+    });
     corner!(em, Em, |out, [n, _], [i, _], basis| {
         let font = basis.row.layout.map_or(16., |l| l.text.size(l.font_size));
         out.corners[i as usize] = [font * f32::from_bits(n); 2];
@@ -617,7 +628,8 @@ impl Op {
                     | V::Em(n)
                     | V::Rem(n)
                     | V::Points(n)
-                    | V::Percent(n) => [n, 0],
+                    | V::Percent(n)
+                    | V::Concentric(n) => [n, 0],
                 };
                 let scalar = Scalar {
                     apply: op.apply,

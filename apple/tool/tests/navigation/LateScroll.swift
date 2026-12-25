@@ -389,16 +389,21 @@ extension NavigationChecks {
     move(0)
   }
 
+  // In the split page each side is a route of its own, so a switch replaces the visit.
   func searchSwitch(_ h: SessionView, _ mode: String) {
+    let routes = url().contains("/split-search/")
     Task { @MainActor in
       defer {
         if let failure = h.failure { check(false, failure.text ?? "native refusal") }
         finish()
       }
-      let pages = h.controllers.values
-      guard let window = h.window, let root = h.superview,
-        let page = pages.first(where: { $0.navigationItem.titleView?.window === window }),
-        let segments = page.navigationItem.titleView as? UISegmentedControl
+      @MainActor func shownPage() -> UIViewController? {
+        h.controllers.values.first {
+          $0.navigationItem.titleView?.window != nil
+            && $0.navigationController?.topViewController === $0
+        }
+      }
+      guard let window = h.window, let root = h.superview, var page = shownPage()
       else { return check(false, "missing title segments") }
       let keyboard = WalkKeyboard()
       weak var editor: UITextField?
@@ -410,15 +415,25 @@ extension NavigationChecks {
         h.views.values.lazy.flatMap { $0.subviews }.compactMap { $0 as? UITableView }
           .first { $0.isDescendant(of: page.view) }
       }
-      @MainActor func typeSearch() {
+      @MainActor func typeSearch(_ before: String = "") {
         guard let field = (table()?.tableHeaderView as? UISearchBar)?.searchTextField,
           let point = visibleCentre(field)
         else { return check(false, "missing search") }
         check(window.hitTest(point, with: nil)?.isDescendant(of: field) == true, "hittable search")
+        check(field.text == before, "search keeps \(before)")
         field.becomeFirstResponder()
-        field.insertText("map")
-        check(field.text == "map" && field.isFirstResponder, "search accepts typing")
+        if mode == "marked" {
+          field.setMarkedText("map", selectedRange: NSRange(location: 3, length: 0))
+          check(field.markedTextRange != nil, "text in composition")
+        } else {
+          field.insertText("map")
+        }
+        check(field.text == before + "map" && field.isFirstResponder, "search accepts typing")
         editor = field
+      }
+      // A new page takes its safe area one revision after it mounts.
+      @MainActor func clearsBar() -> Bool {
+        !routes || page.contentScrollView(for: .top)?.adjustedContentInset.top == 0
       }
       @MainActor func record(_ summary: Bool) {
         guard let scene = h.snapshot, let owner = scene.node(UInt32(page.view.tag)),
@@ -429,8 +444,12 @@ extension NavigationChecks {
           "owner": owner.node, "generation": owner.generation, "revision": scene.header.revision,
           "target": target, "keyboard": height(), "focused": editor?.isFirstResponder == true,
           "windowGuide": window.keyboardLayoutGuide.layoutFrame.height,
+          "width": page.view.bounds.width,
         ])
         check(page.navigationController?.topViewController === page, "same route controller")
+        check(followed?.scrollsToTop != false, "a status bar tap scrolls the page")
+        let tables = h.views.values.flatMap { $0.subviews }.filter { $0 is UITableView }
+        check(tables.count == (summary ? 0 : 1), "\(tables.count) search tables")
         if summary {
           check(table() == nil && editor?.isFirstResponder != true, "focused table retired")
           check(target != 0 && followed != nil && h.views[target] === followed, "follows summary")
@@ -438,14 +457,26 @@ extension NavigationChecks {
           check(target == 0 && followed != nil && followed === table(), "follows table")
         }
       }
-      @MainActor func select(_ index: Int) {
+      @MainActor func select(_ index: Int) async {
+        guard let segments = page.navigationItem.titleView as? UISegmentedControl
+        else { return check(false, "missing title segments") }
         let point = CGPoint(
           x: segments.bounds.width * (index == 1 ? 0.75 : 0.25), y: segments.bounds.midY)
         let hit = window.hitTest(segments.convert(point, to: window), with: nil)
         check(hit?.isDescendant(of: segments) == true && segments.isEnabled, "hittable segment")
+        if mode == "measured" {
+          // UIKit measures the page before the event queued by this touch runs.
+          page.additionalSafeAreaInsets.bottom += 1
+          window.layoutIfNeeded()
+        }
         segments.selectedSegmentIndex = index
         segments.sendActions(for: .valueChanged)
         stage += 1
+        guard routes else { return }
+        let old = page
+        guard await waitUntil({ shownPage().map { $0 !== old } == true }), let next = shownPage()
+        else { return check(false, "the replacement has no page: \(h.failure?.text ?? "")") }
+        page = next
       }
       typeSearch()
       let shown = await waitUntil {
@@ -458,16 +489,21 @@ extension NavigationChecks {
         check(await waitUntil { closed() }, "keyboard dismissed")
       }
       record(false)
-      check(editor?.isFirstResponder == (mode == "focused"), "focus at switch")
-      select(1)
+      check(editor?.isFirstResponder == (mode != "dismissed"), "focus at switch")
+      await select(1)
+      if mode == "quick" {
+        await select(0)
+        await select(1)
+      }
       check(await waitUntil { closed() && button("Count") != nil }, "missing summary")
       record(true)
       press("Count")
       check(await waitUntil { visible("Count 1", in: page, on: h) }, "counter changed")
-      select(0)
-      check(await waitUntil { table() != nil }, "restored list")
+      check(await waitUntil { clearsBar() }, "the summary clears the bar")
+      await select(0)
+      check(await waitUntil { table() != nil && clearsBar() }, "the restored list clears the bar")
       record(false)
-      typeSearch()
+      typeSearch(routes ? "map" : "")
     }
   }
 }

@@ -21,11 +21,12 @@ internal object AudioPlaybackTest {
     private const val PAUSED = 1
     private const val MUTED = 1 shl 2
     private const val COVERED = 1 shl 6
+    private const val TICKS = 1 shl 8
     private const val SONG = "https://example.org/song.mp3"
 
     private class Row(val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG)
 
-    private class Room(clip: Clip? = null) : AudioActivity() {
+    private class Room(clip: Clip? = null, reports: PlayerReports? = null) : AudioActivity() {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
         var refuses = false
@@ -37,7 +38,7 @@ internal object AudioPlaybackTest {
 
         init {
             services[AudioManager::class.java] = manager
-            bindAudio(clip?.host?.stories) { it }
+            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { it }
             onStart()
         }
 
@@ -83,6 +84,7 @@ internal object AudioPlaybackTest {
         besideAVideo()
         withoutFocus()
         withoutService()
+        events()
         picture()
         remotePicture()
         println("AudioPlaybackTest passed")
@@ -120,6 +122,48 @@ internal object AudioPlaybackTest {
         next.told("start", "return with a new source")
         room.onDestroy()
         check(next.released && room.manager.focus == null)
+    }
+
+    /** Every handler of an `audio`, whose events follow the rules of a video. */
+    private fun events() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        val song = room.open(Row(1, TICKS))
+        heard.strike(song, 250)
+        heard.expect("durationchange 60.0, play, timeupdate 0.25", "a sound")
+        room.connect()
+        room.onStop()
+        heard.expect("", "Home, which the sound outlasts")
+        room.press("Pause")
+        check(!heard.ticking) { "the clock of a paused sound runs" }
+        heard.expect("pause", "system Pause")
+        room.press("Play")
+        heard.expect("play", "system Play")
+        room.onStart()
+        room.send(Row(1, COVERED or TICKS))
+        check(!heard.ticking) { "the clock runs below a page" }
+        room.send(Row(1, TICKS))
+        heard.expect("", "a page over the sound")
+        room.send(Row(1, PAUSED or TICKS))
+        heard.expect("pause", "paused=true")
+        room.send(Row(1, TICKS))
+        song.complete()
+        heard.expect("play, timeupdate 60.0, ended", "the end")
+        room.send(Row(1, PAUSED or TICKS))
+        room.send(Row(1, TICKS))
+        heard.expect("play", "Play after the end")
+        song.fail()
+        heard.expect("error", "a failure")
+        room.send(Row(1, PAUSED or TICKS))
+        room.open(Row(1, TICKS))
+        heard.expect("durationchange 60.0, play", "Play after a failure")
+        room.send()
+        check(!heard.ticking) { "the clock of a sound that left runs" }
+        heard.expect("", "a sound that left")
+        room.manager.granted = false
+        room.open(Row(1, TICKS))
+        heard.expect("durationchange 60.0, pause", "a refused focus")
+        room.onDestroy()
     }
 
     /** The system's controls show the picture of the last address, and only once it is decoded. */

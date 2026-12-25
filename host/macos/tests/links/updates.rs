@@ -16,7 +16,7 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     let chrome = include_str!("../../swift/Chrome.swift");
     let session = include_str!("../../swift/SessionView.swift");
     let menus = include_str!("../../swift/Menus.swift");
-    let windows = include_str!("../../src/links_desktop.rs");
+    let windows = include_str!("../../src/links_window.rs");
     let hooks = include_str!("../../src/updates.rs");
     let (setup, window) = app.split_once("let win = ExactWindow(").unwrap();
     assert!(setup.contains("startMacCalls(earlyView, planData)"));

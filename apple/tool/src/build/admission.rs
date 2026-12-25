@@ -66,7 +66,6 @@ pub(super) fn admit(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(_)
-            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
@@ -84,6 +83,9 @@ pub(super) fn admit(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        if origin.is_some() {
+            own.leave_core(manifest)?;
+        }
         let standalone = !shared_host
             && origin.is_none()
             && selected_canvas.is_none()

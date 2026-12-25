@@ -86,9 +86,13 @@ impl Manifest {
         }))
     }
 
-    /// `watch.sync` and background tasks each need the iPhone app's delegate.
-    pub fn admit_watch_sync(&self) -> Result<(), String> {
+    /// `watch.sync` and background tasks each need the iPhone app's delegate. The sender is
+    /// linked with the core, which an app with a collection does not have.
+    pub fn admit_watch_sync(&self, collection: bool) -> Result<(), String> {
         let syncs = self.watch()?.is_some_and(|watch| !watch.sync.is_empty());
+        if syncs && collection {
+            return Err("An app with a collection cannot send state to its watch app; remove watch.sync from app.json".into());
+        }
         let tasks = self.json["background_tasks"].as_array();
         if syncs && tasks.is_some_and(|tasks| !tasks.is_empty()) {
             return Err(

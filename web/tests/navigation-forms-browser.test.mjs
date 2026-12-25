@@ -64,6 +64,8 @@ const regressions = {
   staleFields: [
     ['derive title = loaded ? (match draft { case some(d) => d.title, case none => originalTitle }) : ""',
       'derive title = match draft { case some(d) => d.title, case none => originalTitle }'],
+    // A request drops its answer when its condition turns false. Without one, the first item stays.
+    ['oneItem(itemId) when itemId != "" as', 'oneItem(itemId) as'],
   ],
   placeholder: [
     ['!pending(item) && !failed(item)', '!failed(item)'],

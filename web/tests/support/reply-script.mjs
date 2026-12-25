@@ -53,8 +53,8 @@ export function withoutStartupRefusal(html) {
 
 export function editActivation(text, changes) {
   const scripts = text.trimStart().startsWith('<')
-    ? [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => ({
-      start: match.index + '<script>'.length, source: match[1],
+    ? [...text.matchAll(/(<script(?: data-exact-route-requests)?>)([\s\S]*?)<\/script>/g)].map(match => ({
+      start: match.index + match[1].length, source: match[2],
     }))
     : [{start: 0, source: text}];
   const activations = scripts.flatMap(({start,source}) => {

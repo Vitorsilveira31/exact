@@ -79,8 +79,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
 }
 
 #[inline(never)]
-pub(super) fn deliver<const SELECT: u32>(
-    session: &mut Session<true, SELECT>,
+pub(super) fn deliver<const DATA: bool, const SELECT: u32>(
+    session: &mut Session<DATA, SELECT>,
     cap: Capability,
     value: exact_core_data::Answer,
     now: Option<f64>,

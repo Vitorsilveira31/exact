@@ -108,6 +108,13 @@ pub(crate) fn whole_count(name: &str, i: usize, arg: &Expr) -> Result<(), TypeEr
 /// digit count is written with `"decimal"` or `"percent"`.
 pub(crate) fn currency_code(args: &[Expr], span: Span) -> Result<(), TypeError> {
     let style = |s: &str| matches!(args.get(1), Some(Expr::Str(style, _)) if style == s);
+    if let (true, Some(extra)) = (style("file"), args.get(2)) {
+        return err(
+            "type-format-style",
+            "`formatNumber(bytes, \"file\")` takes no argument 3: the unit decides the fraction digits, as in `999 KB`, `1.5 MB` and `1.23 GB`",
+            extra.span(),
+        );
+    }
     if let Some(digits @ Expr::Number(..)) = args.get(2) {
         return if style("decimal") || style("percent") {
             Ok(())

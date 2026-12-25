@@ -286,7 +286,7 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   host.destroy();
 });
 
-test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
+test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(
     {},
@@ -295,14 +295,8 @@ test('modules.js command does not leak unhandled rejection when loader rejects p
         throw new Error('module load failed');
       },
     },
-    {},
-    {},
-    {
-      onError: (e) => errors.push(e.message),
-    }
   );
-  host.command('broken', 'share', [{ text: 'hi' }]);
-  await new Promise((r) => setTimeout(r, 120));
+  await host.command('broken', 'share', [{ text: 'hi' }]).catch((e) => errors.push(e.message));
   expect(errors.length).toBe(1);
   expect(errors[0]).toContain('module load failed');
   host.destroy();

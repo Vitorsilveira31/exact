@@ -1,12 +1,11 @@
 use super::*;
 
-/// A test named `fails at N:` has one failure, on line N. `exact verify` runs the same file in
+/// A test named `fails at N:` has one failure, on line N. `exact verify` runs the same files in
 /// `session/verify/src/authored_tests.rs`.
-#[test]
-fn seeded_deferred_fetches_land_when_the_test_releases_them() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/late-replies");
-    let out = exact_test(&app, "app.test.contract");
-    assert_eq!(out.text, "16 tests, 8 failed", "{:?}", out.findings);
+fn run(fixture: &str, summary: &str) -> exact_op::Outcome {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let out = exact_test(&fixtures.join(fixture), "app.test.contract");
+    assert_eq!(out.text, summary, "{:?}", out.findings);
     let mut found = out.findings.iter();
     for (name, failures) in failures(&out) {
         let Some(line) = name.strip_prefix("fails at ") else {
@@ -23,4 +22,65 @@ fn seeded_deferred_fetches_land_when_the_test_releases_them() {
         );
     }
     assert!(found.next().is_none());
+    out
+}
+
+#[test]
+fn seeded_deferred_fetches_land_when_the_test_releases_them() {
+    run("late-replies", "16 tests, 8 failed");
+}
+
+#[test]
+fn seeded_deferred_calls_land_when_the_test_releases_them() {
+    let out = run("held-calls", "15 tests, 5 failed");
+    let tests = out.result["tests"].as_array().unwrap();
+    let replaced = tests.iter().find(|t| {
+        let name = t["name"].as_str().unwrap();
+        name.contains("a replaced read has none")
+    });
+    let inputs = replaced.unwrap()["inputs"].as_array().unwrap();
+    let delivered = inputs.iter().filter(|i| {
+        let input = i.as_str().unwrap();
+        input.starts_with("deliver ")
+    });
+    // Two replies at launch and the newer of the two held ones.
+    assert_eq!(delivered.count(), 3, "{inputs:?}");
+}
+
+#[test]
+fn a_deferral_holds_a_browser_dismissal() {
+    let out = run_fixture(
+        r#"type BrowserResult = { action: string }
+component App:
+  mutation browser as shape BrowserResult
+  action launch:
+    send browser = openBrowser("https://example.org")
+  view:
+    button("Open", press=launch, disabled=pending(browser), testId="open")
+"#,
+        r#"test "dismissed later":
+  defer call "openBrowser"
+  tap "open"
+  tap "@browser" dismissed
+  clock settle
+  expect state browser == none
+  release call "openBrowser"
+  expect state browser.action == "dismissed"
+test "never released":
+  defer call "openBrowser"
+  tap "open"
+  tap "@browser" dismissed
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn a_deferral_of_an_undeclared_call_names_the_declared_ones() {
+    let app = "component App:\n  resource rows = load() as shape string else empty()\n  view:\n    text rows\n";
+    for step in ["defer call", "release call"] {
+        let out = run_fixture(app, &format!("test \"t\"\n  {step} \"loa\"\n"));
+        let why = format!("{step} names undeclared app source \"loa\"; declared app sources: load");
+        assert!(out.findings[0].message.contains(&why), "{:?}", out.findings);
+    }
 }

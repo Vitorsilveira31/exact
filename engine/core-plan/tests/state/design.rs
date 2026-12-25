@@ -17,7 +17,7 @@ fn direct_line_height_choices_follow_only_committed_design_edits() {
         styles: Some(&StyleUnit {
             parse: |plan, binding, value| {
                 if value.as_str() == Some("24px") {
-                    Some(Declaration::Set(StyleValue::Length(-1)))
+                    Some(Declaration::Set(StyleValue::Factor((-1f32).to_bits())))
                 } else {
                     (LINKS.styles.unwrap().parse)(plan, binding, value)
                 }

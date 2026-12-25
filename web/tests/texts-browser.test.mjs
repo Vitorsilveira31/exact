@@ -287,7 +287,7 @@ const speak = tags => {
 // Every call that the native formats are checked with, in every language.
 test.each([
   ['dates', ['formatDate', 'formatDateRange'], ['America/Los_Angeles', 'Pacific/Kiritimati'], 126],
-  ['numbers, times and day labels', ['formatNumber', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 336],
+  ['numbers, lengths, times and day labels', ['formatNumber', 'formatDuration', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 437],
 ])('%s follow the selected table in every time zone', async (name, functions, zones, count) => {
   const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
   const rows = oracle.rows.filter(([, fn]) => functions.includes(fn));

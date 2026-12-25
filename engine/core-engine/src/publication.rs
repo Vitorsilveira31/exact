@@ -40,12 +40,10 @@ fn pane_matches(
 ))]
 type RepeatedSites = core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
 
+type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
+
 pub(super) struct Sites<const SELECT: u32> {
-    // Authored rows never grow. Where the cache is optional, a boxed slice
-    // saves the word its pointer needs.
-    #[cfg(any(not(exact_native), exact_host_appkit, target_os = "linux"))]
-    authored: Vec<(Kind, Site)>,
-    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+    // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
     authored: Box<[(Kind, Site)]>,
     clips: Option<&'static exact_core_plan::ClipUnit>,
     #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
@@ -106,6 +104,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pointer: bool,
+    /// The boxes with a corner that follows the box around, and the code for them.
+    pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -144,6 +144,8 @@ pub(super) struct Defects {
     pub misnumbered: bool,
     /// It leaves the created nodes' side rows out of its revision and the kept tables.
     pub drop_fresh_side: bool,
+    /// It keeps the snap rows of every other node, whatever changed.
+    pub stand: bool,
 }
 
 pub(super) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
@@ -203,8 +205,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (has("style.scroll_snap_type") || has("style.scroll_snap_align"));
         #[cfg(exact_native)]
         let reorder = crate::carried::uses_reorder(_uses);
-        #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
-        let authored = authored.into_boxed_slice();
         Ok(Self {
             clips: links.clips,
             #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
@@ -222,7 +222,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| n.presentation)
                 .map(|resolve| resolve(plan, links.styles.map(|s| s.parse)))
                 .unwrap_or_default(),
-            authored,
+            authored: authored.into_boxed_slice(),
             hidden_text,
             roots,
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
@@ -277,6 +277,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
             pointer: crate::carried::uses_pointer(_uses),
+            concentric: Default::default(),
             #[cfg(exact_native)]
             snap,
             #[cfg(exact_native)]
@@ -615,9 +616,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 Some(Value::Bool(true))
             )
         };
-        let paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
+        let mut paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
             .then(|| core.paint(site.declaration, row, [width, height]))
             .flatten();
+        if let Some(paint) = &mut paint {
+            self.round(core, row, paint);
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();

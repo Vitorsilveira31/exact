@@ -5,8 +5,6 @@ use exact_scene::NativeEvent;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Deliver a page's report. `None` leaves every other native event to its own receiver.
     pub(super) fn frame_event(

@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { sharedSetting } from './component-values.mjs';
-import { countMagentaPixels } from '../routes/covering-descendants.mjs';
+import { decodePng } from '../../../tools/browser/png.mjs';
 import { registerMaterials } from './materials.mjs';
 import { registerRoutedForms } from './routed-forms.mjs';
 import { duoGuest } from './duo-guest.mjs';
@@ -193,6 +193,8 @@ component Field(name: string):
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
       await page.goto(url.href);
+      // The pointer starts at 0,0, over the first button; its hover must end before the clock stops.
+      await page.mouse.move(700, 500);
       await page.clock.install();
       await page.clock.pauseAt(new Date(Date.now() + 1000));
       const open = () => page.locator(':popover-open').allTextContents();
@@ -915,7 +917,13 @@ component App:
         expect(await notes.evaluate(el => el.scrollTop)).toBe(80);
         expect((await detail.boundingBox()).x).toBe(360);
         // The child keeps its layout box even when the pane suppresses paint and input.
-        const painted = async () => countMagentaPixels(await page.screenshot());
+        // Count the solid background only. Smoothed text can have fringes of a similar color.
+        const painted = async () => {
+          const {data} = decodePng(await page.screenshot());
+          let pixels = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 255) pixels++;
+          return pixels;
+        };
         expect(await painted()).toBeGreaterThan(100);
         await page.setViewportSize({width:480,height:640});
         await list.waitFor({state:'hidden'});

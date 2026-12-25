@@ -29,6 +29,15 @@ pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Uikit)
 }
 
+/// The system colours that [`bake_uikit`] writes, each one plus its role in the schema.
+pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u8> {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    let shapes = records.iter().flat_map(|r| &r.record.nodes).filter_map(|n| n.shape.as_ref());
+    let stops = records.iter().flat_map(|r| &r.gradients).flat_map(|g| &g.stops);
+    let paints = shapes.flat_map(|s| [s.fill, s.stroke]).chain(stops.map(|s| s.paint));
+    paints.filter_map(|p| if let record::Paint::System(role) = p { Some(role) } else { None }).collect()
+}
+
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
 /// A zero byte count names an earlier site instead. Paint row sites are relative to the root.
 /// Refusals are collected before any bytes are published.

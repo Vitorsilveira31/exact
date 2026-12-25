@@ -481,6 +481,12 @@ extension SessionView {
       while let id = pending.popLast() {
         guard frameSet.insert(id).inserted else { continue }
         frames.append(id)
+        #if NAVIGATION
+          // Another page or another width can have another bar. What stands beside it follows.
+          if let page = entryByNode[id] {
+            pending += snapshot.children(page.outlet).filter { entryByNode[$0] == nil }
+          }
+        #endif
         // A retained view moves its children with it.
         if views[id] == nil || replacedSet.contains(id) {
           pending.append(contentsOf: snapshot.children(id).reversed())
@@ -1132,8 +1138,19 @@ extension SessionView {
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
+      // A navigation bar takes its height from the viewport. The app lays out what stands beside
+      // the pages in what is left, so it starts there too.
+      func besidePage(_ node: UInt32) {
+        guard let outlet = viewportOutlet, snapshot.parent(node) == Int64(outlet),
+          entryByNode[node] == nil
+        else { return }
+        let content = contentRect
+        frame.origin.x += content.minX
+        frame.origin.y += content.minY
+      }
       if parent == nil { parent = arrangedParent(self, id) ?? resultParent(self, id) }
       if parent == nil { entryPlacement(id) }
+      if parent == nil { besidePage(id) }
     #endif
     var anchor: Int64 = -1
     while parent == nil && at >= 0 {
@@ -1148,6 +1165,7 @@ extension SessionView {
         #if NAVIGATION
           parent = resultParent(self, UInt32(at))
           if parent == nil { entryPlacement(UInt32(at)) }
+          if parent == nil { besidePage(UInt32(at)) }
         #endif
       }
       at = snapshot.parent(at)
@@ -1446,3 +1464,4 @@ private func applyFoldLayout<T: UIView>(
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
+private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

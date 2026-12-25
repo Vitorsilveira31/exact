@@ -1207,6 +1207,21 @@ impl crate::CoreSession {
         }) == Some(true)
     }
 
+    /// Whether the edits since the last publication change a node's properties. Its text and
+    /// its layout, `display` included, are not among them.
+    pub fn pending_property_change(&self, id: SlotId) -> bool {
+        let edits = &self.scene.pending.edits;
+        edits.at(id.slot, |h| {
+            let record = edits.read_row(h);
+            let old = record.original.borrow();
+            let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
+                return true;
+            };
+            let (old, new) = (old.get(), new.get());
+            old.properties != new.properties
+        }) == Some(true)
+    }
+
     /// Whether the next delta can be taken without waiting for a receipt.
     pub fn has_revision(&self) -> bool {
         self.scene.flight.is_none() && self.scene.pending.any()

@@ -350,6 +350,9 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    /// Why the last measurement was refused, in a development build.
+    #[cfg(exact_names_issuers)]
+    pub(super) measure_error: Option<String>,
 }
 
 impl TurnLog {
@@ -581,27 +584,6 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             .is_some_and(|(e, _)| modal(e))
     }
 
-    pub(super) fn slot_inert(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
-        if SELECT & CARRIED == 0 {
-            return false;
-        }
-        let inert = PropId::Inert as u16;
-        let mut cur = Some(slot);
-        while let Some(id) = cur {
-            let Some(row) = reader.get(id) else {
-                break;
-            };
-            if row.properties.flag(inert) == Some(true) {
-                return true;
-            }
-            if self.is_active_modal_slot(reader, id) {
-                return false;
-            }
-            cur = row.layout.and_then(|l| l.parent);
-        }
-        false
-    }
-
     pub(super) fn slot_disabled(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
         if SELECT & CARRIED == 0 {
             return false;
@@ -624,7 +606,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         bool,
         Option<Vec<(SlotId, stacking::Inputs)>>,
     ) {
-        let change = based
+        let mut change = based
             .then(|| match EDITS {
                 true => core.pending_change(),
                 false => core.pending_updates().map(|updated| PendingChange {
@@ -633,6 +615,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                 }),
             })
             .flatten();
+        if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
+            let changed = change.as_mut().map(|change| &mut change.updated);
+            self.sites
+                .add_concentric(core, numbers, self.last.as_ref().zip(changed));
+        }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
             let last = self.last.as_ref();
@@ -722,8 +709,6 @@ pub(super) struct TestState {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> KeptAnswers
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
         self.open_kept_scoped(url, kept, None)

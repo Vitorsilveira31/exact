@@ -1,8 +1,8 @@
 //! Android colour scopes and the names reachable from an open colour declaration.
 use super::{
     fixed_role_pair, literal_pair, parse_in_column, roles, set_binding_style,
-    supports_colour_roles, BindingKey, BindingsRow, ColorValue, Column, Declaration, Plan, StyleId,
-    StyleProps, Value,
+    supports_colour_roles, theme_colour_value, BindingKey, BindingsRow, ColorValue, Column,
+    Declaration, Plan, StyleId, StyleProps, Value,
 };
 
 /// A computed colour can return a system role through an optional argument
@@ -93,7 +93,7 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
 }
 
 fn caret_role(plan: &Plan, word: &str) -> Option<u8> {
-    let id = roles::role(word)?;
+    let id = roles::role(theme_colour_value(plan, word).unwrap_or(word))?;
     fixed_role_pair(plan, roles::role_of(id)?.name)
         .is_none()
         .then_some(id + 1)

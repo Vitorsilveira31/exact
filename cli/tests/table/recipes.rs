@@ -206,19 +206,7 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "web" | "macos" | "ios" | "--strict") {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            continue;
-        }
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("setLocale")
-                    && d.message.contains("let the host choose")),
-            "{host}: {:?}",
-            out.findings
-        );
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -292,12 +280,59 @@ fn a_live_weekday_takes_the_language_of_the_app() {
     let day = r#"formatDate(day, 0, "weekday-narrow")"#;
     for call in [day, r#"formatDay(0, 0, 0, "day")"#] {
         std::fs::write(app.0.join("app.contract"), source(call)).unwrap();
-        for host in ["ios", "macos", "web", "android", "linux"] {
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
             let out = exact_cli::run(&["check".into(), host.into()], &app.0);
-            let code = i32::from(matches!(host, "android" | "linux"));
-            assert_eq!(out.exit_code, code, "{host}, {call}: {:?}", out.findings);
+            assert_eq!(out.exit_code, 0, "{host}, {call}: {:?}", out.findings);
         }
     }
+}
+
+#[test]
+fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Saved","app":{"id":"dev.exact.saved","name":"Saved"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/fr.json", b"{}"),
+        (
+            "app.contract",
+            br#"component App:
+  state sizes = [1500000, 999]
+  derive spent = sizes.length * 1830000
+  action save:
+    sizes = sizes.concat([1228500000])
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for size in sizes key=size.toString():
+        text formatNumber(size, "file") testId=`size-${size}`
+      text formatNumber(sum(sizes), "file") testId="total"
+      text formatDuration(spent, "short") aria-label=formatDuration(spent, "long") testId="spent"
+      button "Save" press=save testId="save"
+      button "French" press=choose("fr") testId="fr"
+"#,
+        ),
+        (
+            "app.test.contract",
+            "test \"units\":\n  expect text \"size-999\" == \"999 bytes\"\n  \
+             expect text \"total\" == \"1.5 MB\"\n  tap \"save\"\n  \
+             expect text \"total\" == \"1.23 GB\"\n  \
+             expect text \"spent\" == \"1 hr 31 min\"\n  tap \"fr\"\n  \
+             expect text \"size-999\" == \"999\u{a0}octets\"\n  \
+             expect text \"total\" == \"1,23\u{202f}Go\"\n  \
+             expect text \"spent\" == \"1\u{202f}h et 31\u{a0}min\"\n"
+                .as_bytes(),
+        ),
+    ]);
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = exact_cli::run(&["test".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
 #[test]

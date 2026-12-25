@@ -1,5 +1,37 @@
 import AppKit
 
+/// AppKit's date field always shows a date, so a button stands in for it while there is none.
+@MainActor func macDateView(_ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView {
+  let value = PickerValue(.day, text: scene.text(id), bounds: scene.row(id, .formcontrol))
+  let view: NSView =
+    value.valid
+    ? old as? MacDatePicker ?? MacDatePicker(frame: .zero)
+    : old as? MacDayButton ?? MacDayButton(frame: .zero)
+  if view !== old, let old, old.window?.firstResponder === old {
+    // The focus stays on the input once the new view is in its place. Until then the window
+    // has it, or the session view in a key window.
+    RunLoop.main.perform(inModes: [.common]) { [weak view] in
+      MainActor.assumeIsolated {
+        guard let view, let window = view.window,
+          window.firstResponder === window || window.firstResponder is SessionView
+        else { return }
+        window.makeFirstResponder(view)
+      }
+    }
+  }
+  return view
+}
+
+final class MacDayButton: MacTimePicker {
+  override var kind: PickerValue.Kind { .day }
+  override var symbol: String { "calendar" }
+
+  override func open(_ field: NSDatePicker) {
+    field.datePickerStyle = .clockAndCalendar
+    field.datePickerElements = .yearMonthDay
+  }
+}
+
 @MainActor
 final class MacDatePicker: NSDatePicker {
   private(set) var nodeId: UInt32 = 0

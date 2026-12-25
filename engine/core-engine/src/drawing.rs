@@ -217,8 +217,6 @@ fn check_scale(scale: f64) -> Result<(), String> {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Check the complete candidate without disturbing the current frame or its work.
     pub fn prepare_presentation(
@@ -226,12 +224,13 @@ where
         plan: Plan,
     ) -> Result<DrawingPresentation<DATA, SELECT>, String> {
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.core.links)?;
-        let sites = publication::Sites::new(shared.clone(), admitted.used(), self.core.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.core.admitted.links())?;
+        let sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.core.admitted.links())?;
         let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
             self.core.plan.clone(),
             shared,
-            self.core.links,
+            *self.core.admitted.links(),
         )?;
         let session = self.core.session_id();
         Ok(DrawingPresentation {
@@ -254,7 +253,11 @@ where
         core.session
             .as_mut()
             .ok_or("Open the drawing first.")?
-            .apply_presentation(prepared.edit, core.links, &core.view.sites.roots)?;
+            .apply_presentation(
+                prepared.edit,
+                *core.admitted.links(),
+                &core.view.sites.roots,
+            )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
         prepared.sites.drawn_bars = core.view.sites.drawn_bars;
         #[cfg(exact_canvas_images)]
@@ -634,7 +637,7 @@ where
         let [_, _, width, height] = core.host_frame(&row);
         use exact_core_plan::paint::ScopeColor;
         let role = layout.text.role_ink()
-            && engine.links.style_column == Some(exact_core_plan::StyleColumn::Neutral);
+            && engine.admitted.links().style_column == Some(exact_core_plan::StyleColumn::Neutral);
         let (mut scheme, mut accent) = (None, ScopeColor::Inherit);
         let styles = session.style_reader();
         if styles.has_canvas_colour_scopes() && (layout.text.paired_ink() || role) {
@@ -996,8 +999,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Engine
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     type Capability = DrawingCapability;
 
@@ -1178,8 +1179,6 @@ where
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> InsetViewport
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
         self.update_viewport(|core| core.resize_with_insets(viewport, insets))
@@ -1198,8 +1197,6 @@ where
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     exact_engine_api::EnvViewport for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
         self.resize_placed(sample, 0.)
@@ -1208,8 +1205,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
         self.refresh();
@@ -1283,8 +1278,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     forward_methods! { CoreDrawing;
         fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
@@ -1296,16 +1289,12 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     forward_engine!(shown CoreDrawing);
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     lifecycle::CoreLifecycle for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     forward_methods! { CoreDrawing;
         fn lifecycle_session(&self) -> u64;
@@ -1323,8 +1312,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws
     for Lifecycle<CoreDrawing<DATA, EDITS, ROUTES, SELECT>>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
         if self.is_suspended() {
@@ -1361,8 +1348,6 @@ where
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     Lifecycle<CoreDrawing<DATA, EDITS, ROUTES, SELECT>>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn acknowledge_canvas_dialogs(
         &mut self,

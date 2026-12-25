@@ -183,6 +183,8 @@ pub struct ColdContext<'a> {
     pub intrinsic_memos: &'a mut WidthMemos,
     pub prev: Option<FragmentId>,
     transient_decline: bool,
+    /// A box that this resize had to lay out and whose styles the fast path does not take.
+    misfit: Option<NodeKey>,
     recording: bool,
     /// Whether boundaries patched in place since `prev` was accepted are looked for.
     patches: bool,
@@ -336,6 +338,14 @@ impl<'a> ColdContext<'a> {
         let outer = self.general_held;
         self.general_held |= hold;
         outer
+    }
+
+    /// The fast path declines `node` for its styles or those of its children.
+    #[inline]
+    pub fn note_misfit(&mut self, node: NodeKey) {
+        if self.recording && self.resizes() {
+            self.misfit = Some(node);
+        }
     }
 
     /// Whether the turn only resizes a root.
@@ -572,7 +582,7 @@ impl<'a> ColdContext<'a> {
         self.state
             .caches
             .observation(&node)
-            .filter(|o| o.accepted() == self.prev && !o.mixed())
+            .filter(|o| o.accepted() == self.prev && !o.mixed() && !o.left())
             .map(|o| o.run_serial)
             .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
     }
@@ -785,33 +795,67 @@ pub(crate) struct Declined {
     /// The declines in a row, counted to 7.
     streak: u8,
     left: u8,
+    /// The generation of the styles that make the fast path decline the box in every resize.
+    misfit: Option<u64>,
 }
 
 impl JobState {
-    /// Whether the fast path leaves out `node`. A long list may still be patched.
-    fn leaves_out(&mut self, node: NodeKey, children: usize) -> bool {
-        if self.declined.is_empty() || children >= 16 {
+    /// Whether the fast path leaves out the box that `q` asks. A long list may still be patched,
+    /// and what is in a box that keeps its width, as in `prev`, often needs no layout.
+    fn leaves_out(
+        &mut self,
+        tree: &dyn LayoutTree,
+        q: &Question,
+        prev: Option<FragmentId>,
+    ) -> bool {
+        let node = q.node;
+        if self.declined.is_empty() {
             return false;
         }
-        match self.declined.get_mut(&node) {
-            Some(Declined { left, .. }) if *left > 0 => {
-                *left -= 1;
-                true
+        let Some(declined) = self.declined.get_mut(&node) else {
+            return false;
+        };
+        if let QuestionKind::Layout(space) = &q.kind {
+            let keeps_width = |prev| {
+                let (id, epoch) = self.arena.with(prev, |f| f.key);
+                let old = self.arena.space(id);
+                epoch == tree.epoch(node)
+                    && (old.fixed[0], old.available[0]) == (space.fixed[0], space.available[0])
+            };
+            if self.deferred.resizes
+                && declined.misfit.is_some()
+                && declined.misfit == tree.natural_gen()
+                && !prev.is_some_and(keeps_width)
+            {
+                return true;
             }
-            _ => false,
         }
+        let left_out = declined.left > 0 && tree.children(node).len() < 16;
+        declined.left -= u8::from(left_out);
+        left_out
     }
 
     /// From the fourth decline in a row on, 1, 3, 7 and then 15 layouts are left out. The box,
     /// or what it holds, may have changed since.
     fn note_decline(&mut self, node: NodeKey) {
-        let before = self
-            .declined
-            .get(&node)
-            .map_or(0, |declined| declined.streak);
-        let streak = (before + 1).min(7);
+        let declined = self.declined.get_or_insert_with(node, Declined::default);
+        let streak = (declined.streak + 1).min(7);
         let left = (1 << streak.saturating_sub(3)) - 1;
-        self.declined.insert(node, Declined { streak, left });
+        (declined.streak, declined.left) = (streak, left);
+    }
+
+    /// `asked` was declined for `misfit` in it. The boxes between them would be tried in turn,
+    /// in this resize and the next, each time as far as `misfit`.
+    #[cold]
+    fn note_misfit(&mut self, tree: &dyn LayoutTree, misfit: NodeKey, asked: NodeKey) {
+        let gen = tree.natural_gen();
+        let mut at = Some(misfit);
+        while let Some(node) = at {
+            self.declined
+                .get_or_insert_with(node, Declined::default)
+                .misfit = gen;
+            at = tree.parent(node).filter(|_| node != asked);
+        }
     }
 }
 
@@ -1085,7 +1129,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     self.state
                         .caches
                         .get(&q.node)?
-                        .latest_layout(self.tree.epoch(q.node))
+                        .latest_answer(self.tree.epoch(q.node))
                 })
                 .flatten()
         };
@@ -1094,10 +1138,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             && (!work.record_observations || record_tx_cold)
             && (matches!(q.kind, QuestionKind::Intrinsic(_))
                 || !work.cold_declined.contains(&q.node))
-            && !(record_tx_cold
-                && self
-                    .state
-                    .leaves_out(q.node, self.tree.children(q.node).len()));
+            && !(record_tx_cold && self.state.leaves_out(self.tree, q, prev_for_node));
         let arena = self.state.arena.clone();
         let ctx = StepContext {
             prior: None,
@@ -1140,6 +1181,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             intrinsic_memos: &mut intrinsic_memos,
             prev: prev_for_node,
             transient_decline: false,
+            misfit: None,
             recording: record_tx_cold && allow_cold,
             patches: any_patched,
             bookmarks: true,
@@ -1163,12 +1205,16 @@ impl<T: LayoutTree> Asking<'_, T> {
             match &res {
                 Some(Ok(_)) => {
                     used_cold = true;
-                    if !cold.state.declined.is_empty() {
-                        cold.state.declined.remove(&q.node);
+                    // A box may be placed again as it was, whatever its styles.
+                    if let Some(declined) = cold.state.declined.get_mut(&q.node) {
+                        (declined.streak, declined.left) = (0, 0);
                     }
                 }
                 None if !transient && can_memo_decline(&q.kind) => {
                     cold.mark_declined(q.node);
+                    if let Some(misfit) = cold.misfit {
+                        cold.state.note_misfit(self.tree, misfit, q.node);
+                    }
                     if cold.recording {
                         cold.state.note_decline(q.node);
                     }

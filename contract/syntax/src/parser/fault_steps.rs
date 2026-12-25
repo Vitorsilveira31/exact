@@ -121,8 +121,8 @@ impl Parser<'_> {
         })
     }
 
-    /// `defer` and `release`, for a view's event and for the replies to a mutation or to
-    /// HTTP requests.
+    /// `defer` and `release`, for a view's event and for the replies to a mutation, to
+    /// HTTP requests or to calls.
     pub(super) fn defer_step(&mut self, word: &str, span: Span) -> R<Step> {
         let defer = word == "defer";
         if self.at_ident("send") {
@@ -145,10 +145,25 @@ impl Parser<'_> {
                 span,
             });
         }
+        if self.at_ident("call") {
+            self.next();
+            let what = "the declared app source's name";
+            let source = self.launch_str(&format!("{word} call"), what)?;
+            return Ok(if defer {
+                Step::DeferCall { source, span }
+            } else {
+                let times = self.release_count("release call")?;
+                Step::ReleaseCall {
+                    source,
+                    times,
+                    span,
+                }
+            });
+        }
         if !self.at_ident("fetch") {
             return self.err(
                 "syntax-expected-step",
-                format!("`{word}` takes `send`, `fetch` or `emit`"),
+                format!("`{word}` takes `send`, `fetch`, `call` or `emit`"),
             );
         }
         self.next();
@@ -160,17 +175,21 @@ impl Parser<'_> {
                 span,
             });
         }
-        let times = if self.at_ident("times") {
-            Some(self.step_count("release fetch", "how many replies to deliver")?)
-        } else {
-            None
-        };
+        let times = self.release_count("release fetch")?;
         Ok(Step::ReleaseFetch {
             prefix,
             method,
             times,
             span,
         })
+    }
+
+    fn release_count(&mut self, word: &str) -> R<Option<u32>> {
+        if !self.at_ident("times") {
+            return Ok(None);
+        }
+        self.step_count(word, "how many replies to deliver")
+            .map(Some)
     }
 
     fn failure_kind<T>(&mut self, allowed: &str, named: impl FnOnce(&str) -> Option<T>) -> R<T> {

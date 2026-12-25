@@ -1,9 +1,9 @@
 //! What the window is told about each `iframe` (LLP 1271.009). No WebView2 runs here.
 #![cfg(feature = "web")]
 mod support;
-use exact_linux::Rect;
+use exact_linux::{host::pages::Ask, Rect};
 use exact_windows::{
-    frames::{Measured, Shown},
+    frames::{Content, Heard, Measured, Shown},
     Display, Input,
 };
 use exact_windows_api::describe;
@@ -12,7 +12,12 @@ use std::{path::Path, sync::Arc};
 use support::*;
 
 fn page() -> Display<Standard> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame");
+    open("frame")
+}
+
+fn open(fixture: &str) -> Display<Standard> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root = root.join(fixture);
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let plan = contract::compile(&source).unwrap();
     launch(&root, describe(&root, false).unwrap(), plan, None, || {})
@@ -24,13 +29,26 @@ fn shown(display: &mut Display<Standard>, name: &str) -> Shown {
     all.iter().find(|s| s.node == node).unwrap().clone()
 }
 
+fn html(shown: &Shown) -> &str {
+    match &shown.content {
+        Content::Html(html) => html,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn measure(display: &mut Display<Standard>, shown: &Shown, height: f32) {
     let (document, width) = (shown.document, shown.width);
-    let message = display.targets().measured(Measured {
+    let inside = (shown.area.w as f32, height);
+    let measured = Measured {
         document,
         width,
-        inside: (shown.area.w as f32, height),
-    });
+        inside,
+    };
+    hear(display, Heard::Measured(measured));
+}
+
+fn hear(display: &mut Display<Standard>, heard: Heard) {
+    let message = display.targets().heard(heard);
     display.deliver(message, |frame, _| Ok(frame)).unwrap();
 }
 
@@ -52,13 +70,13 @@ fn seeded_a_frame_shows_its_document_where_the_page_puts_it() {
         (x + 1, y + 1, w - 2)
     );
     assert_eq!(terms.width, w as f32);
-    let html = terms.html.unwrap();
-    assert!(html.starts_with(
+    let text = html(&terms);
+    assert!(text.starts_with(
         "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"
     ));
-    assert!(html.contains("Terms of use"), "{html}");
+    assert!(text.contains("Terms of use"), "{text}");
     let note = shown(&mut app, "note");
-    assert!(note.html.unwrap().ends_with("<p>First note"));
+    assert!(html(&note).ends_with("<p>First note"));
 
     // The scroll port cuts the frame. Moving it opens nothing again.
     send(&mut app, Input::Wheel(50, 50, 30.));
@@ -97,7 +115,7 @@ fn seeded_load_runs_once_for_each_document() {
     click(&mut app, "replace");
     let next = shown(&mut app, "note");
     assert_ne!(next.document, note.document);
-    assert!(next.html.as_ref().unwrap().ends_with("<p>Second note"));
+    assert!(html(&next).ends_with("<p>Second note"));
     // The first document has gone, so what the window measured there says nothing.
     measure(&mut app, &note, 60.);
     assert!(says(&mut app, "Notes 1"));
@@ -106,7 +124,7 @@ fn seeded_load_runs_once_for_each_document() {
 
     // A computed address opens nothing outside the app.
     click(&mut app, "spoil");
-    assert_eq!(shown(&mut app, "note").html, None);
+    assert_eq!(shown(&mut app, "note").content, Content::Nothing);
 }
 
 #[test]
@@ -142,4 +160,77 @@ fn seeded_what_lies_over_a_frame_is_cut_out_of_it() {
     click(&mut app, "yes");
     assert_eq!(shown(&mut app, "terms"), terms);
     assert!(says(&mut app, "Notes 1"));
+}
+
+#[test]
+fn seeded_a_document_with_scripts_talks_with_the_app() {
+    let mut app = open("talk");
+    let talk = shown(&mut app, "talk");
+    let text = html(&talk);
+    assert!(text.contains("script-src 'unsafe-inline'") && text.contains("chrome.webview"));
+    let still = shown(&mut app, "still");
+    assert!(talk.scripts && !still.scripts);
+    assert!(!html(&still).contains("script"));
+
+    hear(&mut app, Heard::Said(talk.document, "ready".into()));
+    assert!(says(&mut app, "Last: ready") && says(&mut app, "Heard 1"));
+    click(&mut app, "greet");
+    let post = |document, text: &str| (document, Ask::Post(text.into()));
+    assert_eq!(app.asks(), [post(talk.document, "hello")]);
+    assert!(app.asks().is_empty());
+
+    // What one action posts goes to the document that it opens. One without scripts hears nothing.
+    let first = shown(&mut app, "note").document;
+    click(&mut app, "replace");
+    let posts = app.asks();
+    let second = shown(&mut app, "note").document;
+    assert_ne!(first, second);
+    assert_eq!(posts, [post(second, "one"), post(second, "two")]);
+    hear(&mut app, Heard::Said(first, "late".into()));
+    assert!(says(&mut app, "Heard 1"));
+    hear(&mut app, Heard::Said(second, "new".into()));
+    assert!(says(&mut app, "Last: new"));
+    click(&mut app, "spoil");
+    let spoiled = shown(&mut app, "note");
+    assert!(spoiled.content == Content::Nothing && !spoiled.scripts);
+    assert!(app.asks().is_empty());
+
+    hear(&mut app, Heard::Closed(talk.document));
+    assert!(says(&mut app, "Ended 1"));
+}
+
+#[test]
+fn seeded_reload_loads_a_web_page_or_a_document_again() {
+    let mut app = open("pages");
+    let page = shown(&mut app, "page");
+    assert_eq!(page.content, Content::Web("https://pages.test/one".into()));
+    assert!(page.scripts);
+    hear(&mut app, Heard::Loaded(page.document));
+    assert!(says(&mut app, "Loaded 1"));
+
+    // The browser knows where the person has gone since, so the window reloads the page.
+    click(&mut app, "again");
+    click(&mut app, "fresh");
+    let ask = |whole| (page.document, Ask::Reload { whole });
+    assert_eq!(app.asks(), [ask(false), ask(true)]);
+    assert_eq!(shown(&mut app, "page"), page);
+    hear(&mut app, Heard::Loaded(page.document));
+    assert!(says(&mut app, "Loaded 2"));
+
+    click(&mut app, "second");
+    let next = shown(&mut app, "page");
+    assert_ne!(next.document, page.document);
+    hear(&mut app, Heard::Loaded(page.document));
+    assert!(says(&mut app, "Loaded 2"));
+
+    // A document of the app opens anew.
+    let note = shown(&mut app, "note");
+    measure(&mut app, &note, 40.);
+    assert!(says(&mut app, "Notes 1"));
+    click(&mut app, "renote");
+    assert!(app.asks().is_empty());
+    let again = shown(&mut app, "note");
+    assert!(again.document != note.document && again.content == note.content);
+    measure(&mut app, &again, 40.);
+    assert!(says(&mut app, "Notes 2"));
 }

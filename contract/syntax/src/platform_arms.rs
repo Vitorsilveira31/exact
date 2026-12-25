@@ -19,7 +19,7 @@ enum Fact {
     Page,
     /// Its `platform`.
     Platform,
-    /// Whether the platform is a named one.
+    /// Whether a condition on the platform holds.
     Is(bool),
 }
 
@@ -176,7 +176,10 @@ impl Platform<'_> {
     }
 
     /// The fact that `expr` holds: a name, `page.platform`, a comparison of it by `==` or `!=` with
-    /// the operands in either order, or its opposite by `!`.
+    /// the operands in either order, or decided conditions under `!`, `&&` and `||`.
+    ///
+    /// The right operand of `&&` and `||` counts only where it runs. An undecided left operand always
+    /// runs and can trap, so it leaves the condition undecided.
     fn fact(&self, expr: &Expr, facts: &Facts) -> Option<Fact> {
         match expr {
             Expr::Ident(name, _) => facts.get(name).copied(),
@@ -187,6 +190,13 @@ impl Platform<'_> {
                 Fact::Is(holds) => Some(Fact::Is(!holds)),
                 Fact::Page | Fact::Platform => None,
             },
+            Expr::Binary(op @ (BinOp::And | BinOp::Or), left, right, _) => {
+                match self.fact(left, facts)? {
+                    Fact::Is(holds) if holds == (*op == BinOp::Or) => Some(Fact::Is(holds)),
+                    Fact::Is(_) => self.fact(right, facts),
+                    Fact::Page | Fact::Platform => None,
+                }
+            }
             Expr::Binary(op @ (BinOp::Eq | BinOp::Ne), left, right, _) => {
                 let ((Expr::Str(name, _), read) | (read, Expr::Str(name, _))) = (&**left, &**right)
                 else {
@@ -364,13 +374,51 @@ mod tests {
             ),
             ("  resource page = facts() as shape Page\n", "page.platform == \"web\""),
             (DEVICE, "page.platform == \"wbe\""),
-            (DEVICE, "page.platform == \"web\" || true"),
+            // The first operand runs, and it could trap.
+            (DEVICE, "ready || page.platform == \"web\""),
+            (DEVICE, "ready && page.platform == \"ios\""),
+            (DEVICE, "page.platform == \"web\" && ready"),
+            (DEVICE, "page.platform == \"ios\" || ready"),
             (DEVICE, "page.shell == \"web\""),
         ] {
             let file = parse(&format!(
                 "{declared}  view:\n    column:\n      if {condition}:\n        text \"a\"\n"
             ));
             assert_eq!(shown(&file, "web"), None, "{declared}{condition}");
+        }
+    }
+
+    #[test]
+    fn a_compound_condition_is_decided_by_the_operands_that_run() {
+        for (condition, web, ios) in [
+            ("ios || page.platform == \"android\"", "no", "yes"),
+            ("!(ios || page.platform == \"android\")", "yes", "no"),
+            (
+                "page.platform != \"ios\" && \"android\" != page.platform",
+                "yes",
+                "no",
+            ),
+            // The second operand runs on one of the two.
+            ("ios && ready", "no", "if yes no"),
+            ("!ios || ready", "yes", "if yes no"),
+            ("ios && (ready || ios)", "no", "if yes no"),
+        ] {
+            let file = parse(&format!(
+                "{DEVICE}  state ready = true
+  derive ios = page.platform == \"ios\"
+  view:
+    column:
+      if {condition}:
+        text \"yes\"
+      else:
+        text \"no\"
+      if page.platform == \"web\":
+        text \"end\"
+"
+            ));
+            let web = format!("{web} end");
+            assert_eq!(shown(&file, "web"), Some(web), "{condition}");
+            assert_eq!(shown(&file, "ios").as_deref(), Some(ios), "{condition}");
         }
     }
 

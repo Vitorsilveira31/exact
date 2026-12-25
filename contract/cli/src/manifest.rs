@@ -16,6 +16,7 @@ pub use web_routes::{
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
+mod channels;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -229,7 +230,11 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    || (ios_development && (m.frame_health_core() || m.json.get("watch").is_some()))
+                    // The prebuilt iOS hosts link no sign-in, account collection or watch app.
+                    || (ios_development
+                        && (m.frame_health_core()
+                            || m.json.get("auth").is_some()
+                            || m.json.get("watch").is_some()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }
@@ -486,11 +491,14 @@ impl Manifest {
         Ok(icon.map(|(_, bytes)| bytes))
     }
 
-    /// Decode each PNG in `icons` that a build for `host` packages. Apple's reader draws what it
-    /// can of a damaged one and reports nothing.
-    pub fn check_icons(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+    /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
+    /// reader draws what it can of a damaged one and reports nothing.
+    pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
         let packaged = match host {
-            "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
+            "android" => {
+                self.notification_channels(app_dir)?;
+                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+            }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
             // A stamped app and a site take every listed PNG that is there.
             "ios" | "web" => {
@@ -520,6 +528,17 @@ impl Manifest {
         })
     }
 
+    /// Read a file that `app.json` names inside the app's folder.
+    fn read_app_file(app_dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+        let unread = |e: std::io::Error| format!("cannot be read: {e}");
+        let file = app_dir.join(path).canonicalize().map_err(unread)?;
+        let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root) {
+            return Err("is outside the app's folder".into());
+        }
+        std::fs::read(file).map_err(unread)
+    }
+
     fn largest_png(
         &self,
         app_dir: &Path,
@@ -537,13 +556,7 @@ impl Manifest {
                 continue;
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
-            let file = app_dir.join(path).canonicalize();
-            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(root) {
-                return Err(refuse("is outside the app's folder"));
-            }
-            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
             // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
             let width = bytes
                 .get(16..20)

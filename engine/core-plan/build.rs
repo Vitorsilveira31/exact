@@ -76,7 +76,7 @@ macro_rules! admission {
                 .collect()
         }
 
-        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool) -> String {
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -149,6 +149,7 @@ macro_rules! admission {
             let order = styles.contains(&StyleId::Order);
             let text_fit = styles.contains(&StyleId::Fit);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (results || $key != "table.route_results")
                 && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
@@ -344,6 +345,7 @@ fn main() {
             field_events,
             metadata,
             selected.dates,
+            selected.route_results,
         ),
     )
     .unwrap();

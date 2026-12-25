@@ -77,6 +77,13 @@ pub fn pixel_line_height(px: f32) -> Option<V> {
     crate::layout_seam::point_units(px).ok().map(V::Length)
 }
 
+/// `px` of room between lines that keep their height. It is a length less than zero, the
+/// complement of its 1/64 px, so that no room also leaves the lines alone.
+pub fn line_gap(px: f32) -> Option<V> {
+    let room = crate::layout_seam::point_units(px).ok()?;
+    (room <= super::named::MAX_ROOM).then_some(V::Length(!room))
+}
+
 fn text_number(number: &str) -> Option<f32> {
     // Rust accepts a trailing decimal point, including before an exponent. CSS requires a digit.
     if number.split(['e', 'E']).next()?.ends_with('.') {

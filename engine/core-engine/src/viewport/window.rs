@@ -8,8 +8,6 @@ pub(super) fn clearance(raw: SafeAreaInsets) -> SafeAreaInsets {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> InsetViewport
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn resize_with_window_insets(
         &mut self,

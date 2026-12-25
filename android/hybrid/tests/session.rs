@@ -5,7 +5,25 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_native, exact_geometry_observers))]
+#[path = "session/sizes.rs"]
+mod sizes;
 mod wire;
+
+#[cfg(not(all(exact_native, exact_geometry_observers)))]
+#[test]
+fn a_host_without_the_size_reports_refuses_a_listener() {
+    let source = "component App:\n  state w = 0\n  action sized(width: number, height: number):\n    w = width\n  view:\n    view height=4 resize=sized\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let booted = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure);
+    let refusal = booted.err().expect("nothing would report the size");
+    assert!(refusal.contains("exact_geometry_observers"), "{refusal}");
+}
 
 const LIST_APP: &str = r##"
 type Row = {
@@ -935,8 +953,49 @@ fn status_style_reaches_the_window_without_a_fill_change() {
 #[cfg(exact_native)]
 fn outer_shadow_changes_without_a_fill_change() {
     let frames = toggle_frames(r##"box-shadow=(on ? "0 12px 22px #06445AC0" : "none")"##);
-    let expected = Some(([0., 12., 22., 0.], 0xc006445a));
-    assert_eq!(frames.map(|n| n.shadow), [expected, None, expected]);
+    let expected = vec![(false, [0., 12., 22., 0.], 0xc006445a)];
+    let expected = [expected.clone(), vec![], expected];
+    assert_eq!(frames.map(|n| n.shadows), expected);
+}
+
+#[test]
+#[cfg(exact_native)]
+fn every_shadow_layer_arrives_in_order() {
+    let frames = toggle_frames(
+        r##"box-shadow=(on ? "0 1px 2px #000, inset 1px 2px 3px 4px #06445AC0, 0 0 0 6px #fff" : "inset 0 0 8px #000")"##,
+    );
+    let layers = vec![
+        (false, [0., 1., 2., 0.], 0xff000000),
+        (true, [1., 2., 3., 4.], 0xc006445a),
+        (false, [0., 0., 0., 6.], 0xffffffff),
+    ];
+    let inset = vec![(true, [0., 0., 8., 0.], 0xff000000)];
+    let expected = [layers.clone(), inset, layers];
+    assert_eq!(frames.map(|n| n.shadows), expected);
+}
+
+#[test]
+#[cfg(exact_native)]
+fn border_patterns_arrive_between_shadows_and_hit_slop() {
+    let frames = toggle_frames(
+        r##"border="2px dashed #000" border-left-style=(on ? "dotted" : "solid") border-top-style=(on ? "dashed" : "none") box-shadow="0 1px 2px #000" -exact-hit-slop="4px""##,
+    );
+    let slop = Some([4.; 4]);
+    assert!(frames
+        .iter()
+        .all(|n| n.shadows.len() == 1 && n.hit_slop == slop));
+    let expected = [0x04050505, 0x00050500, 0x04050505];
+    assert_eq!(frames.map(|n| n.border_patterns), expected);
+}
+
+#[test]
+#[cfg(exact_native)]
+fn a_solid_border_clears_its_pattern() {
+    let frames = toggle_frames(
+        r##"border-width=1 border-color="#000" border-style=(on ? "dotted" : "solid")"##,
+    );
+    let dotted = 0x04040404;
+    assert_eq!(frames.map(|n| n.border_patterns), [dotted, 0, dotted]);
 }
 
 #[cfg(all(exact_native, exact_scene_admission))]
@@ -954,7 +1013,7 @@ const PRESSED: &str = r##"      button testId="box" press=toggle:
 fn press_style_reaches_the_canvas_and_clears() {
     let frames =
         toggle_frames(r##"-exact-press-opacity=(on ? 0.5 : 1) box-shadow="0 1px 2px #000000""##);
-    assert!(frames.iter().all(|n| n.shadow.is_some()));
+    assert!(frames.iter().all(|n| n.shadows.len() == 1));
     let expected = Some((1, [0.5, 1.], 0));
     assert_eq!(frames.map(|n| n.press), [expected, None, expected]);
 }
@@ -974,11 +1033,11 @@ fn local_scheme_updates_auto_icons_and_shadow_ink() {
     let frames = toggle_frames(
         r#"color-scheme=(on ? "dark" : "light") status-bar-style="auto" box-shadow="0 0 0 6px light-dark(#123456,#abcdef)""#,
     );
-    let paint = |dark, ink| (Some(dark), Some(([0., 0., 0., 6.], ink)));
+    let paint = |dark, ink| (Some(dark), vec![(false, [0., 0., 0., 6.], ink)]);
     let dark = paint(true, 0xffabcdef);
     assert_eq!(
-        frames.map(|n| (n.light_icons, n.shadow)),
-        [dark, paint(false, 0xff123456), dark]
+        frames.map(|n| (n.light_icons, n.shadows)),
+        [dark.clone(), paint(false, 0xff123456), dark]
     );
 }
 

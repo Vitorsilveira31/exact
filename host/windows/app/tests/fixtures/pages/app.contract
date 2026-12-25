@@ -1,0 +1,38 @@
+component App:
+  state address = "https://pages.test/one"
+  state loads = 0
+  state enters = 0
+  state notes = 0
+  action loaded:
+    loads = loads + 1
+  action entered:
+    enters = enters + 1
+  action noted:
+    notes = notes + 1
+  action again:
+    reload("page")
+  action fresh:
+    reload("page", ignoreCache=true)
+  action second:
+    address = "https://pages.test/two"
+  action first:
+    address = "https://pages.test/one"
+    reload("page")
+  action enter:
+    reload("members")
+  action renote:
+    reload("note")
+  view:
+    column gap=8:
+      text `Loaded ${loads}`
+      text `Entered ${enters}`
+      text `Notes ${notes}`
+      button "Again" press=again testId="again"
+      button "Fresh" press=fresh testId="fresh"
+      button "Second" press=second testId="second"
+      button "First" press=first testId="first"
+      button "Enter" press=enter testId="enter"
+      button "Renote" press=renote testId="renote"
+      iframe src=address id="page" sandbox="allow-scripts" load=loaded width=300 height=120 aria-label="Page" testId="page"
+      iframe "https://pages.test/members" id="members" sandbox="" load=entered width=300 height=60 aria-label="Members" testId="members"
+      iframe "data:text/html,<p>A note" id="note" sandbox="" load=noted width=300 height=40 testId="note"

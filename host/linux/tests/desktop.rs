@@ -94,6 +94,11 @@ fn seeded_script_packages_verify_the_export_on_every_load() {
     }
 }
 
+fn boot(plan: exact_plan::Plan, size: (u32, u32)) -> exact_linux::Host {
+    let links = exact_linux_api::desktop_links();
+    exact_linux::Host::boot_product(plan, "/", (), (), size, links).unwrap()
+}
+
 fn app(name: &str) -> (std::path::PathBuf, exact_plan::Plan) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apps")
@@ -118,7 +123,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v13";
+    let marker = b"gtk4-v14";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
@@ -674,15 +679,7 @@ fn seeded_appearance_requires_spacing_and_live_pointer_state() {
     let (root, plan) = app("apple-appearance");
     let info = describe(&root, &plan, false).unwrap();
     let (_, plan) = decode(&encode(&info, &plan).unwrap()).unwrap();
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (540, 640),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (540, 640));
     host.frame().unwrap();
     let snap = host.find("snap").unwrap();
     let hover = host
@@ -991,15 +988,7 @@ fn seeded_drawer_uses_the_current_height_and_valid_release() {
     let plan = contract::compile(source).unwrap();
     let root = tempfile::tempdir().unwrap();
     describe(root.path(), &plan, false).unwrap();
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (540, 520),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (540, 520));
     host.frame().unwrap();
     let node = host.find("drawer").unwrap();
     let generation = host.snapshot().item(node).unwrap().node.generation;
@@ -1040,26 +1029,25 @@ fn seeded_hold_and_drag_preserves_event_order_and_rejects_a_second_owner() {
         let altered = contract::compile(&source.replace("sequence(0, 1)", changed)).unwrap();
         assert!(describe(root.path(), &altered, false).is_err());
     }
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (540, 520),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (540, 520));
     host.frame().unwrap();
     let node = host.find("parcel").unwrap();
     let generation = host.snapshot().item(node).unwrap().node.generation;
     host.gesture(node, generation, LongPress).unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Holds: 1, drops: 0");
-    host.gesture(node, generation, PanRelease { vx: 22., vy: -6. })
-        .unwrap();
+    let release = PanRelease {
+        vx: 22.,
+        vy: -6.,
+        dx: 80.,
+        dy: 12.5,
+        clause: 1,
+    };
+    host.gesture(node, generation, release).unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Holds: 1, drops: 1");
-    assert_eq!(host.text("speed").unwrap(), "Speed: 28");
+    let moved = "Speed: 28, moved 80, 12.5 by clause 1";
+    assert_eq!(host.text("speed").unwrap(), moved);
 }
 
 #[test]
@@ -1077,15 +1065,7 @@ fn seeded_photo_has_one_transform_release_and_a_separate_double_tap() {
         let bad = contract::compile(&bad).unwrap();
         assert!(describe(root.path(), &bad, false).is_err());
     }
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (540, 520),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (540, 520));
     host.frame().unwrap();
     let node = host.find("card").unwrap();
     let generation = host.snapshot().item(node).unwrap().node.generation;
@@ -1128,15 +1108,7 @@ fn seeded_reorder_uses_the_full_list_and_the_destination_generation() {
     assert!(describe(&root, &contract::compile(&conflict).unwrap(), false).is_err());
     let product = describe(&root, &plan, false).unwrap();
     assert_eq!(product.provider(&plan), Provider::Motion);
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (740, 810),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (740, 810));
     host.frame().unwrap();
     host.press(host.find("tab-reorder").unwrap()).unwrap();
     host.frame().unwrap();
@@ -1324,15 +1296,7 @@ fn seeded_desktop_commands_keep_their_window_owner() {
 #[test]
 fn seeded_duplicate_chords_follow_the_enabled_owner() {
     let plan = contract::compile(include_str!("../../macos/tests/menus/app.contract")).unwrap();
-    let mut host: exact_linux::Host = exact_linux::Host::boot_product(
-        plan,
-        "/",
-        (),
-        (),
-        (540, 620),
-        exact_linux_api::desktop_links(),
-    )
-    .unwrap();
+    let mut host = boot(plan, (540, 620));
     let commands = |h: &exact_linux::Host| h.commands(|s| Some(s.replace("Meta+", "Control+")));
     host.frame().unwrap();
     let before = commands(&host);

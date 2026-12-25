@@ -204,6 +204,7 @@ class ExactCanvasView(
     }
 
     fun onSceneUpdated() {
+        if (TEXT_SELECTION) scene.keepSelection(this)
         syncGesturesFromScene()
         // A removed destination can leave a live owner with a final offset to report.
         if (flinging && LIST_REVEALS && downHit?.landing?.let { it() == null } == true) stopFling()
@@ -532,6 +533,7 @@ class ExactCanvasView(
             if (PRESS_FEEDBACK) press?.endDraw()
             drawPbFrame = null
         }
+        if (TEXT_SELECTION) scene.drawHandles(this, canvas)
         if (MATERIAL_BACKDROPS && primitives.takeCoverageChange()) {
             ax.markGeometryStale()
             if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
@@ -567,7 +569,7 @@ class ExactCanvasView(
     }
 
     /** The scheme's colour for text that names none. */
-    private fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
+    internal fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
 
     private fun isOccludedByOpaqueChild(node: SceneNode, parentHasRadius: Boolean): Boolean {
         val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.outgoingNodeId ?: 0 else 0
@@ -787,6 +789,8 @@ class ExactCanvasView(
         } else if ((node.bgColor != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))) && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
             primitives.drawBackground(canvas, scene, node, wPx, hPx, hasRadius)
         }
+        // An overlay hides an inset shadow, as it hides the background.
+        if (BOX_SHADOWS && !isOverlayLeaf) scene.drawShadow(canvas, primitives, node, wPx, hPx, null, inset = true)
 
         if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -820,7 +824,10 @@ class ExactCanvasView(
             }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
-                    node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
+                    node.text.isNotEmpty() -> {
+                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node)
+                        primitives.drawTextFast(canvas, node, textWidth, ink())
+                    }
                 }
             }
         }
@@ -868,6 +875,7 @@ class ExactCanvasView(
         }
 
         if ((!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) && !scene.backdrops.stopped) {
+            if (BORDER_PATTERNS) primitives.strokePaint.patterns = scene.borderPattern(node)
             primitives.drawBorders(canvas, node, wPx, hPx, hasRadius)
         }
         if (NATIVE_CONTROLS) buttons?.draw(canvas, node, wPx, hPx)
@@ -978,6 +986,7 @@ class ExactCanvasView(
             }
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
+        if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
         // The controller retires its owner on lift. Keep the id for the canvas release.
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
@@ -1019,6 +1028,10 @@ class ExactCanvasView(
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 stopForGesture()
+                if (TEXT_SELECTION && scene.touchSelection(this, event)) {
+                    finishTouch()
+                    return true
+                }
                 downX = event.x
                 downY = event.y
                 lastX = x
@@ -1041,7 +1054,7 @@ class ExactCanvasView(
                 downHit = hits
                 if (LAYOUT_PANS && hits.hasPan) hits.rememberPanDown(event)
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
-                    !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() &&
+                    !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() && !(TEXT_SELECTION && hits.textId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1051,6 +1064,7 @@ class ExactCanvasView(
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
                 if (SLIDERS) scene.holdSlider(this, hits, event)
+                if (TEXT_SELECTION) scene.holdText(this, hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
                     (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null) &&
@@ -1285,6 +1299,7 @@ class ExactCanvasView(
 
     override fun onDetachedFromWindow() {
         touchOwner = -1
+        if (TEXT_SELECTION) scene.endSelection(this)
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         if (PRESS_FEEDBACK) press?.clear()

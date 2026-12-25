@@ -21,7 +21,7 @@ pub(super) struct DialogState {
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) pan_interrupted: bool,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub(super) invoker_shows: Vec<Node>,
+    pub(super) invoker_shows: Vec<(Node, bool)>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) live_request: Option<u64>,
 }
@@ -53,8 +53,6 @@ impl DialogState {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Select native dialog presentation when the plan uses it,
     /// and enable `navigationBack` guard dispatch whenever the plan declares back guards.
@@ -67,7 +65,7 @@ where
             self.select_declared_back_guards();
         }
         if let Some(session) = self.session.as_mut().filter(|_| required) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
         Ok(required)
     }
@@ -80,7 +78,7 @@ where
     pub(super) fn sync_dialog_open(&mut self) {
         self.view.dialogs.clear_open();
         if let Some(session) = self.session.as_mut().filter(|_| self.view.dialogs.selected) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
     }
 
@@ -316,20 +314,15 @@ where
 
     /// The Android host supplies unprojected shows before a request or pan sample.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn set_pan_shows(&mut self, shows: &[Node]) {
+    pub fn set_pan_shows(&mut self, shows: &[(Node, bool)]) {
         shows.clone_into(&mut self.view.dialogs.invoker_shows);
     }
 
     /// The host applies a projected show to the frozen snapshot, even when
     /// a later input has already changed the live target.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn dialog_can_open(&self, target: Node, projected: bool) -> bool {
-        let eligible = |scene: &exact_scene::Snapshot| {
-            scene
-                .row::<exact_scene::Dialog>(target)
-                .is_some_and(|(row, _)| row.commanded != 0)
-                && !scene.inert(target)
-        };
+    pub fn dialog_can_open(&self, target: Node, projected: bool, modal: bool) -> bool {
+        let eligible = |scene: &exact_scene::Snapshot| scene.dialog_can_open(target, modal);
         if projected {
             eligible(self.view.scene.snapshot())
         } else {
@@ -377,9 +370,14 @@ where
             let open = d.presented.contains(&c.target);
             match c.action {
                 DialogAction::ShowModal | DialogAction::Show => {
-                    !open && self.dialog_can_open(c.target, projected)
+                    !open
+                        && self.dialog_can_open(
+                            c.target,
+                            projected,
+                            c.action == DialogAction::ShowModal,
+                        )
                 }
-                DialogAction::Toggle => open || self.dialog_can_open(c.target, projected),
+                DialogAction::Toggle => open || self.dialog_can_open(c.target, projected, false),
                 _ => open,
             }
         };
@@ -397,14 +395,14 @@ where
         if d.openers
             .iter()
             .filter_map(|o| o.modal)
-            .any(|(id, _)| !d.presented.contains(&id) && self.dialog_can_open(id, false))
+            .any(|(id, _)| !d.presented.contains(&id) && self.dialog_can_open(id, false, true))
         {
             return true;
         }
         d.pending.iter().copied().any(|c| changes(c, false))
             || d.invoker_shows
                 .iter()
-                .any(|&id| self.dialog_can_open(id, false))
+                .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
     /// A queued Back invocation also fences dismissal before its revision is taken.
@@ -426,8 +424,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> DialogCommands
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn acknowledge_dialogs(
         &mut self,

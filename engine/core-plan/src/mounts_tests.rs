@@ -312,10 +312,10 @@ component Panel:
     let outlet = plan.component_slots[0].parent.unwrap();
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(&plan, &mut cache);
-    let blocked = plan.node(plan.component_uses[0].parent.unwrap());
-    let outside = |n: NodesRow| n != blocked;
+    let blocked = plan.component_uses[0].parent.unwrap();
+    let outside = |id| id != blocked;
     assert!(mounts.can_mount_through(outlet, outside));
     assert!(!mounts.can_mount_through(fill, outside));
     assert!(mounts.can_mount_through(fill, |_| true));
-    assert!(!mounts.can_mount_through(fill, |n| n.node_type != NodeType::Text as u8));
+    assert!(!mounts.can_mount_through(fill, |id| plan.node(id).node_type != NodeType::Text as u8));
 }

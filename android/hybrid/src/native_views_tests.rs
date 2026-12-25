@@ -4,6 +4,10 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::{Authored, Header, Kind, NativeViewData, Node, Removal, Revision, Table};
 
 fn compile_map_plan() -> Vec<u8> {
+    compile_native_plan("component App:\n  view:\n    column width=\"100%\" height=\"100%\":\n      map-box city=\"sf\" width=200 height=120 testId=\"nv\"\n")
+}
+
+fn compile_native_plan(source: &str) -> Vec<u8> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let unique = format!(
@@ -19,11 +23,7 @@ fn compile_map_plan() -> Vec<u8> {
         r#"{"name":"MapUnit","app":{"id":"dev.exact.mapunit","name":"MapUnit"},"modules":["map-box"]}"#,
     )
     .expect("write app.json");
-    std::fs::write(
-        app.join("app.contract"),
-        "component App:\n  view:\n    column width=\"100%\" height=\"100%\":\n      map-box city=\"sf\" width=200 height=120 testId=\"nv\"\n",
-    )
-    .expect("write app.contract");
+    std::fs::write(app.join("app.contract"), source).expect("write app.contract");
     let compiled = contract::compile_path(&app.join("app.contract"));
     let _ = std::fs::remove_dir_all(&app);
     compiled.expect("compile contract").encode()
@@ -338,4 +338,52 @@ fn rev_touches_native_view_paths_ignores_unrelated_edits() {
         ),
         "new NativeView node must trigger native-view path scan"
     );
+}
+
+#[cfg(all(exact_dialogs, exact_android_canvas))]
+#[test]
+fn opening_a_modal_panel_over_a_locked_page_records_the_flags_it_sent() {
+    let plan = compile_native_plan(
+        r#"component App:
+  view:
+    column:
+      button "Open" commandfor="panel" command="show-modal"
+      column inert=true:
+        dialog id="panel" popover="manual" aria-label="Panel":
+          map-box city="sf" width=200 height=120
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let view = *session.live_native_views.first().unwrap();
+    assert!(session.snapshot.inert(view));
+    let order = session.snapshot.all_reading_order();
+    let open = order
+        .into_iter()
+        .filter_map(|id| session.snapshot.item(id))
+        .find(|item| item.node.kind == Kind::Button as u32)
+        .unwrap()
+        .node;
+    assert!(session.press(
+        session.snapshot.header.revision,
+        open.node,
+        open.generation,
+        0
+    ));
+    while session.take_and_acknowledge_delta().is_some() {}
+    assert!(!session.snapshot.inert(view));
+    let stale = super::collect_native_view_flag_updates(
+        &session.snapshot,
+        &session.cover_roots,
+        None,
+        &session.live_native_views,
+        &session.live_native_view_flags,
+    );
+    assert!(stale.is_empty(), "{stale:?}");
 }

@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(crate) struct Locals {
     pub parsed: bool,
+    pub random_calls: HashSet<usize>,
     pub confined_reads: HashSet<usize>,
     data_properties: HashSet<usize>,
     pub uses_intl: bool,
@@ -208,6 +209,15 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 continue;
             }
             AstKind::StaticMemberExpression(m) => {
+                if matches!(scope, Scope::Confined)
+                    && m.property.name == "random"
+                    && m.object.is_specific_id("Math")
+                    && built.semantic.is_unresolved_reference(m.object.node_id())
+                    && matches!(nodes.parent_kind(node.id()), AstKind::CallExpression(c)
+                        if c.callee.node_id() == node.id() && !c.optional && !m.optional)
+                {
+                    locals.random_calls.insert(m.span.start as usize);
+                }
                 if m.property.name == "constructor" {
                     let start = m.property.span.start as usize;
                     if view_comparison(&built.semantic, m).is_some() {
@@ -244,11 +254,17 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             }
             AstKind::ObjectProperty(p)
                 if matches!(scope, Scope::Confined)
-                    && p.computed
                     && !p.method
                     && p.kind == oxc_ast::ast::PropertyKind::Init =>
             {
-                locals.data_properties.insert(p.span.start as usize);
+                if p.computed {
+                    locals.data_properties.insert(p.span.start as usize);
+                } else if !p.shorthand
+                    && p.key.is_identifier()
+                    && p.key.is_specific_static_name("constructor")
+                {
+                    locals.confined_reads.insert(p.key.span().start as usize);
+                }
                 continue;
             }
             // Without semicolons an array can follow what looks like its receiver.

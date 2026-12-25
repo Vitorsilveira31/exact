@@ -142,7 +142,7 @@ fn layout_defaults_site(site: &std::path::Path) {
 :where(#mount [data-testid=embed-heading]){{margin-block:12px}}
 :where(#mount [data-testid=embed-button]){{box-sizing:border-box}}
 :where(#mount [data-testid=spaced]){{margin-block:32px}}
-</style><div id="mount"><h2 id="ordinary" data-layout="h">Ordinary HTML</h2>{fragment}</div>"#
+</style><h2 id="ordinary" data-layout="h">Ordinary HTML</h2><div id="mount">{fragment}</div>"#
             ),
         )
         .unwrap();

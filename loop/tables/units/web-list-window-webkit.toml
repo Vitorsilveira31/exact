@@ -1,4 +1,4 @@
-check = "EXACT_WINDOW_BROWSER=webkit bun test --timeout 60000 web/tests/list-window-browser.test.mjs web/tests/timeouts-browser.test.mjs"
+check = "EXACT_WINDOW_BROWSER=webkit bun test --timeout 60000 web/tests/list-window-browser.test.mjs web/tests/list-end-browser.test.mjs web/tests/scroll-start-browser.test.mjs web/tests/timeouts-browser.test.mjs"
 
 build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
 

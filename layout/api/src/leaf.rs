@@ -846,7 +846,9 @@ fn answer_complex(
         cyclic_inline && !space.ignore_own_size[0] && style.size[0].reads_basis(calc);
     let cyclic_maximum =
         cyclic_inline && !space.ignore_own_bounds[0] && style.max_size[0].reads_basis(calc);
-    let round_trip_default = cyclic_preferred && style.size[0].is_percentage_in(calc);
+    // A default width gives an image a height, and that its width.
+    let round_trip_default =
+        cyclic_preferred && !answer.has_natural_size && style.size[0].is_percentage_in(calc);
     if replaced && !answer.has_natural_size && has_ratio {
         answer.contributions[0].min_content = ZERO;
         if !style.size[0].reads_basis(calc) {

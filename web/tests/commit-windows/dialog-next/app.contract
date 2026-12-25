@@ -1,0 +1,30 @@
+keyframes out:
+  to opacity=0
+
+component App:
+  state pending: string? = none
+  state asked: string[8] = []
+  state confirmed = false
+  derive target = match pending { case some(id) => id, case none => "-" }
+  action ask(id: string):
+    pending = some(id)
+  action confirm:
+    confirmed = true
+  action finish:
+    confirmed = false
+    asked = asked.concat([target])
+    if target == "A":
+      pending = some("B")
+    else:
+      pending = none
+  action dismiss:
+    pending = none
+  view:
+    column:
+      button "Ask" press=ask("A") testId="ask"
+      button "Replace" press=ask("C") testId="replace"
+      button "Dismiss" press=dismiss testId="dismiss"
+      text `${target} ${asked.join("")}` testId="result"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-label="Remove" testId="remove" -exact-exit-animation="out 40ms linear both":
+        button "Cancel" commandfor="remove" command="close" testId="cancel"
+        button "Delete" press=confirm commandfor="remove" command="close" testId="confirm"

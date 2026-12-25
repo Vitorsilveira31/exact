@@ -837,6 +837,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let nav = include_str!("../swift/Navigation.swift");
     let carrier = include_str!("../transport/Carrier.swift");
     let dialogs = include_str!("../swift/Dialogs.swift");
+    let alerts = include_str!("../swift/AlertUpdate.swift");
     assert!(chrome.contains("weak var controller: UIViewController?"));
     assert!(chrome.contains("func prune(liveControllers:"));
     assert!(chrome.contains("hidesBackButton = bound != nil"));
@@ -844,8 +845,8 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(nav.contains("modalEntryGroups().first(where: { $0.group == entry.modal_group })"));
     assert!(carrier.contains("guard let status = UInt16(exactly: response.statusCode) else"));
     assert!(!carrier.contains("exact_carrier_response(UInt16(response.statusCode))"));
-    assert!(!dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
-    assert!(dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
+    assert!(!alerts.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
+    assert!(alerts.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
     let dismiss = part(dialogs, "private func dismiss(", "let visibleView =");
     let (_, body) = dismiss
         .split_once("|| dismissing != nil")

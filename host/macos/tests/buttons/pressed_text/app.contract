@@ -1,0 +1,14 @@
+component App:
+  state pressed = ""
+  action open(name: string):
+    pressed = pressed + name
+  view:
+    column gap=12 padding=20 width=400:
+      button "First" press=open("f") testId="first"
+      text testId="story":
+        text "Read the "
+        text "next chapter" role="link" press=open("c") testId="chapter"
+        text " today."
+      text "All chapters" role="link" press=open("a") testId="all"
+      text "Hide the list" role="button" press=open("h") testId="hide"
+      text pressed testId="pressed"

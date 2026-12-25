@@ -233,10 +233,10 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    // The compiler declares TapEvent only for a handler that takes a position.
-    let probe = r#"component G(tap: action(TapEvent)):
+    // The compiler declares TapEvent and PanEvent only for a handler that takes one.
+    let probe = r#"component G(tap: action(TapEvent), pan: action(number, number, PanEvent)):
   view:
-    column gesture="tap(taps=2)" dblclick=tap
+    column gesture="tap(taps=2); pan" dblclick=tap panrelease=pan
 "#;
     let shapes = contract_syntax::parse(probe)
         .ok()
@@ -682,8 +682,8 @@ fn function_text(f: &Function) -> String {
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
-const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click and use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On Linux, use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
@@ -701,7 +701,7 @@ fn command_text(name: &str) -> String {
         "requestFullscreen" => ". On the web, call `requestFullscreen(id)` from a press. Bind `fullscreenchange` on that element to receive a boolean on entry and exit.",
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
-        "setLocale" => ". On iOS, macOS and live standalone web pages, `setLocale(\"de\")` selects German for `t`, and the app opens in German from then on. A web page keeps the choice when local storage is available. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
+        "setLocale" => ". In native apps and live standalone web pages, `setLocale(\"de\")` selects German for `t`. A native app that can save `persist` state opens in German from then on, and a web page does when local storage is available. Use `setLocale(\"\")` to follow the browser or system language again",
         "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's close does under `host.macos.window.keepRunning` or `host.windows.window.keepRunning`, or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click, the status item's own press or a second start on Windows shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. Where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app), the Mac refuses it in the journal and the check for Windows refuses the app. iOS, Linux, Android and the web refuse it in the journal (LLP 1133.025 D4, LLP 1271.005 D6 and D7)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),
@@ -760,7 +760,7 @@ const HIT_SLOP: &str = "not CSS: how far past its box a pointer still reaches th
 const REACH_MARGIN: &str = "reach-margin on a `list virtualized=true`: how far ahead of an edge `reachstart` and `reachend` fire, a literal one or two nonnegative px or % lengths (before, after; a % is of the list's port along its axis), default one port, \"100%\". \"200%\" fires `reachend` when the last row is two ports away (LLP 1145 D4). While the list scrolls toward an end, that end's margin grows by the lead the list's window takes for the scroll, a quarter second of travel up to two ports, so a fling's edge fires as the window loads ahead for it";
 /// What VoiceOver needs to move from a transcript's first message to its last.
 const KEEP_MOUNTED: &str = "keep-mounted on a `list virtualized=true`: the keys of rows it keeps mounted wherever its window is, a list of up to 64 keys as the `for`'s `key=` gives them (an `option` of one too, `none` naming no row): `keep-mounted=[first(ids), ids.at(-1)]` keeps a transcript's first and last message in the accessibility tree, so VoiceOver moves from one to the other; a playing row keeps its player. A key the list does not hold is passed over; another value keeps none and says so in the journal (LLP 1010 §6.11)";
-const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\"` opens the list at its last row on iOS and in standalone macOS and Android apps. `scrollFollowEnd=true` keeps the reader at the end as rows arrive or the viewport resizes, until the reader scrolls away. See `contract vocab chat-thread` for a chat transcript. Any other scroller, a horizontal strip too, opens at the offset its `scrollLeft=` and `scrollTop=` give, and moves when the value changes";
+const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\"` opens the list at its last row on iOS, on the web and in standalone macOS and Android apps. On the web the list needs a height of its own. `scrollFollowEnd=true` keeps the reader at the end as rows arrive or the viewport resizes, until the reader scrolls away. See `contract vocab chat-thread` for a chat transcript. `scroll overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-start=\"end\"` opens at its trailing edge, such as a chart whose newest week comes last, and then leaves the reader where they scroll. In a layout that runs from right to left, only the web does that. Any other scroller opens at the offset its `scrollLeft=` and `scrollTop=` give, and moves when the value changes";
 
 /// What reaches `navigate=`, and which tab a location lands in (LLP 1038 D8):
 /// a warm deep link to another tab's route must not open over the tab the

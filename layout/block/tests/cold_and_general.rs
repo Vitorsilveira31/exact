@@ -3,6 +3,8 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/baseline_rows.rs"]
+mod baseline_rows;
 #[path = "cold_and_general/calculations.rs"]
 mod calculations;
 #[path = "cold_and_general/captions.rs"]
@@ -95,6 +97,21 @@ impl MeasureLeaf for Words {
     }
 }
 
+/// A line of 200 by 16 whose text shrinks to a narrower box, and is then lower.
+struct ShrinkingLine;
+impl MeasureLeaf for ShrinkingLine {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let width = known[0].unwrap_or(units(200));
+        let natural = LayoutUnit::from_raw(width.min(units(200)).raw() * 16 / 200);
+        let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
+        metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        Ok(metrics)
+    }
+}
+
 struct Node(BoxStyle, bool, Vec<Node>);
 
 /// An image of 40 by 20. Its source has a ratio while its style takes one from it.
@@ -112,6 +129,11 @@ fn text(mut s: BoxStyle) -> Node {
     Node(s, true, vec![])
 }
 
+fn shrinking_line(mut s: BoxStyle) -> Node {
+    s.leaf_sizing = LeafSizing::Intrinsic;
+    Node(s, true, vec![])
+}
+
 fn node(s: BoxStyle, children: Vec<Node>) -> Node {
     Node(s, false, children)
 }
@@ -120,15 +142,16 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        let source: Rc<dyn MeasureLeaf> =
-            if let LeafSizing::Replaced { ratio_from_host } = node.0.leaf_sizing {
+        let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
+            LeafSizing::Replaced { ratio_from_host } => {
                 let mut image = LeafMetrics::fixed([40, 20].map(units));
                 image.has_natural_size = true;
                 image.ratio = ratio_from_host.then_some(2.);
                 Rc::new(image)
-            } else {
-                Rc::new(Words)
-            };
+            }
+            LeafSizing::Intrinsic => Rc::new(ShrinkingLine),
+            _ => Rc::new(Words),
+        };
         tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {

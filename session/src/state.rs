@@ -282,7 +282,7 @@ pub(crate) struct State<E: Engine> {
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
-    fetches: crate::test_faults::DeferredFetches,
+    held_replies: crate::test_faults::DeferredReplies,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
@@ -352,7 +352,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),
-            fetches: Default::default(),
+            held_replies: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],
@@ -524,7 +524,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.deferred.get_or_insert_default().burst = true;
                 return Ok(Answer::Verdict(Verdict::Accepted));
             }
-            Op::TestSend { .. } | Op::TestDeferFetch(_) | Op::TestReleaseFetch { .. } => {
+            Op::TestSend { .. } | Op::TestDefer(_) | Op::TestRelease { .. } => {
                 return self.hold_replies(op);
             }
             Op::TestPointerMount(node) => {

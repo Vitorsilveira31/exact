@@ -179,7 +179,7 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
             "{declaration}component App:\n  resource word = {call} as shape string\n  view:\n    text word\n"
         ))
         .unwrap();
-        check_unlinked(&plan, true).map_err(|error| error.to_string())
+        check_canvas(&plan).map_err(|error| error.to_string())
     };
     let shelf = "source shelf() -> string:\n  url \"https://example.org/word\"\n";
     let request = admit(shelf, "shelf()").unwrap_err();
@@ -189,7 +189,7 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
     let call = admit("", "shout(\"tea\")").unwrap_err();
     assert!(call.contains("app.ts") && call.contains("build simulator"));
     let plain = contract::compile("component App:\n  view:\n    text \"Tea\"\n").unwrap();
-    check_unlinked(&plain, true).unwrap();
+    check_canvas(&plain).unwrap();
 }
 
 #[test]

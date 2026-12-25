@@ -1,5 +1,8 @@
 //! Compile an app's Rust providers with the source of its host (LLP 1231.000 D29, 1271.008).
-use exact_module_schema::{local, ModuleSchema, Target};
+use exact_module_schema::{
+    local::{self, rust::desktop::Library},
+    ModuleSchema, Target,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,6 +16,8 @@ use std::{
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    /// The providers that the program loads.
+    pub libraries: Vec<Library>,
 }
 
 impl Stage {
@@ -29,16 +34,49 @@ impl Stage {
         let dir = root.join("modules").join(local::slug(id)?);
         let source = fs::read(dir.join(target.as_str()).join("lib.rs"));
         let source = source.map_err(|e| format!("{id}: {e}"))?;
-        let name = format!("provider{}", self.packages.len());
-        for (file, bytes) in [
+        let files = [
             ("implementation.rs", source),
-            (
-                "schema.json",
-                serde_json::to_vec(schema).map_err(|e| e.to_string())?,
-            ),
             ("api.rs", api.into_bytes()),
             ("mod.rs", package.as_bytes().to_vec()),
-        ] {
+        ];
+        self.place(schema, files.into())
+    }
+
+    /// Have the program load the provider in `rust/`, where `host` is the path of `Package`. False
+    /// if the module has a provider for `target` alone.
+    pub fn load(
+        &mut self,
+        schema: &ModuleSchema,
+        target: Target,
+        digest: &str,
+        host: &str,
+    ) -> Result<bool, String> {
+        let Some(library) = Library::select(schema, target, digest)? else {
+            return Ok(false);
+        };
+        let package = format!(
+            r#"use {host}::Package;
+pub fn package() -> Result<Package, String> {{
+    Package::library(include_bytes!("schema.json"), {:?}, {})
+}}
+"#,
+            library.file(),
+            library.build
+        );
+        self.place(schema, vec![("mod.rs", package.into_bytes())])?;
+        self.libraries.push(library);
+        Ok(true)
+    }
+
+    fn place(
+        &mut self,
+        schema: &ModuleSchema,
+        mut files: Vec<(&str, Vec<u8>)>,
+    ) -> Result<(), String> {
+        let schema = serde_json::to_vec(schema).map_err(|e| e.to_string())?;
+        files.push(("schema.json", schema));
+        let name = format!("provider{}", self.packages.len());
+        for (file, bytes) in files {
             self.files.insert(format!("src/{name}/{file}"), bytes);
         }
         self.packages.push(name);

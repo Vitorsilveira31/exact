@@ -247,9 +247,10 @@ fn every_app_links_what_the_applier_calls() {
     assert_eq!(unlinked(&files, &build), [] as [&str; 0]);
 
     // A stand-in that only apps with scroll reports link is no definition for the others.
-    let stand_in = "func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}\n";
+    let stand_in =
+        "private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}\n";
     let mut moved = files.clone();
-    let applier = moved.get_mut("swift/Applier.swift").unwrap();
+    let applier = moved.get_mut("swift/ApplierApply.swift").unwrap();
     assert!(applier.contains(stand_in));
     *applier = applier.replace(stand_in, "");
     moved

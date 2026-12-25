@@ -217,7 +217,7 @@ Larger post-M2 tracks requiring trials or corpus-wide migrations—a persistent-
 #### D5b. Separated Pointer Reachability, Painted Occlusion, and App Quiet-Scroll Advisory
 
 1. **Hostless pointer/input eligibility & focus checks (new `session/verify/src/scene_checks.rs`):**
-   - Uses `Snapshot::hit` (`scene/src/read.rs:364`) at sampled interior points (not center-only) to verify that visible, enabled controls accept input and that modal focus trapping and Back focus restoration target a live focusable node.
+   - Uses `Snapshot::hit` (`scene/src/read.rs:364`) at sampled interior points (not center-only) to verify that visible, enabled controls accept input, where they stand or after the scrollers around them move to show them, and that modal focus trapping and Back focus restoration target a live focusable node.
    - Checks covered routes against navigation presentation policy (sheets/overlays may legitimately reveal covered content beneath; opaque full-screen destinations may not).
    - **Explicitly scoped boundaries (`V13`):** Hostless checks establish *input eligibility and focus structure* only—never opaque pixel coverage, blended contrast, or device typography (the hostless measurer is monospace).
 2. **Web pointer reachability vs. independent painted-occlusion oracle (`P16`):**

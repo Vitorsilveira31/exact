@@ -58,7 +58,8 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | --- | --- | --- |
 | Colour | `#c8102e`, `rgb(200 16 46)`, `light-dark(#ffffff, #000000)` | All |
 | Colour that folds to a fixed value per scheme | `oklch(…)`, `color(display-p3 …)`, a mix of fixed colours | All |
-| Colour that needs the host to resolve a role | `-exact-secondary-label` | Web |
+| System colour | `-exact-secondary-label` | All |
+| Colour that follows the tint | `-exact-link` | Web |
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
@@ -70,7 +71,9 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux.
 
-iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it names a system colour such as `-exact-secondary-label` or has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
+In an SVG, only the web and iOS draw a system colour. The other hosts refuse it there, also through a token.
+
+iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
@@ -221,7 +224,7 @@ For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn the
 | `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
 | `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
 | `--secondary`, `--muted` | Keep a custom fill with its matching foreground for branded controls. |
-| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. Only the web accepts these roles as token values in `app.forma`. |
+| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` on the elements, or name these roles in tokens. |
 | `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
 | `--accent` | Use it for a hover background. Keep the platform tint separate. |
 

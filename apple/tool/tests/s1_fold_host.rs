@@ -1041,6 +1041,7 @@ struct FoldHostProbeMain {
     rotatingOwner()
     keyboardPages()
     unchangedPlacement()
+    shortPages()
     movingScrollGroup()
     movingUnreportedGroup()
     headerSearchOrigin()
@@ -1102,6 +1103,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     assert_ne!(backing, axis);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
+    let short = include_str!("navigation/ShortPages.swift");
     let chain = concat!(
         include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
@@ -1144,7 +1146,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let compile = |fold: &Path, out: &Path| {
@@ -1269,6 +1271,74 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "position.right = false",
             "position.right = true",
             "clearance followed appended cards",
+        ),
+        (
+            "short_page",
+            "&& abs(contentSize.height - bounds.height) > halfPixel",
+            "&& false",
+            "a short page left its bar",
+        ),
+        (
+            "clamped_page",
+            "if settle, atTop, canRestoreReader { contentOffset.y = -adjustedContentInset.top }",
+            "_ = (settle, atTop)",
+            "a short page left its bar, height 800",
+        ),
+        (
+            "late_page_bar",
+            "clearBar(settle: false)",
+            "",
+            "a short page left its bar, mounted",
+        ),
+        (
+            "moved_twice",
+            "clearBar(settle: false)",
+            "clearBar()",
+            "a short page left its bar, mounted",
+        ),
+        (
+            "fitting_card",
+            "&& abs(contentSize.height - bounds.height) > halfPixel",
+            "",
+            "a fitting card moved below the bar",
+        ),
+        (
+            "covered_strip",
+            "&& safeAreaInsets.top < bounds.height / 2",
+            "",
+            "a strip that the bar covers moved below it",
+        ),
+        (
+            "nested_box",
+            "&& safeAreaInsets.top > 0",
+            "",
+            "a short box inside a page bounced",
+        ),
+        (
+            "refresh_bounce",
+            "keyboardDismissMode != .none || refreshControl != nil",
+            "keyboardDismissMode != .none",
+            "a fitting page lost its refresh",
+        ),
+        (
+            "taller_port",
+            "super.frame = newValue\n        clearBar()",
+            "super.frame = newValue",
+            "a taller port left its page under the bar",
+        ),
+        (
+            "retired_bounce",
+            "port?.clearsBar = false",
+            "",
+            "a retired page kept its bounce",
+        ),
+        (
+            "uncovered_bounce",
+            "affected.formUnion(scrollInsets.routes.keys)",
+            "for (route, ids) in scrollInsets.scrolls where !hasScrollInsetBar(route) {
+          affected.formUnion(ids)
+        }",
+            "an uncovered page kept its bounce",
         ),
     ]
     .into_iter()

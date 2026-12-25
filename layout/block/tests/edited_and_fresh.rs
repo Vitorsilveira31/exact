@@ -4,6 +4,8 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "edited_and_fresh/baseline_rows.rs"]
+mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/edges.rs"]
@@ -18,6 +20,8 @@ mod long_lists;
 mod records;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/shown_again.rs"]
+mod shown_again;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/wrapping_columns.rs"]

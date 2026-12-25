@@ -57,6 +57,49 @@ test "the total grows":
   The jump to `100` needs room for another digit. If every digit matters, check
   the widest value at the largest text size and give it enough space.
 
+## Show the size of a file
+
+Keep the count of bytes, and format it only where it is shown. The rows still
+sort and add up.
+
+**Targets** Web, iOS, Android, macOS, Linux
+
+```contract
+type Download = { name: string, bytes: number }
+
+component Downloads:
+  state files: Download[100] = [
+    Download(name="Atlas", bytes=1500000),
+    Download(name="Notes", bytes=42),
+  ]
+  derive largest = sortBy(files, item => item.bytes, "desc")
+  action save:
+    files = files.concat([Download(name="Film", bytes=1228500000)]).slice(0, 100)
+  view:
+    column gap=8 padding=16:
+      for item in largest key=item.name:
+        row justify-content="space-between":
+          text item.name
+          text formatNumber(item.bytes, "file") testId=`size-${item.name}`
+      text `${formatNumber(sum(files.map(item => item.bytes)), "file")} used` testId="used"
+      button "Save the film" press=save testId="save"
+```
+
+```contract-test
+test "each file and the total have the unit that fits":
+  expect text "size-Notes" == "42 bytes"
+  expect text "used" == "1.5 MB used"
+  tap "save"
+  expect text "used" == "1.23 GB used"
+```
+
+- The units are decimal, as in Finder and the Files app: 1,000 bytes are `1 KB`.
+  KB has no fraction, MB at most one digit, and GB and above at most two. The
+  number is rounded before the unit is chosen, so 999,999 bytes are `1 MB`.
+- An app with [strings tables](../contract-grammar.md#formatting-by-locale)
+  shows the units of the selected language: `1,5 Mo` with an `fr` table.
+- Rounding can make the rows differ from the total by the last digit.
+
 ## Show a loading placeholder
 
 Size the number and unit separately so each follows its own text style.

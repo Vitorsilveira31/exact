@@ -249,6 +249,9 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
+        return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
+    }
     let encoded = plan.encode();
     let header = Header {
         protocol: protocol(runner),

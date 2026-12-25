@@ -252,6 +252,24 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
     }
 }
 
+// A percentage of a box that is not square, and a corner that follows the box around it, can have
+// another radius down than across.
+fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+    write!(
+        css,
+        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
+        p.top_left_x,
+        p.top_right_x,
+        p.bottom_right_x,
+        p.bottom_left_x,
+        p.top_left_y,
+        p.top_right_y,
+        p.bottom_right_y,
+        p.bottom_left_y
+    )
+    .unwrap();
+}
+
 // Insets keep GTK from adding border widths to the engine's allocation.
 fn push_insets(css: &mut String, p: &exact_scene::Paint) {
     let start = css.len();
@@ -303,8 +321,10 @@ pub(super) struct Native {
     kind: Kind,
     role: Role,
     mouse_press: bool,
+    asks_context: bool,
     pressed_state: bool,
     expanded_state: bool,
+    described: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
@@ -916,6 +936,7 @@ impl Native {
         let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
+            && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == gesture_data(c)
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
@@ -941,6 +962,8 @@ impl Native {
             (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
         let target = c.target;
         let motion = tx.clone();
+        #[cfg(feature = "context-menus")]
+        let context = tx.clone();
         let drag = (tx.clone(), serial);
         let scroll = c
             .port
@@ -1119,6 +1142,10 @@ impl Native {
             });
             widget.add_controller(controller);
         }
+        #[cfg(feature = "context-menus")]
+        if layers::asks_context(&c.meta) {
+            layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
         if let Some(role) = role(c).filter(|_| fresh) {
             widget.set_accessible_role(role);
         }
@@ -1149,12 +1176,14 @@ impl Native {
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
             mouse_press: c.meta.mouse_press,
+            asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),
             role: c.role,
             pressed_state: false,
             expanded_state: false,
+            described: false,
             applying,
             edit,
             tint: None,
@@ -1255,12 +1284,7 @@ impl Native {
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
-                write!(
-                    properties,
-                    "border-radius: {}px {}px {}px {}px;",
-                    p.top_left_x, p.top_right_x, p.bottom_right_x, p.bottom_left_x
-                )
-                .unwrap();
+                push_radii(&mut properties, &p);
             }
             push_insets(&mut properties, &p);
         }
@@ -1286,6 +1310,10 @@ impl Native {
         let name = if use_title { &c.title } else { &c.name };
         let accessible = w.upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        let described = c.meta.described_by.is_some();
+        if std::mem::replace(&mut self.described, described) && !described {
+            w.reset_property(gtk4::AccessibleProperty::Description);
+        }
         // GTK 4.14 collapses several distinct roles in the AT-SPI bridge.
         // Changing a region's name must not replace the editors it contains.
         match c.role {
@@ -1304,6 +1332,9 @@ impl Native {
                 w.update_property(&[Property::Description(c.role.name())]);
             }
             _ => {}
+        }
+        if described {
+            w.update_property(&[Property::Description(&c.description)]);
         }
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;

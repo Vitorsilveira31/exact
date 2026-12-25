@@ -36,9 +36,16 @@ pub(super) struct Stack {
     active: u64,
     serial: u64,
     bindings: Vec<Binding>,
+    hint: Option<Binding>,
 }
 
 impl Stack {
+    /// Whether this control is the root of the open hint.
+    pub fn is_hint(&self, target: Target) -> bool {
+        let root = self.hint.as_ref().map(|h| h.root);
+        root.is_some_and(|r| (r.node, r.generation) == (target.node, target.generation))
+    }
+
     pub fn read(surface: &backend::Surface<'_>, active: u64) -> Self {
         let Some(menus) = surface.view.menus else {
             return Self::default();
@@ -47,13 +54,102 @@ impl Stack {
             active,
             serial: menus.serial,
             bindings: menus.stack.clone(),
+            hint: menus.hint.as_deref().cloned(),
         }
     }
 }
 
+/// Whether an element answers a secondary click.
+pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "context-menus")]
+    return meta.has_context || meta.context_popover.is_some();
+    #[cfg(not(feature = "context-menus"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+#[cfg(feature = "context-menus")]
+const CONTEXT: &str = "context";
+
+/// Ask for the context menu of `widget` on a right click, the Menu key and Shift+F10.
+/// It hears them before GTK's labels, which would open a menu of their own.
+#[cfg(feature = "context-menus")]
+pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &Sender<Action>) {
+    // The closest element that asks answers. A field inside it keeps its edit menu.
+    let owns = move |owner: &Widget, from: Option<Widget>| {
+        let edits = |w: &Widget| !field && (w.is::<gtk4::Text>() || w.is::<gtk4::TextView>());
+        let asks = |w: &Widget| {
+            let all = w.observe_controllers();
+            let mut all = all.iter::<glib::Object>().flatten();
+            all.any(|c| {
+                let c = c.downcast_ref::<gtk4::EventController>();
+                c.and_then(|c| c.name()).as_deref() == Some(CONTEXT)
+            })
+        };
+        let mut path = std::iter::successors(from, |w| w.parent());
+        path.find(|w| w == owner || edits(w) || asks(w)).as_ref() == Some(owner)
+    };
+    let watch = |controller: &gtk4::EventController| {
+        controller.set_name(Some(CONTEXT));
+        controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        widget.add_controller(controller.clone());
+    };
+    let click = gtk4::GestureClick::new();
+    click.set_button(gdk::BUTTON_SECONDARY);
+    let send = tx.clone();
+    click.connect_pressed(move |click, _, x, y| {
+        let widget = click.widget().unwrap();
+        let window = widget.root().unwrap();
+        let point = graphene::Point::new(x as f32, y as f32);
+        let at = widget.compute_point(&window, &point);
+        let owned = owns(&widget, widget.pick(x, y, gtk4::PickFlags::DEFAULT));
+        if let Some(p) = at.filter(|_| owned) {
+            click.set_state(gtk4::EventSequenceState::Claimed);
+            let at = [p.x().round() as i32, p.y().round() as i32, 0, 0];
+            let _ = send.send(Action::Context(target, at));
+        }
+    });
+    watch(click.upcast_ref());
+    let keys = gtk4::EventControllerKey::new();
+    let send = tx.clone();
+    keys.connect_key_pressed(move |keys, key, _, mods| {
+        let held = mods & gtk4::accelerator_get_default_mod_mask();
+        let asks = key == gdk::Key::Menu && held.is_empty()
+            || key == gdk::Key::F10 && held == gdk::ModifierType::SHIFT_MASK;
+        let owner = keys.widget().unwrap();
+        let window = owner.root().filter(|_| asks);
+        let anchor = window.and_then(|w| {
+            let focus = w.focus().filter(|f| owns(&owner, Some(f.clone())))?;
+            bounds(&focus, &w)
+        });
+        let Some(anchor) = anchor else {
+            return glib::Propagation::Proceed;
+        };
+        let _ = send.send(Action::Context(target, anchor));
+        glib::Propagation::Stop
+    });
+    watch(keys.upcast_ref());
+}
+
+fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
+    let b = widget.compute_bounds(within)?;
+    Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
+}
+
+/// Give the focus back, with the caret where it was in a field.
+pub(super) fn refocus(widget: &Widget) {
+    match widget.downcast_ref::<gtk4::Text>() {
+        Some(field) => field.grab_focus_without_selecting(),
+        None => widget.grab_focus(),
+    };
+}
+
 struct Layer {
     root: Widget,
-    opener: Widget,
+    /// A context menu belongs to a place in the window, not to a button.
+    opener: Option<Widget>,
     items: Vec<(Widget, bool)>,
 }
 
@@ -62,6 +158,8 @@ struct Shown {
     stack: Stack,
     layers: Vec<Layer>,
     outside: bool,
+    /// What had the focus before a context menu.
+    back: Option<glib::WeakRef<Widget>>,
 }
 
 impl Shown {
@@ -104,19 +202,32 @@ impl Shown {
 
 pub(super) struct Display {
     pub root: gtk4::Overlay,
+    hints: Rc<std::cell::OnceCell<Rc<hint::Hints>>>,
+    hint_delays: [Option<u16>; 2],
+    tx: Sender<Action>,
     shown: Rc<RefCell<Shown>>,
 }
 
 impl Display {
-    pub fn new(root: &gtk4::Overlay, window: &Window, tx: Sender<Action>) -> Self {
+    pub fn new(
+        root: &gtk4::Overlay,
+        window: &Window,
+        tx: Sender<Action>,
+        hint_delays: [Option<u16>; 2],
+    ) -> Self {
         let shown = Rc::new(RefCell::new(Shown::default()));
         let state = shown.clone();
         root.connect_get_child_position(move |root, child| {
             let shown = state.borrow();
             let i = shown.layers.iter().position(|layer| &layer.root == child)?;
-            let anchor = shown.layers[i].opener.compute_bounds(root)?;
-            let rect =
-                [anchor.x(), anchor.y(), anchor.width(), anchor.height()].map(|v| v.round() as i32);
+            let rect = match (&shown.layers[i].opener, shown.stack.bindings[i].anchor) {
+                (Some(opener), _) => bounds(opener, root)?,
+                (None, at) => {
+                    let ([x, y, w, h], [left, top, ..]) =
+                        (at?, bounds(root.upcast_ref(), &root.root()?)?);
+                    [x - left, y - top, w, h]
+                }
+            };
             let w = child.width_request();
             let h = child.height_request();
             let size = (root.width() as u32, root.height() as u32);
@@ -125,11 +236,16 @@ impl Display {
         });
         let state = shown.clone();
         let send = tx.clone();
+        let hints = Rc::<std::cell::OnceCell<Rc<hint::Hints>>>::default();
+        let front = Rc::downgrade(&hints);
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            if !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
-                && state.borrow().key(&send, key)
+            // A hint lies in front of the menus.
+            let hint = front.upgrade().and_then(|h| h.get().cloned());
+            if hint.is_some_and(|h| h.key(key))
+                || !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
+                    && state.borrow().key(&send, key)
             {
                 glib::Propagation::Stop
             } else {
@@ -139,6 +255,7 @@ impl Display {
         window.add_controller(keys);
         let state = shown.clone();
         let press = gtk4::GestureClick::new();
+        let send = tx.clone();
         press.set_button(0);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
         press.connect_pressed(move |click, _, x, y| {
@@ -153,20 +270,56 @@ impl Display {
             if !shown
                 .layers
                 .iter()
-                .any(|l| inside(&l.root) || inside(&l.opener))
+                .any(|l| inside(&l.root) || l.opener.as_ref().is_some_and(inside))
             {
                 shown.outside = true;
-                shown.dismiss(&tx, 0);
+                shown.dismiss(&send, 0);
+                let asked = shown.stack.bindings[0].anchor.is_some();
+                let back = shown.back.as_ref().filter(|_| asked);
+                let back = back.and_then(|w| w.upgrade());
+                drop(shown);
+                // What the click lands on can then take the focus.
+                if let Some(widget) = back {
+                    refocus(&widget);
+                }
             }
         });
         window.add_controller(press);
         Self {
             root: root.clone(),
+            hints,
+            hint_delays,
+            tx,
             shown,
         }
     }
 
+    /// The first button with a hint sets up what a window needs to show one.
+    pub fn watch_hint(&self, button: &Widget, target: Target) {
+        self.hints
+            .get_or_init(|| hint::Hints::attach(&self.root, self.tx.clone(), self.hint_delays))
+            .watch(button, target);
+    }
+
+    pub fn mount(&self, stack: &Stack, widget: &Widget, target: Target) {
+        match self.hints.get().filter(|_| stack.is_hint(target)) {
+            Some(hints) => hints.hold(widget),
+            None => self.root.add_overlay(widget),
+        }
+    }
+
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
+        if let Some(hints) = self.hints.get() {
+            let opener = stack.hint.as_ref().and_then(|hint| {
+                let target = Target {
+                    visit: stack.active,
+                    node: hint.opener.node,
+                    generation: hint.opener.generation,
+                };
+                Some((target, &widgets.get(&target)?.widget))
+            });
+            hints.present(stack.hint.as_ref(), opener);
+        }
         let mut previous = self.shown.borrow_mut();
         if previous.layers.is_empty() && stack.bindings.is_empty() {
             return None;
@@ -182,7 +335,9 @@ impl Display {
                 .map(|n| n.widget.clone())
         };
         for b in &stack.bindings {
-            let (Some(root), Some(opener)) = (lookup(b.root), lookup(b.opener)) else {
+            let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
+            let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
+            else {
                 *previous = Shown::default();
                 return None;
             };
@@ -217,7 +372,9 @@ impl Display {
                     button.set_width_request(button.width_request() + extra);
                 }
             }
-            opener.update_state(&[gtk4::accessible::State::Expanded(Some(true))]);
+            if let Some(opener) = &opener {
+                opener.update_state(&[gtk4::accessible::State::Expanded(Some(true))]);
+            }
             layers.push(Layer {
                 root,
                 opener,
@@ -227,6 +384,10 @@ impl Display {
         if exact_core_engine::terminal_menus::turn(&mut previous.stack.bindings, &stack.bindings) {
             self.root.queue_allocate();
         }
+        let back = previous.back.take().or_else(|| {
+            let focus = self.root.root()?.focus()?;
+            Some(focus.downgrade())
+        });
         let old = &previous.stack.bindings;
         let focus = if old == &stack.bindings {
             None
@@ -237,10 +398,11 @@ impl Display {
                 node: trigger.node,
                 generation: trigger.generation,
             };
-            widgets
-                .get(&t)
-                .filter(|_| !previous.outside)
-                .map(|n| n.widget.clone())
+            match old[stack.bindings.len()].anchor {
+                Some(_) => back.as_ref().and_then(|w| w.upgrade()),
+                None => widgets.get(&t).map(|n| n.widget.clone()),
+            }
+            .filter(|_| !previous.outside)
         } else {
             layers
                 .last()
@@ -248,6 +410,7 @@ impl Display {
                 .map(|(w, _)| w.clone())
         };
         *previous = Shown {
+            back: back.filter(|_| !stack.bindings.is_empty()),
             stack,
             layers,
             outside: false,
@@ -255,3 +418,7 @@ impl Display {
         focus
     }
 }
+
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "layers_tests.rs"]
+mod tests;

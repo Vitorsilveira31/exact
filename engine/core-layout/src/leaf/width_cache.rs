@@ -45,7 +45,7 @@ impl CoreLeaf {
     /// that width up, or within the unit that `line_offer` adds, so the line fits from there up.
     fn one_line_width(&self, typo: Option<&TypographyRows>) -> Option<i32> {
         let (_, m) = self.at_width.get().filter(|(w, m)| m.width <= *w)?;
-        let leading = self.font.leading();
+        let leading = self.font.leading().filter(|l| *l >= 0.);
         // One font's lines are equally high, and none ends above its baseline, so two are at least
         // twice the first baseline. A host may round the height and the baseline by 1 px each.
         let one = m.height + 2 * 64 <= 2 * m.baseline

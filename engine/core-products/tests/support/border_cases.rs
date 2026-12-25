@@ -86,7 +86,7 @@ pub fn matrix() -> impl Iterator<Item = (&'static str, &'static str, String)> {
 #[cfg(not(test))]
 pub fn products() -> impl Iterator<Item = (&'static str, exact_plan::Plan)> {
     matrix().filter_map(|(name, expected, src)| match expected {
-        "invalid" | "refuse" => None,
+        "invalid" | "pattern" => None,
         _ => Some((name, contract::compile(&src).unwrap())),
     })
 }

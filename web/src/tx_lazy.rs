@@ -35,6 +35,7 @@ pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
     pub widget_press: bool,
+    pub disclosure: bool,
     /// The view reads the address, and the document serves every path of a pattern.
     pub reads_address: bool,
     pub pattern: bool,
@@ -391,7 +392,7 @@ fn analyze_document(
         return None;
     }
     let mut hasher = Sha256::new();
-    hasher.update([u8::from(boot.widget_press)]);
+    hasher.update([u8::from(boot.widget_press) | u8::from(boot.disclosure) << 1]);
     if let Some(span) = boot.nav_span() {
         hasher.update(raw_body.as_bytes().get(..span.start)?);
         hasher.update(b"\0EXACT_NAV_INIT\0");
@@ -477,7 +478,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &settle_hook,
             &first_link,
             external,
-            boot.widget_press,
+            boot,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -499,16 +500,18 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &resume,
         &first_link,
         external,
-        boot.widget_press,
+        boot,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
 }
 
-fn buttons(widgets: bool) -> String {
+fn buttons(boot: Boot) -> String {
     let buttons =
         r#"button,[role="button"],[role="tab"],[role="checkbox"],[role="switch"],[role="radio"]"#;
-    format!("{buttons}{}", pick(widgets, ",[data-exact-press]"))
+    let widgets = pick(boot.widget_press, ",[data-exact-press]");
+    let summaries = pick(boot.disclosure, crate::disclosure::PRESSED);
+    format!("{buttons}{widgets}{summaries}")
 }
 
 fn apply_external_wrap(
@@ -539,7 +542,7 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     }
     out.push_str(
         &capture_door
-            .replace("/*buttons*/", &buttons(cand.boot.widget_press))
+            .replace("/*buttons*/", &buttons(cand.boot))
             .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
             .replace("/*point*/", &crate::active::events::hold_point(offsets)),
     );
@@ -604,12 +607,12 @@ fn build_lazy_door_body(
     settle_hook: &str,
     first_link: &str,
     held_clicks: bool,
-    widgets: bool,
+    boot: Boot,
     plan: &Plan,
 ) -> String {
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
     let replay = crate::tx_wake::replay(plan, held_clicks);
-    let buttons = buttons(widgets);
+    let buttons = buttons(boot);
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.

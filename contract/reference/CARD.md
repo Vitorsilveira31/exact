@@ -32,7 +32,8 @@ formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"w
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
+formatDuration(ms, "short" or "long", units) -> string
+formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 fragment(entry) -> string

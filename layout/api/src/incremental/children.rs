@@ -786,7 +786,34 @@ impl LayoutJob {
                 .map(|c| c.fragment)
                 .find(|&c| arena.with(c, |f| f.node) == node)
         });
-        slot.is_some_and(|held| held == layout || live)
+        // A text that kept its size is not in `patched_live`: it is placed where its last
+        // answer to the same question was.
+        let same_question = |held| {
+            self.tree.has_measured_leaf(node)
+                && arena.with_pair(held, layout, |a, b| a.key.0 == b.key.0)
+        };
+        slot.is_some_and(|held| held == layout || live || same_question(held))
+    }
+
+    /// Before an edit hides `node` or moves it to another parent: each containing block that
+    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
+    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
+        let mut at = Some(node);
+        while let Some(key) = at {
+            at = self.tree.parent(key);
+            let style = self.tree.style(key);
+            let last = style.contains_fixed && key != node;
+            if (at.is_none() || style.contains_positioned(Position::Absolute))
+                && self.state.caches.observation(&key).is_some()
+            {
+                self.state.save_observed_for_txn(key);
+                self.state.caches.observation_mut(&key).unwrap().set_left();
+            }
+            if last {
+                break;
+            }
+        }
     }
 
     // The tree parent a box moves away from asks it no more. A containing block above

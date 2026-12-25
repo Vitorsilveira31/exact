@@ -393,15 +393,53 @@ pub enum LeadingKind {
     Number,
     Points,
     Normal,
+    /// Room between lines that are `Fallback` without it, or any other kind.
+    /// [`FontStart::leading`] holds the multiplier in its high half, zero for the metrics of
+    /// the face, and the room in 1/64 px in its low half.
+    FallbackGap,
+    Gap,
 }
 const _: () = assert!(core::mem::size_of::<FontStart>() == 8);
+
+/// Steps of a multiplier with room between the lines.
+const MULTIPLIER: f32 = 16384.;
+/// The most room between two lines, in 1/64 px.
+pub(super) const MAX_ROOM: i32 = 0x7fff;
+
+/// Lines of `line` px, or of the height of their face at zero, with `room` 1/64 px between
+/// them. No declared height is less than zero, so such a number carries both to a host: its
+/// bits are the sign, 16 for the line and 15 for the room, each in 1/64 px.
+fn lines_with_room(line: f32, room: u32) -> Option<f32> {
+    if room == 0 {
+        return (line > 0.).then_some(line);
+    }
+    // More than this would not be a finite number.
+    let line = ((line * 64. + 0.5) as u32).min(0xfeff);
+    Some(f32::from_bits(1 << 31 | line << 15 | room))
+}
+
+/// The height of each line, unless their face gives it, and the room between two of them.
+pub fn line_and_room(height: f32) -> (Option<f32>, f32) {
+    let bits = height.to_bits();
+    if bits >> 31 == 0 {
+        return (Some(height), 0.);
+    }
+    let line = bits >> 15 & 0xffff;
+    let room = (bits & MAX_ROOM as u32) as f32 / 64.;
+    ((line != 0).then_some(line as f32 / 64.), room)
+}
 impl FontStart {
+    /// The height of each line. [`line_and_room`] reads one that is less than zero.
     pub fn line_height(self, font: f32) -> Option<f32> {
         let value = f32::from_bits(self.leading);
         match self.leading_kind {
             LeadingKind::Number => Some(value * font),
             LeadingKind::Points => Some(value),
             LeadingKind::Normal => None,
+            LeadingKind::FallbackGap | LeadingKind::Gap => {
+                let line = (self.leading >> 16) as f32 / MULTIPLIER * font;
+                lines_with_room(line, self.leading & 0xffff)
+            }
             _ => (self.leading != 0).then_some(value * font),
         }
     }
@@ -412,10 +450,26 @@ impl FontStart {
             LeadingKind::Number => 2 | 4,
             LeadingKind::Points => 2 | 8,
             LeadingKind::Normal => 2 | 16,
+            LeadingKind::FallbackGap => 32,
+            LeadingKind::Gap => 2 | 32,
         }
     }
     pub(super) fn set_leading(&mut self, v: StyleValue) -> Result<(), CoreFault> {
+        use LeadingKind::{Fallback, FallbackGap, Gap, Shorthand};
         (self.leading_kind, self.leading) = match v {
+            // Room between the lines that the text has without it. A declared height gives way.
+            StyleValue::Length(n) if n < 0 => {
+                let multiplier = match self.leading_kind {
+                    Fallback | Shorthand => multiplier_bits(f32::from_bits(self.leading)),
+                    FallbackGap | Gap => self.leading & 0xffff_0000,
+                    _ => 0,
+                };
+                let loose = matches!(self.leading_kind, Fallback | FallbackGap);
+                (
+                    if loose { FallbackGap } else { Gap },
+                    multiplier | !n as u32,
+                )
+            }
             StyleValue::Length(n) => (LeadingKind::Points, (n as f32 / 64.).to_bits()),
             StyleValue::Points(n) => (LeadingKind::Points, n),
             StyleValue::Factor(n) => (LeadingKind::Number, n),
@@ -425,6 +479,11 @@ impl FontStart {
         Ok(())
     }
 }
+
+fn multiplier_bits(multiplier: f32) -> u32 {
+    ((multiplier * MULTIPLIER + 0.5) as u32) << 16
+}
+
 /// The line height in points that the system gives the text style that sets the size, as bits.
 /// Zero without a text style. A column can leave the line to the font, so `FontStart` has no
 /// line height then. Only `-exact-system` reads it.
@@ -440,13 +499,17 @@ impl ComputedStyle {
         let start = self.text.start;
         if !matches!(
             start.leading_kind,
-            LeadingKind::Fallback | LeadingKind::Shorthand
+            LeadingKind::Fallback
+                | LeadingKind::Shorthand
+                | LeadingKind::FallbackGap
+                | LeadingKind::Gap
         ) {
             return [None; 2];
         }
         let line = f32::from_bits(self.system_line.0);
         let size = self.text.size(self.font_size);
-        [(line != 0.).then_some(line), start.line_height(size)]
+        let laid = start.line_height(size).and_then(|h| line_and_room(h).0);
+        [(line != 0.).then_some(line), laid]
     }
 }
 
@@ -505,21 +568,39 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
             style.text.weight = row.weights[index];
         }
     }
-    if !own_leading && (shorthand || style.text.start.leading_kind == LeadingKind::Fallback) {
+    let start = &mut style.text.start;
+    let gap = matches!(
+        start.leading_kind,
+        LeadingKind::FallbackGap | LeadingKind::Gap
+    );
+    let loose = matches!(
+        start.leading_kind,
+        LeadingKind::Fallback | LeadingKind::FallbackGap
+    );
+    if (shorthand || loose) && (gap || !own_leading) {
         // The preferred font's pitch supplies a ratio, so a capped or
         // inherited size scales its line box along with the face.
-        style.text.start.leading = if let Some((_, pitch)) = measured {
+        let leading = if let Some((_, pitch)) = measured {
             (pitch / size).to_bits()
         } else if index == IOS_COLUMN {
             (ramp(&row.ios_pitches, body.points()) / size).to_bits()
         } else {
             row.leading[index]
         };
-        style.text.start.leading_kind = if shorthand {
-            LeadingKind::Shorthand
+        if gap && (own_leading || !shorthand) {
+            let room = start.leading & 0xffff;
+            start.leading = multiplier_bits(f32::from_bits(leading)) | room;
+            if shorthand {
+                start.leading_kind = LeadingKind::Gap;
+            }
         } else {
-            LeadingKind::Fallback
-        };
+            start.leading = leading;
+            start.leading_kind = if shorthand {
+                LeadingKind::Shorthand
+            } else {
+                LeadingKind::Fallback
+            };
+        }
     }
     Ok(())
 }

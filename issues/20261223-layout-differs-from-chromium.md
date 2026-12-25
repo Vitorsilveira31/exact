@@ -250,3 +250,7 @@ Two readers use the list:
 A table keeps its size when a `tbody` or `tr` is removed and the boxes in it are not. No turn an app
 can make does this: a removed row takes everything in it along (`retire_row` in
 `engine/core/src/keyed.rs`). Only a direct call of `Turn::remove` with that one box can.
+
+A grid in a block of vertical text fills the width of that block. In Chromium and Firefox it is as wide
+as its content (CSS Writing Modes 4 §7.3). An app cannot show this: Contract takes `writing-mode` on a
+`text` only, and core-layout lays out every box as horizontal.

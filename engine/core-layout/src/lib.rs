@@ -1062,12 +1062,17 @@ impl LayoutDriver for CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(false);
         };
-        if !meta.is_caption || meta.kind != LayoutKind::Image || &*meta.text == source {
+        let measured = exact_core::style_ir::ANDROID_IMAGE_SIZES || meta.is_caption;
+        if !measured || meta.kind != LayoutKind::Image || &*meta.text == source {
             return Ok(false);
         }
+        let key = meta.leaf_key()?;
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().text = DriverText::from_owned(source.into());
-        self.mark_button_dirty(id);
+        match key {
+            Some(key) => self.refresh_leaf(id, key),
+            None => self.mark_button_dirty(id),
+        }
         Ok(true)
     }
 

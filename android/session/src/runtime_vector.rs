@@ -35,7 +35,7 @@ pub struct HwuiVectorScene {
 
 fn resolve_paint(paint: Paint, dark: bool) -> Option<u32> {
     match paint {
-        Paint::None => None,
+        Paint::None | Paint::System(_) => None,
         Paint::Current => Some(if dark { 0xFFFF_FFFF } else { 0x1118_27FF }),
         Paint::Color { light, dark: d } => Some(if dark { d } else { light }),
         Paint::Row(_) => Some(if dark { 0x60A5_FAFF } else { 0x2563_EBFF }),

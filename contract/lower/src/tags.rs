@@ -109,6 +109,13 @@ pub fn tag(name: &str) -> Option<Tag> {
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
         "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
         "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
+        "details" => view(&[], &[(PropId::SemanticTag, "details")]),
+        "summary" => Tag {
+            node_type: NodeType::Pressable,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::SemanticTag, "summary")],
+            positional: None,
+        },
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -679,6 +686,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-button-role" => Prop(ButtonRole),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -1054,6 +1062,42 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Where a `scroll` opens: at the end of the one axis it scrolls along, `x`.
+fn validate_scroll_start(
+    expanded: &[contract_syntax::Attr],
+    start: &contract_syntax::Attr,
+) -> Result<(), super::LowerError> {
+    use contract_syntax::Expr;
+    if !matches!(&start.value, Expr::Str(s, _) if matches!(s.as_str(), "start" | "end")) {
+        return super::err(
+            "lower-attr-value",
+            "`scroll-start` is `start` (the default) or `end` (the scroll opens at its trailing edge)",
+            start.span,
+        );
+    }
+    if !super::overflow::Overflow::of(expanded, "scroll").clipped_horizontal() {
+        return super::err(
+            "lower-scroll-start",
+            "`scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x=\"scroll\" overflow-y=\"hidden\"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)",
+            start.span,
+        );
+    }
+    if let Some(offset) = expanded
+        .iter()
+        .find(|a| matches!(a.name.as_str(), "scrollLeft" | "scrollTop"))
+    {
+        return super::err(
+            "lower-scroll-start",
+            format!(
+                "`{}` and `scroll-start` both say where this scroll opens; keep one",
+                offset.name
+            ),
+            offset.span,
+        );
+    }
+    Ok(())
+}
+
 // A list's row-size estimate is the virtualized list's host policy (LLP 1010
 // §6.5); the fixed-height windowed list it once also named is deleted (LLP
 // 1070 stage 1), so a hint without `virtualized=true` says how to migrate.
@@ -1071,6 +1115,10 @@ pub(crate) fn validate_list(
     // checked with the list's, `collection.rs`).
     for name in ["initial-item-count", "scroll-start"] {
         if let Some(a) = expanded.iter().find(|a| a.name == name && !virtualized) {
+            if name == "scroll-start" && tag == "scroll" {
+                validate_scroll_start(expanded, a)?;
+                continue;
+            }
             let why =
                 format!("`{name}` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)");
             return super::err("lower-list-virtualized", why, a.span);
@@ -1165,9 +1213,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
             "there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts"
         }
         "grid" => "a grid is `view display=\"grid\"` with `grid-template-columns`, or a `column` of `row`s",
-        "details" | "summary" => {
-            "there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`"
-        }
         "hstack" | "vstack" | "stack" | "flex" => "a horizontal stack is `row`, a vertical one `column`",
         "container" | "card" => "a box is `view` (or `column`, `row`), styled by a `style` declared in this file",
         "spacer" => "a spacer is `view flex=1` in a `row` or `column`",

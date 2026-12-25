@@ -3,6 +3,10 @@
 import CoreGraphics
 import Foundation
 
+#if VECTOR_SYSTEM_COLOURS
+  import UIKit
+#endif
+
 public enum VectorPaint {
   case none
   /// The host's inherited text colour.
@@ -11,6 +15,9 @@ public enum VectorPaint {
   case color(UInt32, UInt32)
   /// A value the engine sets: an index into the record's rows.
   case row(Int)
+  #if VECTOR_SYSTEM_COLOURS
+    case system(UIColor)
+  #endif
 }
 
 #if VECTOR_SEEDS
@@ -103,6 +110,9 @@ private let runtimeMaxMiterLimit: CGFloat = 10
 private struct Reader {
   let data: UnsafeRawBufferPointer
   public var at: Int
+  #if VECTOR_SYSTEM_COLOURS
+    var flags: UInt8 = 0
+  #endif
   var remaining: Int { max(0, data.count - at) }
   mutating func u8() throws -> UInt8 {
     guard at < data.count else { throw VectorRecordError.truncated }
@@ -136,6 +146,12 @@ private struct Reader {
       let idx = Int(try u16())
       guard idx < rowCount else { throw VectorRecordError.invalidRow }
       return .row(idx)
+    #if VECTOR_SYSTEM_COLOURS
+      case 5 where flags & 32 != 0:
+        let role = try u8()
+        guard let colour = systemColour(UInt32(role)) else { throw VectorRecordError.paint(role) }
+        return .system(colour)
+    #endif
     case let t: throw VectorRecordError.paint(t)
     }
   }
@@ -201,6 +217,9 @@ extension VectorRecord {
     var r = reader
     let data = r.data
     let flags = try r.u8()
+    #if VECTOR_SYSTEM_COLOURS
+      r.flags = flags
+    #endif
     let align = Int(try r.u8())
     let count = Int(try r.u16())
     let rowCount = Int(try r.u16())

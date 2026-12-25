@@ -100,8 +100,6 @@ pub(super) fn advance_to<const DATA: bool, const SELECT: u32>(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn session_id(&self) -> u64 {
         self.view.scene.session()
@@ -481,7 +479,13 @@ where
                         let stamped = now.max(self.clock_floor());
                         arrival = Arrival::try_from(stamped).ok();
                     }
-                } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
+                } else if DATA
+                    && self
+                        .admitted
+                        .links()
+                        .data
+                        .is_some_and(|links| links.has_schedule())
+                {
                     arrival_ms = self.timing.clock.as_mut().map(|sample| sample());
                 }
             } else if self.timing.arm.last_arrival.is_some()

@@ -40,6 +40,8 @@
 //! | `weekdaysNarrow`, `months`, `monthsShort`, `weekdaysShort` | Standalone names, January or Sunday first. Unused fields are empty and trailing empty fields are omitted. |
 //! | `ranges` | `formatDateRange`'s forms, only when it is used: `"medium"`, `"month-year"` and `"month-day"`, each for two dates in one month, in one year and in two years; a template for the first date and one for the second, with the month names of the style |
 //! | `full` | `formatDate`'s `"full"`, only when it is used: a template, then its twelve month names and its seven weekday names, Sunday's first |
+//! | `fileSizes` | the units of `formatNumber`'s `"file"`, only when it is used: the plural category letters of 0–199 up to the last that is not `x`, then the forms of a byte, KB, MB, GB, TB and PB. A form is `other`'s, then each category's own that differs, after its letter. English writes `KB`; the rest is CLDR's |
+//! | `durations` | `formatDuration`'s units, only when it is used: the letters as in `fileSizes`, then twice, short and long, the forms of an hour, a minute and a second, and the text between two parts, between the first two of three and between the last two of three. Short English has a space there, where CLDR has a comma |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -91,7 +93,7 @@ pub(crate) fn time_zones(
 }
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 44] = [
+pub const FIELDS: [&str; 46] = [
     "digits",
     "decimal",
     "group",
@@ -136,20 +138,27 @@ pub const FIELDS: [&str; 44] = [
     "weekdaysShort",
     "ranges",
     "full",
+    "fileSizes",
+    "durations",
 ];
 
+/// The fields after `time2Digit23Periods` that the app's calls read.
 #[derive(Default, Clone, Copy)]
-pub(crate) struct DateFields {
+pub(crate) struct UsedFields {
     narrow: bool,
     pub styles: u8,
     pub ranges: bool,
+    pub file_sizes: bool,
+    pub durations: bool,
 }
 
-impl DateFields {
+impl UsedFields {
     const ALL: Self = Self {
         narrow: true,
         styles: (1 << exact_plan::DATE_STYLES.len()) - 1,
         ranges: true,
+        file_sizes: true,
+        durations: true,
     };
 
     pub fn select(&mut self, style: &str) {
@@ -226,25 +235,31 @@ fn join(value: &serde_json::Value, depth: usize, out: &mut String) {
 /// The record a table named `tag` formats with: its locale's, or `en`'s
 /// when CLDR lists none of its prefixes.
 pub fn record(tag: &str) -> String {
-    record_for(tag, DateFields::ALL)
+    record_for(tag, UsedFields::ALL)
 }
 
-fn record_for(tag: &str, selected: DateFields) -> String {
+fn record_for(tag: &str, selected: UsedFields) -> String {
     let fields = fields(lookup(tag).unwrap_or("en"));
     let mut out = String::new();
     // The last style, "full", has its form after the ranges.
-    let names = exact_plan::DATE_STYLES.len() - 1;
-    let optional = FIELDS.len() - names - 3;
-    let mask = u8::from(selected.narrow)
-        | (selected.styles & ((1 << names) - 1)) << 1
-        | u8::from(selected.ranges) << (names + 1)
-        | (selected.styles >> names) << (names + 2);
-    let count = optional + (u8::BITS - mask.leading_zeros()) as usize;
+    let style = |i: usize| selected.styles & 1 << i != 0;
+    let wanted = [
+        selected.narrow,
+        style(0),
+        style(1),
+        style(2),
+        selected.ranges,
+        style(3),
+        selected.file_sizes,
+        selected.durations,
+    ];
+    let optional = FIELDS.len() - wanted.len();
+    let count = optional + wanted.iter().rposition(|&used| used).map_or(0, |i| i + 1);
     for (i, name) in FIELDS[..count].iter().enumerate() {
         if i > 0 {
             out.push('\u{1e}');
         }
-        if i < optional || mask & (1 << (i - optional)) != 0 {
+        if i < optional || wanted[i - optional] {
             join(&fields[*name], 0, &mut out);
         }
     }
@@ -255,12 +270,12 @@ fn record_for(tag: &str, selected: DateFields) -> String {
 /// otherwise than `en`, which the runner's own `en-US` forms print
 /// (LLP 1054.000.003 D6); `None` when none does.
 pub fn records<'a>(tables: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
-    records_for(tables, DateFields::ALL)
+    records_for(tables, UsedFields::ALL)
 }
 
 pub(crate) fn records_for<'a>(
     tables: impl IntoIterator<Item = &'a str>,
-    selected: DateFields,
+    selected: UsedFields,
 ) -> Option<Vec<String>> {
     let record = |tag| record_for(tag, selected);
     let all: Vec<String> = tables.into_iter().map(record).collect();

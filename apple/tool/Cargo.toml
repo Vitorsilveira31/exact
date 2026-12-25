@@ -34,7 +34,7 @@ libc = "0.2"
 memchr = "2"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-carrier = { path = "../../engine/carrier" }
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }

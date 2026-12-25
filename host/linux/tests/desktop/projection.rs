@@ -12,6 +12,8 @@ mod composition;
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "hints.rs"]
+mod hints;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]

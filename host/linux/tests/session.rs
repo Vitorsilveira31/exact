@@ -468,3 +468,40 @@ fn seeded_windowed_rows_fill_the_first_and_resized_viewport() {
     host.frame().unwrap();
     check(&host, 648);
 }
+
+#[test]
+fn a_modal_dialog_keeps_input_when_its_page_locks() {
+    let source = r#"component App:
+  state locked = false
+  action open:
+    showModal("draft")
+  action lock:
+    locked = true
+  action done:
+    close("draft")
+  view:
+    column inert=locked:
+      button "Open" press=open testId="open"
+      dialog id="draft" width=160:
+        button "Attach" press=lock testId="attach"
+        button "Done" press=done testId="done"
+"#;
+    let plan = contract::compile(source).unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let mut host = boot(source);
+    for button in ["open", "attach", "done"] {
+        let id = host.find(button).unwrap();
+        assert!(
+            host.presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| c.node == id),
+            "{button}"
+        );
+        host.press(id).unwrap();
+        host.frame().unwrap();
+    }
+    assert!(host.companion().open_modals.is_empty());
+    assert!(host.presented().unwrap().controls.is_empty());
+}

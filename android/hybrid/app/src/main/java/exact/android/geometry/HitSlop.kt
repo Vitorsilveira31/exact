@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 
 internal const val HIT_SLOP = true
 
-open class HitSlopHost : ShadowHost() {
+open class HitSlopHost : BorderHost() {
     /** Top, right, bottom and left in dp. */
     private val slops = HashMap<SceneNode, FloatArray>()
     private val holders = HashSet<SceneNode>()

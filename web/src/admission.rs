@@ -324,6 +324,15 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
+        if let Some(why) = crate::list_window::end_refusal(plan, exact_plan::NodesId(site as u32)) {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                why,
+                "Use a `list virtualized=true` with a height, or with `flex=1 min-height=0`, and one keyed row",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)
             && map
@@ -594,6 +603,20 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     diagnostic
 }
 
+/// Whether a loop repeats a site that answers events or changes with the state. On a route with its
+/// own local actions, only what those write changes.
+pub(crate) fn repeats_active(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let active = || {
+        !node.handlers.is_empty()
+            || crate::plan::bindings(plan, node).any(|b| {
+                !crate::projection::props::fixed_markup(plan, node, &b)
+                    && crate::active::reads_changing_state(plan, b.expr)
+                    && (!plan.facts.local_actions || crate::active::depends_on_route(plan, b.expr))
+            })
+    };
+    plan.repeated(node.arm) && active() && !crate::bindings::dead_length_site(plan, node)
+}
+
 pub(crate) fn admit_static(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -608,12 +631,7 @@ pub(crate) fn admit_static(
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
-        let active = !node.handlers.is_empty()
-            || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &node, &b)
-                    && crate::active::reads_state(plan, b.expr)
-            });
-        if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {
+        if repeats_active(plan, &node) {
             let d = refusal(
                 crate::diagnostic::REPEATED,
                 format!("Node {site} is an active site inside a repeated region"),

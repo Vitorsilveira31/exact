@@ -61,12 +61,11 @@ impl Resident {
                 let (draws, admission) = Self::admission(app, &manifest, &plan, &map)?;
                 admission.finish()?;
                 if draws {
-                    check_unlinked(&plan, true)?;
+                    check_canvas(&plan)?;
                 }
                 InteractiveHost::Resident
             }
             Err(error @ Failure::ResidentSwift { .. }) => {
-                check_unlinked(&plan, false)?;
                 let modules = cfg!(target_os = "macos") && simulator_plan(app)?.module_link;
                 reject_if!(!modules => error);
                 InteractiveHost::Modules
@@ -146,23 +145,20 @@ impl Resident {
 }
 /// Why `exact dev ios` stops at an app's sources. `exact check ios` warns with it.
 pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
-    let swift = native_views::local::ios(plan, app).ok()?;
-    let swift = swift.first_ios_provider(app).is_some();
     let canvas = crate::selection::resident_canvas(plan, app, None).ok()?;
-    let draws = !swift && !canvas.drawers.is_empty();
-    let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
-    Some(refused.to_string())
+    return_if!(canvas.drawers.is_empty() => None);
+    Some(check_canvas(plan).err()?.to_string())
 }
-/// Neither host runs app.ts. Only the module SDK links the HTTP transport.
-pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
-    let app = "in an app that draws a canvas or has its own Swift";
+/// The Canvas engine links neither the `app.ts` carrier nor the HTTP transport.
+pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
+    let app = "in an app that draws a canvas";
     let build = crate::admit::STANDALONE_BUILD;
     reject_if!(exact_core_plan::has_app_sources(plan) =>
         Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
-    return_if!(!draws || plan.fetches.is_empty() => Ok(()));
+    return_if!(plan.fetches.is_empty() => Ok(()));
     let name = plan.str(plan.source(plan.fetches[0].source).name);
     Err(Failure::environment(format!(
-        "`exact dev ios` cannot send requests for HTTP source `{name}` in an app that draws a canvas. Remove the canvas or the source."
+        "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. Remove the canvas or the source."
     )))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
@@ -422,7 +418,7 @@ fn inspect(
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_selection(plan),
-        classify::unlinked_intersect(plan),
+        classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
         classify::unlinked_sounds(plan),
         classify::unlinked_audio(plan),

@@ -107,11 +107,137 @@ export function dialogStaging(addCase, todo) {
       detail: {trace, work},
     };
   }
-  add('keeps the live keyed scope', 'dialog-rows', keyedScope,
+  add('keeps the live keyed scope', 'dialog-scope', keyedScope,
     {from: hold + scope, to: scope + hold, failures: ['trace']});
-  addCase('dialog staging detects an extra turn', 'dialog-rows', keyedScope, ['development'], {
+  addCase('dialog staging detects an extra turn', 'dialog-scope', keyedScope, ['development'], {
     from: replay, to: replay + 'if(due)queueMicrotask(()=>turn(()=>{}));', failures: ['work'],
   });
+
+  async function boundRows(page, url) {
+    await ready(page, url, 'ask');
+    const read = () => page.getByTestId('result').textContent();
+    const ask = async () => {
+      await press(page, 'ask');
+      expect(await page.getByTestId('remove').evaluate(n => n.matches(':modal'))).toBe(true);
+    };
+    const close = async id => {
+      await page.evaluate(() => {
+        probe.closed = new Promise(resolve => probe.by('remove').addEventListener('close', () => resolve(), {once: true}));
+      });
+      if (id === 'escape') await page.keyboard.press('Escape');
+      else await page.evaluate(id => probe.by(id).click(), id);
+      await page.evaluate(() => probe.closed);
+      return read();
+    };
+    await ask();
+    await press(page, 'select');
+    expect(await page.getByTestId('title').textContent()).toBe('Delete A?');
+    const changed = await close('confirm');
+
+    await ready(page, url, 'ask');
+    await ask();
+    await press(page, 'select');
+    await press(page, 'external');
+    expect(await page.getByTestId('remove').evaluate(n => n.matches(':modal'))).toBe(true);
+    const removed = await close('confirm');
+
+    await ready(page, url, 'ask');
+    await ask();
+    const cancelled = await close('cancel');
+    await ask();
+    await press(page, 'block');
+    await page.evaluate(() => probe.by('remove').requestClose());
+    const prevented = await read();
+    const escaped = await close('escape');
+    await ask();
+    const replace = confirmed => page.evaluate(async confirmed => {
+      const dialog = probe.by('remove');
+      const events = [];
+      const closed = new Promise(resolve => dialog.addEventListener('close', () => {
+        events.push(probe.by('result').textContent);
+        if (events.length === 2) resolve();
+      }));
+      if (confirmed) probe.press('confirm');
+      probe.press('replace');
+      if (!dialog.matches(':modal') || probe.by('title').textContent !== 'Delete B?') throw Error('Expected fresh B');
+      probe.by('cancel').click();
+      await closed;
+      return events;
+    }, confirmed);
+    const replaced = await replace(false);
+    await ask();
+    const retired = await replace(true);
+    await ask();
+    const dismissed = await close('dismiss');
+    expect(await page.evaluate(() => probe.errors)).toEqual([]);
+    const after = {changed, removed, cancelled, prevented, escaped, replaced, retired, dismissed};
+    return {
+      before: {
+        changed: 'B - B 1', removed: 'B - B 1', cancelled: 'A - AB 1', prevented: 'A A AB 1',
+        escaped: 'A - AB 2', replaced: ['A B AB 2', 'A - AB 3'], retired: ['A B AB 3', 'A - AB 4'],
+        dismissed: 'A - AB 4',
+      },
+      after, detail: after,
+    };
+  }
+  addCase('dialog binding keeps the opening item', 'dialog-rows', boundRows);
+  // In the close action s1 is selection, s2 is pending and d0 reads the saved ID.
+  const finish = 'const $stores=[];if((!equal(s2,null))){';
+  for (const [name, edit, failures] of [
+    ['live selection', 'const d0=()=>s1;', ['changed', 'removed']],
+    ['early clearing', 's2=null;', ['changed']],
+  ]) {
+    addCase('dialog binding detects ' + name, 'dialog-rows', boundRows, undefined, {
+      from: finish, to: finish + edit, failures,
+    });
+  }
+  addCase('dialog binding detects a stale close', 'dialog-rows', boundRows, undefined, {
+    from: 'if(pending&&--pending)return;', to: '', failures: ['replaced', 'retired'],
+  });
+
+  const openAfresh = async (page, url) => {
+    await ready(page, url, 'ask');
+    const state = () => page.evaluate(() => [probe.by('remove').matches(':modal'),
+      probe.by('result').textContent, document.activeElement.dataset.testid]);
+    // Asked items appear in the result once their close action has run.
+    const cancel = async asked => {
+      await page.evaluate(() => probe.by('cancel').click());
+      await page.waitForFunction(n => probe.by('result').textContent.split(' ')[1].length === n, asked);
+      return state();
+    };
+    await press(page, 'ask');
+    const next = await cancel(1);
+    // Without the second question, the next close action never runs.
+    expect(next).toEqual([true, 'B A', 'cancel']);
+    const last = await cancel(2);
+    // A focused Delete button must not carry over to the next item.
+    await press(page, 'ask');
+    await page.evaluate(() => probe.by('confirm').focus());
+    await press(page, 'replace');
+    const replaced = await state();
+    const ended = await cancel(3);
+    // Dismissing starts the exit. The next item arrives before it ends.
+    await press(page, 'ask');
+    await page.evaluate(() => {
+      probe.by('confirm').focus();
+      probe.press('dismiss');
+      if (!probe.by('remove').hasAttribute('data-exact-closing')) throw Error('Expected an exit');
+      probe.press('replace');
+    });
+    const dismissed = await state();
+    expect(await page.evaluate(() => probe.errors)).toEqual([]);
+    const after = {next, last: last.slice(0, 2), replaced, ended: ended.slice(0, 2), dismissed};
+    return {
+      before: {
+        next: [true, 'B A', 'cancel'], last: [false, '- AB'],
+        replaced: [true, 'C AB', 'cancel'], ended: [false, '- ABC'],
+        dismissed: [true, 'C ABC', 'cancel'],
+      },
+      after, detail: after,
+    };
+  };
+  addCase('dialog binding opens each item afresh', 'dialog-next', openAfresh);
+  addCase('dialog binding opens a mounted reference afresh', 'dialog-mounted', openAfresh);
 
   add('delivers focus before retired blur', 'dialog-order', async (page, url, mode) => {
     await ready(page, url);

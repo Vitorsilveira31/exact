@@ -188,7 +188,8 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
-    /// `children` counts the boxes the run lays out.
+    /// `children` counts the boxes the run lays out. As many can be others only where a
+    /// positioned box left: `prev_serial` knows. Any other box shown again has its parent run.
     #[inline(always)]
     pub fn start_run(
         &mut self,

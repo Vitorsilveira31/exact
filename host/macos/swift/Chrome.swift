@@ -235,7 +235,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     for (id, request) in requests where request.target == targetId {
       guard let win = windows[id], let host = win.sessionView else { continue }
       if host.snapshot == nil || targetId.hasPrefix("exact:window:") { return win }
-      if let session = host.session, stringBytes({ exact_session_url(session, $0) }) == request.url
+      if macosHasMultiWindow, let session = host.session,
+        stringBytes({ exact_session_url(session, $0) }) == request.url
       {
         return win
       }

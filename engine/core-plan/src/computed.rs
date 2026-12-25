@@ -476,6 +476,11 @@ pub fn open_line_height(value: &Value) -> Option<Declaration> {
         return Some(Set(StyleValue::Auto));
     }
     let css = legacy::trim(word);
+    if let Some((name, room)) = css.split_once('(') {
+        let px = parse_pixel_length_open(legacy::trim(room.strip_suffix(')')?))?;
+        let gap = name.eq_ignore_ascii_case("-exact-gap");
+        return literal::line_gap(px).filter(|_| gap).map(Set);
+    }
     if let Some(number) = strip_unit(css, "rem") {
         return literal::rem_line_height(number).map(Set);
     }
@@ -993,8 +998,12 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
+        // A host links the room between lines for a plan that names it. A word that the plan
+        // cannot foresee, such as one from a server, gives none.
+        let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
+            && !crate::gaps_lines(write.plan, &self.binding);
         if self.open_height.is_some()
-            && matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight)
+            && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {
             return Err(CoreFault::MalformedStyle);
         }

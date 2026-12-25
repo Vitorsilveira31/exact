@@ -398,6 +398,9 @@ fn swift_job_flags(work: &Path, release: bool, help: &str) -> Vec<String> {
     flags
 }
 
+#[cfg(all(test, unix))]
+#[path = "account_tests.rs"]
+mod account_tests;
 #[cfg(test)]
 #[path = "dev_host_tests.rs"]
 mod dev_host_tests;

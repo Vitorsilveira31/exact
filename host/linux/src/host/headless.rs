@@ -91,7 +91,10 @@ fn area((width, height): (u32, u32)) -> Result<usize, String> {
 
 fn admit(plan: &Plan) -> Result<(), String> {
     if plan.router.is_some() || !plan.routes.is_empty() || plan.root_settings_required() {
-        return Err("remove routes and persist from the headless template. Use local state".into());
+        return Err(
+            "remove routes, persist and setLocale from the headless template. Use local state"
+                .into(),
+        );
     }
     if exact_core_plan::needs_dialogs(plan) {
         return Err("replace the dialog with a conditional box in the headless template".into());

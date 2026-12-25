@@ -2,6 +2,8 @@
 
 use super::android::run_app;
 use super::{finding, finding_sites, run};
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
@@ -322,29 +324,89 @@ fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     }
 }
 
+/// The files of the site that `source` publishes, or what the publisher prints as it refuses.
+fn publish(source: &str) -> Result<BTreeMap<OsString, Vec<u8>>, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let site = dir.path().join("site");
+    let manifest = r#"{"app":{"id":"org.exact.test","name":"Test"}}"#;
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build"])
+        .arg(dir.path())
+        .arg("--out")
+        .arg(&site)
+        .output()
+        .unwrap();
+    if !built.status.success() {
+        let printed = [built.stdout, built.stderr].concat();
+        return Err(String::from_utf8(printed).unwrap());
+    }
+    let files = std::fs::read_dir(&site).unwrap().map(|entry| {
+        let path = entry.unwrap().path();
+        let bytes = std::fs::read(&path).unwrap();
+        (path.file_name().unwrap().to_owned(), bytes)
+    });
+    Ok(files.collect())
+}
+
+#[test]
+fn a_page_leaves_out_an_alert_button_that_only_other_hosts_take() {
+    let alert = |condition: &str| {
+        app(
+            "  state busy = false\n  action toggle:\n    busy = !busy\n",
+            &format!(
+                r#"button "Busy" aria-pressed=busy press=toggle
+dialog id="d" role="alertdialog" aria-label="Test":
+  text "Message"
+  if {condition}:
+    button "OK" commandfor="d" command="close" -exact-return-presses="default"
+  else:
+    button "OK" commandfor="d" command="close""#
+            ),
+        )
+    };
+    let page = |source: &str| publish(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    let direct = page(&alert("page.platform != \"web\""));
+    let compound = [
+        "page.platform == \"ios\" || page.platform == \"macos\"",
+        "page.platform == \"ios\" && busy",
+        "!(page.platform == \"web\" || busy)",
+    ];
+    for condition in compound {
+        let source = alert(condition);
+        let out = run_app("exact check web", &source);
+        assert_eq!(out.exit_code, 0, "{condition}: {:?}", out.findings);
+        assert!(page(&source) == direct, "{condition}");
+    }
+    // With `busy` first, the page has to hold both buttons.
+    let both = alert("busy && page.platform == \"ios\"");
+    let both = page(&both.replace(" -exact-return-presses=\"default\"", ""));
+    let bytes = |site: &BTreeMap<_, Vec<u8>>| site.values().map(Vec::len).sum::<usize>();
+    let (one, both) = (bytes(&direct), bytes(&both));
+    assert!(one < both, "{one} {both}");
+
+    // The button is refused where the page can show it.
+    let refusal = "`web` does not support `-exact-return-presses=\"default\"`. Remove it or use an explicit confirmation control.";
+    for condition in [
+        "page.platform == \"web\"",
+        "busy && page.platform == \"ios\"",
+    ] {
+        let source = alert(condition);
+        let out = run_app("exact check web", &source);
+        assert_eq!(out.exit_code, 1, "{condition}");
+        assert!(
+            out.findings[0].message.contains(refusal),
+            "{:?}",
+            out.findings
+        );
+        let printed = publish(&source).unwrap_err();
+        assert!(printed.contains(refusal), "{printed}");
+    }
+}
+
 #[test]
 fn a_published_page_is_the_page_written_for_the_web() {
-    let publish = |source: &str| {
-        let dir = tempfile::tempdir().unwrap();
-        let site = dir.path().join("site");
-        let manifest = r#"{"app":{"id":"org.exact.test","name":"Test"}}"#;
-        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-        std::fs::write(dir.path().join("app.contract"), source).unwrap();
-        let built = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
-            .args(["--static-web", "build"])
-            .arg(dir.path())
-            .arg("--out")
-            .arg(&site)
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{built:?}");
-        let files = std::fs::read_dir(&site).unwrap().map(|entry| {
-            let path = entry.unwrap().path();
-            let bytes = std::fs::read(&path).unwrap();
-            (path.file_name().unwrap().to_owned(), bytes)
-        });
-        files.collect::<std::collections::BTreeMap<_, _>>()
-    };
     let frame = "
 component Frame:
   slot
@@ -409,8 +471,8 @@ Frame():
         !web.contains("page.platform") && !web.contains("inject"),
         "{web}"
     );
-    let (guarded, web) = (publish(&guarded), publish(&web));
-    let html = String::from_utf8_lossy(&guarded[std::ffi::OsStr::new("index.html")]);
+    let (guarded, web) = (publish(&guarded).unwrap(), publish(&web).unwrap());
+    let html = String::from_utf8_lossy(&guarded[OsStr::new("index.html")]);
     assert!(html.contains("wide") && !html.contains("narrow"), "{html}");
     assert!(guarded == web, "{html}");
 }

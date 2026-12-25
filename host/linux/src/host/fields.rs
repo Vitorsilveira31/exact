@@ -2,7 +2,7 @@
 use super::{Calls, Host, Http};
 use crate::paint::field_content;
 use crate::Rect;
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use exact_scene::{flag, Kind};
 
 impl<
@@ -13,8 +13,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Every mounted field in reading order.
     pub fn mounted_fields(&self) -> Vec<u32> {

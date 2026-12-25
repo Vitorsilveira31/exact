@@ -29,8 +29,6 @@ pub enum Cursor {
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// The pointer moved, with or without a button held.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> Result<(), String> {

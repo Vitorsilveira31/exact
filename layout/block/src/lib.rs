@@ -610,7 +610,9 @@ impl MeasuredBlockFrame {
         space
     }
     fn ask_box(&self, ctx: &StepContext<'_>, node: NodeKey, space: ConstraintSpace) -> FrameStep {
-        let kind = if space.leading_margin_only || matches!(self.kind, QuestionTag::Measure) {
+        // The layout after a measurement asks a child the same, so a container is laid out now.
+        let measures = matches!(self.kind, QuestionTag::Measure);
+        let kind = if space.leading_margin_only || measures && ctx.tree.children(node).is_empty() {
             QuestionKind::Measure(space)
         } else {
             QuestionKind::Layout(space)

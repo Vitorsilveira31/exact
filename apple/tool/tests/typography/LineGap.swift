@@ -1,5 +1,5 @@
 // Lines of a font with a gap. Arial has one. The system fonts have none.
-private func gapFont(_ family: UInt32, _ size: CGFloat) -> UIFont {
+func gapFont(_ family: UInt32, _ size: CGFloat) -> UIFont {
   family < 8
     ? .systemFont(ofSize: size)
     : UIFont(name: family == 8 ? "ArialMT" : "Arial-BoldMT", size: size)!
@@ -168,6 +168,7 @@ extension MultilineLineHeightMain {
         return out
       } + narrowestWidthFaults("off-main", worker.measure)
     check(faults.isEmpty, faults.joined(separator: "\n"))
+    lineRooms()
     print("LINE_GAP_PASSED")
     exit(0)
   }

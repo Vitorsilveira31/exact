@@ -508,7 +508,7 @@ fn seeded_routes_source_rows_cannot_disappear() {
     let text = "fn table(){for url in [\"/?q=first\",\"/?_campaign=1\"] {}}";
     let rows = generate::literals(text);
     let mut entries = generate::entries();
-    let covered = |entries: &[String]| rows.iter().all(|(_, raw)| entries.contains(raw));
+    let covered = |entries: &[String]| rows.iter().all(|raw| entries.contains(raw));
     assert!(covered(&entries));
     entries.retain(|s| s != "/?_campaign=1");
     assert!(!covered(&entries));

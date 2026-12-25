@@ -1,9 +1,9 @@
-use super::{host, Op};
+use super::{host, Host, Op};
 use exact_engine_api::Engine;
 
 #[test]
 fn plain_dialog_header_stays_in_the_sheet_beside_a_projected_route_header() {
-    use crate::failure_tests::{test_host, Host};
+    use crate::failure_tests::test_host;
     use exact_scene::{Chrome, Covered, TextStyle};
 
     let plan = contract::compile(
@@ -269,4 +269,86 @@ component App:
             .unwrap();
         assert_eq!(chrome.title_mode, mode, "step {step}");
     }
+}
+
+/// The navigation root can carry the key of its top page. It has no bar of its own.
+#[test]
+fn only_a_page_gives_its_header_and_toolbar_to_a_bar() {
+    use exact_scene::{Chrome, ChromeItem, Covered};
+    let source = r#"routes nav:
+  home "/"
+  item "/item"
+
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action open:
+    nav = push(nav, "/item")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      header testId="shared":
+        h2 `Shared ${count}`
+        button "Add" press=add testId="shared-add"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header testId=`page-${e.name}`:
+            h2 e.name
+            button "Open" press=open testId=`open-${e.name}`
+      row role="toolbar" toolbarPlacement="bottom" testId="shared-tools":
+        button "Count" press=add testId="shared-count"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (mut h, _) = host(&plan);
+    let check = |h: &mut Host, top: &str| {
+        let shared = h.node("shared");
+        for id in [shared, h.node("shared-tools")] {
+            let covered = h.scene.row::<Covered>(id);
+            assert!(
+                covered.is_none(),
+                "the page draws the shared box over {top}"
+            );
+        }
+        for id in [h.node("shared-add"), h.node("shared-count")] {
+            assert!(h.scene.row::<ChromeItem>(id).is_none());
+            assert!(
+                !h.scene.inert(id),
+                "a shared button takes a press over {top}"
+            );
+        }
+        let root = h.scene.parent(shared).unwrap();
+        let (bar, _) = h.scene.row::<Chrome>(root).unwrap();
+        assert_eq!((bar.bar, bar.header), (2, 0));
+        let (page, open) = (
+            h.node(&format!("page-{top}")),
+            h.node(&format!("open-{top}")),
+        );
+        assert!(h.scene.row::<Covered>(page).is_some());
+        assert!(h.scene.row::<ChromeItem>(open).is_some());
+    };
+    check(&mut h, "home");
+    for (press, top) in [("shared-add", "home"), ("open-home", "item")] {
+        h.apply(&Op::Press(press));
+        h.apply(&Op::Present);
+        check(&mut h, top);
+    }
+}
+
+/// A Mac window shows this header in its toolbar.
+#[test]
+fn a_root_without_pages_draws_its_header_on_ios() {
+    let source = r#"routes nav:
+  home "/"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      header testId="header":
+        h2 "Only screen"
+      text "Body"
+"#;
+    let (mut h, _) = host(&contract::compile(source).unwrap());
+    let header = h.node("header");
+    let covered = h.scene.row::<exact_scene::Covered>(header).is_some();
+    assert_eq!(covered, cfg!(exact_host_appkit));
 }

@@ -17,8 +17,6 @@ struct ScrollOutcome {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the retained host offset after a refused scroll without sending another input.
     #[cfg(debug_assertions)]
@@ -110,7 +108,7 @@ where
             }
             let node = reader.number(button)?;
             if !key.matches(value)
-                || self.view.slot_inert(&reader, button)
+                || self.slot_inert(&reader, button)
                 || self.view.slot_disabled(&reader, button)
                 || self.covers(button, node)
                 || session
@@ -348,7 +346,7 @@ where
     fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
-        if hostless && (self.view.slot_inert(&session.reader(), id) || self.covers(id, node)) {
+        if hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node)) {
             return None;
         }
         session.handler(id, Scrollend).map(|_| id)
@@ -707,14 +705,13 @@ where
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;
                     let reason = match error {
-                        ActionError::Core(
-                            CoreVerdict::Refused(RefusalCause::Fault(f))
-                            | CoreVerdict::InvalidPlan(f),
-                        ) => refusal::Reason::Named(match f {
-                            CoreFault::IntegerOverflow => "list.extent-range",
-                            CoreFault::LayoutRefused(k) => k.key(),
-                            _ => "list.window-layout",
-                        }),
+                        ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(f))) => {
+                            refusal::Reason::Named(match f {
+                                CoreFault::IntegerOverflow => "list.extent-range",
+                                CoreFault::LayoutRefused(k) => k.key(),
+                                _ => "list.window-layout",
+                            })
+                        }
                         ActionError::Core(_) => refusal::Reason::Named("list.window-layout"),
                         _ => refusal::Reason::delivery(None, error).0,
                     };

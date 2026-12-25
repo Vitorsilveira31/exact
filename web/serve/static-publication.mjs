@@ -195,6 +195,11 @@ export function staticPublication(dist) {
         && files.has(file.replace('index.mjs', worker))))) {
     throw Error('Invalid recorded app worker');
   }
+  const localWorkers = result.local_workers ?? false;
+  if (localWorkers !== false && (localWorkers !== true
+      || !['exact-pkg/local/', 'exact-app-modules/'].every(from => [...files.keys()].some(file => file.startsWith(from))))) {
+    throw Error('Invalid recorded local workers');
+  }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
@@ -204,7 +209,7 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || files.has('exact-pkg/notifications/push-worker.js'))
+        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || files.has('exact-pkg/notifications/push-worker.js'))
         || (worker && policy.includes(" blob:"))
         || policy.includes(" 'wasm-unsafe-eval'") !== (!!reader && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);

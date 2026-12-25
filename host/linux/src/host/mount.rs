@@ -39,8 +39,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Inspect a plan once for all windows opened from the result.
     pub fn admit(plan: impl IntoPlan, mut links: Links) -> Result<Admitted<DATA, SELECT>, String> {
@@ -163,6 +161,8 @@ where
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
+            #[cfg(feature = "pages")]
+            asks: Vec::new(),
             editor: None,
             blur: None,
             closed: false,

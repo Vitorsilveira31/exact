@@ -53,6 +53,10 @@ pub(crate) fn waiting(note: &Path) -> String {
     format!("exact: waiting for {holder} to finish its build in {dir}")
 }
 
+/// The digits of the key in a directory's name. The whole key has 64. Cargo and Rust add 120
+/// characters below it, and the linker on Windows opens no path of 260.
+const NAME: usize = 16;
+
 /// Use an exclusive cache directory. Only digest-named children are eligible for eviction.
 /// The key selects a working directory. The compiler still validates its complete graph.
 pub fn workspace(root: &Path, key: [u8; 32], slots: usize) -> io::Result<(PathBuf, File)> {
@@ -68,7 +72,7 @@ pub fn workspace_with_index(
     index: File,
 ) -> io::Result<(PathBuf, File)> {
     fs::create_dir_all(root)?;
-    let active = root.join(super::hex(key));
+    let active = root.join(&super::hex(key)[..NAME]);
     loop {
         index.lock()?;
         fs::create_dir_all(&active)?;
@@ -98,7 +102,7 @@ fn evict(root: &Path, active: &Path, slots: usize) -> io::Result<()> {
         let name = entry.file_name();
         if entry.path() != active
             && entry.file_type()?.is_dir()
-            && name.len() == 64
+            && matches!(name.len(), NAME | 64)
             && name.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
         {
             let path = entry.path();

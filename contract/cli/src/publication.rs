@@ -129,9 +129,19 @@ fn publication_path(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn lock_output(path: &Path) -> Result<File, CompileError> {
+/// Exclusive use of one output. The end of the process gives it back too.
+struct OutputLock(File);
+
+impl Drop for OutputLock {
+    /// Closing the file is not enough: a child that another thread is starting holds a copy of it,
+    /// and with it the lock, until its `exec`.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_output(path: &Path) -> Result<OutputLock, CompileError> {
     let refuse = |error| output_error(path, error);
-    // Closing a persistent lock inode releases the lock, including on exit.
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -146,7 +156,7 @@ fn lock_output(path: &Path) -> Result<File, CompileError> {
         ),
         fs::TryLockError::Error(error) => refuse(error),
     })?;
-    Ok(lock)
+    Ok(OutputLock(lock))
 }
 
 fn absolute_file(path: &Path) -> io::Result<PathBuf> {
@@ -569,5 +579,19 @@ mod tests {
         assert!(result.is_err(), "the pending journal is a directory");
         let marker = marker.expect("the marker precedes the pending journal");
         assert!(marker.is_file() && marker.len() == 0, "{marker:?}");
+    }
+
+    #[test]
+    fn a_finished_writer_leaves_no_lock_in_a_copy_of_its_file() {
+        let name = format!("exact-publication-lock-{}", std::process::id());
+        let output = std::env::temp_dir().join(name);
+        let lock = lock_output(&output).unwrap();
+        let copy = lock.0.try_clone().unwrap();
+        let held = lock_output(&output).is_err();
+        drop(lock);
+        let released = lock_output(&output).is_ok();
+        drop(copy);
+        fs::remove_file(publication_path(&output, ".exact-publication.lock")).unwrap();
+        assert!(held && released, "held {held}, released {released}");
     }
 }

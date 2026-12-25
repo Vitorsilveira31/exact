@@ -55,6 +55,14 @@ struct WorkspaceRulesTests {
       layout.fitted(
         names: ["source", "items"], defaults: [216, 280], limits: limits,
         total: 1160) == [128, 520])
+    // Canonically equivalent IDs name two columns.
+    let columns: [Data: CGFloat] = [Data("caf\u{e9}".utf8): 205, Data("cafe\u{301}".utf8): 90]
+    layout.columns = columns
+    layout.persist(to: defaults)
+    precondition(MacWorkspaceLayout.load(from: defaults).columns == columns)
+    let older = Data(#"{"widths":{},"table":true}"#.utf8)
+    defaults.set(older, forKey: MacWorkspaceLayout.key)
+    precondition(MacWorkspaceLayout.load(from: defaults).table, "refused a layout without columns")
     defaults.set(Data([0xff]), forKey: MacWorkspaceLayout.key)
     precondition(MacWorkspaceLayout.load(from: defaults).widths.isEmpty)
     var discarded: [Int] = []

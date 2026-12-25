@@ -45,8 +45,6 @@ fn aligned(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.

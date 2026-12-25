@@ -131,7 +131,25 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
             Value::Number(-7.)
         ])])
     );
+    let record = [40., 146., 1.].map(Value::Number).to_vec();
+    assert_eq!(
+        parse_core_gesture_commit(PanRelease, "0,-7.5,40,146,1", [0.; 2], true),
+        Some(vec![
+            Value::Number(0.),
+            Value::Number(-7.5),
+            Value::record(record)
+        ])
+    );
     for (kind, payload) in [
+        (PanRelease, "1"),
+        (PanRelease, "1,2,3"),
+        (PanRelease, "1,2,3,4"),
+        (PanRelease, "1,2,3,4,5,6"),
+        (PanRelease, "1,2,3,inf,0"),
+        (PanRelease, "0,0,10,20,-1"),
+        (PanRelease, "0,0,10,20,1.5"),
+        (PanRelease, "0,0,10,20,4294967296"),
+        (Pan, "1,2,3,4,0"),
         (DoubleTap, "1"),
         (DoubleTap, "1,2,3"),
         (DoubleTap, "NaN,2"),
@@ -186,6 +204,48 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
         };
         assert_eq!(host.engine.post(event), Verdict::Queued);
         assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("result"),
+            Some(&Value::Number(result))
+        );
+    }
+}
+
+#[test]
+fn a_pan_release_hands_its_event_only_to_an_action_that_takes_it() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state result = 0
+  action speed(vx: number, vy: number):
+    result = vx + vy
+  action choose(id: number, vx: number, vy: number, e: PanEvent):
+    result = e.clause == 1 ? id + e.dy : e.dx
+  view:
+    column:
+      view testId="plain" height=80 gesture="pan" panrelease=speed
+      view testId="photo" height=80 gesture="pan(x); pan(y)" panrelease=choose(1000)
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for (name, value, result) in [
+        ("plain", "3,4,40,146,0", 7.),
+        ("photo", "0,0,-4,180,0", -4.),
+        ("photo", "0,0,40,146,1", 1146.),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind: NativeEvent::PanRelease,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{name} {value}");
         assert_eq!(
             host.engine.slot_by_name("result"),
             Some(&Value::Number(result))

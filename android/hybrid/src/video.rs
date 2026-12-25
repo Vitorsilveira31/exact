@@ -31,7 +31,7 @@ pub struct VideoTail {
 /// Encode incremental or whole `VideoMedia` rows into `buf` as an `EXVD` tail block.
 ///
 /// A whole frame lists every mounted video. A delta lists changes and removals.
-/// Both omit the tail when there are no rows to send.
+/// Both omit the tail when there are no rows to send. `heard` adds to the flags of a row.
 pub(crate) fn encode_video_tail(
     buf: &mut Vec<u8>,
     whole: bool,
@@ -39,6 +39,7 @@ pub(crate) fn encode_video_tail(
     snapshot: &Snapshot,
     node_entries: &[(u32, u8)],
     live_videos: &mut BTreeSet<u32>,
+    heard: impl Fn(u32) -> u32,
 ) {
     let mut upserts = BTreeMap::new();
     let mut removals = BTreeSet::new();
@@ -96,7 +97,7 @@ pub(crate) fn encode_video_tail(
     buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
     for (id, (row, src)) in upserts {
         buf.extend_from_slice(&id.to_le_bytes());
-        buf.extend_from_slice(&row.flags.to_le_bytes());
+        buf.extend_from_slice(&(row.flags | heard(id)).to_le_bytes());
         // Wire fit matches `SceneVideoMedia.fit`: 0 = default (contain),
         // 1 = fill, 2 = contain, 3 = cover, 4 = none, 5 = scale-down.
         buf.push(row.fit as u8);

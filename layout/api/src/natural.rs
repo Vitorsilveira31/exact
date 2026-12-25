@@ -672,7 +672,8 @@ pub fn stretches_a_ratio(
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
         in_flow(cs)
             && cs.display != Display::None
-            && cs.size[1] == LengthValue::Auto
+            && (cs.size[1] == LengthValue::Auto
+                || own_reads_block_basis(cs, column, tree.calc_table()))
             && (!column && ratio() && !keeps_width(cs)
                 || stretches_a_ratio(tree, arena, child, false))
     };
@@ -714,9 +715,12 @@ pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bo
     let calc = tree.calc_table();
     items.len() > 1
         && items.iter().any(|&item| {
-            let s = tree.style(item);
+            let info = tree.node_info(item);
+            let s = info.style;
             s.min_size[0].reads_basis(calc)
+                // A text that shrinks to its box is lower in a narrower one.
+                || info.has_leaf && s.max_size[0].reads_basis(calc)
                 || s.size[0].reads_basis(calc)
-                    && squeezes(tree, tree.children(item), &mut [false; 2])
+                    && (info.has_leaf || squeezes(tree, info.children, &mut [false; 2]))
         })
 }

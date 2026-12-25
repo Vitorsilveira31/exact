@@ -87,7 +87,7 @@ impl Targets {
             #[cfg(feature = "fields")]
             field: None,
             #[cfg(feature = "web")]
-            measured: None,
+            heard: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
             #[cfg(all(windows, feature = "text-export"))]
@@ -104,10 +104,10 @@ impl Targets {
 
 #[cfg(feature = "web")]
 impl Targets {
-    /// The height of the document of an `iframe`, once it has loaded.
-    pub fn measured(&self, measured: crate::frames::Measured) -> Message {
+    /// What the window learned of the document of an `iframe`.
+    pub fn heard(&self, heard: crate::frames::Heard) -> Message {
         let mut message = self.capture(Input::Tick);
-        message.measured = Some(measured);
+        message.heard = Some(heard);
         message
     }
 }

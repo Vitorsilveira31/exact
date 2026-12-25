@@ -1,9 +1,12 @@
 component Updates:
   state chosen = "none"
   state closes = 0
+  state cancels = 0
   state label = "Keep"
   state more = false
   state extra = false
+  state copies = false
+  state declines = false
   state ways = ["Mail", "Link"]
   state draft = "Practice"
 
@@ -25,6 +28,12 @@ component Updates:
   action addToPrompt:
     extra = true
 
+  action addCopy:
+    copies = true
+
+  action addDecline:
+    declines = true
+
   action keep:
     chosen = "keep"
 
@@ -34,17 +43,24 @@ component Updates:
   action closed:
     closes = closes + 1
 
+  action cancelled:
+    cancels = cancels + 1
+
   view:
     column:
       text `${chosen}|${closes}` testId="state"
+      text `cancels ${cancels}` testId="cancels"
       button "Choose" command="show-modal" commandfor="choice"
       button "Options" command="show-modal" commandfor="options"
+      button "Send" command="show-modal" commandfor="send" testId="send"
       button "Name" command="show-modal" commandfor="name"
       button "Rename action" press=rename
       button "Restore action" press=restore
       button "Move action" press=move
       button "Remove action" press=drop
       button "Add action" press=add
+      button "Add copy" press=addCopy
+      button "Add decline" press=addDecline
       button "Add prompt action" press=addToPrompt
       dialog id="choice" role="alertdialog" aria-label="Keep the copy?" close=closed:
         text "The original stays."
@@ -57,6 +73,13 @@ component Updates:
         for way in ways key=way:
           button way press=share command="close" commandfor="options"
         button "Close options" command="close" commandfor="options"
+      dialog id="send" role="alertdialog" cancel=cancelled close=closed:
+        button "Message" press=share command="close" commandfor="send"
+        button "Print" press=share command="close" commandfor="send"
+        if copies:
+          button "Copy" press=share command="close" commandfor="send"
+        if declines:
+          button "Not now" command="close" commandfor="send"
       dialog id="name" role="alertdialog" aria-label="Name the copy" close=closed:
         text "It is shown in the list."
         input bind=draft aria-label="Name"

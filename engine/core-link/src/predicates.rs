@@ -420,7 +420,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
@@ -647,6 +647,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {

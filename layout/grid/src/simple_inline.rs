@@ -621,6 +621,7 @@ pub(crate) fn try_answer_cold_grid(
         if geom.shrinks_rows(
             inner_y,
             last.start + i64::from(last.base.raw()) - first.start,
+            false,
         ) {
             return None;
         }

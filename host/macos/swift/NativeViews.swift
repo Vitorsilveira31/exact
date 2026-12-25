@@ -36,6 +36,47 @@ import AppKit
   }
 }
 
+private func macModule(_ view: NSView) -> NSView? {
+  sequence(first: view, next: \.superview).first { $0 is SceneNativeViewContainer }
+}
+
+/// Whether a module links two controls of its own.
+func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
+  next !== view && macModule(view).map(next.isDescendant(of:)) == true
+}
+
+/// The native view outside the Tab order that `view` is about to leave.
+@MainActor func macNativeTabOrigin(
+  _ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool
+) -> UInt32? {
+  guard let container = macModule(view),
+    let id = host.views.first(where: { $0.value === container })?.key,
+    (macTabRank(snapshot, id) ?? 0) < 0
+  else { return nil }
+  // The module can have another control of its own in this direction.
+  let next = forward ? view.nextValidKeyView : view.previousValidKeyView
+  return next.map { macModuleHolds(view, $0) } == true ? nil : id
+}
+
+/// AppKit's own controls follow their links before their window has a say, and a dialog and a
+/// popover have plain windows.
+@MainActor func prepareMacNativeTab(_ host: SessionView, _ event: NSEvent) {
+  guard event.type == .keyDown, event.keyCode == 48, event.window === macInputWindow(host)
+  else { return }
+  host.rebuildKeyViewLoopIfNeeded()
+  let forward = !event.modifierFlags.contains(.shift)
+  guard let owner = event.window, let snapshot = host.snapshot,
+    let responder = owner.firstResponder as? NSView
+  else { return }
+  let view = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+  guard let id = macNativeTabOrigin(host, snapshot, view, forward: forward),
+    let stop = host.contentStop(beside: id, in: snapshot, owner, forward: forward)
+  else { return }
+  // Link a module outside the cycle to its neighbour for this move alone.
+  (forward ? view : stop).nextKeyView = forward ? stop : view
+  host.keyViewLoopDirty = true
+}
+
 // A native child can choose its initial viewport when it enters a window.
 // Give it the logical bounds even if the container's frame is scaled.
 @MainActor func placeNewMacNativeView(

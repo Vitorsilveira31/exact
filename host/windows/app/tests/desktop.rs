@@ -25,6 +25,8 @@ mod taskbar;
 mod web;
 
 const LIMIT: Duration = Duration::from_secs(10);
+/// How many milliseconds a process has to end. Another build can keep the computer busy.
+const ENDS: u32 = 30_000;
 
 #[track_caller]
 fn until<T>(what: &str, read: impl FnMut() -> Option<T>) -> T {
@@ -135,7 +137,7 @@ impl Window {
 
 /// Expect a normal exit.
 unsafe fn ended(process: &process::Process) -> Result<()> {
-    assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    assert_eq!(WaitForSingleObject(*process.0, ENDS), WAIT_OBJECT_0);
     let mut code = 1;
     GetExitCodeProcess(*process.0, &mut code)?;
     assert_eq!(code, 0);

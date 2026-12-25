@@ -104,6 +104,18 @@ pub fn parse_color_value(text: &str) -> Option<ParsedColor> {
     classify_branch(trimmed)
 }
 
+/// The colour role that a value names, by its index in [`COLOR_ROLES`]: a CSS system colour by its
+/// name, another role as `-exact-<name>`.
+pub fn color_role(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let exact = (text.get(..7)).is_some_and(|start| start.eq_ignore_ascii_case("-exact-"));
+    let name = if exact { &text[7..] } else { text };
+    COLOR_ROLES.iter().position(|role| {
+        role.eq_ignore_ascii_case(name)
+            && role.starts_with(|c: char| c.is_ascii_uppercase()) != exact
+    })
+}
+
 fn classify_branch(text: &str) -> Option<ParsedColor> {
     let text = text.trim();
     if text.starts_with('#') {

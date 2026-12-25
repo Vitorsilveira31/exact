@@ -1,7 +1,18 @@
-//! The fixture `frame` in the packaged program, with the WebView2 of this computer.
-//! Its pages ask the network for nothing.
+//! The fixtures `frame`, `talk` and `pages` in the packaged program, with the WebView2 of this
+//! computer. Its pages ask nothing of the network but of this test.
 use super::*;
-use windows::Win32::System::Diagnostics::ToolHelp::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc,
+    },
+};
+use windows::{
+    Wdk::System::Threading::*,
+    Win32::{Foundation::UNICODE_STRING, System::Diagnostics::ToolHelp::*},
+};
 use windows_core::Owned;
 
 /// WebView2 asks for nothing of its own either, as far as it can be told to.
@@ -10,8 +21,8 @@ const QUIET: (&str, &str) = (
     "--disable-background-networking --disable-component-update",
 );
 
-/// Every process that `parent` started, and those that they started.
-unsafe fn started_by(parent: u32) -> Result<Vec<Owned<HANDLE>>> {
+/// The number of each process, that of its parent, and the name of its program.
+unsafe fn processes() -> Result<Vec<(u32, u32, String)>> {
     let list = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?);
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
@@ -20,14 +31,22 @@ unsafe fn started_by(parent: u32) -> Result<Vec<Owned<HANDLE>>> {
     let mut all = Vec::new();
     let mut more = Process32FirstW(*list, &mut entry);
     while more.is_ok() {
-        all.push((entry.th32ParentProcessID, entry.th32ProcessID));
+        let name = String::from_utf16_lossy(&entry.szExeFile);
+        let name = name.split('\0').next().unwrap_or_default().to_owned();
+        all.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
         more = Process32NextW(*list, &mut entry);
     }
+    Ok(all)
+}
+
+/// Every process that `parent` started, and those that they started.
+unsafe fn started_by(parent: u32) -> Result<Vec<Owned<HANDLE>>> {
+    let all = processes()?;
     let mut found = vec![parent];
     let mut at = 0;
     while let Some(&parent) = found.get(at) {
         // Windows gives the number of a process that ended to another one.
-        for &(_, id) in all.iter().filter(|(p, _)| *p == parent) {
+        for &(id, ..) in all.iter().filter(|(_, p, _)| *p == parent) {
             if !found.contains(&id) {
                 found.push(id);
             }
@@ -50,7 +69,7 @@ unsafe fn close(window: Window) -> Result<()> {
     );
     window.close()?;
     for child in &children {
-        assert_eq!(WaitForSingleObject(**child, 8000), WAIT_OBJECT_0);
+        assert_eq!(WaitForSingleObject(**child, ENDS), WAIT_OBJECT_0);
     }
     Ok(())
 }
@@ -76,7 +95,12 @@ unsafe fn read(window: &Window) -> Result<Vec<String>> {
 }
 
 fn frame(check: unsafe fn(&HSTRING, &Path) -> Result<()>) -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame");
+    packaged("frame", check)
+}
+
+fn packaged(name: &str, check: unsafe fn(&HSTRING, &Path) -> Result<()>) -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root = root.join(name);
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let program = env!("CARGO_BIN_EXE_exact-windows-web");
     installed_from(&root, program, &source, Default::default(), check)
@@ -153,4 +177,232 @@ fn seeded_a_missing_runtime_is_named_in_place_of_the_document() -> Result<()> {
         window.close()
     }
     frame(check)
+}
+
+/// How many messages the fixture `talk` says that it had.
+unsafe fn count(window: &Window) -> Result<u32> {
+    let names = window.names()?.into_iter().map(|name| name.to_string());
+    let mut counts = names.filter_map(|name| name.strip_prefix("Heard ")?.parse().ok());
+    Ok(counts.next().expect("the count of messages"))
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_scripts_of_a_document_talk_with_the_app_alone() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_with(desktop, program, Some(&[QUIET]))?;
+        // Each of the two documents with scripts says a word when it opens.
+        window.shows("Heard 2");
+        window.press("Greet")?;
+        window.shows("Heard hello");
+        window.shows("Last: You said hello");
+        // A minimized window goes on. A longer text and an object do not arrive.
+        let size = |command: u32| {
+            let command = WPARAM(command as usize);
+            PostMessageW(Some(window.hwnd), WM_SYSCOMMAND, command, LPARAM(0))
+        };
+        size(SC_MINIMIZE)?;
+        until("the window to be minimized", || {
+            IsIconic(window.hwnd).as_bool().then_some(())
+        });
+        window.press("Measure")?;
+        window.shows(&format!("Last: {}", "\u{e9}".repeat(2048)));
+        window.shows("Heard 4");
+        size(SC_RESTORE)?;
+        // 64 of 70 in a second, and one in the next.
+        window.press("Hurry")?;
+        window.shows("Last: rested");
+        window.shows("Heard 69");
+        window.press("Leave")?;
+        window.shows("Last: stayed: connect-src false 0");
+        // The posts wait for the document that the same action opens.
+        window.press("Replace")?;
+        window.shows("Last: Second heard two");
+        window.shows("Heard 72");
+        window.press("End")?;
+        window.shows("Ended 1");
+        // The document goes on posting. Neither side hears the other again.
+        let heard = count(&window)?;
+        window.press("Greet")?;
+        window.press("Replace")?;
+        window.shows(&format!("Heard {}", heard + 2));
+        window.shows("Last: Second heard two");
+        assert_eq!(count(&window)?, heard + 2);
+        window.shows("Ended 1");
+        // A source that cannot show ends the last document. The next one starts as before.
+        window.press("Spoil")?;
+        window.shows("This document is unavailable.");
+        window.press("Replace")?;
+        window.shows(&format!("Heard {}", heard + 4));
+        window.shows("Ended 1");
+        close(window)
+    }
+    packaged("talk", check)
+}
+
+/// Answer for `pages.test` on this computer alone, and return the port.
+fn serve() -> u16 {
+    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pages");
+    let read = |name| std::fs::read(files.join(name)).unwrap();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(read("key.der"));
+    let config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![read("cert.der").into()], key.into());
+    let config = Arc::new(config.unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let visits = Arc::new(AtomicU32::new(0));
+    std::thread::spawn(move || {
+        // A browser can open a connection and say nothing on it.
+        for stream in listener.incoming().flatten() {
+            let (config, visits) = (config.clone(), visits.clone());
+            std::thread::spawn(move || answer(stream, config, &visits));
+        }
+    });
+    port
+}
+
+fn answer(
+    stream: TcpStream,
+    config: Arc<rustls::ServerConfig>,
+    visits: &AtomicU32,
+) -> std::io::Result<()> {
+    let session = rustls::ServerConnection::new(config).unwrap();
+    let mut stream = BufReader::new(rustls::StreamOwned::new(session, stream));
+    let mut asked = String::new();
+    stream.read_line(&mut asked)?;
+    let mut line = String::from("more");
+    while !line.trim().is_empty() {
+        line.clear();
+        stream.read_line(&mut line)?;
+    }
+    // The browser asks for a password after this answer.
+    let members = "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"members\"";
+    let (status, body) = match asked.split(' ').nth(1) {
+        Some("/one") => (
+            "200 OK",
+            r#"<p>Page one<p id="ran"></p><a href="/two">Two</a><script>ran.textContent = "A script ran"</script>"#.to_owned(),
+        ),
+        Some("/two") => {
+            let visit = visits.fetch_add(1, Ordering::Relaxed) + 1;
+            ("200 OK", format!(r#"<p>Page two, visit {visit}</p><a href="/one">One</a>"#))
+        }
+        _ => (members, "<p>Members only".to_owned()),
+    };
+    let stream = stream.get_mut();
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.conn.send_close_notify();
+    stream.flush()
+}
+
+/// The command line of a process, which Windows writes behind the description of it.
+unsafe fn command(process: HANDLE) -> Result<String> {
+    let mut room = vec![0u64; 8192];
+    let (into, size) = (room.as_mut_ptr().cast(), (room.len() * 8) as u32);
+    let class = ProcessCommandLineInformation;
+    NtQueryInformationProcess(process, class, into, size, &mut 0).ok()?;
+    let text = &*room.as_ptr().cast::<UNICODE_STRING>();
+    let text = std::slice::from_raw_parts(text.Buffer.0, text.Length as usize / 2);
+    Ok(String::from_utf16_lossy(text))
+}
+
+/// End the browser that the window's own program started. Windows can give the number of a
+/// process to another one, so every check uses the handle that ends it.
+unsafe fn end_browser(window: &Window) -> Result<()> {
+    const BROWSER: &str = "msedgewebview2.exe";
+    let mut parent = 0;
+    GetWindowThreadProcessId(window.hwnd, Some(&mut parent));
+    let mut found = processes()?;
+    found.retain(|(_, of, name)| *of == parent && name.eq_ignore_ascii_case(BROWSER));
+    let [(id, ..)] = found[..] else {
+        panic!("not one browser: {found:?}");
+    };
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE;
+    let browser = Owned::new(OpenProcess(access, false, id)?);
+    let mut basic = PROCESS_BASIC_INFORMATION::default();
+    let (into, size) = ((&raw mut basic).cast(), size_of_val(&basic) as u32);
+    NtQueryInformationProcess(*browser, ProcessBasicInformation, into, size, &mut 0).ok()?;
+    assert_eq!(basic.InheritedFromUniqueProcessId, parent as usize);
+    let (mut path, mut length) = ([0; 1024], 1024);
+    let into = windows_core::PWSTR(path.as_mut_ptr());
+    QueryFullProcessImageNameW(*browser, PROCESS_NAME_WIN32, into, &mut length)?;
+    let path = String::from_utf16_lossy(&path[..length as usize]).to_lowercase();
+    assert!(path.ends_with(&format!("\\{BROWSER}")), "{path}");
+    let folder = kept(&format!("test.exact.desktop{}", std::process::id())).join("webview");
+    let folder = folder.to_str().unwrap().to_lowercase();
+    let command = command(*browser)?.to_lowercase();
+    let (_, data) = command.split_once("--user-data-dir=").expect("a folder");
+    let data = data.trim_start_matches('"');
+    assert!(data.starts_with(&folder), "{data} is not in {folder}");
+    TerminateProcess(*browser, 1)?;
+    assert_eq!(WaitForSingleObject(*browser, ENDS), WAIT_OBJECT_0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_web_page_loads_moves_and_starts_again() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (name, quiet) = QUIET;
+        // Every other name leads nowhere.
+        let rules = format!("MAP pages.test:443 127.0.0.1:{}, MAP * ~NOTFOUND", serve());
+        let arguments =
+            format!(r#"{quiet} --ignore-certificate-errors --host-resolver-rules="{rules}""#);
+        let window = Window::open_with(desktop, program, Some(&[(name, &arguments)]))?;
+        window.shows("Page one");
+        window.shows("A script ran");
+        window.shows("Loaded 1");
+        window.shows("Notes 1");
+        // Nobody is asked for a password.
+        window.shows("Members only");
+        let follow = |name: &str| -> Result<()> {
+            let link: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
+            link.Invoke()
+        };
+        follow("Two")?;
+        window.shows("Page two, visit 1");
+        window.shows("Loaded 2");
+        // The app loads the page again that the person went to.
+        window.press("Again")?;
+        window.shows("Page two, visit 2");
+        window.shows("Loaded 3");
+        window.press("Fresh")?;
+        window.shows("Page two, visit 3");
+        window.shows("Loaded 4");
+
+        // Each `iframe` starts again when the app reloads it or gives it another source.
+        end_browser(&window)?;
+        window.shows("Page: This page stopped working.");
+        window.shows("Members: This page stopped working.");
+        window.press("Renote")?;
+        window.shows("A note");
+        window.shows("Notes 2");
+        window.shows("Page: This page stopped working.");
+        window.press("Enter")?;
+        window.shows("Members only");
+        window.press("Second")?;
+        window.shows("Page two, visit 4");
+        window.shows("Loaded 5");
+        follow("One")?;
+        window.shows("Loaded 6");
+        window.press("Again")?;
+        window.shows("Loaded 7");
+        window.shows("Page one");
+
+        // A reload in the action that names another page does not bring back the last one.
+        follow("Two")?;
+        window.shows("Page two, visit 5");
+        window.shows("Loaded 8");
+        window.press("First")?;
+        window.shows("Loaded 9");
+        window.shows("Page one");
+        // A page that failed runs no `load`.
+        window.shows("Entered 0");
+        close(window)
+    }
+    packaged("pages", check)
 }

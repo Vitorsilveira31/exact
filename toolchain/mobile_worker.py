@@ -56,6 +56,7 @@ def module(raw, work, dest, meta, icon):
         app.set(ANDROID + "icon", "@drawable/app_icon")
     if (raw / "resources.zip").exists():
         resources.extend(["--stable-ids", raw / "resource-ids.txt", raw / "resources.zip"])
+    resources.extend(raw.glob("sounds.zip"))
     xml = work / "AndroidManifest.xml"
     manifest.write(xml, encoding="utf-8", xml_declaration=True)
     proto = work / "resources.apk"

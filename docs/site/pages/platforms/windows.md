@@ -121,7 +121,7 @@ button "Done" aria-keyshortcuts="Escape" press=leave
 
 Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app. Opening the app again, or `focus()` without an argument, shows the window over the displays that are connected then.
 
-One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar.
+One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
 
 ## Add a menu bar
 
@@ -329,7 +329,7 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and `sandbox=""` | Web pages, `sandbox="allow-scripts"` and `message` |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | `navigate`, `traverseHistory`, `stopLoading` and the events of a browser tab |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
@@ -342,7 +342,7 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions. To show the photo there, decode it [with a Rust crate](#use-a-rust-crate).
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
 
@@ -361,11 +361,82 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-`sandbox=""` is required. The document runs no script and loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
 The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has it. If a computer does not, the place of the `iframe` says so and names [the download](https://developer.microsoft.com/microsoft-edge/webview2), and the rest of the app works.
+
+### Exchange messages with a document
+
+With `sandbox="allow-scripts"` and a `message` handler, a document runs its own scripts. It sends the app a text, and the app answers with `postMessage`.
+
+```contract
+component App:
+  state count = 0
+  action moved(data: string):
+    let next = data == "move" ? count + 1 : count
+    count = next
+    postMessage(`Moves: ${next}`, "board")
+  view:
+    column gap=12:
+      iframe src="pages/board.html" id="board" sandbox="allow-scripts" message=moved width=480 aria-label="Board"
+      text `Moves: ${count}`
+```
+
+`pages/board.html` can be as follows.
+
+```html
+<button onclick="parent.postMessage('move', '*')">Move</button>
+<p id="score"></p>
+<script>
+  addEventListener("message", event => {
+    if (event.source === window) return;
+    score.textContent = event.data;
+  });
+  parent.postMessage("ready", "*");
+</script>
+```
+
+The document has no page above it, so `parent` is its own window, and it hears what it sends itself. `event.source === window` tells its own messages from those of the app.
+
+- A message to the app is a string of at most 4096 bytes in UTF-8. The app gets up to 64 of them in a second for each document. Others are lost.
+- `postMessage` in Contract names the `id` of one `iframe`. Up to 64 posts wait for documents that are still loading. A post to an `iframe` that is not on the page, or that has `sandbox=""`, is lost.
+- `close` runs once, when the document calls `window.close()` or its process ends. No message follows it.
+- A new `src` ends the messages of the old document. The posts of the same action go to the new one.
+
+`reload("board")` opens the document again, as it was at first. `load` runs again too.
+
+The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
+
+### Show a web page
+
+An `iframe` can show a page of the web.
+
+```contract
+component App:
+  state loaded = false
+  action ready:
+    loaded = true
+  action again:
+    loaded = false
+    reload("status")
+  view:
+    column gap=12:
+      iframe "https://status.example.com/" id="status" sandbox="allow-scripts" load=ready width=600 height=400 aria-label="Service status"
+      button "Reload" press=again
+      if !loaded:
+        text "Loading"
+```
+
+- The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
+- `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
+- Give the `iframe` a `width` and a `height`. The page scrolls inside it.
+- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
+- Cookies and other data of the pages stay in the app's folder on this computer, so the app needs an `app.id` in `app.json`.
+
+If the process of a page or a document ends, the place of the `iframe` says that it stopped working. `reload(id)` or a new `src` starts it again.
 
 ## Data
 
@@ -425,6 +496,93 @@ A function declared as a `stream` reports values at any time, for example `strea
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
+
+## Use a Rust crate
+
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions, and [the same provider runs on iOS, macOS, Android and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+
+This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
+
+```contract
+module:
+  read picture(path: string) -> string
+```
+
+Write it in `modules/photo/rust/lib.rs`.
+
+```rust
+use super::api::{Context, Operations, PictureArgs};
+use heic_rs::{DecodeOptions, PixelLayout, decode};
+use std::{fs, io::BufWriter, path::Path};
+
+#[derive(Default)]
+pub struct Provider {
+    saved: u32,
+}
+
+impl Operations for Provider {
+    fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
+        self.saved += 1;
+        let name = format!("{}.png", self.saved);
+        let png = context.data_dir()?.join(&name);
+        save(Path::new(&args.path), &png).map_err(|e| e.to_string())?;
+        Ok(format!("app:/data/modules/photo/{name}"))
+    }
+}
+
+fn save(photo: &Path, png: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let options = DecodeOptions::default().with_layout(PixelLayout::Rgba8);
+    let image = decode(&fs::read(photo)?, &options)?;
+    fs::create_dir_all(png.parent().ok_or("no folder")?)?;
+    let file = BufWriter::new(fs::File::create(png)?);
+    let mut encoder = png::Encoder::new(file, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&image.data)?;
+    Ok(writer.finish()?)
+}
+```
+
+Name the crates in `modules/photo/rust/Cargo.toml`. Then run `cargo generate-lockfile` in that folder and check in the `Cargo.lock`, which the build needs.
+
+```toml
+[package]
+name = "photo"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+heic-rs = "0.2"
+png = "0.18"
+
+[workspace]
+```
+
+The page asks for the picture and shows the file that the module saved.
+
+```contract
+use picture from "local/photo"
+
+component App:
+  resource shown = picture(path="C:/Users/me/Pictures/IMG_0001.heic") as shape string
+  view:
+    main:
+      if failed(shown):
+        text "This photo cannot be shown"
+      elif pending(shown):
+        text "Opening the photo"
+      else:
+        image shown alt="The lake at dawn"
+```
+
+The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows only. An `image` takes a file of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+
+The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
+
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
 
 ## Build an app with its own Windows host
 

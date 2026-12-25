@@ -1,21 +1,24 @@
 //! `requires="navigation-bar"` keeps a `header` the one that iOS shows as its route's
-//! navigation bar, by the rule of `exact_schema::bars::inspect_header`. The compiler checks
+//! navigation bar, by the rule of `exact_schema::bars::inspect_header`. A button that takes
+//! its title from the system needs the same, for on the page it is empty. The compiler checks
 //! it in the expanded view, whichever component holds the header, and the plan carries nothing.
 //! What a condition decides while the app runs is refused, except the choice of the header.
 
 use super::{after_metadata, computed, has, header_bar, literal, nested_header, routeless_header};
-use crate::{grouped::REQUIRES, routes::NavPlace, LowerError};
-use contract_syntax::{inline::routes::ROUTE_ENTRY_VAR, Attr, File, Node, Span, StyleDecl};
+use crate::{grouped::REQUIRES, menus::BUTTON_ROLE, routes::NavPlace, LowerError};
+use contract_syntax::inline::routes::{declared_router, ROUTE_ENTRY_VAR};
+use contract_syntax::{Attr, File, Node, Span, StyleDecl};
 use std::collections::BTreeSet;
 
 type Route<'a> = (&'a [Attr], &'a [Node]);
 
 pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
-    if !any(view, &requires) {
+    if !any(view, &|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
     }
     let mut check = Check {
         styles: &file.styles,
+        routed: declared_router(file).is_some(),
         out: Vec::new(),
     };
     check.walk(
@@ -31,8 +34,39 @@ pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
     out
 }
 
-fn requires(node: &Node) -> bool {
-    matches!(node, Node::Element { tag, attrs, .. } if tag == "header" && literal(attrs, REQUIRES) == Some("navigation-bar"))
+/// What needs a header to be the bar.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    Requires,
+    Role,
+}
+
+fn asks(node: &Node, styles: &[StyleDecl]) -> Option<Asks> {
+    match node {
+        Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } if tag == "header" => {
+            if literal(attrs, REQUIRES) == Some("navigation-bar") {
+                return Some(Asks::Requires);
+            }
+            has_role(children, styles).then_some(Asks::Role)
+        }
+        _ => None,
+    }
+}
+
+fn has_role(nodes: &[Node], styles: &[StyleDecl]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element { attrs, .. } => {
+            super::width::rows(attrs, styles)
+                .is_some_and(|rows| rows.iter().any(|a| a.name == BUTTON_ROLE))
+                || has(attrs, BUTTON_ROLE)
+        }
+        node => node.child_lists().any(|list| has_role(list, styles)),
+    })
 }
 
 /// Whether `outlet` made the loop of this name. Expansion can number the name.
@@ -59,6 +93,8 @@ enum Spot {
 
 struct Check<'a> {
     styles: &'a [StyleDecl],
+    /// Whether the app declares `routes`. Without them a release build links no bar.
+    routed: bool,
     out: Vec<LowerError>,
 }
 
@@ -96,13 +132,22 @@ impl Check<'_> {
                 }
                 continue;
             };
-            if requires(node) {
+            if let Some(asks) = asks(node, self.styles) {
+                let route = match asks {
+                    Asks::Role if !self.routed => Err("the app declares no `routes`"),
+                    _ => route,
+                };
                 if let Err((span, why)) = bar(node, attrs, children, route, self.styles) {
                     self.out.push(LowerError {
                         id: "lower-route-bar",
-                        message: format!(
-                            "This `header` requires `navigation-bar`, but {why}. Change that or remove `requires`."
-                        ),
+                        message: match asks {
+                            Asks::Requires => format!(
+                                "This `header` requires `navigation-bar`, but {why}. Change that or remove `requires`."
+                            ),
+                            Asks::Role => format!(
+                                "`{BUTTON_ROLE}` needs this `header` to be the navigation bar, but {why}. Change that, or give the button a title and remove the role."
+                            ),
+                        },
                         span,
                     });
                 }

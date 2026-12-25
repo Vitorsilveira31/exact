@@ -833,6 +833,11 @@ pub trait Engine {
             (self.resize(viewport), None)
         }
     }
+    /// Take what refused the last measurement, which a development build records.
+    #[doc(hidden)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        None
+    }
     /// The host presented this revision (R13): the next change is against it. Until then
     /// `take_revision` returns nothing and changes coalesce. A revision that was not taken, or
     /// another session or generation: `OutOfOrder`, `WrongSession`, `StaleGeneration`.

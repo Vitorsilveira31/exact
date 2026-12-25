@@ -12,6 +12,8 @@ use std::{
 };
 use worker::{Reply, Worker};
 
+#[path = "../../../../../modules/rust-runtime/json.rs"]
+mod json;
 #[allow(dead_code)]
 #[path = "../../../../../modules/rust-runtime/module.rs"]
 mod module;
@@ -128,13 +130,10 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
     *STARTED.lock().unwrap() = Some(sender);
     let running = send(&worker, 1, "wait", "{}");
     started.recv().unwrap();
-    let waiting: Vec<_> = (2..=31).map(|n| send(&worker, n, "count", "{}")).collect();
-    let last = send(&worker, 32, "count", "{}");
-    // This refusal comes before `call` returns.
-    let refused = send(&worker, 33, "count", "{}").try_recv().unwrap();
-    assert_eq!(refused.0, worker::BUSY);
+    let waiting: Vec<_> = (2..=100).map(|n| send(&worker, n, "count", "{}")).collect();
+    let last = send(&worker, 101, "count", "{}");
     // Cancel the running call last, or the next one could start before its own cancel.
-    (1..=31).rev().for_each(|ticket| worker.cancel(ticket));
+    (1..=100).rev().for_each(|ticket| worker.cancel(ticket));
     drop(worker);
     assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
     for call in waiting {
@@ -489,11 +488,17 @@ import ExactAppModules
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
+@MainActor final class Calls {
+  var begun = 0
+}
+
 @main @MainActor struct Host {
   static func main() async throws {
+    let calls = Calls()
     let owner = NSObject()
     let host = AppModuleHost.owned(by: owner)
     @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
+      calls.begun += 1
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
       let input = try JSONEncoder().encode(args)
@@ -515,9 +520,9 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     #endif
     let expected = URL.applicationSupportDirectory.appending(path: place)
     precondition(folder == expected.path(percentEncoded: false))
-    // Keep the worker occupied. Only the refusal can arrive before cancellation.
+    // The first of these calls keeps the worker, so the others wait.
     try await withThrowingTaskGroup(of: Void.self) { group in
-      for ticket: UInt64 in 3...35 {
+      for ticket: UInt64 in 3...102 {
         group.addTask {
           do {
             _ = try await call(ticket, "wait")
@@ -527,18 +532,13 @@ extension ExactSDKHost: ModuleServiceLifetime {}
           }
         }
       }
-      do {
-        try await group.next()
-        fatalError("missing busy refusal")
-      } catch ModuleCallError.busy(let resource) {
-        precondition(resource == "module-class")
-      }
+      while calls.begun < 102 { await Task.yield() }
       group.cancelAll()
       try await group.waitForAll()
     }
-    let answer = try await call(36, "next")
+    let answer = try await call(103, "next")
     precondition(answer == "NAME: next")
-    for (id, label, reason) in [(37, "panic", "provider panicked"), (38, "later", "provider retired")] {
+    for (id, label, reason) in [(104, "panic", "provider panicked"), (105, "later", "provider retired")] {
       do {
         _ = try await call(UInt64(id), label)
         fatalError("missing refusal")

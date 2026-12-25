@@ -713,24 +713,26 @@ test('quoted Markdown items expose only the bullet and number as markers', async
   });
 });
 
-for (const [name, source, style, indent, marker, text] of [
-  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '', 160, '4. ', 'd'],
-  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 40, '• ', 'row'],
+// The reference dims its marker as the page does: a color and an opacity round differently.
+for (const [name, source, style, dim, indent, marker, text] of [
+  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '',
+    'color:color-mix(in srgb,currentColor 62%,transparent)', 160, '4. ', 'd'],
+  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 'opacity:.62', 40, '• ', 'row'],
 ]) {
   test(name, async () => {
     await markdownPage(source, async block => {
       const actual = await block.screenshot();
       // Replace just the final line with the flat reader's hanging marker.
-      await block.evaluate((el, [indent, marker, text]) => {
+      await block.evaluate((el, [dim, indent, marker, text]) => {
         const line = document.createElement('span');
         line.style.cssText = 'display:block;text-indent:-40px;padding-left:' + indent + 'px';
         const prefix = document.createElement('span');
-        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;opacity:.62';
+        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;' + dim;
         prefix.textContent = marker;
         line.append(prefix, text);
         [...el.querySelectorAll('ol,ul')].at(-1).remove();
         el.append(line);
-      }, [indent, marker, text]);
+      }, [dim, indent, marker, text]);
       assert.ok(actual.equals(await block.screenshot()), name);
     }, style);
   });

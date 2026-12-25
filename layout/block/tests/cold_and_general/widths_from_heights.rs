@@ -209,3 +209,88 @@ fn an_image_with_a_keyword_minimum_follows_a_height_that_percentages_carry() {
         }
     }
 }
+
+/// A row in a column as wide as its content, whose height is given: the row's height is then
+/// definite too (CSS Flexbox 1 §9.8), a percentage of it gives a box its height, and the box's
+/// ratio of 3 widens the row. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_percentage_height_with_a_ratio_widens_its_row() {
+    type Set = fn(&mut BoxStyle, &mut BoxStyle, &mut BoxStyle);
+    // The column's width, the row's x, width and height, and the size of the box in it.
+    let forms: [(&str, Set, [f32; 6]); 9] = [
+        ("center", |_, _, _| {}, [0., -18., 36., 12., 36., 12.]),
+        (
+            "flex-end",
+            |column, _, _| column.align_items = AlignItems::FlexEnd,
+            [0., -36., 36., 12., 36., 12.],
+        ),
+        (
+            "flex-start",
+            |column, _, _| column.align_items = AlignItems::FlexStart,
+            [0., 0., 36., 12., 36., 12.],
+        ),
+        (
+            "align-self: center",
+            |column, row, _| {
+                column.align_items = AlignItems::Stretch;
+                row.align_self = AlignSelf::Center;
+            },
+            [0., -18., 36., 12., 36., 12.],
+        ),
+        (
+            "margin: 0 auto",
+            |column, row, _| {
+                column.align_items = AlignItems::Stretch;
+                [row.margin[1], row.margin[3]] = [LengthValue::Auto; 2];
+            },
+            [0., 0., 36., 12., 36., 12.],
+        ),
+        (
+            "height: 50%",
+            |_, _, item| item.size[1] = LengthValue::Percent(0.5),
+            [0., -9., 18., 12., 18., 6.],
+        ),
+        (
+            "height: 40px; max-height: 50%",
+            |_, _, item| {
+                item.size[1] = px(40.);
+                item.max_size[1] = LengthValue::Percent(0.5);
+            },
+            [120., 30., 60., 40., 60., 20.],
+        ),
+        (
+            "flex-grow: 1",
+            |_, row, _| row.flex_grow = 1.,
+            [0., -90., 180., 60., 180., 60.],
+        ),
+        (
+            "flex-shrink: 0",
+            |_, _, item| item.flex_shrink = 0.,
+            [0., -18., 36., 12., 36., 12.],
+        ),
+    ];
+    for (name, set, [column_w, x, w, h, item_w, item_h]) in forms {
+        println!("{name}");
+        let mut column = style(Display::Flex);
+        (column.flex_direction, column.align_items) = (FlexDirection::Column, AlignItems::Center);
+        column.size[1] = px(60.);
+        let mut row = style(Display::Flex);
+        let mut item = style(Display::Block);
+        item.size[1] = LengthValue::Percent(1.);
+        item.aspect_ratio = Some(AspectRatio::new(3., 1.));
+        set(&mut column, &mut row, &mut item);
+        let mut strut = style(Display::Block);
+        strut.size[1] = px(12.);
+        let row = node(row, vec![node(strut, vec![]), node(item, vec![])]);
+        assert_boxes(
+            node(style(Display::Flex), vec![node(column, vec![row])]),
+            &[
+                [0., 0., 320., 60.],
+                [0., 0., column_w, 60.],
+                [x, 0., w, h],
+                [0., 0., 0., 12.],
+                [0., 0., item_w, item_h],
+            ],
+        );
+    }
+}

@@ -173,6 +173,10 @@ public class View {
     public void setPivotY(float value) { pivotY = value; }
     public float getPivotX() { return pivotX; }
     public float getPivotY() { return pivotY; }
+    public ActionMode menuForTest;
+    public ActionMode startActionMode(ActionMode.Callback callback, int type) {
+        return menuForTest = new ActionMode((ActionMode.Callback2) callback);
+    }
     public int hapticsForTest;
     public boolean performHapticFeedback(int kind) { hapticsForTest++; return true; }
     public interface OnKeyListener {

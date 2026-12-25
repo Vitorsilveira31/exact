@@ -527,8 +527,10 @@ impl GridFrame {
         let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
         let sizing = self.axes[axis].as_ref().unwrap();
         let (fit, geometry) = (&sizing.fit, self.geometry.as_ref().unwrap());
-        let shrunk =
-            axis == 1 && fit.basis.is_none() && geometry.shrinks_rows(fit.inner, fit.total());
+        let refitted = matches!(&self.kind, QuestionKind::Measure(space) | QuestionKind::Layout(space) if space.ignore_own_bounds[1]);
+        let shrunk = axis == 1
+            && fit.basis.is_none()
+            && geometry.shrinks_rows(fit.inner, fit.total(), refitted);
         // Review columns against the intrinsic rows before resolving
         // percentages that depend on the grid's own block size.
         if axis == 1 && review {

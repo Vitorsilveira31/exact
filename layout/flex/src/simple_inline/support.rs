@@ -286,6 +286,9 @@ pub(super) struct SimpleLine {
     pub(super) unmeasured: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
+    /// Whether an item has `align-items: baseline`, and where those that share one have it.
+    pub(super) aligns_baselines: bool,
+    pub(super) baseline: Option<U>,
     pub(super) main_used: i64,
     pub(super) offset: i64,
 }
@@ -698,6 +701,18 @@ pub(super) fn prebuilt_info(
 }
 
 impl SimpleItem {
+    /// How far a measured row item reaches above and below the baseline its line shares, if
+    /// the item takes part in it.
+    #[inline]
+    pub(super) fn around_baseline(&self) -> Option<[U; 2]> {
+        let shares = self.align == AlignItems::Baseline && !self.auto_side(0) && !self.auto_side(2);
+        shares.then(|| {
+            let baseline = self.baselines.first.unwrap_or(self.cross_used);
+            let below = self.cross_used - baseline;
+            [baseline + self.margin[0], below + self.margin[2]]
+        })
+    }
+
     /// Reads the item's layout into it. Returns whether nothing out of flow waits there for
     /// a box above.
     #[inline]
@@ -890,10 +905,10 @@ fn child_is_simple(
         || !cinfo.is_plain_item()
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
-        || matches!(
-            cs.alignment_in(parent),
-            AlignItems::Baseline | AlignItems::LastBaseline
-        )
+        || match cs.alignment_in(parent) {
+            AlignItems::Baseline => a == 1,
+            alignment => alignment == AlignItems::LastBaseline,
+        }
     {
         return false;
     }
@@ -1013,6 +1028,14 @@ pub(super) fn item_max_content_width(
     }
     if cold.width_refused(node) {
         return None;
+    }
+    let min = ctx.tree.style(node).min_size[0];
+    if matches!(min, LengthValue::Calc(_)) {
+        // The width counts this minimum with its percentages as zero, which can be more than it is.
+        let at = |basis| resolve_length(min, Some(basis), ctx.tree.calc_table());
+        if at(ZERO).ok()? > at(m.item_basis[0]?).ok()? {
+            return None;
+        }
     }
     let given = (env, m.item_basis[0]);
     let width = content_width_over(node, given, U::MAX, ctx, cold, budget, depth);

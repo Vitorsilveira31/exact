@@ -10,6 +10,7 @@
 
 use alloc::{borrow::ToOwned, format, string::String};
 mod locale;
+mod units;
 pub use locale::date_names;
 
 use core::fmt::Write;
@@ -38,6 +39,9 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             if f == Stdlib::FormatDateRange {
                 return locale::format_date_range(args, data);
             }
+            if f == Stdlib::FormatDuration {
+                return locale::format_duration(args, data);
+            }
             return locale::formatting(f, args, data, cycle);
         }
     }
@@ -58,6 +62,7 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
         Stdlib::FormatDateRange => format_date_range(args),
         Stdlib::FormatDay => format_day(args),
         Stdlib::FormatNumber => format_number(args),
+        Stdlib::FormatDuration => format_duration(args, &units::Words::DURATIONS),
         Stdlib::ToFixed => fixed(args),
         Stdlib::FormatDecimal => decimal(args),
         _ => None,
@@ -172,9 +177,18 @@ pub(super) fn format_number(args: &[Value]) -> Option<Value> {
     let n = num(args, 0)?;
     match (style(args, 1)?, num(args, 2)) {
         ("compact", _) => Some(compact(n)),
+        ("file", _) if exact_plan::FILE_SIZES => {
+            Some(Value::str(&units::file_size(n, &units::Words::FILE_SIZES)))
+        }
         (s @ ("decimal" | "percent"), Some(d)) => styled(n, s, "", Some(digits(d, 100)? as usize)),
         (s, _) => styled(n, s, style(args, 2).unwrap_or(""), None),
     }
+}
+
+/// `formatDuration(ms, style, units)` in the language of `words`.
+fn format_duration(args: &[Value], words: &units::Words<'_>) -> Option<Value> {
+    let text = units::duration(num(args, 0)?, style(args, 1)?, style(args, 2)?, words)?;
+    Some(Value::str(&text))
 }
 
 /// `toFixed(x, digits)`.

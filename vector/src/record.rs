@@ -146,6 +146,9 @@ pub enum Paint {
     },
     /// A value the engine supplies: the index of a [`Row`].
     Row(u16),
+    /// A system colour, which UIKit resolves for the appearance and contrast of the view. One plus
+    /// the schema's colour role.
+    System(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -278,7 +281,8 @@ pub struct Stop {
 ///            node* row* [clipCount:u16 clip*] [gradientCount:u16 gradient*]
 /// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
 /// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
-/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients (8 and 16 UIKit catalogue only)
+/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients | 32 system colours
+///            (8, 16 and 32 UIKit catalogue only)
 /// align   := 0 none | 1 + x + 3y (x, y in 0..3)
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -287,6 +291,7 @@ pub struct Stop {
 /// shape   := paint(fill) [fill-opacity:f32] [paint(stroke) width:f32 cap:u8 join:u8
 ///            miter:f32 [count:u8 dash:f32* offset:f32] [stroke-opacity:f32]] geometry
 /// paint   := 0 none | 1 current | 2 rgba:u32 | 3 light:u32 dark:u32 | 4 row:u16
+///            | 5 role:u8 (with flag 32)
 /// path    := count:u16 verb:u8* point:2f32* (verbs 0 move 1 line 2 cubic 3 close)
 /// ellipse := 4f32; rect := 6f32
 /// row     := site:u32 what:u8 (0 fill 1 stroke 2 color 3 path 4 r 5 width 6 alpha) [shape target:u16]
@@ -299,6 +304,7 @@ fn encoded_capacity(r: &Record) -> Result<usize, String> {
     let paint_len = |p| match p {
         Paint::None | Paint::Current => 1,
         Paint::Row(_) => 3,
+        Paint::System(_) => 2,
         Paint::Color { light, dark } if light == dark => 5,
         Paint::Color { .. } => 9,
     };
@@ -786,6 +792,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         .ok_or("trailing bytes")
 }
 
+/// `o` starts with the flags of the record.
 fn paint(o: &mut Vec<u8>, p: Paint) {
     match p {
         Paint::None => o.push(0),
@@ -802,6 +809,10 @@ fn paint(o: &mut Vec<u8>, p: Paint) {
         Paint::Row(i) => {
             o.push(4);
             o.extend(i.to_le_bytes());
+        }
+        Paint::System(role) => {
+            o[0] |= 32;
+            o.extend([5, role]);
         }
     }
 }

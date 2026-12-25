@@ -816,3 +816,15 @@ fn focus_rings_follow_the_shape_a_button_shows() {
         false,
     );
 }
+
+#[test]
+#[ignore = "presses, clicks and tabs through text in an offscreen AppKit window"]
+fn text_with_a_press_works_without_an_address() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/buttons/pressed_text"),
+        &workspace_root().join("target/macos-pressed-text"),
+        "PressedText",
+        include_str!("PressedText.swift"),
+        false,
+    );
+}

@@ -29,18 +29,6 @@ pub fn uses_data(plan: &Plan, used: &Counts) -> bool {
             .any(|row| plan.str(row.package).starts_with("local/"))
 }
 
-/// Compile a complete admitted stateless plan to the core wire format with the
-/// product's links. Root constraints are supplied by the host in 1/64 px.
-pub fn translate(plan: &Plan, space: Constraints, links: Links) -> Result<Vec<u8>, String> {
-    translate::with_support(
-        plan,
-        space,
-        links.lookup::<{ u32::MAX }>(),
-        &mut code::Scan::default(),
-        links,
-    )
-}
-
 /// Link transport diagnostics only for plans that inspect failure records.
 pub fn needs_failure_records<const SELECT: u32>(plan: &Plan, used: &Counts) -> bool {
     used.contains_key("table.mutation_failures")
@@ -88,22 +76,6 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUME
         }
         Ok(admission)
     })
-}
-
-pub(super) fn inspect(
-    p: &Plan,
-    lookup: impl Fn(&str) -> Option<Lower>,
-    scan: &mut code::Scan,
-    links: Links,
-) -> Result<Admission, String> {
-    inspect_selected::<true, { u32::MAX }, false>(
-        p.into(),
-        lookup,
-        links.admission_host(),
-        scan,
-        links,
-        |_, _| {},
-    )
 }
 
 /// A plan row responsible for a development admission finding.

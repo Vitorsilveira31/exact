@@ -102,6 +102,15 @@ extension ExactMacAppDelegate {
       )
     }
     checkZoomedDraft(in: window)
+    let (natural, roomy) = (find("natural")!, find("roomy")!)
+    until("room between the lines of a draft") {
+      guard let lines = host.snapshot?.node(natural)?.height,
+        let height = host.snapshot?.node(roomy)?.height,
+        let layout = (host.views[roomy] as? SceneTextAreaScroll)?.textArea.textLayoutManager
+      else { return false }
+      layout.ensureLayout(for: layout.documentRange)
+      return height == lines + 8 && layout.usageBoundsForTextContainer.height == CGFloat(height)
+    }
     // Layout measures the letter-spacing, so the editor must draw it to fit its box.
     guard let spacedID = find("spaced"),
       let spaced = (host.views[spacedID] as? SceneTextAreaScroll)?.textArea,

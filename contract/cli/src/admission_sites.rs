@@ -146,6 +146,31 @@ fn middle_ellipsis_refusals(
     errors
 }
 
+/// The values that a target has no way to draw. The engine gives a corner that follows the box
+/// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
+/// the lines of a font is the paragraph's own setting on Apple's platforms.
+fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    let corners = matches!(target, "web" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "terminal");
+    let refusal = |(index, node)| {
+        let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if corners && follows_box_around(plan, &b) {
+                return Some((b, crate::terminal::no_concentric_corner(target)));
+            }
+            (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
+        })?;
+        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, value.id));
+        let refusal = contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message,
+        };
+        Some(refusal.into())
+    };
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -228,6 +253,8 @@ pub(crate) fn check_saved_host_support(
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(send_key_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(route_result_refusal(plan, target, None));
+    errors.extend(value_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -248,6 +275,19 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn route_result_refusal(
+    plan: &Plan,
+    target: &str,
+    sites: Option<&contract_lower::Sites>,
+) -> Option<CompileError> {
+    let row = plan.route_results.first()?;
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "route-result-target",
+        message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
+        span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
+    }.into())
 }
 
 fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
@@ -326,8 +366,10 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(value_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -336,6 +378,12 @@ impl SourceMap {
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
             errors.push(Self::return_default_error(target, span));
+        }
+        if let Some(error) = sites
+            .button_role
+            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
+        {
+            errors.push(error);
         }
         if let Some(error) = sites
             .form_width
@@ -356,6 +404,9 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+            errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
             .default_focus
@@ -535,7 +586,10 @@ impl SourceMap {
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));
         }
-        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .interest
+            .filter(|_| !matches!(target, "macos" | "linux"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),

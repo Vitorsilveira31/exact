@@ -1134,17 +1134,17 @@
       "replace": "    guard let presented = presenter?.presentedViewController else { return false }\n    if host?.seeded(\"unscoped-dialog-access\") == true { return presenter === hostController() }\n    guard !presented.isBeingDismissed, controllerIDs[ObjectIdentifier(presented)] != nil else {\n      return false\n    }\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-message",
         "alert-title"
       ],
       "infrastructure": false,
-      "find": "      let alert = UIAlertController(\n        title: text(id),\n        message: message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n",
-      "replace": "      let alert = UIAlertController(\n        title: host.seeded(\"alert-title\") ? \"wrong\" : text(id),\n        message: host.seeded(\"alert-message\") ? \"wrong\" : message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n"
+      "find": "    alert.title = title.isEmpty ? nil : title\n    alert.message = message.isEmpty ? nil : message\n",
+      "replace": "    alert.title =\n      host?.seeded(\"alert-title\") == true ? \"wrong\" : title.isEmpty ? nil : title\n    alert.message =\n      host?.seeded(\"alert-message\") == true ? \"wrong\" : message.isEmpty ? nil : message\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-action-style"
       ],
@@ -1153,7 +1153,7 @@
       "replace": "    guard let host else { return false }\n    let style =\n      host.seeded(\"alert-action-style\")\n      ? UIAlertAction.Style.default : (UIAlertAction.Style(rawValue: Int(part.style)) ?? .default)\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-loses-action"
       ],
@@ -1162,7 +1162,7 @@
       "replace": "      }\n      if host.seeded(\"alert-loses-action\") {\n        close(.immediate)\n      } else {\n        _ = deliver(action, close)\n      }\n    }\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-allows-inert-action"
       ],
@@ -1203,8 +1203,8 @@
         "alert-keeps-action-update"
       ],
       "infrastructure": false,
-      "find": "    if shape.starts(with: old) {\n",
-      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old) {\n"
+      "find": "    if shape.starts(with: old), alert.actions.count == old.count {\n",
+      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old), alert.actions.count == old.count {\n"
     },
     {
       "file": "AlertUpdate.swift",
@@ -1250,16 +1250,6 @@
       "infrastructure": false,
       "find": "      return !live.contains(id) && pending?.1 != id && !replacing.contains(id)\n",
       "replace": "      return !live.contains(id) && pending?.1 != id\n        && (!replacing.contains(id) || host?.seeded(\"alert-update-closes\") == true)\n"
-    },
-    {
-      "file": "Dialogs.swift",
-      "seeds": [
-        "alert-message",
-        "alert-title"
-      ],
-      "infrastructure": false,
-      "find": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = text(id)\n        alert.message = parts(id).filter {\n          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue\n        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n",
-      "replace": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = host.seeded(\"alert-title\") ? \"wrong\" : text(id)\n        alert.message =\n          host.seeded(\"alert-message\")\n          ? \"wrong\"\n          : parts(id).filter { $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue }\n            .map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2475,8 +2465,8 @@
         "white-space-not-collapsed"
       ],
       "infrastructure": false,
-      "find": "    let row = textStyle(id)\n    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec) = (\n      CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0\n    )\n",
-      "replace": "    let row = textStyle(id)\n    let height: CGFloat? =\n      seeded(\"line-height-measured-not-drawn\")\n      ? nil\n      : row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (baseLines, baseMode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    let lines = seeded(\"three-lines-in-two-line-box\") && row?.clamp == 2 ? 3 : baseLines\n    let mode: NSLineBreakMode =\n      seeded(\"ellipsis-dropped\") && baseMode == .byTruncatingTail ? .byClipping : baseMode\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec, dropUL, collapse) = (\n      seeded(\"kerning-dropped\") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id),\n      row?.decoration ?? 0, seeded(\"underline-missing\"), !seeded(\"white-space-not-collapsed\")\n    )\n"
+      "find": "    let row = textStyle(id)\n    let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let gap = lineRoom(authored)\n    let height = fixedLine(authored)\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec) = (\n      CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0\n    )\n",
+      "replace": "    let row = textStyle(id)\n    let authored: CGFloat? =\n      seeded(\"line-height-measured-not-drawn\")\n      ? nil\n      : row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let gap = lineRoom(authored)\n    let height = fixedLine(authored)\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (baseLines, baseMode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    let lines = seeded(\"three-lines-in-two-line-box\") && row?.clamp == 2 ? 3 : baseLines\n    let mode: NSLineBreakMode =\n      seeded(\"ellipsis-dropped\") && baseMode == .byTruncatingTail ? .byClipping : baseMode\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec, dropUL, collapse) = (\n      seeded(\"kerning-dropped\") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id),\n      row?.decoration ?? 0, seeded(\"underline-missing\"), !seeded(\"white-space-not-collapsed\")\n    )\n"
     },
     {
       "file": "Typography.swift",
@@ -2496,8 +2486,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",
@@ -2510,8 +2500,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    label.attributedText = paragraphText(content, white)\n",
-      "replace": "    label.attributedText = collapse ? paragraphText(content, white) : content\n"
+      "find": "    label.attributedText = spaceLines(paragraphText(content, white), gap)\n",
+      "replace": "    label.attributedText = spaceLines(collapse ? paragraphText(content, white) : content, gap)\n"
     },
     {
       "file": "Viewport.swift",

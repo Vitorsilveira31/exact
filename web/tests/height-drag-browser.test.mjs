@@ -6,6 +6,7 @@ import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { traceStart } from './bar-driver.mjs';
 import { firstPaintAfter, firstPresentationAfter, frameCategories, paintCategory, rendererAt, rendererFrames } from './bar-frames.mjs';
 import { fixtureReady, scriptIn, webPublisher } from './support/browser.mjs';
+import { inlineDevelopment } from './support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const exact = webPublisher(process.env.EXACT_HEIGHT_DRAG_PUBLISHER || undefined);
@@ -50,6 +51,8 @@ ${indent}  column heightDragFor="sheet" heightrelease=snap testId="handle" heigh
 ${marker ? '      text "function attachHeightDrag(handle, deliver) {" testId="marker"\n' : ''}`;
 }
 
+const publishedPage = (out, entry) => inlineDevelopment(out, readFileSync(resolve(out, entry), 'utf8'));
+
 async function publish(dir, name, text, dev, entry = 'index.html', drawer = false) {
   const app = resolve(dir, name), out = resolve(app, 'out');
   mkdirSync(app);
@@ -71,7 +74,7 @@ async function publish(dir, name, text, dev, entry = 'index.html', drawer = fals
     const envelope = JSON.parse(stdout);
     throw Error(`${name} publication failed: ${envelope.findings.map(finding => finding.message).join(', ')}${stderr}`);
   }
-  return readFileSync(resolve(out, entry), 'utf8');
+  return publishedPage(out, entry);
 }
 
 async function browserPage(browser, url, ready = `(!!${byId('handle')}||!!${byId('other-handle')})`) {
@@ -553,7 +556,7 @@ async function checkPhotoInput(browser,address) {
       await finger('down',0,0);
       await finger('move',15,16);
       await finger('move',45,40);
-      expect(await page.evaluate('target.style.translate'), owner).not.toBe(authored[0]);
+      await fixtureReady(page,`${owner} drag moved the photo`,`target.style.translate!==${JSON.stringify(authored[0])}`);
       await page.evaluate(`${owner}.setAttribute('data-k','new-generation')`);
       await fixtureReady(page,'recycled owner released the photo',`target.style.translate===${JSON.stringify(authored[0])}`);
       await finger('up',45,60);
@@ -923,8 +926,9 @@ test('timed transition checks refuse missing, wrong and unsuspended CSS', async 
       const drag = await publish(dir,`drag-${dev}`,transitionSource('height 120ms ease',{drag:true}),dev);
       if (dev) {
         const control = await publish(dir,'schema-control',transitionSource(''),dev);
-        expect(control,'an unused transition has no CSS mapping').toContain('"transition":["(transition)"]');
-        expect(plain,'the inspector can read the emitted transition').toContain('"transition":["(transition)",true]');
+        const mapped = /const hostStyleSchema=\{[^;]*"transition":\[[^\]]*,true\]/;
+        expect(control,'an unused transition has no CSS mapping').not.toMatch(mapped);
+        expect(plain,'the inspector can read the emitted transition').toMatch(mapped);
       }
       const button = async page => {
         await page.evaluate(`${byId('change')}.click()`);
@@ -1223,7 +1227,7 @@ const springScenarios = [
   {name:'clamped', seed: ['settle(shown, velocity);', 'settle(held, velocity);', 'spring duration']},
   {name:'cancel', seed: ['settle(heightShown(target), 0);', 'settle(320, 0);', 'one spring animation']},
   {name:'lost capture', seed: ['settle(heightShown(target), 0);', 'settle(320, 0);', 'one spring animation']},
-  {name:'later height', seed: ['if (target.style.height === bound) return;', 'return;', 'spring duration']},
+  {name:'later height', seed: ['if (target.style.height === bound && next === config) return;', 'return;', 'spring duration']},
   {name:'overdamped', seed: ['/ (r1 - r2);', '/ (r2 - r1);', 'spring duration']},
   {name:'frame writes'},
 ];
@@ -1244,9 +1248,8 @@ for (const dev of [false, true]) {
           if (routed) {
             expect(await page.evaluate(`!!${byId('sheet')}`)).toBe(false);
             await page.evaluate(`${byId('open-sheet')}.click()`);
+            await fixtureReady(page, 'the sheet on its route', `location.pathname === '/detail' && !!${byId('sheet')}`);
             await page.evaluate(afterFrame);
-            expect(await page.evaluate('location.pathname')).toBe('/detail');
-            expect(await page.evaluate(`!!${byId('sheet')}`)).toBe(true);
             const cold = await browserPage(browser, new URL('/detail', server.url).href);
             try {
               const height = `${byId('sheet')}.getBoundingClientRect().height`;
@@ -1308,7 +1311,7 @@ for (const dev of [false, true]) {
           }
           product = await publish(dir, `app-${count}`, source, dev, 'index.html', drawless);
           const out = resolve(dir, `app-${count}`, 'out');
-          if (routed) detail = readFileSync(resolve(out, 'detail/index.html'), 'utf8');
+          if (routed) detail = publishedPage(out, 'detail/index.html');
           if (drawless) expect(existsSync(resolve(out, 'drawers')), 'the publication carries a declared drawer').toBe(true);
           for (const direction of scenario === 'overdamped' ? [-1, 0, 1] : [-1]) await exercise(direction);
         }

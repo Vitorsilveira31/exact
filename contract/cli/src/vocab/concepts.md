@@ -42,7 +42,7 @@ component App
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
   can take it as a prop. A chat opens at its newest row with
-  `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
+  `scroll-start="end"` on a `list virtualized=true`, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
   The list mounts whole sections. Use the section key to scroll and give
@@ -323,8 +323,9 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
-  (docs/contract-for-agents.md, the table of what each host draws).
+  is the root's `navigationBack` runs your action and titles the button. Android, Linux and
+  the web add no Back button and draw that control in the `header`, so write one there:
+  `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -474,9 +475,14 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
+  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
+  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
+  that `close=` reads.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 
@@ -683,9 +689,8 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only. It never asks
-again by itself, even after a failure: use `refresh name`, a mutation's `refreshes name` or a
-`live` source.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never retries
+or polls: use `refresh name`, a mutation's `refreshes name` or a `live` source.
 
 ```contract
 component App
@@ -700,8 +705,8 @@ component App
 ```
 
 - Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
-  per source in `app.ts` when JS logic is needed; use Rust only when necessary. Answers match the
-  shape strictly; `refresh name` re-reads. `transient` skips launch caching.
+  per source in `app.ts` for JS logic; use Rust only when necessary. Answers match the shape
+  strictly. `transient` skips launch caching.
 
 More: docs/recipes/fetch-loading-error.md
 
@@ -738,8 +743,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,

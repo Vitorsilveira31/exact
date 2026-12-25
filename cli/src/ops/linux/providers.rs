@@ -35,12 +35,15 @@ impl Sources {
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
         }
-        for id in release
-            .implementations
-            .keys()
-            .filter(|id| id.as_str() != local::NOTIFICATIONS)
-        {
+        for (id, digest) in &release.implementations {
+            if id == local::NOTIFICATIONS {
+                continue;
+            }
             let schema = local::load(root, id, Target::Linux)?;
+            let host = "exact_linux::providers";
+            if out.stage.load(&schema, Target::Linux, digest, host)? {
+                continue;
+            }
             out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
             out.stage
@@ -101,7 +104,9 @@ impl Sources {
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
-            views.push_str(&format!("{name}::api::UI,"));
+            if self.stage.files.contains_key(&format!("src/{name}/api.rs")) {
+                views.push_str(&format!("{name}::api::UI,"));
+            }
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();
@@ -266,6 +271,14 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<(), String> {
     let (mut sources, input) = Sources::verified(root, plan, app)?;
+    if !sources.stage.libraries.is_empty() {
+        let cache = root.join("target/exact-linux/modules/rust");
+        for library in &sources.stage.libraries {
+            library.build(root, &cache, exact_toolchain_api::TARGET, output)?;
+        }
+        // Cargo read the app's own files.
+        Sources::verified(root, plan, app)?;
+    }
     let sdk = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("linux-sdk");
@@ -289,6 +302,9 @@ pub(super) fn link(
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    }
+    if api::context_menus(plan) {
+        features.push_str(r#"", "context-menus"#);
     }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {

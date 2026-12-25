@@ -6,6 +6,7 @@ use super::super::paint::{
 };
 use super::{literal_pair, resolve_role_pair};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
+use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsId, BindingsRow, Opcode, Plan, Value};
@@ -419,6 +420,9 @@ pub(super) fn parse(
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
+        if matches!(f, PaintField::Corner(_)) && relative::concentric(s).is_some() {
+            return false;
+        }
         let s = s.trim().to_ascii_lowercase();
         (s.contains("-exact-")
             || s.contains("color(--")
@@ -439,6 +443,7 @@ pub(super) fn parse(
         return match unit {
             Unit::Em => Some(PaintOp::em(i, n.to_bits())),
             Unit::Rem => PaintOp::rem(i, n),
+            Unit::Concentric => Some(PaintOp::concentric(i, n.to_bits())),
             _ => None,
         };
     }

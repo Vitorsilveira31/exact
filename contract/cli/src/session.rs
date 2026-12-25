@@ -266,8 +266,17 @@ impl CompileSession {
                     error.file.as_deref().into_iter().chain(related)
                 });
                 for path in paths {
-                    if let Some(text) = sources.remove(path) {
-                        files.insert(path.to_string_lossy().into_owned(), text.to_string());
+                    let name = path.to_string_lossy();
+                    // The graph keeps its Contract sources, so a Contract file it lacks was
+                    // refused and stays unread. The report can hold an unsaved text.
+                    let refused = path.extension().is_some_and(|e| e == "contract");
+                    let text = match sources.remove(path) {
+                        Some(text) => Some(text.to_string()),
+                        None if refused || files.contains_key(name.as_ref()) => None,
+                        None => diagnostic_source(cx.policy.as_mut(), path, None),
+                    };
+                    if let Some(text) = text {
+                        files.insert(name.into_owned(), text);
                     }
                 }
             }
@@ -289,7 +298,7 @@ impl CompileSession {
         development_provenance: bool,
         warnings: &mut Vec<CompileError>,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             crate::map::compile_path_mapped_with_omissions_warned_in(
                 cx,
                 path,

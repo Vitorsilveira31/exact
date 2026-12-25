@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.ring", "name": "Ring"},
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"],
+  "permissions": {"android.permission.POST_NOTIFICATIONS": "Tells you about an alarm."},
+  "host": {"android": {"notificationChannels": [{"id": "alarms", "name": "Alarms", "importance": "high", "sound": "assets/alarm.wav"}]}}
+}

@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seed as replaceOnce} from './sources-seeds.mjs';
+import {once} from './support/differential.mjs';
 import {exerciseSource} from './support/exercise-source.mjs';
 
 test('finite style leaves follow state and keyed rows in Chrome, with a swapped-leaf seed',async()=>{
@@ -193,8 +194,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
   const openFailure=`(()=>{try{${open};return null;}catch(error){return error.message;}})()`;
   await load('wrong-gates',original.replace(prepare,';routeGates();'));
   expect(await evaluate(openFailure)).toContain('undefined');
-  const derive='const v=items[0];return derived(1,k,';expect(original.split(derive).length-1).toBe(1);
-  await load('derive-frame',original.replace(derive,'return derived(1,k,'));
+  await load('derive-frame',once(original,/const v=items\[0\];(?=return [^;]*\bderived\(1,k,)/,''));
   expect(await evaluate(openFailure)).toBe('v is not defined');
   console.info('routed item sources: two initial effects and one remaining-member refresh, with real arguments');
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
@@ -233,7 +233,7 @@ test('navigation-only shells pass native input to the selected visit',async()=>{
   const accepted={hit:'press-first',counts:['1']};
   expect(await press('original',original)).toEqual(accepted);
   expect(await press('plain',original,{plain:true})).toEqual(accepted);
-  const covered=replaceOnce(original,'children.every(row=>row.inert===true)','false');
+  const covered=once(original,/inert:children\.every\(row=>[^)]*\)/,'inert:false');
   expect(await press('covered',covered,{plain:true})).toEqual({hit:'panel-second',counts:['0']});
 
   // Retain the shared launch and activation script so adoption fails. Without the removal, the published button stays on top of the new one.

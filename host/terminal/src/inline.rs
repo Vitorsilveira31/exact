@@ -9,7 +9,6 @@ use crate::grid::Grid;
 use crate::host::{CallHandler, Host, HttpHandler, Mode};
 use crate::image::{Images, Protocol};
 use crate::paint::Painted;
-use exact_core_engine::{CoreEngine, DataPath};
 use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -129,9 +128,7 @@ impl Inline {
     >(
         &mut self,
         host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
-    ) where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) {
         self.printed_nodes.clear();
         self.printed_order
             .retain(|k| matches!(k, PrintedKey::Authored(_)));
@@ -157,9 +154,7 @@ impl Inline {
         &mut self,
         host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         row: usize,
-    ) where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) {
         if let Some(in_region) = self.queries.pop_front() {
             host.set_anchor((row as i32 - 1 - in_region as i32).max(0));
         }
@@ -179,10 +174,7 @@ impl Inline {
         &mut self,
         host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         out: &mut String,
-    ) -> Option<(Painted, Option<(u64, String)>)>
-    where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) -> Option<(Painted, Option<(u64, String)>)> {
         self.frame_with_overlay(host, None, 0, out)
     }
 
@@ -202,10 +194,7 @@ impl Inline {
         overlay: Option<&Grid>,
         overlay_gen: u64,
         out: &mut String,
-    ) -> Option<(Painted, Option<(u64, String)>)>
-    where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) -> Option<(Painted, Option<(u64, String)>)> {
         let (cols, rows) = host.size();
         let key = (
             host.generation,

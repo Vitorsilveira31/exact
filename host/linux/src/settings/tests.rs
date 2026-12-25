@@ -51,6 +51,50 @@ fn shown(host: &mut Host) -> String {
 }
 
 #[test]
+fn a_relaunch_opens_in_the_chosen_language() {
+    let tables = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../semantics/corpus/localized/texts.contract"
+    );
+    let source = r#"component App:
+  state first = t("plain")
+  action french:
+    setLocale("fr-CA")
+  action system:
+    setLocale("")
+  view:
+    column:
+      text `${first} / ${t("plain")} / ${formatNumber(1.5, "decimal")}` testId="shown"
+      button "French" press=french testId="french"
+      button "System" press=system testId="system"
+"#;
+    let plan = contract::compile_path_source(tables.as_ref(), source).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for (press_on, opens, then) in [
+        (
+            "french",
+            "No placeholders / No placeholders / 1.5",
+            "No placeholders / Sans paramètres / 1,5",
+        ),
+        (
+            "system",
+            "Sans paramètres / Sans paramètres / 1,5",
+            "Sans paramètres / No placeholders / 1.5",
+        ),
+        (
+            "system",
+            "No placeholders / No placeholders / 1.5",
+            "No placeholders / No placeholders / 1.5",
+        ),
+    ] {
+        let mut host = launch(&plan, data.path());
+        assert_eq!(shown(&mut host), opens);
+        press(&mut host, press_on);
+        assert_eq!(shown(&mut host), then);
+    }
+}
+
+#[test]
 fn seeded_a_relaunch_opens_with_the_saved_state() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();

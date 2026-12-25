@@ -13,6 +13,16 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 @inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(_: some NSAttributedString) -> CGFloat? { nil }
 
+// An app that puts room between its lines links the concrete overloads.
+@inline(__always) func lineRoom<T>(_: T) -> CGFloat { 0 }
+@inline(__always) func fixedLine<T>(_ height: T) -> T { height }
+@inline(__always) func spaceLines<T: NSAttributedString>(_ text: T, _: CGFloat) -> T { text }
+
+/// The height of the whole lines in `total`, with `gap` between them.
+func wholeLines(_ total: CGFloat, _ line: CGFloat, _ gap: CGFloat) -> CGFloat {
+  max(1, ((total + gap) / (line + gap)).rounded()) * (line + gap) - gap
+}
+
 func lineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment,
   _ mode: NSLineBreakMode = .byWordWrapping, _ spacing: CGFloat = 0,
@@ -25,7 +35,8 @@ func lineAttributes(
   var attributes: [NSAttributedString.Key: Any] = [
     .font: font, .paragraphStyle: p, .baselineOffset: 0,
   ]
-  if let height {
+  p.lineSpacing = lineRoom(height)
+  if let height = fixedLine(height) {
     (p.minimumLineHeight, p.maximumLineHeight) = (height, height)
     // UIKit places the baseline one unrounded descent above the line bottom.
     attributes[.baselineOffset] = height + font.descender - typographyBaseline(font, height)
@@ -135,11 +146,12 @@ private struct TextInsets: Equatable {
   guard scale > 0, content.width > 0 else { return nil }
   let paragraph = firstParagraph(label)
   let line = paragraph?.maximumLineHeight ?? 0
+  let gap = paragraph.map { lineRoom($0) } ?? 0
   let tolerance = 1 / scale + 1.0 / 64
   if content.height > (line > 0 ? line : label.font.lineHeight) + tolerance {
     let fit = label.textRect(forBounds: content, limitedToNumberOfLines: label.numberOfLines).height
     if fit > 0, content.height - fit > tolerance {
-      let height = line > 0 ? max(1, (fit / line).rounded()) * line : fit
+      let height = line > 0 ? wholeLines(fit, line, gap) : fit
       content.size.height = min(content.height, ceil(height * scale) / scale)
     }
   }
@@ -148,7 +160,7 @@ private struct TextInsets: Equatable {
   // from the next pixel to the nearest one. Keep ties on the next pixel by
   // stopping half a layout unit short of the halfway point.
   guard line > 0, paragraph?.minimumLineHeight == line else { return nil }
-  let height = (content.height / line).rounded() * line
+  let height = ((content.height + gap) / (line + gap)).rounded() * (line + gap) - gap
   guard height > 0, abs(content.height - height) <= tolerance else { return nil }
   let bottom = (height + label.font.descender) * scale
   return (bottom - bottom.rounded() - (0.5 - 1.0 / 128)) / scale
@@ -252,7 +264,8 @@ class TypographyLabel: PlainTypographyLabel {
   func sizeThatFits(_ size: CGSize, projection label: UILabel) -> CGSize {
     let s = projection(label).sizeThatFits(size)
     guard let h = lineHeight, s.height > 0 else { return s }
-    return CGSize(width: s.width, height: h * max(1, (s.height / h).rounded()))
+    let gap = firstParagraph(self).map { lineRoom($0) } ?? 0
+    return CGSize(width: s.width, height: wholeLines(s.height, h, gap))
   }
 }
 private struct TypographyFontKey: Hashable {
@@ -320,7 +333,9 @@ extension SessionView {
     let cached = label as? PlainTypographyLabel
     typo?.contentInsets = TextInsets(self, id)
     let row = textStyle(id)
-    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let gap = lineRoom(authored)
+    let height = fixedLine(authored)
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     if label.numberOfLines != lines { label.numberOfLines = lines }
@@ -342,6 +357,7 @@ extension SessionView {
       if height == nil, let line = normalLineHeight(paragraph) {
         paragraph = styled(line) ?? paragraph
       }
+      paragraph = spaceLines(paragraph, gap)
       typo?.wrapHints = prewrap && needsPrewrapHints(paragraph.string)
       cached?.applied = nil
       if label.attributedText?.isEqual(to: paragraph) != true { label.attributedText = paragraph }
@@ -354,7 +370,7 @@ extension SessionView {
       | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)
     let cache = typoCache
     let key = TypographyAttrKey(
-      font: label.font, height: Double(height ?? 0).bitPattern,
+      font: label.font, height: Double(authored ?? 0).bitPattern,
       spacing: Double(spacing).bitPattern, packed: packed)
     let next = (ObjectIdentifier(cache), key, white)
     if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8) { return }
@@ -364,7 +380,7 @@ extension SessionView {
     if spacing != 0 { typo?.hadTracking = true }
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
-    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural
+    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
     {
@@ -381,7 +397,7 @@ extension SessionView {
       cache.attrs[key] = attributes
     }
     let content = NSAttributedString(string: text, attributes: attributes)
-    label.attributedText = paragraphText(content, white)
+    label.attributedText = spaceLines(paragraphText(content, white), gap)
   }
   func resetRecycledTypography(_ view: UIView) {
     guard let label = view as? UILabel else { return }

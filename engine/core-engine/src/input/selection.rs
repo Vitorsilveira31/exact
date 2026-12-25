@@ -5,8 +5,6 @@ use exact_scene::selection_payload::SelectionPayload;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn dispatch_selection(
         &mut self,

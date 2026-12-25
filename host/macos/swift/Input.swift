@@ -37,6 +37,8 @@ extension SessionView {
     let id: UInt32
     if let box = selectionTabOrigin(view), let node = views.first(where: { $0.value === box }) {
       id = node.key
+    } else if let node = macNativeTabOrigin(self, snapshot, view, forward: forward) {
+      id = node
     } else {
       guard macHasTabRanks, let active = activeFocusedMacNodeId(),
         (macTabRank(snapshot, active) ?? 0) < 0,
@@ -45,16 +47,25 @@ extension SessionView {
       else { return false }
       id = active
     }
+    guard let target = contentStop(beside: id, in: snapshot, owner, forward: forward)
+    else { return false }
+    return owner.makeFirstResponder(target)
+  }
+
+  /// The next stop in reading order from a node that is outside the cycle.
+  func contentStop(beside id: UInt32, in snapshot: Snapshot, _ owner: NSWindow, forward: Bool)
+    -> NSView?
+  {
     let order = snapshot.order
-    guard let current = order.firstIndex(of: id) else { return false }
+    guard let current = order.firstIndex(of: id) else { return nil }
     for step in 1..<order.count {
       let other = order[(current + (forward ? step : order.count - step)) % order.count]
       guard let target = eligibleKeyView(other, in: snapshot, owner: owner),
         (macTabRank(snapshot, other) ?? 0) >= 0, target.canBecomeKeyView
       else { continue }
-      return owner.makeFirstResponder(target)
+      return target
     }
-    return false
+    return nil
   }
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
@@ -77,7 +88,7 @@ extension SessionView {
         ranked.append((rank, view))
       } else if rank == 0 {
         focusables.append(view)
-      } else if view.nextKeyView != nil {
+      } else if let next = view.nextKeyView, !macModuleHolds(view, next) {
         view.nextKeyView = nil
       }
     }
@@ -323,7 +334,7 @@ extension SessionView {
         node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
       else { return nil }
       if hasCommandLayout(node, in: snapshot) || macTableHeaderAction(self, id) { return node }
-      guard MacInlineRuns.enabled, macosHasHrefs, let link = views[id] as? SceneLinkTextView
+      guard MacInlineRuns.enabled, macosHasLinks, let link = views[id] as? SceneLinkTextView
       else { return nil }
       if let mouse { return contentHit(at: mouse.locationInWindow) === link ? node : nil }
       return link.accessibilityFrame().isEmpty ? nil : node

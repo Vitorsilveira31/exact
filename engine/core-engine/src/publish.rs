@@ -17,8 +17,6 @@ pub(super) fn scroll_binding(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Enable or disable opt-in virtualized list row replacement pairs (`LLP 1251.000`).
     #[cfg(not(target_os = "android"))]
@@ -208,10 +206,10 @@ where
                     return true;
                 }
                 let edits = core.pending_edit_count() as usize;
-                let compared = if sites.local_snap() && !sites.stacking {
-                    core.pending_update_count() as usize
-                } else {
+                let compared = if sites.stacking {
                     edits
+                } else {
+                    core.pending_update_count() as usize
                 };
                 edits + (1 + usize::from(sites.stacking)) * compared < last.tables.items.len()
             });
@@ -275,8 +273,7 @@ where
                         let scene = self.view.scene.snapshot();
                         if let Some(fresh) = fresh_stacking.take_if(|_| {
                             direct
-                                && (!sites.scene_wide()
-                                    || sites.local_snap() && built.keeps_snap(last))
+                                && sites.keeps_scene_wide(core, &self.view.numbers, last, &built)
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
                                     || built.stage_nav(last, pushed, scene))

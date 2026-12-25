@@ -4,6 +4,7 @@
 //! [`super`], with the locale's symbols, digits, grouping, templates and
 //! names.
 
+use super::units::{self, Words};
 use super::{compact_parts, day_index, Decimal, CURRENCIES};
 use alloc::string::String;
 use exact_num::date::civil;
@@ -86,6 +87,8 @@ const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
 /// After the standalone names.
 const RANGES: usize = FIELD_COUNT + exact_plan::DATE_STYLES.len();
 const FULL: usize = RANGES + 1;
+const FILE_SIZES: usize = FULL + 1;
+const DURATIONS: usize = FILE_SIZES + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -327,6 +330,10 @@ pub(super) fn formatting(
             let (n, s) = (num(0)?, style(1)?);
             match (s, num(2)) {
                 ("compact", _) => compact(&mut r, n, &mut out),
+                ("file", _) if exact_plan::FILE_SIZES => {
+                    let write = |words: &Words<'_>| units::file_size(n, words);
+                    return Some(Value::str(&with_words(data, FILE_SIZES, write)?));
+                }
                 ("decimal" | "percent", Some(d)) => {
                     let d = super::digits(d, 100)? as usize;
                     styled(&mut r, n, s, "", Some(d), &mut out)?;
@@ -337,6 +344,27 @@ pub(super) fn formatting(
         _ => return None,
     }
     Some(Value::str(out.as_str()))
+}
+
+/// `formatDuration` from the record `data`. Only a product that calls it links this.
+pub(super) fn format_duration(args: &[Value], data: &str) -> Option<Value> {
+    with_words(data, DURATIONS, |words| super::format_duration(args, words))?
+}
+
+/// Call `write` with the unit forms in one field of the record and the record's digits and sign.
+fn with_words<T>(data: &str, field: usize, write: impl FnOnce(&Words<'_>) -> T) -> Option<T> {
+    let forms = data.split('\u{1e}').nth(field)?;
+    let mut r = record(data);
+    let (digits, symbols) = (r.digits(), r.symbols());
+    Some(write(&Words {
+        forms,
+        negative: Record::signed(r.get(Field::DecimalStyle), true),
+        digits: &|int, frac, out| {
+            let mut number = Buf([0; 64], 0, None);
+            Record::write_body_in(&digits, int, frac, 1, symbols, &mut number);
+            out.push_str(number.as_str());
+        },
+    }))
 }
 
 fn take_symbols<'a>(it: &mut impl Iterator<Item = &'a str>) -> Option<Symbols<'a>> {
@@ -432,25 +460,28 @@ fn compact(r: &mut Record<'_>, n: f64, out: &mut Buf) {
 fn category(r: &mut Record<'_>, int: &[u8], kept: &[u8]) -> char {
     let mut tables = r.get(Field::Plurals).split('\u{1f}');
     let (whole, tenths) = (tables.next().unwrap_or(""), tables.next().unwrap_or(""));
-    let val = |ds: &[u8]| {
-        ds.iter()
-            .fold(0usize, |v, &d| v * 10 + usize::from(d - b'0'))
+    let Some(&d) = kept.first() else {
+        return whole_category(whole, int);
     };
-    let letter = match kept.first() {
-        Some(&d) => tenths
-            .as_bytes()
-            .get(val(&int[int.len().saturating_sub(1)..]) * 10 + usize::from(d - b'0') - 10),
-        None => {
-            let last = val(&int[int.len().saturating_sub(3)..]);
-            let i = if int.len() <= 3 && last < 200 {
-                last
-            } else {
-                100 + last % 100
-            };
-            whole.as_bytes().get(i)
-        }
+    let i = digits_value(&int[int.len().saturating_sub(1)..]) * 10 + usize::from(d - b'0') - 10;
+    tenths.as_bytes().get(i).map_or('x', |&b| char::from(b))
+}
+
+fn digits_value(digits: &[u8]) -> usize {
+    digits
+        .iter()
+        .fold(0, |v, &d| v * 10 + usize::from(d - b'0'))
+}
+
+/// The plural category letter of a whole number, from those of 0–199. A missing one is `other`'s.
+pub(super) fn whole_category(letters: &str, int: &[u8]) -> char {
+    let last = digits_value(&int[int.len().saturating_sub(3)..]);
+    let i = if int.len() <= 3 && last < 200 {
+        last
+    } else {
+        100 + last % 100
     };
-    letter.map_or('x', |&b| char::from(b))
+    letters.as_bytes().get(i).map_or('x', |&b| char::from(b))
 }
 
 fn fill_into(

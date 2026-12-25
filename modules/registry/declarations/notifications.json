@@ -45,6 +45,14 @@
             "max_bytes": 4096
           }
         },
+        "channelId": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
         "id": {
           "optional": false,
           "type": "string",

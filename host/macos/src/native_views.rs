@@ -21,7 +21,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
-    if selected.file_drops {
+    if selected.imports_files() {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
 @MainActor func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
   let host = AppModuleHost.owned(by: view)
@@ -88,6 +88,9 @@ struct MacNativeKeyViews {
   @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
 }
 @inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
+@inline(__always) func macModuleHolds(_: NSView, _: NSView) -> Bool { false }
+@inline(__always) func macNativeTabOrigin(_ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool) -> UInt32? { nil }
+@inline(__always) func prepareMacNativeTab(_ host: SessionView, _ event: NSEvent) {}
 @inline(__always) func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? { nil }
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }

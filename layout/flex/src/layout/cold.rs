@@ -69,11 +69,17 @@ impl Layout {
         );
         if let QuestionKind::Layout(space) = &mut question.kind {
             space.stretch_fit[1 - item.axis] = fit;
-            space.ignore_own_size[1] |= b == 0
+            let refitted = b == 0
                 && item.axis == 1
                 && parent.flex_wrap != FlexWrap::Nowrap
-                && wraps_as_column(style)
                 && item.stretched(&self.c, line_cross) != item.natural;
+            space.ignore_own_size[1] |= refitted && wraps_as_column(style);
+            // As in Chromium, the rows of a grid that its maximum height cut keep their sizes
+            // only while the grid keeps its width.
+            space.ignore_own_bounds[1] |= refitted
+                && stretch.is_some()
+                && style.display == Display::Grid
+                && style.max_size[1] != LengthValue::Auto;
             if item.quirks_bound {
                 // A preferred percentage keeps its original basis.
                 space.percent_basis[1] = Some(line_cross);

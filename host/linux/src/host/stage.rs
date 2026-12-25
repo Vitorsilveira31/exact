@@ -23,8 +23,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
@@ -216,7 +214,7 @@ where
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
-            self.project_panes();
+            self.refresh_navigation();
             self.stale = true;
         }
     }
@@ -225,7 +223,7 @@ where
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
             let dialogs = crate::paint::open_dialogs(&self.companion);
-            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            let menus = self.menus.layers().map(|m| m.root.node);
             self.snapshot.cover_panes(panes, dialogs.chain(menus));
             self.navigation
                 .hidden
@@ -241,6 +239,7 @@ where
             != (self.navigation.visit, &self.navigation.panels)
         {
             self.menus.dismiss(0);
+            self.menus.hint = None;
             self.editor = None;
         } else {
             self.menus.refresh(&self.snapshot, &self.companion, |n| {
@@ -312,6 +311,18 @@ where
                     _ => None,
                 };
                 self.recolour();
+            }
+            #[cfg(feature = "pages")]
+            ("postMessage", Some(text)) => {
+                if let [_, id, _] = arguments {
+                    let id = id.as_str().unwrap_or_default();
+                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("reload", Some(id)) => {
+                let whole = arguments.get(1) == Some(&Value::Bool(true));
+                self.asks.push((id.into(), pages::Ask::Reload { whole }));
             }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
@@ -759,6 +770,7 @@ where
         self.follow.clear();
         self.typed.clear();
         self.menus.dismiss(0);
+        self.menus.hint = None;
         self.focus = None;
         // An applied revision may still be waiting for its first staging.
         // Refuse that revision too. Its controls refer to the previous visit.

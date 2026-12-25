@@ -1,7 +1,8 @@
 function prepareBrowserDialogs(){
   for(const effect of browserCommands)if(effect[0]===openBrowserDialog/*close-dialog{*/||effect[0]===closeBrowserDialog/*}else{*//*}close-dialog*/){
     const id=effect[1],node=/*scoped-dialog{*/effect[2]?r.getRootNode().getElementById(id):/*}else{*//*}scoped-dialog*/r.querySelector('#'+CSS.escape(id));
-    if(!node||typeof node.showModal!=='function'/*scoped-dialog{*/||effect[2]&&(!(node instanceof HTMLDialogElement)||!node.isConnected||!r.contains(node)||/*close-dialog{*/effect[0]===openBrowserDialog&&/*}else{*//*}close-dialog*/node.open/*exits{*/&&!node.hasAttribute('data-exact-closing')/*}else{*//*}exits*/||node.matches(':popover-open'))/*}else{*//*}scoped-dialog*/)throw Error(/*close-dialog{*/(effect[0]===closeBrowserDialog?'close':'showModal')+' target '+/*}else{*/'showModal target '+/*}close-dialog*/id+' needs a live dialog');
+    /*bound-dialog{*/const replaced=effect[0]===openBrowserDialog&&browserCommands.some(([apply,target])=>apply===closeBrowserDialog&&target===node);
+    /*}else{*//*}bound-dialog*/if(!node||typeof node.showModal!=='function'/*scoped-dialog{*/||effect[2]&&(!(node instanceof HTMLDialogElement)||!node.isConnected||!r.contains(node)||/*close-dialog{*/effect[0]===openBrowserDialog&&/*}else{*//*}close-dialog*/node.open/*bound-dialog{*/&&!replaced/*}else{*//*}bound-dialog*//*exits{*/&&!node.hasAttribute('data-exact-closing')/*}else{*//*}exits*/||node.matches(':popover-open'))/*}else{*//*}scoped-dialog*/)throw Error(/*close-dialog{*/(effect[0]===closeBrowserDialog?'close':'showModal')+' target '+/*}else{*/'showModal target '+/*}close-dialog*/id+' needs a live dialog');
     effect[1]=node;
   }
 }
@@ -9,6 +10,7 @@ function prepareBrowserDialogs(){
   if(r.contains(node)&&node.open/*exits{*/&&node.dispatchEvent(new Event('exact-close',{cancelable:true}))/*}else{*//*}exits*/)node.close();
 }
 /*}else{*//*}close-dialog*/function openBrowserDialog(node){
-  /*exits{*/node.dispatchEvent(new Event('exact-open'));
+  /*exits{*//*bound-dialog{*/endBoundExit(node);
+  /*}else{*//*}bound-dialog*/node.dispatchEvent(new Event('exact-open'));
   /*}else{*//*}exits*/if(r.contains(node)&&!node.open)node.showModal();
 }

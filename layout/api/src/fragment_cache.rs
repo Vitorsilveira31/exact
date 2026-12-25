@@ -512,6 +512,16 @@ impl NodeCache {
         let last = self.layouts[0].as_ref()?;
         (last.epoch == epoch).then_some(last.fragment)
     }
+    /// The same, or if it was only measured in this epoch, the fragment of that. A search for a
+    /// leading margin stops at the box that ends it, so its fragment does not count.
+    pub(crate) fn latest_answer(&self, epoch: Epoch) -> Option<FragmentId> {
+        self.latest_layout(epoch).or_else(|| {
+            let last = self.overflow.as_deref()?.measure0.as_ref()?;
+            let whole = |_: &Fragment, space: &ConstraintSpace| !space.leading_margin_only;
+            (last.epoch == epoch && self.arena.with_space(last.fragment, whole))
+                .then_some(last.fragment)
+        })
+    }
     /// Whether a layout or measure of this epoch can be here, without reading them all.
     #[inline]
     pub(crate) fn may_answer(&self, epoch: Epoch) -> bool {

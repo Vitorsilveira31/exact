@@ -143,6 +143,8 @@ fn leading(kind: LeadingKind) -> u8 {
         LeadingKind::Number => 2 | 4,
         LeadingKind::Points => 2 | 8,
         LeadingKind::Normal => 2 | 16,
+        LeadingKind::FallbackGap => 32,
+        LeadingKind::Gap => 2 | 32,
     }
 }
 

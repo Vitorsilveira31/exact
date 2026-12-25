@@ -16,7 +16,7 @@ There are two forms, and an app uses one of them:
 
 Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
 
-On iOS, macOS and Android, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). On Linux and Windows, a resource or a mutation can call [a module in Rust](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host) too, but the module cannot add crates of its own. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS and Android, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). On Linux and Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -231,6 +231,38 @@ test "the next page brings new titles":
 ```
 
 `exact test` compiles the crate first, so the first run is slow. To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
+
+### Use other crates
+
+In `exact test` and `exact open`, `data/` is an ordinary Cargo package. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`. An app that you build for Linux cannot do this yet: there, `data/` has one dependency and no build script.
+
+A crate that Exact does not use itself needs a lock of your own. After you add one, write the lock and commit it:
+
+```sh
+cargo generate-lockfile --manifest-path data/Cargo.toml
+```
+
+Cargo puts `Cargo.lock` beside `data/Cargo.toml`, or at the root of your workspace. Exact builds the versions in it, and downloads a crate only when Cargo does not have it yet. When the lock misses a crate, the error gives the command that adds it.
+
+Cargo runs in `data/`, so a `.cargo/config.toml` there or in a folder above applies, for example for a private registry or vendored crates. A build script runs again when a file that it names in `cargo:rerun-if-changed` changes, also one outside `data/`. It does not run again when only an environment variable changes.
+
+### Keep state between queries
+
+A `DataSource` with fields starts from its `Default`. Exact makes one when the first query arrives and keeps it for the session, so it can hold a cache, a channel or a connection. Derive `Default`, or implement it to set up the state:
+
+```rust
+#[derive(Default)]
+pub struct Reader {
+    opened: std::collections::HashSet<u64>,
+}
+```
+
+Exact looks in `data/src/lib.rs` for one line that starts with `impl DataSource for`. When the implementation is in another file, name its type in `data/Cargo.toml`. The type and the modules on its path must be `pub`.
+
+```toml
+[package.metadata.exact]
+data-source = "feeds::Reader"
+```
 
 ## What a query can do
 

@@ -1120,6 +1120,7 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
 }
 
 #[test]
+#[ignore = "runs its harness on a dedicated iOS simulator"]
 fn row_raster_host_eligibility_swap_a11y_and_stale_restore_hold_on_simulator() -> Result<()> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let bin = build_simulator_binary(tmp.path())?;

@@ -120,3 +120,41 @@ pub(super) fn measure_leaf_cross(
     it.baselines.first = baseline.map(|b| leaf_baseline(tree, it.node, height, top, b));
     Some(())
 }
+
+/// The baseline of an item, held in the border height `height` of a leaf too short for its
+/// content. `None` where its lines show below the box, which only the general solver reports.
+#[inline(always)]
+pub(super) fn cut_leaf_baseline(
+    tree: &dyn LayoutTree,
+    it: &SimpleItem,
+    height: U,
+) -> Option<Option<U>> {
+    let mut baseline = it.baselines.first;
+    let content = (height - it.edges[1]).max(ZERO);
+    if it.is_leaf() && content < it.nat_h {
+        core::hint::cold_path();
+        let src = tree.leaf_source(it.node).flatten()?;
+        if shows_overflow(src.as_ref(), tree, it.node) {
+            return None;
+        }
+        if src.baseline_stays_in_box() {
+            baseline = baseline.min(Some(content + it.padding.top + it.border.top));
+        }
+        if tree.style(it.node).is_scroll_container() {
+            baseline = baseline.min(Some(height));
+        }
+    }
+    Some(baseline)
+}
+
+/// How far the items of a row's line that share a baseline reach above and below it, if any
+/// does.
+#[cold]
+#[inline(never)]
+pub(super) fn share_baseline(items: &[SimpleItem]) -> Option<[U; 2]> {
+    let max = |[a, b]: [U; 2], [c, d]: [U; 2]| [a.max(c), b.max(d)];
+    items
+        .iter()
+        .filter_map(SimpleItem::around_baseline)
+        .reduce(max)
+}

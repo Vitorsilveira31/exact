@@ -858,7 +858,7 @@ fn native_chain_tracks_raw_parents_without_reusing_layout_clearance() {
     };
     assert_eq!(
         engine.update_controller_chain(stale, sample, None, [0.; 2], Default::default(), &[first]),
-        Verdict::AppRefused
+        Verdict::StaleGeneration
     );
     for bad in [
         NativeBand {

@@ -245,25 +245,16 @@ impl ImageSession {
         self.base.record(result)
     }
 
-    fn report_layout(
-        &mut self,
-        owner: Option<ContentOwnerId>,
-        report: impl FnOnce(&mut CoreEngine) -> Verdict,
-    ) -> i32 {
+    fn report_layout(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> i32 {
         // A sample can retire the target before the scheduled run of its press.
         let mut ran = false;
         if !self.pending.is_empty() {
-            let held = owner.filter(|id| self.live(id.node, id.generation));
             if let Err(error) = self.drain::<0>(&mut ran) {
                 self.base.record(Err(error));
                 return -1;
             }
-            // Present a queued dismissal, discarding the retired controller’s last sample.
-            if held.is_some_and(|id| !self.live(id.node, id.generation)) {
-                return i32::from(ran);
-            }
         }
-        match self.base.report_layout(owner, report) {
+        match self.base.report_layout(report) {
             0 if ran => 1,
             result => result,
         }

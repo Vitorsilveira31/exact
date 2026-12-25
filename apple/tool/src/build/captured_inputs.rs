@@ -50,7 +50,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keycapture | Hover | Submit => true,
-                Intersect | Scrolldragstart | Load | Error | Message => true,
+                Intersect | Resize | Scrolldragstart | Load | Error | Message => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })

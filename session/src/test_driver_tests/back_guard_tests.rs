@@ -130,9 +130,8 @@ component App:
         button "Open" press=open
         dialog id="hidden" aria-label="Hidden" display="none" close=record("hidden"):
           text "Hidden"
-        column inert=true:
-          dialog id="muted" aria-label="Muted" close=record("muted"):
-            text "Muted"
+        dialog id="muted" aria-label="Muted" inert=true close=record("muted"):
+          text "Muted"
         if shown:
           dialog id="temporary" aria-label="Temporary" close=record("temporary"):
             button "Remove" press=remove

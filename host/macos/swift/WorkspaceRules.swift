@@ -70,6 +70,8 @@ struct MacWorkspaceLayout: Codable {
   static let key = "ExactWorkspace.Layout.1"
   var widths: [String: CGFloat] = [:]
   var table = false
+  /// Table column widths by the UTF-8 bytes of their IDs. A layout saved without them loads.
+  var columns: [Data: CGFloat]?
 
   static func load(from defaults: UserDefaults?, suffix: String = "") -> Self {
     guard let data = defaults?.data(forKey: key + suffix),

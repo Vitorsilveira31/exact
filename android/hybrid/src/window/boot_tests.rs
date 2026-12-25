@@ -798,6 +798,31 @@ fn root_settings_survive_a_cold_start_before_dependent_initializers() {
 }
 
 #[test]
+fn a_chosen_language_draws_the_first_frame_of_the_next_launch() {
+    let tables = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../semantics/corpus/localized/texts.contract"
+    );
+    let launch = |store: &Store, tag: &str| {
+        let source = format!("component App:\n  state first = t(\"plain\")\n  action choose:\n    setLocale(\"{tag}\")\n  view:\n    button t(\"plain\") press=choose\n");
+        let plan = contract::compile_path_source(tables.as_ref(), &source).unwrap();
+        let mut session = open_with_kept(store, &plan, None);
+        let first = session.engine().slot_by_name("first").cloned();
+        press(&mut session, 1);
+        (first, store.lock().unwrap()["#locale"].clone())
+    };
+    let store = Store::default();
+    let opened = |text| Some(Value::str(text));
+    let kept = |tag: &str| format!("{tag:?}");
+    assert_eq!(
+        launch(&store, "fr-CA"),
+        (opened("No placeholders"), kept("fr-CA"))
+    );
+    assert_eq!(launch(&store, ""), (opened("Sans paramètres"), kept("")));
+    assert_eq!(launch(&store, ""), (opened("No placeholders"), kept("")));
+}
+
+#[test]
 fn root_settings_use_the_same_preference_for_both_bound_switches() {
     let plan = contract::compile(
         r#"component App:

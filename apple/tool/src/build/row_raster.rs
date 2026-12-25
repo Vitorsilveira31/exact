@@ -114,6 +114,8 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         );
         // The painter cuts lines at their end only.
         out.when(hooks.middle_ellipsis, " && !cutsMiddle(row.overflow)");
+        // It also stacks lines without room between them.
+        out.when(hooks.line_room, " && row.line_height >= 0");
         out.push_str(
             " else { return nil }\n\
              \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\

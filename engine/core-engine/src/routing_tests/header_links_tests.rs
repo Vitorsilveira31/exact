@@ -550,7 +550,7 @@ component App:
   action change:
     warning = !warning
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` navigationBar="auto" color="#3388ff":
           header:
@@ -724,7 +724,7 @@ component App:
     hits = hits + 1
 
   view:
-    main width="100%" height="100%":
+    main navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` navigationBar="auto":

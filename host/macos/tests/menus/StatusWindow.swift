@@ -129,7 +129,9 @@ extension ExactMacAppDelegate {
     for destructive in [false, true] {
       let review = snapshotDialogSpec(scene, alert)!.makeAlert()
       let roles = review.buttons.map(\.hasDestructiveAction)
-      guard review.alertStyle == .informational, roles == [false, destructive] else {
+      // A destructive Discard is no way out, so the host adds its Cancel.
+      let expected = destructive ? [false, true, false] : [false, false]
+      guard review.alertStyle == .informational, roles == expected else {
         fatalError(
           "Discard destructive=\(destructive), alert style \(review.alertStyle), roles \(roles)")
       }
@@ -172,6 +174,17 @@ extension ExactMacAppDelegate {
       fatalError("an old alert button activated a different command")
     }
     press("toggle")
+
+    let share = find("share")
+    let chooser = snapshotDialogSpec(scene, share)!.makeAlert()
+    guard chooser.buttons.map(\.title) == ["Mail", "Link", "Cancel"],
+      chooser.buttons.last?.keyEquivalent == "\u{1b}"
+    else { fatalError("a sheet of actions has no way out: \(chooser.buttons.map(\.title))") }
+    press("choose")
+    dialogs.finishAlert(dialogs.openAlerts[share]!, .alertThirdButtonReturn)
+    guard dialogs.openDialogIds.isEmpty, scene.text(find("chooser")) == "cancel close " else {
+      fatalError("the host's Cancel sent \(scene.text(find("chooser")))")
+    }
 
     for name in ["editor", "options"] {
       let id = find(name)

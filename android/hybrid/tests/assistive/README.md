@@ -23,8 +23,9 @@ cancels a pending snap. Back must block wheel input on the canvas of a page,
 sheet or centered modal even without a preview. The page check covers both
 direct Back and a swipe through commit.
 
-The shadow checks cover opacity, a translucent parent, spread at fitted corners and a scrolled box
-whose shadow stays visible. A held control is photographed at rest, while pressed
+The shadow checks cover opacity, a translucent parent, spread at fitted corners, the order of layers,
+inset layers inside a border and a scrolled box whose shadow stays visible. The border checks sample dashes,
+round and square dots, a corner of two inks and dashes along rounded corners. A held control is photographed at rest, while pressed
 and after its release. A hardware frame checks the edge behind tinted
 glass, its rounded clip and the foreground colour. Another checks that an
 italic letter keeps the ink past its box, unless the label hides its overflow
@@ -66,7 +67,7 @@ for file in "$host"/*.kt; do
         */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
-        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
     set -- "$@" "$file"
@@ -74,7 +75,7 @@ done
 kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/test.jar" "$@" \
     "$host/scroll/WheelScroll.kt" "$host/scroll/ScrollSnap.kt" "$host"/nativeviews/*.kt \
     "$host/press/PressDetail.kt" "$host/press/PressFeedback.kt" "$host/gestures/TapPositions.kt" "$host"/predictiveback/*.kt \
-    "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BoxShadow.kt" \
+    "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BorderPattern.kt" "$host/paint/BoxShadow.kt" \
     "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/colours/ExactDynamicPalette.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \

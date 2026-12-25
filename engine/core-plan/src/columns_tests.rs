@@ -179,3 +179,44 @@ fn faces_keep_their_written_fields_and_refuse_another_shape() {
     assert_eq!(json(vec![Value::record(vec!["one".into()])]), None);
     assert_eq!(crate::atoms::faces_json(&"text".into()), None);
 }
+
+#[test]
+fn a_text_popover_takes_no_room_however_it_mounts() {
+    let tip = r#"text "More about this" id="tip" popover="hint""#;
+    let page = |body: &str| {
+        format!(
+            r#"component App
+  state shown = true
+  view
+    column
+      button "Help" height=30
+      {body}
+      text "Next"
+"#
+        )
+    };
+    let sources = [
+        page(tip),
+        page(&format!("for k in [\"a\"] key=k\n        {tip}")),
+        page(&format!("if shown\n        {tip}")),
+        page("Tip()") + &format!("component Tip\n  view\n    {tip}\n"),
+    ];
+    for column in [crate::StyleColumn::Neutral, crate::StyleColumn::Mac] {
+        for source in &sources {
+            let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+            let links = crate::Links {
+                style_column: Some(column),
+                ..crate::tests::DYNAMIC
+            };
+            let space = exact_core::layout_seam::Constraints::new(400 * 64, 300 * 64);
+            let session = crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap();
+            let scene = session.reader();
+            let at = |text: &str| {
+                let mut nodes = (0..scene.len()).filter_map(|i| scene.node_at(i));
+                nodes.find(|n| n.text == text).unwrap().layout.unwrap().rect
+            };
+            assert_eq!(at("Next").y, 30 * 64, "{source}");
+            assert!(at("More about this").width > 0, "{source}");
+        }
+    }
+}

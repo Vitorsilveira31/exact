@@ -365,16 +365,21 @@ impl SimpleTree {
                 | (u16::from(h.intrinsic_depends_on_block != 0) << 8)
                 | (u16::from(d.viewport != 0) << 9)
         };
+        let reads_height = |h: &SubtreeHints| h.intrinsic_depends_on_block != 0;
         let mut child_changed = false;
+        // Whether the box itself, its child and its grandchild changed in this, from the last bit.
+        let mut widths = u8::from(reads_height(&old_h) != reads_height(&new_h));
         while let Some(k) = next {
             let n = self.node_mut(k);
-            let before = mask(&n.deps, &n.hints);
+            let before = (mask(&n.deps, &n.hints), reads_height(&n.hints));
             n.deps.replace(old, new);
             n.hints.replace(old_h, new_h);
-            let changed = mask(&n.deps, &n.hints) != before;
+            let changed = mask(&n.deps, &n.hints) != before.0;
+            widths = widths << 1 | u8::from(reads_height(&n.hints) != before.1);
             next = n.parent;
-            // The parent of a changed box read its summary to choose the box's constraints.
-            if changed || child_changed {
+            // The parent of a changed box read its summary to choose the box's constraints. A
+            // grid also asks whether a child of its item can give the item a width by its height.
+            if changed || child_changed || widths & 0b110 != 0 {
                 on_crossed(k);
             }
             child_changed = changed;

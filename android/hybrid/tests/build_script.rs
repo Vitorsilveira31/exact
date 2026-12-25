@@ -982,6 +982,8 @@ printf '%s' "$rustflags""#
         "--has-select",
         "--has-toggles",
         "--has-slider",
+        "--has-text-selection",
+        "--has-resize",
         "",
     ]
     .map(build);
@@ -993,6 +995,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
+            "--cfg exact_android_selection ",
+            "--cfg exact_geometry_observers ",
             ""
         ]
     );

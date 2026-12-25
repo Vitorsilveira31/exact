@@ -48,8 +48,9 @@ pub(super) fn show(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
-    options: Options,
+    mut options: Options,
 ) -> Result<(), String> {
+    options.hint_delays = app.hint_delays;
     window(app.name, options, move |font, channels| {
         worker::work_session::<false, _>(
             plan,

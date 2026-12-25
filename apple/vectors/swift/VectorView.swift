@@ -282,7 +282,11 @@ public final class VectorView: UIView {
     #if VECTOR_SEEDS
       if Self.seed == "stale-theme" { return }
     #endif
-    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { repaint() }
+    #if VECTOR_SYSTEM_COLOURS
+      if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { repaint() }
+    #else
+      if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { repaint() }
+    #endif
     #if VECTOR_GRADIENTS
       if previous?.displayScale != traitCollection.displayScale { paintGradients() }
     #endif
@@ -334,6 +338,12 @@ public final class VectorView: UIView {
         srgbRed: CGFloat(v >> 24) / 255, green: CGFloat((v >> 16) & 0xff) / 255,
         blue: CGFloat((v >> 8) & 0xff) / 255, alpha: CGFloat(v & 0xff) / 255 * alpha)
     case .row(let i): c = rowColors[i]
+    #if VECTOR_SYSTEM_COLOURS
+      // A box paints the pair of the base level in a sheet too, and so does the web.
+      case .system(let colour):
+        let base = UITraitCollection(userInterfaceLevel: .base)
+        c = colour.resolvedColor(with: UITraitCollection(traitsFrom: [trait, base]))
+    #endif
     }
     guard let resolved = c?.resolvedColor(with: trait).cgColor else { return nil }
     return alpha == 1 ? resolved : resolved.copy(alpha: resolved.alpha * alpha)

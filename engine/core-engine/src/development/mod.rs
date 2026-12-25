@@ -613,8 +613,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
@@ -1144,8 +1142,9 @@ where
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
-        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
+        let mut sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_native)]
         if self.authored_test() {
@@ -1158,7 +1157,11 @@ where
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(shared.clone(), self.links, &self.view.sites.roots)?;
+            session.replace_design_plan(
+                shared.clone(),
+                *self.admitted.links(),
+                &self.view.sites.roots,
+            )?;
         }
         sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;

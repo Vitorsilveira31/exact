@@ -2,8 +2,8 @@
 //! `grid-auto-columns` sizes. The boxes are Chromium's.
 use super::*;
 
-/// A grid that only its cold path may answer.
-struct Cold(exact_layout_grid::GridFrame);
+/// A grid or a flex container that only its cold path may answer.
+struct Cold(Box<dyn SolverFrame>);
 impl SolverFrame for Cold {
     fn prepare_for_pool(&mut self) -> bool {
         self.0.prepare_for_pool()
@@ -24,16 +24,33 @@ impl SolverFrame for Cold {
         self.0.allows_cold_inline_dispatch()
     }
     fn step(&mut self, _: &mut StepContext<'_>, _: &mut Budget) -> FrameStep {
-        panic!("the general solver laid out a grid")
+        panic!("the general solver laid out a container")
     }
 }
 
 pub(super) fn assert_cold(root: &Node) {
+    assert_cold_in(root, registry());
+}
+
+/// Also every flex container.
+pub(super) fn assert_cold_with_flex(root: &Node) {
+    let mut registry = registry();
+    registry.flex = |solver, kind| {
+        let frame = exact_layout_flex::flex_factory(solver, kind)?;
+        Ok(Box::new(Cold(frame)))
+    };
+    assert_cold_in(root, registry);
+}
+
+fn assert_cold_in(root: &Node, mut registry: SolverRegistry) {
     let mut tree = SimpleTree::default();
     let key = insert(&mut tree, None, root);
     let solver = tree.style(key).display.child_solver();
-    let mut registry = registry();
-    registry.grid = |_, kind| Ok(Box::new(Cold(exact_layout_grid::GridFrame::new(kind))));
+    registry.grid = |_, kind| {
+        Ok(Box::new(Cold(Box::new(exact_layout_grid::GridFrame::new(
+            kind,
+        )))))
+    };
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
     job.start(key, viewport(), solver).unwrap();
     assert!(matches!(

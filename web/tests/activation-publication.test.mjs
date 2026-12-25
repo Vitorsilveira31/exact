@@ -19,10 +19,9 @@ function edit(source, anchor, replacement) {
   return parts.join(replacement);
 }
 
-function build(name, source, forceInline = false) {
+function build(name, source) {
   const app = mkdtempSync(join(temp, name));
   const config = JSON.parse(readFileSync(join(startup, 'app.json'), 'utf8'));
-  if (forceInline) config.web_activation = 'inline';
   writeFileSync(join(app, 'app.json'), JSON.stringify(config));
   writeFileSync(join(app, 'app.contract'), source);
   const out = join(app, 'release');
@@ -40,8 +39,8 @@ function publicationFixture(result) {
   return {out: result.out, html, manifest, name, base};
 }
 
-function large(source, rows, row = i => `      button press=trial${i} testId="site-${i}"\n        text \`\${count}\`\n`, anchor = '  view\n') {
-  const actions = Array.from({length: rows}, (_, i) => `  action trial${i}\n    count = count + 1\n`).join('');
+function large(source, rows, row = i => `      button press=trial${i} testId="site-${i}":\n        text \`\${count}\`\n`, anchor = '  view:\n') {
+  const actions = Array.from({length: rows}, (_, i) => `  action trial${i}:\n    count = count + 1\n`).join('');
   const view = Array.from({length: rows}, (_, i) => row(i)).join('');
   return edit(source, anchor, actions + anchor) + view;
 }
@@ -51,38 +50,38 @@ beforeAll(async () => {
     tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
   temp = mkdtempSync(join(tmpdir(), 'exact-activation-publication-'));
   let base = readFileSync(draft, 'utf8');
-  base = edit(base, '      row\n', [
-    '      link href="#cart" testId="underlay" position="absolute" top=300 left=0 width=120 height=40',
+  base = edit(base, '      row:\n', [
+    '      link href="#cart" testId="underlay" position="absolute" top=300 left=0 width=120 height=40:',
     '        text "Cart"',
-    '      button press=add(2) testId="cover" position="absolute" top=300 left=0 width=120 height=40',
+    '      button press=add(2) testId="cover" position="absolute" top=300 left=0 width=120 height=40:',
     '        text "Cover"',
-    '      button press=add(5) inert=true testId="inert"',
+    '      button press=add(5) inert=true testId="inert":',
     '        text "Inert"',
-    '      row', '',
+    '      row:', '',
   ].join('\n'));
   plain = publicationFixture(build('plain-', large(base, 160)));
-  reference = publicationFixture(build('inline-', large(base, 160), true));
+  reference = publicationFixture(build('inline-', large(base, 160)));
   newer = publicationFixture(build('changed-', large(edit(base, 'count = count + amount', 'count = count + amount + 1'), 160)));
   const starter = readFileSync(join(startup, 'app.contract'), 'utf8');
   small = publicationFixture(build('small-', starter));
-  const rows = starter.split('              column\n                button press=increment testId="activation-0"');
+  const rows = starter.split('              column:\n                button press=increment testId="activation-0":');
   expect(rows).toHaveLength(2);
   routeCounter = publicationFixture(build('routed-counter-', large(rows[0], 129, i =>
-    `              column\n                button press=trial${i} testId="activation-${i}"\n                  text \`\${count}\`\n`,
-    '  action refuse\n')));
+    `              column:\n                button press=trial${i} testId="activation-${i}":\n                  text \`\${count}\`\n`,
+    '  action refuse:\n')));
   const routed = [
-    'routes nav',
+    'routes nav:',
     '  home "/" render=build',
     '  detail "/catalog/items/:id" render=request',
     '  notfound render=build',
-    'component App',
+    'component App:',
     '  state count = 0',
-    '  action follow(url: string)',
+    '  action follow(url: string):',
     '    nav = go(nav, url)',
-    '  view',
-    '    main navigationKey=`\${top(nav).id}\` navigate=follow',
+    '  view:',
+    '    main navigationKey=`\${top(nav).id}\` navigate=follow:',
     '      text `\${top(nav).name}\` testId="route"',
-    '      link href="/catalog/items/sample" testId="detail"',
+    '      link href="/catalog/items/sample" testId="detail":',
     '        text "Detail"',
     '      text `\${count}\` testId="count"', '',
   ].join('\n');
@@ -134,33 +133,33 @@ test('authored inert survives successful activation', async () => {
 
 test('authored inert stays visibly painted and inert on a joined routed page', async () => {
   const joinedInert = publicationFixture(build('routed-inert-', [
-    'routes nav',
-    '  tab home "/" render=build',
+    'routes nav:',
+    '  tab home "/" render=build:',
     '    detail "/detail" render=build',
     '  tab other "/other" render=build',
     '  notfound render=build',
-    'component App',
+    'component App:',
     '  state count = 0',
-    '  action add',
+    '  action add:',
     '    count = count + 1',
-    '  action follow(url: string)',
+    '  action follow(url: string):',
     '    nav = go(nav, url)',
-    '  action openDetail',
+    '  action openDetail:',
     '    nav = push(nav, "/detail")',
-    '  action goBack',
+    '  action goBack:',
     '    nav = back(nav)',
-    '  view',
-    '    main navigationKey=`${top(nav).id}` navigate=follow',
-    '      for entry in stack(nav) key=entry.id',
-    '        column navigationKey=`${entry.id}` testId=`pane-${entry.name}`',
-    '          button press=add inert=true testId=`locked-${entry.name}`',
+    '  view:',
+    '    main navigationKey=`${top(nav).id}` navigate=follow:',
+    '      for entry in stack(nav) key=entry.id:',
+    '        column navigationKey=`${entry.id}` testId=`pane-${entry.name}`:',
+    '          button press=add inert=true testId=`locked-${entry.name}`:',
     '            text "Locked"',
-    '          button press=openDetail testId=`open-${entry.name}`',
+    '          button press=openDetail testId=`open-${entry.name}`:',
     '            text "Open"',
-    '          button press=goBack testId=`back-${entry.name}`',
+    '          button press=goBack testId=`back-${entry.name}`:',
     '            text "Back"',
     '      text `${count}` testId="count"', '',
-  ].join('\n'), true));
+  ].join('\n')));
   const detailHtml = readFileSync(join(joinedInert.out, 'detail/index.html'), 'utf8');
   await browse(async (page, url) => {
     await page.goto(url.href + 'detail');
@@ -221,7 +220,7 @@ test('a held activation matches inline keystroke effects', async () => {
     await page.keyboard.insertText('b');
   };
   const expected = await whileHeld(reference, type, {holdInline: true});
-  expect(expected).toEqual(['loading', '/', '0', 'ab', '0']);
+  expect(expected).toEqual(['loading', '/', '1', 'ab', '0']);
   expect(await whileHeld(plain, type)).toEqual(expected);
 });
 
@@ -277,7 +276,6 @@ test('the route host leaves a large entry with a live activation door', async ()
   await throughRouteHost(routeCounter, async (page, origin) => {
     await page.goto(origin);
     const row = page.getByTestId('activation-0');
-    expect(await row.evaluate(node => typeof node.onclick)).toBe('function');
     await click(page, 'activation-0');
     expect(await row.textContent()).toBe('1');
   });

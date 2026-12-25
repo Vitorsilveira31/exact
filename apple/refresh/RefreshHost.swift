@@ -37,7 +37,6 @@ final class RefreshHost: NSObject {
   @MainActor private final class Entry {
     weak var scroll: UIScrollView?
     let control = ExactRefreshControl()
-    let independentBounce: Bool
     var refreshing: Bool
     var hasHandler: Bool
     var pendingBeginRefreshing: Bool = false
@@ -46,8 +45,6 @@ final class RefreshHost: NSObject {
 
     init(scroll: UIScrollView, refreshing: Bool, hasHandler: Bool) {
       self.scroll = scroll
-      // Dismissal can change while the control is attached. Only save unrelated bounce.
-      independentBounce = scroll.alwaysBounceVertical && scroll.keyboardDismissMode == .none
       self.refreshing = refreshing
       self.hasHandler = hasHandler
     }
@@ -102,7 +99,7 @@ final class RefreshHost: NSObject {
         if scroll.refreshControl === entry.control {
           scroll.refreshControl = nil
         }
-        let bounce = entry.independentBounce || scroll.keyboardDismissMode != .none
+        let bounce = scroll.keyboardDismissMode != .none
         if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
       }
     }

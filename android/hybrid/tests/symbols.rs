@@ -230,3 +230,28 @@ fn a_small_view_box_still_draws_a_triangle() {
         "exact-vec:0,0,0.0004,0.0004,1:M0.0002,0;L0.0004,0.0004;L0,0.0004;Z;"
     );
 }
+
+#[cfg(exact_dynamic_colours)]
+#[test]
+fn every_role_draws_at_its_font_size() {
+    let mut source = String::from("component App:\n  view:\n    row align-items=\"center\":\n");
+    for role in exact_schema::SYMBOL_ROLES {
+        source += &format!("      image \"symbol:{role}\" font-size=20 testId=\"{role}\"\n");
+    }
+    let bytes = contract::compile(&source).unwrap().encode();
+    let viewport = Viewport {
+        width: 9000.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&bytes, 1, viewport, insets, FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for role in exact_schema::SYMBOL_ROLES {
+        let image = scene.nodes.values().find(|n| n.test_id == *role).unwrap();
+        assert_eq!(image.frame[2..], [20.0, 20.0], "{role}");
+        let vector = image.image_url.strip_prefix("exact-vec:").expect(role);
+        assert!(vector.contains(['L', 'C']), "{role}: {vector}");
+    }
+}

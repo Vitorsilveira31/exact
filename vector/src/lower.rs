@@ -1011,7 +1011,13 @@ impl<'a, const META: bool> Lowering<'a, META> {
             .then(|| plan.theme.iter().find(|t| plan.str(t.name) == s).map(|t| plan.str(t.value)))
             .flatten();
         let paint = paint.or_else(|| token.and_then(parse_color_value).map(KPaint::Color));
-        let is_role = |v: &str| svg::COLOR_ROLES.contains(&v.strip_prefix("-exact-").unwrap_or(v));
+        let role = svg::color_role(token.unwrap_or(s));
+        // A design that gives the role a colour of its own replaces the system's.
+        let own = |role| plan.theme.iter().any(|t| svg::color_role(plan.str(t.role)) == Some(role));
+        let system = role.filter(|&r| self.catalogue == Catalogue::Uikit && svg::UIKIT_COLORS[r]);
+        if let Some(role) = system.filter(|&role| !own(role)) {
+            return Some(Paint::System(role as u8 + 1));
+        }
         match (paint, token) {
             (Some(KPaint::None), _) => return Some(Paint::None),
             (Some(KPaint::CurrentColor), _) => return Some(current),
@@ -1022,7 +1028,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 format!("the paint {s:?}: gradients and patterns"),
                 "Use a colour, currentColor or none",
             ),
-            (_, Some(value)) if is_role(value) => self.refuse(
+            (_, Some(value)) if role.is_some() => self.refuse(
                 site,
                 format!("the theme token {s:?} as SVG paint because its value is the system role {value:?}"),
                 format!("Set {s} to an explicit pair such as light-dark(#FFFFFF, #1C1C1E)"),

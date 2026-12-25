@@ -32,6 +32,7 @@ fn main() -> Result<(), String> {
         world: None,
         images: Default::default(),
         vectors: Default::default(),
+        hint_delays: Default::default(),
     };
     present(app, plan, false, move |_| Ok(docs))
 }

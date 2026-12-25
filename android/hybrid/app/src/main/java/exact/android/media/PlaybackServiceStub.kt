@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 internal const val BACKGROUND_PLAYBACK = false
 
 internal open class StoryHost {
+    var reports: PlayerReports? = null
     fun owns(player: MediaPlayer?) = false
     val playing get() = false
     fun follow(idle: Runnable, system: (play: Boolean) -> Unit) {}

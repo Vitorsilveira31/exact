@@ -63,32 +63,15 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
+    flags.extend(core_product::plan_cfgs(plan));
     flags.extend(cfgs([
-        (plan.literal_colours, "exact_no_scene_colours"),
-        (plan.appkit_host, "exact_host_appkit"),
         (
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
-        (
-            plan.appkit_host && plan.mac_paragraph_menus,
-            "exact_mac_paragraph_menus",
-        ),
-        (
-            plan.appkit_host && plan.mac_type_select,
-            "exact_mac_type_select",
-        ),
-        (plan.list_selection, "exact_list_selection"),
-        (plan.localized, "exact_localized"),
         (keeps_settings(plan), "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
-        (plan.interest, "exact_interest"),
-        (plan.popover_side, "exact_popover_side"),
-        (plan.background_layers, "exact_background_layers"),
         (plan.interest, "exact_invokers"),
-        (plan.geometry_observers, "exact_geometry_observers"),
-        (plan.button_hints, "exact_advisory"),
-        (plan.press_detail, "exact_press_detail"),
     ]));
     flags
 }
@@ -108,31 +91,13 @@ pub fn build_target_origin_archive_with_options(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     if !flags.is_empty() || plan.debug_info {
-        let suffix: String = super::selected([
-            (plan.images, "-img"),
-            (plan.literal_colours, "-lit"),
-            (plan.appkit_host, "-mac"),
-            (
-                flags.contains(&"exact_mac_paragraph_menus"),
-                "-paragraph-menus",
-            ),
-            (flags.contains(&"exact_mac_type_select"), "-type-select"),
-            (flags.contains(&"exact_list_selection"), "-list-selection"),
-            (plan.localized, "-localized"),
-            (keeps_settings(plan), "-settings"),
-            (plan.system_spacing || plan.development, "-spacing"),
-            (plan.interest, "-interest"),
-            (plan.popover_side, "-popover-side"),
-            (plan.background_layers, "-background-layers"),
-            (plan.geometry_observers, "-geometry"),
-            (plan.button_hints, "-advisory"),
-            (plan.press_detail, "-press-detail"),
-            (plan.debug_info, "-dbg"),
-        ])
-        .collect();
+        // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
+        let choices = [plan.development, plan.debug_info, plan.app_module_views];
+        let set = format!("{flags:?}{choices:?}");
+        let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
         directory
             .as_mut_os_string()
-            .push(format!("-{}{suffix}", plan.catalogue));
+            .push(format!("-{}-{}", plan.catalogue, &set[..12]));
     }
     let dir_str = directory
         .to_str()
@@ -148,6 +113,12 @@ pub fn build_target_origin_archive_with_options(
         args.extend(strings(selected.collection.features()));
         if timer {
             args.extend(strings(&["--features", "timer"]));
+        }
+        if plan.app_module_views {
+            args.extend(strings(&[
+                "--features",
+                "exact-apple-session/app-module-views",
+            ]));
         }
     }
     if plan.debug_info {

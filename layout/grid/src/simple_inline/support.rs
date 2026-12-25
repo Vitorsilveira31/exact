@@ -361,6 +361,22 @@ pub(super) fn room_for_only_column(
     (automatic == 1).then(|| crate::unit(room.max(0)))
 }
 
+/// Whether a flexible column in `spanned` is wider than its exact share, by the part of a unit
+/// carried from those before it. A minimum of that width holds the column (CSS Grid 2 §12.7.1).
+#[cold]
+fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]) -> bool {
+    use crate::tracks::Track;
+    let width = |col: &Track| i128::from(col.base.raw());
+    let shares = |col: &&Track| col.weight() > 0 && !col.fr_frozen;
+    let (mut widths, mut weights) = (0, 0);
+    for col in cols.iter().filter(shares) {
+        widths += width(col);
+        weights += col.weight();
+    }
+    let mut spanned = spanned.iter().filter(shares);
+    spanned.any(|col| width(col) * weights > widths * col.weight())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
     ctx: &StepContext<'_>,
@@ -390,8 +406,13 @@ pub(crate) fn check_auto_min_col(
     }
     if k_auto > 0 {
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
-        let allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
-        if minimum_contribution(ctx, ch, env, allowed, cold, budget)? > allowed {
+        let mut allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
+        let mut minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
+        if minimum > allowed - k_auto && exceeds_share(cols, &cols[c0..c1]) {
+            allowed -= k_auto;
+            minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
+        }
+        if minimum > allowed {
             return None;
         }
     }

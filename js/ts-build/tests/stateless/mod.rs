@@ -96,6 +96,47 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
 }
 
 #[test]
+fn seeded_a_package_random_call_stays_in_the_stateless_artifact() {
+    use std::fs;
+    if resolve_tools_or_skip("package random call").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let package = app.path().join("node_modules/dice");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export function roll(): number { return Math.random(); }",
+    )
+    .unwrap();
+    let build = |grants: &str, stateless: bool| {
+        fs::write(
+            app.path().join("app.ts"),
+            format!("import {{roll}} from './node_modules/dice/index';\n{grants}\nexport function run() {{ return roll(); }}"),
+        )
+        .unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): number }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+        .unwrap()
+    };
+    let granted = "export const grants = 'crypto.random';";
+    let [esm, manifest, hex] = build(granted, true);
+    // Other hosts read the ESM and raw bytecode, and their admission refuses the call.
+    assert!(esm.is_none(), "{esm:?}");
+    assert!(hex.unwrap().starts_with("58534331"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    assert_eq!(manifest["runtime_keys"]["node_modules/dice"], 1);
+    for (grants, stateless) in [(granted, false), ("", true)] {
+        let [esm, _, hex] = build(grants, stateless).map(Option::unwrap);
+        assert!(esm.contains("may not read `Math.random`"), "{esm}");
+        assert!(hex.starts_with("49424330"));
+    }
+}
+
+#[test]
 fn seeded_view_comparison_keeps_shared_output() {
     if resolve_tools_or_skip("view comparison").is_none() {
         return;

@@ -143,6 +143,18 @@ impl StyleId {
     }
     out.push_str(
         "];
+
+/// Whether UIKit has a colour of its own for each role of [`COLOR_ROLES`]. Another role follows the
+/// tint of a view.
+pub const UIKIT_COLORS: &[bool] = &[
+",
+    );
+    for row in colors {
+        let name = row[2].as_str().expect("UIColor property");
+        let _ = writeln!(out, "    {},", !name.starts_with('@'));
+    }
+    out.push_str(
+        "];
 ",
     );
 

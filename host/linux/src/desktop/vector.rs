@@ -151,7 +151,7 @@ impl Graphic {
 
     fn source(&self, paint: Paint, dark: bool, foreground: gdk::RGBA) -> Option<gdk::RGBA> {
         let (defined, light, night) = match paint {
-            Paint::None => return None,
+            Paint::None | Paint::System(_) => return None,
             Paint::Current => self.current,
             Paint::Color { light, dark } => (1, light, dark),
             Paint::Row(id) => *self.paint.get(id as usize)?,

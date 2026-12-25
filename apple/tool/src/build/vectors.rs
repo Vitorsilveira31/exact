@@ -1,5 +1,6 @@
 //! Vector data is baked before linking; only a reached SVG selects either archive.
 use super::*;
+use std::collections::BTreeSet;
 
 pub(super) fn swift(
     out: &Path,
@@ -7,6 +8,7 @@ pub(super) fn swift(
     triple: &str,
     development: bool,
     [clips, gradients]: [bool; 2],
+    colours: &BTreeSet<u8>,
     cache: &Path,
     host: Option<&mut Vec<String>>,
 ) -> Result<PathBuf> {
@@ -32,6 +34,12 @@ pub(super) fn swift(
     if gradients {
         args.extend(strings(&["-D", "VECTOR_GRADIENTS"]));
         args.push(source("VectorGradients"));
+    }
+    if !colours.is_empty() {
+        let path = out.join("VectorSystemColours.swift");
+        fs::write(&path, system_colours::swift(colours))?;
+        args.extend(strings(&["-D", "VECTOR_SYSTEM_COLOURS"]));
+        args.push(path.display().to_string());
     }
     if development {
         args.extend(strings(&["-D", "VECTOR_SEEDS"]));

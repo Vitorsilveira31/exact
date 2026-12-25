@@ -8,8 +8,6 @@ use exact_core_plan::lists::SECTION_REORDER;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     #[cfg(exact_native)]
     pub(super) fn dispatch_native_reorder_drop(
@@ -318,6 +316,115 @@ fn section_rows<'a>(
         .collect()
 }
 
+/// A list's length, and where a first item goes while it is empty. An empty
+/// destination has no mounted wrapper to supply the release target.
+fn extent(core: &exact_core_plan::paint::Reader<'_>, list: SlotId) -> (u32, f32) {
+    match core.list_total_count(list).unwrap_or(0) {
+        0 => {
+            let port = core.scroll_port(list);
+            (0, port.map_or(0., |port| port.top + port.padding[0]))
+        }
+        count => (count, 0.),
+    }
+}
+
+#[cfg(exact_native)]
+impl<const SELECT: u32> crate::publication::Sites<SELECT> {
+    /// Whether `row` alone can give a list its first reorder rows: a handle, or a list that
+    /// shares its items with others.
+    pub(super) fn starts_reorder(&self, row: &TextNode) -> bool {
+        let set = row.properties.carried();
+        set.is_some_and(|set| {
+            [PropId::ReorderFor, PropId::ReorderGroup]
+                .iter()
+                .any(|key| crate::carried::column_text(set.as_ref(), *key).is_some())
+        })
+    }
+
+    /// Whether a list reads the change of the held `row`. A list with reorder rows reads the
+    /// properties and the child order of itself and of every node inside it, but no place,
+    /// size or text. A grouped list without such rows can gain them from the same changes.
+    /// It also reads `display`, which the compiler takes above the list but not inside it.
+    pub(super) fn reads_reorder(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        last: &crate::publication::Projection,
+        row: &TextNode,
+        reordered: bool,
+    ) -> bool {
+        let written = core.pending_property_change(row.id);
+        if !written && !reordered {
+            return false;
+        }
+        let held = &last.tables.sides.reorders;
+        let list = |id| {
+            let site = self.site(core, id).map(|(_, site)| site);
+            site.filter(|site| site.node_type == NodeType::List as u8)
+        };
+        let part = |id| {
+            (numbers.held(id)).is_some_and(|node| held.contains_key(&node.into()))
+                || SECTION_REORDER
+                    && list(id).is_some_and(|site| core.section_reorder(site.declaration))
+        };
+        // A handle can already name the list by its new name.
+        let named =
+            || row.properties.string(StringProperty::Id).is_some() && list(row.id).is_some();
+        written && (self.starts_reorder(row) || named())
+            || (SECTION_REORDER || !held.is_empty())
+                && core.reader().ancestor(row.id, part).is_some()
+    }
+
+    /// A rebuilt node keeps the reorder row that a list gave it.
+    pub(super) fn keep_reorder(
+        &self,
+        node: u32,
+        held: &exact_scene::Sides,
+        fresh: &mut exact_scene::Sides,
+    ) {
+        let key = u64::from(node);
+        if let Some(row) = held.reorders.get(&key).filter(|_| self.reorder) {
+            fresh.reorders.insert(key, row.clone());
+        }
+    }
+
+    /// Whether each list with reorder rows keeps what is no property of its nodes: its length
+    /// and first place, or in a grouped list whether a node above it disables its handles.
+    pub(super) fn keeps_lists(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        last: &crate::publication::Projection,
+    ) -> bool {
+        let held = &last.tables.sides.reorders;
+        core.table_work()
+            .count(|c| c.entries_compared += held.len() as u64);
+        let mut lists = held.values().filter(|(part, _)| part.role == 0);
+        lists.all(|(list, _)| {
+            let Some(id) = numbers.id(list.node) else {
+                return false;
+            };
+            if !SECTION_REORDER || list.flags == 0 {
+                return (list.index, list.first_y) == extent(core, id);
+            }
+            let reader = core.reader();
+            let handles = || {
+                (held.values().map(|(part, _)| part))
+                    .filter(|part| part.role == 2 && part.parent_list == list.node)
+            };
+            let live = slot_live(&reader, id);
+            // Each handle can be disabled by itself in a list that is not.
+            let locked = |part: &exact_scene::Reorder| {
+                let row = numbers.id(part.node).and_then(|id| reader.get(id));
+                row.is_some_and(|row| {
+                    row.properties.flag(PropId::AccessibilityDisabled as u16) == Some(true)
+                })
+            };
+            handles().any(|part| part.flags == 0) == live || live && handles().all(locked)
+        })
+    }
+}
+
 #[cfg(exact_native)]
 pub(super) fn publish_reorder(
     core: &exact_core_plan::paint::Reader<'_>,
@@ -502,17 +609,10 @@ pub(super) fn collect_reorder(
             continue;
         }
         let mut emit = |part| publish(part, 0);
-        let total_count = core.list_total_count(row.id).unwrap_or(0);
-        // An empty destination has no mounted wrapper to supply the release target.
-        let first_y = if total_count == 0 {
-            core.scroll_port(row.id)
-                .map_or(0., |port| port.top + port.padding[0])
-        } else {
-            0.
-        };
+        let (count, first_y) = extent(core, row.id);
         emit(List {
             node: list_node,
-            count: total_count,
+            count,
             first_y,
             id,
             group,

@@ -2,8 +2,17 @@
 //!
 //! This is the engine thread's half. The window's half is `win32/frames.rs`.
 use crate::{Host, Sources};
-use display::{frame::Grid, host::pages::Page, Rect};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use display::{
+    frame::Grid,
+    host::pages::{Ask, Page},
+    Rect,
+};
+use std::{
+    collections::{hash_map::RandomState, HashMap},
+    hash::BuildHasher,
+    path::PathBuf,
+    sync::Arc,
+};
 
 /// What an app's own program gives its frames.
 #[derive(Default)]
@@ -16,14 +25,40 @@ pub struct Web {
     pub inspect: bool,
 }
 
+/// The first script of a document that may run scripts. It passes on what the document posts to
+/// its own window, with the document's number, and says that number once it can hear the app.
+/// WebView2 has no world of scripts apart from the document's, so the window checks what it gets.
+const LISTENER: &str = r#"<script>(() => {
+  const app = chrome.webview, send = app.postMessage.bind(app);
+  addEventListener("message", ({ isTrusted, source, data }) => {
+    if (isTrusted && source === window && typeof data === "string" && data.length <= 4096)
+      send([DOCUMENT, data.toWellFormed()]);
+  });
+  app.addEventListener("message", ({ data }) => dispatchEvent(new MessageEvent("message", { data })));
+  send(DOCUMENT);
+  document.currentScript.remove();
+})()</script>"#;
+
+/// What an `iframe` shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Content {
+    /// Its source names nothing that this app can show.
+    #[default]
+    Nothing,
+    /// A document of the app.
+    Html(Arc<str>),
+    /// The address of a page on the web.
+    Web(Arc<str>),
+}
+
 /// One `iframe` for the frame just shown, in client pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub node: u32,
     /// Another number for each document that this window opens.
     pub document: u64,
-    /// None when the source names nothing that this app can show.
-    pub html: Option<Arc<str>>,
+    pub content: Content,
+    pub scripts: bool,
     /// Its box inside the border. It is empty while a dialog or the page hides it.
     pub area: Rect,
     /// The part that scroll ports and the window leave visible.
@@ -32,6 +67,17 @@ pub struct Shown {
     pub covers: Vec<Rect>,
     /// The width of its box in layout units.
     pub width: f32,
+}
+
+/// What the window learned of a document, by its number.
+pub enum Heard {
+    Measured(Measured),
+    /// A page of the web has loaded.
+    Loaded(u64),
+    /// A text for the app.
+    Said(u64, String),
+    /// It says and hears nothing more.
+    Closed(u64),
 }
 
 /// The height that a loaded document needs at a width of its frame.
@@ -46,8 +92,14 @@ pub struct Measured {
 struct Open {
     page: Page,
     document: u64,
-    html: Option<Arc<str>>,
+    content: Content,
     loaded: bool,
+}
+
+impl Open {
+    fn scripts(&self) -> bool {
+        self.page.scripts && self.content != Content::Nothing
+    }
 }
 
 #[derive(Default)]
@@ -56,6 +108,7 @@ pub(crate) struct Frames {
     open: Vec<(u32, Open)>,
     turn: Option<(u64, u64, u64)>,
     documents: u64,
+    numbers: RandomState,
 }
 
 impl Frames {
@@ -85,21 +138,39 @@ impl Frames {
             let open = match old.filter(|old| old.page.same(&page)) {
                 Some(old) => Open { page, ..old },
                 None => {
-                    self.documents += 1;
-                    let bundled = &self.web.as_ref().unwrap().documents;
-                    // WebView2 takes at most 2 MiB, with two bytes for each letter and the end.
-                    let html = page.html(bundled).filter(|html| html.len() < 1 << 20);
-                    Open {
-                        html: html.map(Into::into),
-                        page,
-                        document: self.documents,
-                        loaded: false,
-                    }
+                    let web = host.web_page(&page);
+                    self.open(page, web)
                 }
             };
             self.open.push((node, open));
         }
         self.turn = turn.filter(|_| whole);
+    }
+
+    /// Open the document of a page, also when it is open already.
+    fn open(&mut self, page: Page, web: bool) -> Open {
+        self.documents += 1;
+        // The scripts of a document cannot guess the number of the next one.
+        let document = self.numbers.hash_one(self.documents) >> 33;
+        let content = if web {
+            Content::Web(page.source.clone())
+        } else {
+            let bundled = &self.web.as_ref().unwrap().documents;
+            let first = page.scripts.then(|| {
+                let number = document.to_string();
+                LISTENER.replace("DOCUMENT", &number)
+            });
+            let html = page.html(bundled, &first.unwrap_or_default());
+            // WebView2 takes at most 2 MiB, with two bytes for each letter and the end.
+            let html = html.filter(|html| html.len() < 1 << 20);
+            html.map_or(Content::Nothing, |html| Content::Html(html.into()))
+        };
+        Open {
+            page,
+            document,
+            content,
+            loaded: false,
+        }
     }
 
     /// Describe the web views for the frame that `host` has just presented.
@@ -111,7 +182,8 @@ impl Frames {
             let mut shown = Shown {
                 node: *node,
                 document: open.document,
-                html: open.html.clone(),
+                content: open.content.clone(),
+                scripts: open.scripts(),
                 area: Rect::default(),
                 clip: Rect::default(),
                 covers: Vec::new(),
@@ -127,17 +199,54 @@ impl Frames {
         each.collect()
     }
 
-    /// Apply a height that the window measured, unless the page has moved on.
+    /// What actions asked of the web views, by the number of the document. To load a document of
+    /// the app again is to open another one.
+    pub fn asks<C: Sources>(&mut self, host: &mut Host<C>) -> Vec<(u64, Ask)> {
+        self.read(host);
+        // Until the engine has projected each `iframe`, an ask can be for a document to come.
+        if self.turn.is_none() {
+            return Vec::new();
+        }
+        let mut sent = Vec::new();
+        for (node, ask) in host.take_asks() {
+            let Some(at) = self.open.iter().position(|(at, _)| *at == node) else {
+                continue;
+            };
+            let open = &self.open[at].1;
+            let web = matches!(open.content, Content::Web(_));
+            match ask {
+                Ask::Post(_) if web || !open.scripts() => (),
+                Ask::Reload { .. } if !web => {
+                    let page = open.page.clone();
+                    self.open[at].1 = self.open(page, false);
+                }
+                ask => sent.push((open.document, ask)),
+            }
+        }
+        sent
+    }
+
+    /// Apply what the window heard of a document, unless the page has moved on.
     pub fn deliver<C: Sources>(
         &mut self,
         host: &mut Host<C>,
-        measured: Measured,
+        heard: Heard,
         shown: (u32, u32),
     ) -> Result<(), String> {
         self.read(host);
+        let (Heard::Measured(Measured { document, .. })
+        | Heard::Loaded(document)
+        | Heard::Said(document, _)
+        | Heard::Closed(document)) = heard;
         let mut open = self.open.iter_mut();
-        let Some((_, open)) = open.find(|(_, open)| open.document == measured.document) else {
+        let Some((_, open)) = open.find(|(_, open)| open.document == document) else {
             return Ok(());
+        };
+        let measured = match heard {
+            Heard::Measured(measured) => measured,
+            Heard::Loaded(_) => return host.page_loaded(&open.page),
+            Heard::Said(_, text) => return host.page_said(&open.page, Some(&text)),
+            Heard::Closed(_) => return host.page_said(&open.page, None),
         };
         let (_, scale) = Grid::new(host.size(), shown).scale();
         let (width, height) = measured.inside;

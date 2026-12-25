@@ -367,6 +367,26 @@ fn seeded_collection_reminder_checks_menus_and_shortcuts() {
 }
 
 #[test]
+fn seeded_an_app_with_a_native_module_may_have_context_menus() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"use cancelLocal from "@exact/notifications"
+component Notes:
+  action clear:
+    cancelLocal(id="one")
+  view:
+    text "Reminder" contextmenu=clear
+"#,
+    )
+    .unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+}
+
+#[test]
 fn seeded_linux_reminder_presenters_match_the_sdk() {
     use std::fs;
     for (collection, script, lock) in [
@@ -450,4 +470,38 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
     images.files.insert("assets/a.heic".into(), vec![]);
     let line = super::recommends(&images);
     assert!(line.starts_with("Recommends: heif-gdk-pixbuf, ") && line.ends_with('\n'));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_the_debian_package_has_the_rust_providers() {
+    let made = tempfile::tempdir().unwrap();
+    let library = "exact_module_meter.so";
+    for file in ["app", "app.exact", library] {
+        std::fs::write(made.path().join(file), file).unwrap();
+    }
+    let app = exact_linux_api::App {
+        id: "example.meter".into(),
+        name: "Meter".into(),
+        dev: false,
+        world: None,
+        regions: None,
+        workspace: None,
+        binding: None,
+        payload: None,
+        images: Default::default(),
+        vectors: Default::default(),
+        hint_delays: Default::default(),
+    };
+    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
+    let list = std::process::Command::new("dpkg-deb")
+        .arg("--contents")
+        .arg(package)
+        .output()
+        .unwrap();
+    let list = String::from_utf8(list.stdout).unwrap();
+    assert!(
+        list.contains(&format!("/example.meter/{library}")),
+        "{list}"
+    );
 }

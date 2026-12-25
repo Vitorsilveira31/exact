@@ -1389,6 +1389,15 @@
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "ty", "codec": "idx:types"}
       ]
+    },
+    {
+      "name": "route_results", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D2. A push names its receiving action. Back supplies its single argument.",
+      "fields": [
+        {"name": "action", "codec": "idx:actions"},
+        {"name": "receiver", "codec": "opt:actions"},
+        {"name": "args", "codec": "range:args"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -2047,11 +2056,11 @@
     },
     {
       "name": "formatNumber",
-      "params": ["number", "\"compact\" | \"decimal\" | \"currency\" | \"percent\"", "\"USD\" | \"EUR\" | \"GBP\" | \"JPY\" | \"CNY\" | \"INR\" | \"CAD\" | \"AUD\" | \"NZD\" | \"HKD\" | \"SGD\" | \"CHF\" | \"SEK\" | \"NOK\" | \"DKK\" | \"PLN\" | \"MXN\" | \"BRL\" | \"KRW\" | \"ZAR\" | \"TWD\" | \"ILS\" | \"PHP\" | \"VND\" | 0..=100"],
+      "params": ["number", "\"compact\" | \"decimal\" | \"currency\" | \"percent\" | \"file\"", "\"USD\" | \"EUR\" | \"GBP\" | \"JPY\" | \"CNY\" | \"INR\" | \"CAD\" | \"AUD\" | \"NZD\" | \"HKD\" | \"SGD\" | \"CHF\" | \"SEK\" | \"NOK\" | \"DKK\" | \"PLN\" | \"MXN\" | \"BRL\" | \"KRW\" | \"ZAR\" | \"TWD\" | \"ILS\" | \"PHP\" | \"VND\" | 0..=100"],
       "optional": ["\"\""],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` or `percent` with a whole-number literal from 0 to 100 in the code's place has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal` or `percent`, and the compiler fills `\"\"` for a call that omits it. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` or `percent` with a whole-number literal from 0 to 100 in the code's place has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal` or `percent`, and the compiler fills `\"\"` for a call that omits it. `file` prints a count of bytes in decimal units (`42 bytes`, `999 KB`, `1.5 MB`, `1.23 GB`), rounded before the unit is chosen, with the units of CLDR in another locale. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
     },
     {
       "name": "frame",
@@ -2326,6 +2335,14 @@
       "params": ["string", "string", "string"],
       "returns": "option<number>",
       "_comment": "@ref LLP 1172.013 E3. Unix milliseconds of a `YYYY-MM-DD` day at `HH:MM` in a named IANA zone. A local time that the clocks skip or show twice gives none, as `disambiguation: 'reject'` refuses it in Temporal."
+    },
+    {
+      "name": "formatDuration",
+      "params": ["number", "\"short\" | \"long\"", "\"hours-minutes\" | \"hours-minutes-seconds\" | \"minutes\""],
+      "optional": ["\"\""],
+      "locale": true,
+      "returns": "string",
+      "_comment": "Milliseconds as whole units, `1 hr 1 min` or `1 hour, 1 minute`, with the units and joins of CLDR in another locale. Nothing is rounded up. Hours have no upper end. A part that is zero is left out, and a length shorter than the smallest unit is shown in seconds. An omitted third argument is `\"\"`, which means `hours-minutes`. A non-finite length prints `\"\"`. `locale` is `formatDate`'s."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

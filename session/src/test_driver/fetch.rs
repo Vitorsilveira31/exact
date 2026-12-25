@@ -1,9 +1,10 @@
-//! Check the HTTP requests an authored test released, and hold their replies back.
+//! Check the HTTP requests an authored test released, and hold the replies to
+//! requests and calls back.
 use super::{call, settle, Request, TestResult};
-use crate::api::{Answer, Op};
+use crate::api::{Answer, Op, ReplySelector};
 use crate::client::Client;
 use crate::test_faults::Faults;
-use contract_syntax::Step;
+use contract_syntax::{Span, Step};
 
 pub(super) fn take_requests(
     client: &Client,
@@ -56,10 +57,11 @@ pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(),
             method,
             span,
         } => {
-            let selector = (prefix.clone(), method.clone());
-            call(client, Op::TestDeferFetch(selector.clone()))?;
-            faults.lock().defers(selector, *span);
-            Ok(())
+            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
+            hold(client, selector, *span, faults)
+        }
+        Step::DeferCall { source, span } => {
+            hold(client, ReplySelector::Call(source.clone()), *span, faults)
         }
         Step::ReleaseFetch {
             prefix,
@@ -67,15 +69,30 @@ pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(),
             times,
             ..
         } => {
-            let op = Op::TestReleaseFetch {
-                selector: (prefix.clone(), method.clone()),
-                times: *times,
-            };
-            call(client, op)?;
-            settle(client)
+            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
+            release(client, selector, *times)
         }
-        _ => unreachable!("only `defer fetch` and `release fetch` reach this"),
+        Step::ReleaseCall { source, times, .. } => {
+            release(client, ReplySelector::Call(source.clone()), *times)
+        }
+        _ => unreachable!("only a `defer` or `release` of `fetch` or `call` reaches this"),
     }
+}
+
+fn hold(
+    client: &Client,
+    selector: ReplySelector,
+    span: Span,
+    faults: &Faults,
+) -> Result<(), String> {
+    call(client, Op::TestDefer(selector.clone()))?;
+    faults.lock().defers(selector, span);
+    Ok(())
+}
+
+fn release(client: &Client, selector: ReplySelector, times: Option<u32>) -> Result<(), String> {
+    call(client, Op::TestRelease { selector, times })?;
+    settle(client)
 }
 
 pub(super) fn expect(

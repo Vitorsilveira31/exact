@@ -139,7 +139,7 @@ impl Navigation {
     }
 
     pub fn inert(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
-        if scene.authored_inert(node) {
+        if companion.authored_inert(scene, node) {
             return true;
         }
         if !self.modal {

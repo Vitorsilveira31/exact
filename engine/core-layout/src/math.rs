@@ -4,7 +4,7 @@
 use super::*;
 use exact_core::{
     layout_seam::{FontCalculation, FontSize, LayoutEnv, MeasureFont},
-    style_ir::{BodyFont, ComputedStyle, StyleValue},
+    style_ir::{named::line_and_room, BodyFont, ComputedStyle, StyleValue},
 };
 pub use exact_layout::{
     AuthoredPercentage, CalcExpression, CalcFunction, CalcId, CalcOperator, CalcValue, LengthValue,
@@ -711,10 +711,13 @@ pub(super) struct BoxMath {
 /// The used line height of a font in px.
 type LineHeight = fn(&TextSource, FontSize) -> Option<f64>;
 
-/// The height a font declares for its lines, or that of a line in its first available face.
+/// The height a font declares for its lines, or that of a line in its first available face with
+/// the room before the next one.
 fn line_height(source: &TextSource, font: FontSize) -> Option<f64> {
-    if let Some(px) = font.leading() {
-        return Some(f64::from(px));
+    let (line, room) = font.leading().map_or((None, 0.), line_and_room);
+    let room = f64::from(room);
+    if let Some(line) = line {
+        return Some(f64::from(line) + room);
     }
     let font = MeasureFont {
         size: font,
@@ -722,7 +725,8 @@ fn line_height(source: &TextSource, font: FontSize) -> Option<f64> {
         runs: None,
     };
     let (line, points) = source.unwrapped("0", font, i32::MAX).ok()?;
-    Some(points.map_or(f64::from(line.height) / 64., |p| f64::from(p[1])))
+    let height = points.map_or(f64::from(line.height) / 64., |p| f64::from(p[1]));
+    Some(height + room)
 }
 
 /// Resolve `lh` in a driver that [`with_math`] prepared. Without a length in `lh`, nothing

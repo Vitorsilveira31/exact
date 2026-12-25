@@ -3,8 +3,6 @@ use super::*;
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// Scroll each scroller above `node` the least that brings `node` into its port.
     pub(super) fn reveal(&mut self, node: u32) {

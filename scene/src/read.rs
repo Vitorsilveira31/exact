@@ -15,7 +15,7 @@ pub(crate) fn input_read<T>(facts: Option<&Facts>, read: impl FnOnce() -> T) -> 
     read()
 }
 
-// An active sheet ends authored inheritance after its own flag.
+// A modal ends authored inheritance after its own flag.
 pub(crate) fn inert_at(blocked: bool, modal: impl FnOnce() -> bool) -> Option<bool> {
     if blocked {
         Some(true)
@@ -263,7 +263,14 @@ impl Snapshot {
     }
 
     pub(crate) fn inert_reading(&self, node: u32, facts: Option<&Facts>, inherits: bool) -> bool {
-        self.inert_reading_skipping(node, facts, inherits, self.has_coverage(), None)
+        self.inert_reading_skipping(
+            node,
+            facts,
+            inherits,
+            self.has_coverage(),
+            None,
+            Self::inert_boundary,
+        )
     }
 
     fn inert_reading_skipping(
@@ -273,6 +280,7 @@ impl Snapshot {
         mut inherits: bool,
         coverage: bool,
         skip_table_cover: Option<u32>,
+        boundary: impl Fn(&Self, u32) -> bool,
     ) -> bool {
         let mut at = Some(node);
         while let Some(id) = at.filter(|_| coverage || inherits) {
@@ -283,7 +291,7 @@ impl Snapshot {
                 let own = input_read(facts, || {
                     self.item(id).is_some_and(|i| i.node.flags & flag::AUTHOREDINERT != 0)
                 });
-                match inert_at(own, || self.modals.contains(&id)) {
+                match inert_at(own, || boundary(self, id)) {
                     Some(true) => return true,
                     Some(false) => inherits = false,
                     None => {}
@@ -314,9 +322,75 @@ impl Snapshot {
         self.modals.contains(&node)
     }
 
-    /// Authored inertness, including inheritance across the tree up to a sheet boundary.
+    /// The presenter gates closed dialogs separately. Inline alerts and
+    /// popovers still inherit from their position in the document.
+    #[cfg(exact_native)]
+    pub fn modal_dialog(&self, node: u32) -> bool {
+        let Some((dialog, _)) = self.row::<Dialog>(node) else { return false };
+        if dialog.commanded == 0 {
+            return false;
+        }
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        if dialog.kind == 3 && !self.modal_panels.is_empty() {
+            return self
+                .item(node)
+                .is_some_and(|i| self.modal_panels.contains(&(node, i.node.generation)));
+        }
+        dialog.kind != 3
+    }
+
+    /// A batch can close a dialog and reopen it in a different mode.
+    /// Test the candidate presentation against the current ancestors.
+    #[cfg(exact_native)]
+    pub fn dialog_can_open(&self, node: u32, modal: bool) -> bool {
+        self.row::<Dialog>(node).is_some_and(|(d, _)| d.commanded != 0)
+            && !self.inert_reading_skipping(
+                node,
+                None,
+                self.has_authored_inert(),
+                self.has_coverage(),
+                None,
+                |s, id| if id == node { modal } else { s.inert_boundary(id) },
+            )
+    }
+
+    /// A dialog with a popover attribute can be shown either way. Only its
+    /// presenter knows which command opened this generation.
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub fn set_modal_panels(&mut self, panels: Vec<(u32, u32)>) -> bool {
+        if self.modal_panels == panels {
+            return false;
+        }
+        self.modal_panels = panels;
+        true
+    }
+
+    fn inert_boundary(&self, node: u32) -> bool {
+        #[cfg(exact_native)]
+        if self.modal_dialog(node) {
+            return true;
+        }
+        self.modal_root(node)
+    }
+
+    fn has_inert_boundaries(&self) -> bool {
+        #[cfg(exact_native)]
+        if !self.rows::<Dialog>().is_empty() {
+            return true;
+        }
+        !self.modals.is_empty()
+    }
+
+    /// Authored inertness, including inheritance up to a modal boundary.
     pub fn authored_inert(&self, node: u32) -> bool {
-        self.inert_reading_skipping(node, None, self.has_authored_inert(), false, None)
+        self.authored_inert_with(node, |_| false)
+    }
+
+    /// A companion presenter supplies the modal roots absent from the scene tables.
+    pub fn authored_inert_with(&self, node: u32, dialog: impl Fn(u32) -> bool) -> bool {
+        self.inert_reading_skipping(node, None, self.has_authored_inert(), false, None, |s, id| {
+            s.inert_boundary(id) || dialog(id)
+        })
     }
 
     fn has_coverage(&self) -> bool {
@@ -375,6 +449,7 @@ impl Snapshot {
                         self.authored_inert != 0,
                         self.has_coverage(),
                         Some(item.bar),
+                        Self::inert_boundary,
                     );
                 }
             }
@@ -403,6 +478,7 @@ impl Snapshot {
                         self.authored_inert != 0,
                         self.has_coverage(),
                         Some(item.header),
+                        Self::inert_boundary,
                     );
                 }
             }
@@ -411,9 +487,9 @@ impl Snapshot {
         false
     }
 
-    fn authored_in_walk(&self, item: &Item, inherited: bool) -> bool {
+    pub fn authored_in_walk(&self, item: &Item, inherited: bool) -> bool {
         inert_at(item.node.flags & flag::AUTHOREDINERT != 0, || {
-            inherited && self.modals.contains(&item.node.node)
+            inherited && self.inert_boundary(item.node.node)
         })
         .unwrap_or(inherited)
     }
@@ -469,7 +545,7 @@ impl Snapshot {
                 continue;
             };
             let inert = check_inert && self.authored_in_walk(item, inherited);
-            let descend = if inert { !self.modals.is_empty() } else { enter(item) };
+            let descend = if inert { self.has_inert_boundaries() } else { enter(item) };
             if descend {
                 next = item.children.first().map(|&child| (child, inert));
                 let siblings = item.children.iter().skip(1).rev();
@@ -692,7 +768,7 @@ impl Snapshot {
         visit();
         let item = self.item(id).filter(|_| !self.covered_at(id, None, None))?;
         let inert = self.authored_inert != 0 && self.authored_in_walk(item, inherited);
-        if inert && self.modals.is_empty() {
+        if inert && !self.has_inert_boundaries() {
             return None;
         }
         let n = &item.node;
@@ -778,6 +854,7 @@ impl Snapshot {
                             self.has_authored_inert(),
                             true,
                             Some(bar.header),
+                            Self::inert_boundary,
                         )
                 })
             }

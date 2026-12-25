@@ -435,3 +435,35 @@ fn a_row_asks_a_grid_of_ratios_for_its_width_at_its_height() {
         }
     }
 }
+
+/// A box whose height gives it a width widens the grid item around it, and the column, once the
+/// row is sized. The item has a ratio itself, so that its own summary says nothing new when the
+/// box gets a ratio or comes in.
+#[test]
+fn a_ratio_inside_an_item_with_a_ratio_widens_its_column() {
+    let mut stretching = style(Display::Grid);
+    stretching.align_items = AlignItems::Stretch;
+    let item = |display| {
+        let mut item = style(display);
+        item.size[0] = LengthValue::Percent(1.);
+        item.aspect_ratio = Some(AspectRatio::new(0.5, 1.));
+        item
+    };
+    let with_ratio = |plain: &BoxStyle| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(3., 1.)),
+        ..plain.clone()
+    };
+    let grid = |item, plain: &BoxStyle| {
+        let inside = vec![node(plain.clone(), vec![])];
+        block(vec![node(stretching.clone(), vec![node(item, inside)])])
+    };
+    let mut half = sized(LengthValue::Percent(0.5), LengthValue::Auto);
+    half.min_size[1] = LengthValue::Percent(1.);
+    let edit = Edit::Style(3, with_ratio(&half));
+    assert_fresh(grid(item(Display::Block), &half), &[edit]);
+    let least = least(px(0.), LengthValue::Auto);
+    let edit = Edit::Style(3, with_ratio(&least));
+    assert_fresh(grid(item(Display::Flex), &least), &[edit]);
+    let edit = Edit::Add(2, with_ratio(&least));
+    assert_fresh(grid(item(Display::Flex), &least), &[edit]);
+}

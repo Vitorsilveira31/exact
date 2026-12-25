@@ -445,48 +445,114 @@ impl Staged {
     }
 }
 
+impl<const SELECT: u32> Sites<SELECT> {
+    /// Resolve the corners that follow the box around, and remember the box that has them.
+    pub(super) fn round(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        paint: &mut exact_core_plan::paint::PaintInputs<'_>,
+    ) {
+        let declared = |id| Some(self.site(core, id)?.1.declaration);
+        if let Some(code) = paint.round(core, &declared, row) {
+            let held = self.concentric.take();
+            let mut held = held.unwrap_or_else(|| Box::new((code, Vec::new())));
+            held.1.push(row.id);
+            self.concentric.set(Some(held));
+        }
+    }
+
+    /// Add the boxes whose corners change with a box around them, which the delta does not name.
+    /// Without a delta every row is published. The boxes stay known in case that is refused.
+    pub(crate) fn add_concentric(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        change: Option<(&Projection, &mut Vec<TextNode>)>,
+    ) {
+        let Some(mut held) = self.concentric.take() else {
+            return;
+        };
+        let (code, boxes) = &mut *held;
+        let (last, changed) = change.unzip();
+        let declared = |id| Some(self.site(core, id)?.1.declaration);
+        let shown = |id| {
+            // A node can have its number before it is published.
+            last?.rows.index(id)?;
+            let node = u64::from(numbers.held(id)?);
+            let paint = last?.tables.sides.paints.get(&node);
+            Some(paint.map_or([[0.; 2]; 4], |(p, _)| {
+                [
+                    [p.top_left_x, p.top_left_y],
+                    [p.top_right_x, p.top_right_y],
+                    [p.bottom_right_x, p.bottom_right_y],
+                    [p.bottom_left_x, p.bottom_left_y],
+                ]
+            }))
+        };
+        (code.refresh)(core, &declared, &shown, boxes, changed);
+        self.concentric.set(Some(held));
+    }
+}
+
 #[cfg(exact_native)]
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn scene_wide(&self) -> bool {
         self.snap || self.reorder
     }
 
-    pub(crate) fn local_snap(&self) -> bool {
-        self.snap && !self.reorder && !self.snap_spacing
-    }
-
-    /// A leaf has no descendant snap targets. Scroll margins and padding
-    /// can change outside the node delta, and a handle can name another row.
-    pub(super) fn stage_dependent_rows(
+    /// Whether the snap rows of the nodes that did not change stand beside the changed
+    /// `items`, `rows` and `removals`. A changed port decides the rows of the areas inside
+    /// it. A moved wrapper places its areas, and scroll spacing can change outside the node
+    /// delta: either compares each held row with the current one. No other area can gain a
+    /// row, because a node's declaration decides whether it scrolls.
+    pub(super) fn keeps_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
-        updates: &[TextNode],
-        fresh: &mut exact_scene::Sides,
+        items: &[(usize, Item)],
+        rows: &exact_scene::Sides,
+        removals: &[exact_scene::Removal],
     ) -> bool {
-        if self.local_snap()
-            && updates.iter().all(|row| {
-                last.rows
-                    .index(row.id)
-                    .is_some_and(|i| last.tables.items[i].children.is_empty())
-            })
-        {
-            let reader = core.reader();
-            for row in updates {
-                self.snap_row(core, &reader, row, fresh);
-            }
+        #[cfg(test)]
+        if self.defects.stand {
             return true;
         }
-        self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
-        let old = &last.tables.sides;
-        core.table_work().count(|c| {
-            c.entries_compared +=
-                (old.snapports.len() + old.snapareas.len() + old.reorders.len()) as u64
-        });
-        fresh.snapports == old.snapports
-            && fresh.snapareas == old.snapareas
-            && fresh.reorders == old.reorders
+        let held = &last.tables.sides;
+        if !rows.snapports.is_empty()
+            || (removals.iter()).any(|r| r.table == exact_scene::Table::SnapPort as u32)
+        {
+            return false;
+        }
+        let moved = |(i, next): &(usize, Item)| {
+            let (old, new) = (&last.tables.items[*i], next.node);
+            !old.children.is_empty()
+                && !next.children.is_empty()
+                && (old.node.x, old.node.y) != (new.x, new.y)
+        };
+        if held.snapports.is_empty() || !self.snap_spacing && !items.iter().any(moved) {
+            return true;
+        }
+        let reader = core.reader();
+        let mut now = exact_scene::Sides::default();
+        core.table_work()
+            .count(|c| c.entries_compared += (held.snapports.len() + held.snapareas.len()) as u64);
+        held.snapports
+            .keys()
+            .chain(held.snapareas.keys())
+            .all(|key| {
+                let id = numbers.id(*key as u32);
+                // A removed node takes its rows with it.
+                let Some(row) = id.and_then(|id| reader.get(id)) else {
+                    return true;
+                };
+                self.snap_row(core, &reader, &row, &mut now);
+                let area = now.snapareas.get(key);
+                now.snapports.get(key) == held.snapports.get(key)
+                    && (area == held.snapareas.get(key)
+                        || area.is_some() && area == rows.snapareas.get(key))
+            })
     }
 
     pub(super) fn snap_row(

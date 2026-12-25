@@ -52,6 +52,20 @@ class AndroidLibraries:
                 with self.assertRaisesRegex(ValueError, "ExactModules.json"):
                     self.preview_module(root, meta, unbound | {name: b"unbound"})
 
+    def test_play_links_the_sounds_of_channels(self):
+        raw = self.root / "raw"
+        raw.mkdir()
+        (raw / "AndroidManifest.xml").write_text("<manifest><application/></manifest>")
+        meta = {"id": "test.sounds", "build": "1", "version": "1.0", "name": "Sounds"}
+        sounds = raw / "sounds.zip"
+        for expected in ([], [sounds]):
+            for path in expected:
+                path.write_bytes(b"compiled")
+            with patch.dict("os.environ", ANDROID_HOME=str(self.root)), patch.object(worker, "latest", lambda path: path), \
+                    patch.object(worker, "write_module"), patch.object(worker, "run") as run:
+                worker.module(raw, self.root, self.root, meta, None)
+            self.assertEqual([arg for arg in run.call_args.args if str(arg).endswith(".zip")], expected)
+
     def test_play_takes_only_the_approved_native_libraries(self):
         root, meta = self.prepared("android")
         raw = self.root / "raw"

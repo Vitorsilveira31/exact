@@ -103,18 +103,43 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
         let swift = host_without("").emit(&plan(&view)).unwrap().swift;
         assert_eq!(swift.contains("func cutsMiddle("), linked, "{cut}");
     }
-    // An update can bring the value to an app that takes updates.
+}
+
+#[test]
+fn only_a_plan_with_room_between_lines_links_it() {
+    for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+        let plan = plan(&format!("text \"One\" line-height={height}"));
+        let mut sources = Vec::new();
+        super::super::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        for files in [
+            sources,
+            host_without("").emit(&plan).unwrap().required_sources,
+        ] {
+            let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
+            assert_eq!(room, linked, "{height}: {files:?}");
+        }
+    }
+}
+
+/// An update can bring a value to an app that takes updates.
+#[test]
+fn an_app_that_takes_updates_links_the_values_of_a_text() {
     for reloadable in [false, true] {
-        let hosts = super::super::swift_link::select_opt_in_hosts(
-            &plan("text \"lesson-01.pdf\""),
+        let mut hosts = super::super::swift_link::select_opt_in_hosts(
+            &plan("text \"01.pdf\""),
             &super::super::root().join("apps/hello"),
             false,
             false,
             reloadable,
             &mut Vec::new(),
             &super::super::core_product::Selected::of(&super::super::BuildAction::Link),
-        );
-        assert_eq!(hosts.unwrap().middle_ellipsis, reloadable);
+        )
+        .unwrap();
+        assert_eq!(hosts.middle_ellipsis, reloadable);
+        (hosts.worker_engine, hosts.typography) = (true, true);
+        let mut swift = String::new();
+        hosts.emit(&mut swift);
+        assert_eq!(swift.contains("func workerLineRoom("), reloadable);
     }
 }
 

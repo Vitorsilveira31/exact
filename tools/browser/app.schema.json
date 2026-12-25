@@ -2099,6 +2099,26 @@
               "maximum": 36,
               "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
             },
+            "notificationChannels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "name"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "pattern": "\\S", "description": "The id that channelId passes." },
+                  "name": { "type": "string", "pattern": "\\S", "description": "The name that Settings shows." },
+                  "importance": { "enum": ["min", "low", "default", "high"], "description": "How much a reminder interrupts. Defaults to default." },
+                  "sound": {
+                    "type": "string",
+                    "pattern": "^assets/.+\\.(wav|ogg|mp3)$",
+                    "x-hint": "Name a .wav, .ogg or .mp3 file under assets/.",
+                    "description": "The sound of a reminder on this channel."
+                  }
+                }
+              },
+              "description": "The channels on which scheduleLocal can post."
+            },
             "id": {
               "deprecated": true,
               "not": {},

@@ -5,6 +5,7 @@
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
 let macosHasHrefs = false
+let macosHasLinks = false
 let macosHasRouter = false
 let macosHasDialogs = true
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
