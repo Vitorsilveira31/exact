@@ -871,6 +871,7 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
+  [1, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -3210,6 +3211,7 @@ grow = [
   [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
   [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
+  [20, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -4676,6 +4678,7 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [68, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -4740,6 +4743,7 @@ grow = [
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
+  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
