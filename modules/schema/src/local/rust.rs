@@ -126,6 +126,7 @@ pub fn home(dir: &Path, inputs: &BTreeSet<PathBuf>) -> Result<PathBuf, String> {
 
 /// The manifest that builds the provider in `dir` from another folder, as the static library
 /// `name` whose root is `entry.rs`. The package and its dependencies keep the names in the lock.
+/// Each local crate gets its real path, so Cargo reports its files without a link above them.
 pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
     let mut manifest = provider_manifest(dir)?.unwrap_or_else(|| {
         toml::toml! {
@@ -140,8 +141,8 @@ pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
     }
     dependencies(&mut manifest, &mut |_, _, entry| {
         if let Some(path) = entry.get_mut("path") {
-            let absolute = dir.join(path.as_str().ok_or("a dependency's path is a string")?);
-            *path = Toml::String(utf8(&absolute)?.into());
+            let named = path.as_str().ok_or("a dependency's path is a string")?;
+            *path = Toml::String(utf8(&absolute(&dir.join(named))?)?.into());
         }
         Ok(())
     })?;

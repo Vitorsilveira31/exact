@@ -273,7 +273,10 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
     );
     assert!(!manifest.contains_key("bin"));
     let reader = Path::new(manifest["dependencies"]["reader"]["path"].as_str().unwrap());
-    assert!(reader.is_absolute() && reader.join("Cargo.toml").exists());
+    assert_eq!(
+        reader,
+        repository.0.join("crates/reader").canonicalize().unwrap()
+    );
 
     fs::remove_file(dir.join("Cargo.toml")).unwrap();
     assert_eq!(staged()["package"]["name"].as_str(), Some("provider"));

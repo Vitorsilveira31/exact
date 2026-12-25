@@ -292,10 +292,7 @@ impl Library {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         let read = recorded(&text).filter(|path| path.is_absolute() && !path.starts_with(stage));
         let read: BTreeSet<_> = read.collect();
-        let place = |path: &PathBuf| path.canonicalize().ok();
-        let reported: BTreeSet<_> = read.iter().filter_map(place).collect();
-        let known = self.inputs.iter().filter(|path| !path.is_symlink());
-        let known: BTreeSet<_> = known.filter_map(place).collect();
+        let reported: BTreeSet<_> = read.iter().flat_map(|path| path.canonicalize()).collect();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -315,13 +312,12 @@ impl Library {
                 ));
             }
         }
-        let home = local::rust::home(&self.directory, &self.inputs)?;
         // A script can also name a missing file, so the release has to cover the folder where that
-        // one would appear.
+        // one would appear. A link could lead elsewhere later.
         let covered = |path: &Path| {
             let place = path.ancestors().find_map(|p| p.canonicalize().ok());
-            place.is_some_and(|place| known.contains(&place))
-                && !linked(path, &home)
+            place.is_some_and(|place| self.inputs.contains(&place))
+                && !path.ancestors().any(Path::is_symlink)
                 && !local::rust::left_out(path)
         };
         for path in read {
@@ -336,17 +332,6 @@ impl Library {
         }
         Ok(())
     }
-}
-
-/// Whether `path` goes through a link that can lead elsewhere later. One outside `home` that leads
-/// to it, or above it, is only another name for that folder, as /tmp is on a Mac.
-fn linked(path: &Path, home: &Path) -> bool {
-    let inside = |path: &Path| path.canonicalize().is_ok_and(|p| p.starts_with(home));
-    let mut links = path.ancestors().filter(|path| path.is_symlink());
-    links.any(|link| {
-        link.parent().is_some_and(inside)
-            || !link.canonicalize().is_ok_and(|real| home.starts_with(real))
-    })
 }
 
 /// Whether Cargo gets the developer's variable `name`: one that finds its programs, its caches or
