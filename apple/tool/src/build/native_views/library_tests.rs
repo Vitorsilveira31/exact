@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(target_os = "macos")]
 use crate::strings;
 use std::{
     ffi::c_void,
@@ -552,7 +553,7 @@ fn a_dependency_generates_code_from_its_own_files() {
         let library = library(app, "notes", &provider);
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
-    for folder in ["list", "."] {
+    for folder in ["list", ".", "src/../list"] {
         build(folder).unwrap();
     }
     let elsewhere = tempfile::tempdir().unwrap();
@@ -565,6 +566,8 @@ fn a_dependency_generates_code_from_its_own_files() {
         ".exact/absent.txt",
         "link",
         &format!("{}/words/list", alias.display()),
+        "../shared/../words/list",
+        &format!("../../{}/words/list", app.file_name().unwrap().display()),
     ] {
         let error = build(outside).unwrap_err();
         let expected = format!("{outside}, which the release does not cover");
@@ -656,6 +659,25 @@ fn the_lock_covers_a_crate_that_cargo_downloads() {
     check("/cache/registry/src/index/words/lib.rs").unwrap();
     check("/cache/git/checkouts/words/lib.rs").unwrap();
     assert!(check("/cache/words/lib.rs").is_err());
+}
+
+#[test]
+fn a_build_reads_nothing_else_through_its_own_folder() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path().canonicalize().unwrap();
+    let library = library(&app, "notes", PROVIDER);
+    fs::create_dir_all(app.join("target/out")).unwrap();
+    fs::write(app.join("target/words.rs"), "").unwrap();
+    let check = |path: &str| {
+        let record = app.join("notes.d");
+        fs::write(&record, format!("notes.a: {path}\n")).unwrap();
+        library.check_inputs(&record, "", &app.join("stage"), &BTreeMap::new())
+    };
+    check("out/../words.rs").unwrap();
+    check("../modules/notes/rust/lib.rs").unwrap();
+    for outside in ["out/../../app.json", "../absent.txt"] {
+        assert!(check(outside).is_err(), "{outside}");
+    }
 }
 
 #[test]

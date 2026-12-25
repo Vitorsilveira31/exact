@@ -1,6 +1,8 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{core_product, paths::cargo_home, world};
+#[cfg(target_os = "macos")]
+use crate::build::world;
+use crate::build::{core_product, paths::cargo_home};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -291,8 +293,16 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let read = recorded(&text).filter(|path| path.is_absolute() && !path.starts_with(stage));
-        let read: BTreeSet<_> = read.collect();
+        let nearest = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
+        // What the build makes has a path relative to its folder. A script can lead one out of it.
+        let made = stage.with_file_name("target");
+        let read = recorded(&text).filter_map(|path| match path.is_absolute() {
+            true => Some(path),
+            false => nearest(&made.join(path)),
+        });
+        let read: BTreeSet<_> = read
+            .filter(|path| !path.starts_with(stage) && !path.starts_with(&made))
+            .collect();
         let reported: BTreeSet<_> = read.iter().flat_map(|path| path.canonicalize()).collect();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
@@ -313,11 +323,20 @@ impl Library {
                 ));
             }
         }
+        // `folder/../file` fails without that folder, so the release has to cover something there.
+        // It does not cover the name of the folder that holds the app and its crates.
+        let home = local::rust::home(&self.directory, &self.inputs)?;
+        let stays = |above: &Path| {
+            let folder = above.parent().and_then(|path| path.canonicalize().ok());
+            folder.is_some_and(|folder| {
+                folder != home && self.inputs.iter().any(|input| input.starts_with(&folder))
+            })
+        };
         // A script can also name a missing file, so the release has to cover the folder where that
         // one would appear. A link could lead elsewhere later.
         let covered = |path: &Path| {
-            let place = path.ancestors().find_map(|p| p.canonicalize().ok());
-            place.is_some_and(|place| self.inputs.contains(&place))
+            nearest(path).is_some_and(|place| self.inputs.contains(&place))
+                && path.ancestors().filter(|p| p.ends_with("..")).all(stays)
                 && !path.ancestors().any(Path::is_symlink)
                 && !local::rust::left_out(path)
         };
@@ -325,7 +344,7 @@ impl Library {
             let named = local::rust::named(&path)?;
             if let Some(file) = named.iter().find(|file| !covered(file)) {
                 return Err(format!(
-                    "{} reads {}, which the release does not cover. Keep the file itself, not a link, in the crate that reads it, and name each local crate in Cargo.toml",
+                    "{} reads {}, which the release does not cover. Keep the file itself, not a link, in the crate that reads it, use a direct path to it, and name each local crate in Cargo.toml",
                     self.directory.display(),
                     file.display()
                 ));
@@ -427,10 +446,12 @@ fn isolate(
     fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))
 }
 
+#[cfg(target_os = "macos")]
 const UNWINDER: &str = "_rust_eh_personality";
 
 /// Apple's linker accepts three unwinders in one app, and C++ and Objective-C may need two. Make
 /// the one in this object weak, so the app keeps only the one in its own Rust core.
+#[cfg(target_os = "macos")]
 fn yield_unwinder(object: &mut [u8]) -> Option<()> {
     const SYMBOLS: usize = 2;
     let word = |object: &[u8], at: usize| {
