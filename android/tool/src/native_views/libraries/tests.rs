@@ -597,7 +597,8 @@ fn seeded_protected_components_match_the_whole_declaration() {
     assert!(merged.find("sdk.Rationale").unwrap() < merged.find("sdk.Entry").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let routes = [("shop".into(), "/open?url=%s".into())].into();
-    let linked = crate::native_views::protocol::stage(dir.path(), merged, &routes, true).unwrap();
+    let linked =
+        crate::native_views::protocol::stage(dir.path(), merged, &routes, &[], true).unwrap();
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),

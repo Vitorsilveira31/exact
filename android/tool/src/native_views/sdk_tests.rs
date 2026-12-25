@@ -533,14 +533,15 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
 
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
-fn seeded_aapt2_packs_one_view_filter_per_custom_scheme() {
-    use super::protocol::verify;
+fn seeded_aapt2_packs_one_view_filter_per_custom_scheme_and_web_host() {
+    use super::protocol::{verify, web_links};
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     fs::create_dir(&app).unwrap();
     fs::write(app.join("app.json"),r#"{
         "app":{"id":"dev.exact.orders","name":"Orders"},
-        "protocol_handlers":[{"protocol":"orders","url":"/details?url=%s"},{"protocol":"orders+payment","url":"/pay?url=%s"}]
+        "protocol_handlers":[{"protocol":"orders","url":"/details?url=%s"},{"protocol":"orders+payment","url":"/pay?url=%s"}],
+        "host":{"android":{"appLinks":[{"host":"orders.example","pathPrefixes":["/details/"],"paths":["/pay"]}]}}
     }"#).unwrap();
     let plan = contract::compile(
         r#"routes nav:
@@ -570,12 +571,14 @@ component App:
     assert_eq!(required, ["false"]);
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
-    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
+    let web = web_links(&app).unwrap();
+    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", &expected, &web, true);
     let with_provider = format!("{tree}          E: provider (line=40)\n");
     let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
     assert!(digest.is_some());
     check(&host).unwrap();
     assert!(check(&host.replace("orders+payment", "undeclared")).is_err());
+    assert!(check(&host.replace("orders.example", "other.example")).is_err());
     assert!(check(&tree.replace("ExactDocumentActivity", "ExactActivity")).is_err());
     assert!(
         check(&tree.replace("exported(0x01010010)=false", "exported(0x01010010)=true")).is_err()

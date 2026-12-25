@@ -67,11 +67,11 @@ fn first_column(line: &str) -> Option<&str> {
 #[test]
 fn every_manifest_key_has_a_row() {
     let schema: Value = serde_json::from_str(&read("tools/browser/app.schema.json")).unwrap();
-    let expected: BTreeSet<String> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
+    // A retired key is refused with a hint.
+    let keys = schema["properties"].as_object().unwrap().iter();
+    let expected: BTreeSet<String> = keys
+        .filter(|(_, rule)| rule["deprecated"] != true)
+        .map(|(key, _)| key.clone())
         .collect();
     let page = read(PAGE);
     let lines = section_lines(&page, MANIFEST_SECTIONS);

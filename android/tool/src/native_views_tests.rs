@@ -725,6 +725,112 @@ component App:
     assert_eq!(fs::read_dir(out).unwrap().count(), 2);
 }
 
+const WEB_LINKS: &str = r#"{
+    "app":{"id":"dev.exact.orders","name":"Orders"},
+    "host":{"android":{"appLinks":[
+        {"host":"shop.example","pathPrefixes":["/item/","/return/"],"paths":["/item"]},
+        {"host":"www.shop.example"}
+    ]}}
+}"#;
+
+const WEB_ROUTES: &str = r#"routes nav:
+  home "/":
+    order "/item/:id"
+component App:
+  view:
+    text `${top(nav).id}`
+"#;
+
+#[test]
+fn app_links_give_each_host_one_verified_filter() {
+    let (tmp, plan, _) = compile_app(WEB_LINKS, WEB_ROUTES);
+    let app = tmp.path().join("app");
+    let out = tmp.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    let manifest = roxmltree::Document::parse(&xml).unwrap();
+    let ns = "http://schemas.android.com/apk/res/android";
+    let filters: Vec<_> = manifest
+        .descendants()
+        .filter(|n| n.has_tag_name("intent-filter") && n.has_attribute((ns, "autoVerify")))
+        .map(|filter| {
+            assert_eq!(filter.attribute((ns, "autoVerify")), Some("true"));
+            let children = filter.children().filter(|n| n.is_element());
+            let attributes = children.flat_map(|n| n.attributes());
+            attributes
+                .map(|a| format!("{}={}", a.name(), a.value()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let view = "name=android.intent.action.VIEW name=android.intent.category.DEFAULT \
+                name=android.intent.category.BROWSABLE scheme=https";
+    assert_eq!(
+        filters,
+        [
+            format!("{view} host=shop.example pathPrefix=/item/ pathPrefix=/return/ path=/item"),
+            format!("{view} host=www.shop.example"),
+        ]
+    );
+    // One running app takes every link. Only a custom scheme needs a destination in Kotlin.
+    assert!(xml.contains(r#"android:launchMode="singleTop""#), "{xml}");
+    assert!(!out.join("ExactProtocol.kt").exists());
+
+    let bad = WEB_LINKS.replace("/item/", "/item/\\\" />");
+    std::fs::write(app.join("app.json"), bad).unwrap();
+    let error = stage_android_native_views(&plan, &app, &tmp.path().join("refused")).unwrap_err();
+    assert!(
+        error.contains("/host/android/appLinks/0/pathPrefixes/0"),
+        "{error}"
+    );
+}
+
+#[test]
+fn packaged_app_links_match_app_json() {
+    let (tmp, _, plan) = compile_app(WEB_LINKS, WEB_ROUTES);
+    let apk = protocol_apk(&plan, false);
+    let data = |values: &[(&str, &str)]| -> String {
+        let rows = values.iter().map(|(name, value)| {
+            format!(
+                "                  E: data (line=29)\n                    A: http://schemas.android.com/apk/res/android:{name}=\"{value}\" (Raw: \"{value}\")\n"
+            )
+        });
+        rows.collect()
+    };
+    let (activity, filter) = PROTOCOL_LAUNCHER
+        .split_once("              E: intent-filter (line=25)\n")
+        .unwrap();
+    let (view, _) = filter.split_once("                  E: data").unwrap();
+    let verify = "                A: http://schemas.android.com/apk/res/android:autoVerify(0x010104ee)=true\n";
+    let head = format!("              E: intent-filter (line=25)\n{verify}{view}");
+    let (scheme, host) = (("scheme(0x01010027)", "https"), "host(0x01010028)");
+    let first = data(&[
+        scheme,
+        (host, "shop.example"),
+        ("pathPrefix(0x0101002b)", "/item/"),
+        ("pathPrefix(0x0101002b)", "/return/"),
+        ("path(0x0101002a)", "/item"),
+    ]);
+    let second = format!("{head}{}", data(&[scheme, (host, "www.shop.example")]));
+    let tree = format!("{activity}{head}{first}{second}");
+    let check = |tree: &str| verify_protocol(&tmp, &apk, tree, PROTOCOL_EXPORTS);
+    check(&tree).unwrap();
+    check(&format!("{activity}{second}{head}{first}")).unwrap();
+    for bad in [
+        tree.replace(verify, ""),
+        tree.replace("/return/", "/"),
+        tree.replace("\"shop.example", "\"other.example"),
+        tree.replace("launchMode(0x0101001d)=1", "launchMode(0x0101001d)=0"),
+        format!("{activity}{head}{first}"),
+        format!("{tree}{second}"),
+    ] {
+        let error = check(&bad).unwrap_err();
+        assert!(error.contains("protocol"), "{error}");
+    }
+    let error = verify_protocol(&tmp, &apk, &tree, "").unwrap_err();
+    assert!(error.contains("appCreate"), "{error}");
+}
+
 fn protocol_windows() -> (tempfile::TempDir, exact_plan::Plan, Vec<u8>) {
     compile_app(
         r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"orientation":"portrait","protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
@@ -808,16 +914,20 @@ fn verify_protocol(
 
 #[test]
 fn seeded_android_window_links_open_before_root_navigation() {
-    for (target, opens) in [
-        (r#"target="_blank""#, true),
-        (r#"window="new""#, true),
-        (r#"window="reuse""#, true),
-        (r#"window="auto""#, true),
-        (r#"target="_self""#, false),
-        (r#"target="editor""#, false),
+    let scheme = r#""protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]"#;
+    let web = r#""host":{"android":{"appLinks":[{"host":"shop.example"}]}}"#;
+    for (links, target, opens) in [
+        (scheme, r#"target="_blank""#, true),
+        (scheme, r#"window="new""#, true),
+        (scheme, r#"window="reuse""#, true),
+        (scheme, r#"window="auto""#, true),
+        (scheme, r#"target="_self""#, false),
+        (scheme, r#"target="editor""#, false),
+        (web, r#"target="_blank""#, true),
+        (web, r#"target="_self""#, false),
     ] {
         let (tmp, plan, _) = compile_app(
-            r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
+            &format!(r#"{{"app":{{"id":"dev.exact.orders","name":"Orders"}},{links}}}"#),
             &format!(
                 r#"routes nav:
   home "/":
@@ -835,7 +945,8 @@ component App:
         );
         let out = tmp.path().join("staged");
         stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap();
-        assert_eq!(out.join("document-activity").exists(), opens, "{target}");
+        let staged = out.join("document-activity").exists();
+        assert_eq!(staged, opens, "{links} {target}");
     }
 }
 

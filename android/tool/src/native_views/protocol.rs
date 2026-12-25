@@ -1,9 +1,64 @@
-//! App navigation receives a separate VIEW filter for every validated custom scheme.
+//! App navigation receives a separate VIEW filter for every validated custom scheme and web host.
 use crate::{verify::quoted, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(crate) const DOCUMENT: &str = "exact.android.ExactDocumentActivity";
+
+/// What a VIEW filter matches, by the attribute names that aapt2 prints.
+pub(crate) type Filter = Vec<(&'static str, String)>;
+
+const NAME: &str = "name(0x01010003)";
+const SCHEME: &str = "scheme(0x01010027)";
+
+/// A filter for each entry of `host.android.appLinks`.
+pub(crate) fn web_links(app: &Path) -> Result<Vec<Filter>> {
+    let config = crate::hybrid_verify::app_config(app)?;
+    let Some(links) = config.pointer("/host/android/appLinks") else {
+        return Ok(Vec::new());
+    };
+    // The schema admits only names and paths that XML and aapt2 read as they are.
+    contract::Manifest::read(app)?;
+    let filter = |link: &serde_json::Value| {
+        let mut filter = vec![(SCHEME, "https".into())];
+        for (attribute, key) in [
+            ("host(0x01010028)", "host"),
+            ("pathPrefix(0x0101002b)", "pathPrefixes"),
+            ("path(0x0101002a)", "paths"),
+        ] {
+            let one = std::slice::from_ref(&link[key]);
+            let values = link[key].as_array().map_or(one, Vec::as_slice);
+            let values = values.iter().filter_map(|value| value.as_str());
+            filter.extend(values.map(|value| (attribute, value.to_owned())));
+        }
+        filter
+    };
+    Ok(links.as_array().into_iter().flatten().map(filter).collect())
+}
+
+fn filters(routes: &BTreeMap<String, String>, web: &[Filter]) -> Vec<Filter> {
+    let schemes = routes.keys().map(|scheme| vec![(SCHEME, scheme.clone())]);
+    schemes.chain(web.iter().cloned()).collect()
+}
+
+/// Android opens the app for a web link only after the link's host confirms the app.
+fn verified(filter: &Filter) -> bool {
+    filter[0].1 == "https"
+}
+
+fn children(filter: &Filter) -> Vec<(&str, &str, &str)> {
+    let mut children = vec![
+        ("action", NAME, "android.intent.action.VIEW"),
+        ("category", NAME, "android.intent.category.DEFAULT"),
+        ("category", NAME, "android.intent.category.BROWSABLE"),
+    ];
+    children.extend(
+        filter
+            .iter()
+            .map(|(key, value)| ("data", *key, value.as_str())),
+    );
+    children
+}
 
 pub(super) fn literal(s: &str) -> Result<String> {
     serde_json::to_string(s)
@@ -12,9 +67,13 @@ pub(super) fn literal(s: &str) -> Result<String> {
 }
 
 /// Check the routes and report whether new windows need a separate document activity.
-pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String>) -> Result<bool> {
+pub(crate) fn validate(
+    plan: &exact_plan::Plan,
+    routes: &BTreeMap<String, String>,
+    web: &[Filter],
+) -> Result<bool> {
     contract::native::check_protocol_routes(plan, routes)?;
-    Ok(!routes.is_empty()
+    Ok(!(routes.is_empty() && web.is_empty())
         && (!plan.route_windows.is_empty()
             || exact_core_link::plan_uses_open_window(plan)
             || exact_core_plan::native_tables::plan_uses_android_window_links(plan)))
@@ -24,27 +83,36 @@ pub(super) fn stage(
     dir: &Path,
     manifest: String,
     routes: &BTreeMap<String, String>,
+    web: &[Filter],
     document: bool,
 ) -> Result<String> {
-    if routes.is_empty() {
+    if routes.is_empty() && web.is_empty() {
         return Ok(manifest);
     }
-    let mut kotlin = String::from("package exact.android\n\ninternal fun exactProtocolTemplate(scheme: String): String? = when (scheme) {\n");
-    let mut filters = String::new();
-    for (scheme, url) in routes {
-        kotlin.push_str(&format!("    {} -> {}\n", literal(scheme)?, literal(url)?));
-        filters.push_str(&format!(
-            r#"            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="{scheme}" />
-            </intent-filter>
-"#
-        ));
+    if !routes.is_empty() {
+        let mut kotlin = String::from("package exact.android\n\ninternal fun exactProtocolTemplate(scheme: String): String? = when (scheme) {\n");
+        for (scheme, url) in routes {
+            kotlin.push_str(&format!("    {} -> {}\n", literal(scheme)?, literal(url)?));
+        }
+        kotlin.push_str("    else -> null\n}\n");
+        super::write(dir, "ExactProtocol.kt", &kotlin)?;
     }
-    kotlin.push_str("    else -> null\n}\n");
-    super::write(dir, "ExactProtocol.kt", &kotlin)?;
+    let mut xml_filters = String::new();
+    for filter in filters(routes, web) {
+        let verify = if verified(&filter) {
+            r#" android:autoVerify="true""#
+        } else {
+            ""
+        };
+        xml_filters.push_str(&format!("            <intent-filter{verify}>\n"));
+        for (tag, key, value) in children(&filter) {
+            let name = key.split('(').next().unwrap_or(key);
+            xml_filters.push_str(&format!(
+                "                <{tag} android:{name}=\"{value}\" />\n"
+            ));
+        }
+        xml_filters.push_str("            </intent-filter>\n");
+    }
     let missing = "Android protocol handlers require one launch activity";
     let (start, activity) = manifest.split_once("<activity").ok_or(missing)?;
     let (body, end) = activity.split_once("        </activity>").ok_or(missing)?;
@@ -52,7 +120,7 @@ pub(super) fn stage(
         return Err(missing.into());
     }
     let mut xml = format!(
-        "{start}<activity android:launchMode=\"singleTop\"{body}{filters}        </activity>"
+        "{start}<activity android:launchMode=\"singleTop\"{body}{xml_filters}        </activity>"
     );
     if document {
         // Share the launcher's orientation, resize and configuration rules, without its filters.
@@ -69,30 +137,34 @@ pub(super) fn stage(
 
 // The pinned aapt2 emits direct filter children indented by four spaces and
 // platform attributes by another two. Each child must have just one attribute.
-fn child<'a>(element: &'a str, attribute: &'a str) -> Option<(&'a str, &'a str)> {
+fn child<'a>(element: &'a str, attribute: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
     let tag = element
         .strip_prefix("                  E: ")?
         .split_once(' ')?
         .0;
-    let attr = attribute
-        .strip_prefix("                    A: http://schemas.android.com/apk/res/android:")?;
-    let field = if tag == "data" {
-        "scheme(0x01010027)="
-    } else {
-        "name(0x01010003)="
-    };
-    Some((tag, quoted(attr.strip_prefix(field)?)?))
+    let (key, value) = attribute
+        .strip_prefix("                    A: http://schemas.android.com/apk/res/android:")?
+        .split_once('=')?;
+    Some((tag, key, quoted(value)?))
 }
 
 pub(crate) fn verify(
     tree: &str,
     activity: &str,
-    mut routes: BTreeMap<String, String>,
+    routes: &BTreeMap<String, String>,
+    web: &[Filter],
     document: bool,
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
+    const LAUNCHER: [(&str, &str, &str); 2] = [
+        ("action", NAME, "android.intent.action.MAIN"),
+        ("category", NAME, "android.intent.category.LAUNCHER"),
+    ];
+    const AUTO_VERIFY: &str =
+        "                A: http://schemas.android.com/apk/res/android:autoVerify(0x010104ee)=true";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
-    let linked = !routes.is_empty();
+    let mut filters = filters(routes, web);
+    let linked = !filters.is_empty();
     let (mut launcher, mut window) = (None, None);
     let mut lines = tree.lines().peekable();
     let mut in_launcher = false;
@@ -130,25 +202,24 @@ pub(crate) fn verify(
         if !in_launcher || !line.starts_with("              E: intent-filter ") {
             return Err(invalid.into());
         }
+        let verify = lines.next_if(|row| *row == AUTO_VERIFY).is_some();
         let mut tags = Vec::new();
         while let Some(row) = lines.next_if(|row| row.starts_with("               ")) {
             let attribute = lines.next().ok_or(invalid)?;
             tags.push(child(row, attribute).ok_or(invalid)?);
         }
-        match tags.as_slice() {
-            [("action", "android.intent.action.MAIN"), ("category", "android.intent.category.LAUNCHER")] => {
-                ()
-            }
-            [("action", "android.intent.action.VIEW"), ("category", "android.intent.category.DEFAULT"), ("category", "android.intent.category.BROWSABLE"), ("data", scheme)]
-                if routes.remove(*scheme).is_some() =>
-            {
-                ()
-            }
-            _ => return Err(invalid.into()),
+        if tags == LAUNCHER && !verify {
+            continue;
         }
+        let expected = |f: &Filter| children(f) == tags && verified(f) == verify;
+        filters.swap_remove(filters.iter().position(expected).ok_or(invalid)?);
     }
-    if let Some(scheme) = routes.keys().next() {
-        bail!("packaged Android manifest lacks protocol {scheme}");
+    if let Some(filter) = filters.first() {
+        let values: Vec<_> = filter.iter().map(|(_, value)| value.as_str()).collect();
+        bail!(
+            "packaged Android manifest lacks protocol {}",
+            values.join(" ")
+        );
     }
 
     fn read<'a>(activity: &'a Option<String>, key: &str) -> Option<Vec<&'a str>> {

@@ -1019,10 +1019,14 @@ pub(crate) fn verify_hybrid_with(
     } else if let Some(app) = options.app_dir.as_deref() {
         routes = local::protocol_routes(app)?;
     }
-    let document = protocol::validate(&decoded_plan, &routes)?;
+    let web = match options.app_dir.as_deref() {
+        Some(app) => protocol::web_links(app)?,
+        None => Vec::new(),
+    };
+    let document = protocol::validate(&decoded_plan, &routes, &web)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
         "Android protocol routes and windows disagree with the document activity in DEX");
-    if !routes.is_empty() {
+    if !(routes.is_empty() && web.is_empty()) {
         for required in [
             "Java_exact_android_Native_appCreate",
             NATIVE_IN_APP_EXPORT,
@@ -1291,7 +1295,7 @@ pub(crate) fn verify_hybrid_with(
         &services,
         payload(KEEP),
     )?;
-    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
+    protocol::verify(&host, HYBRID_ACTIVITY, &routes, &web, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

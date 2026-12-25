@@ -358,15 +358,17 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let mut sources = 0;
     let has_views = exact_core_link::plan_uses_native_views(plan);
     let routes = local::protocol_routes(app)?;
+    let web = protocol::web_links(app)?;
     let open_url = exact_core_link::android_open_url(plan, app, false)
         .map_err(|(key, message)| format!("{key}: {message}"))?;
     let orientation = crate::activity::orientation(app)?;
-    let document = protocol::validate(plan, &routes)?;
+    let document = protocol::validate(plan, &routes, &web)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
     let has_account = plan.account_call().is_some();
     let folds = needs_window_extensions(plan);
     let needs_activity = orientation.is_some() || open_url.is_some() || folds;
-    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity {
+    let linked = !(routes.is_empty() && web.is_empty());
+    if !has_account && !has_views && !has_local && !linked && !needs_activity {
         return Ok((0, min_sdk));
     }
     let root = app.canonicalize().map_err(|e| e.to_string())?;
@@ -631,7 +633,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
-    let manifest = protocol::stage(dir, manifest, &routes, document)?;
+    let manifest = protocol::stage(dir, manifest, &routes, &web, document)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = local::release(&root, plan, Target::Android)? {
         let linked = libraries.resources.link(dir, &release, package.is_some())?;

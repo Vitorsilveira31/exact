@@ -1376,6 +1376,18 @@
       },
       "x-ios-impact": "native-binary"
     },
+    "handle_links": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
+    },
+    "link_scopes": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
+    },
     "shortcuts": {
       "type": "array",
       "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS shows them as Home Screen quick actions, Android as static app shortcuts, Windows as jump list tasks, Linux as the desktop entry's actions, the Mac in the Dock menu, and a browser where it supports them. The app's own list, set by setAppShortcuts, follows these.",
@@ -2098,6 +2110,42 @@
               "minimum": 29,
               "maximum": 36,
               "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
+            },
+            "appLinks": {
+              "type": "array",
+              "description": "The web addresses that open the installed app. Android asks each host for /.well-known/assetlinks.json before it opens the app.",
+              "items": {
+                "type": "object",
+                "required": ["host"],
+                "additionalProperties": false,
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$",
+                    "x-hint": "Write the host in lowercase without a scheme, a port or a wildcard, such as www.example.com."
+                  },
+                  "pathPrefixes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The paths that open the app, by how they start. Without pathPrefixes and paths, every address of the host does.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*$",
+                      "x-hint": "Start and end the prefix with a slash, such as /items/. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "Single paths that open the app.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$",
+                      "x-hint": "Start the path with a slash, such as /about. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  }
+                }
+              }
             },
             "id": {
               "deprecated": true,
