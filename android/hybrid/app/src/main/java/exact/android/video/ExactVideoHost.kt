@@ -1001,6 +1001,7 @@ internal class ExactVideoHost(
                     binding.ended = plan.completed
                     binding.completed = plan.completed && saved?.completed == true
                     if (plan.seekToMs != null) {
+                        if (PLAYER_REPORTS) reports?.moves(binding.nodeId, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
                     if (plan.shouldStart) {

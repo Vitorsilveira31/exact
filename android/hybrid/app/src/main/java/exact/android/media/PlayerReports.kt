@@ -69,11 +69,14 @@ internal class PlayerReports(
         players[node]?.loads(length)
     }
 
-    /** The app hears of a move once, when it arrives, also of one to the time that it knows. */
-    fun moves(node: Int) {
+    /**
+     * The app hears of a move once, when it arrives. A move of its own is news even to the time that
+     * it knows, and that of a new player `back` to the last time is not.
+     */
+    fun moves(node: Int, back: Boolean = false) {
         players[node]?.run {
             moving = true
-            time = -1
+            if (!back) time = -1
         }
     }
 

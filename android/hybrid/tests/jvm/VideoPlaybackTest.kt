@@ -134,6 +134,7 @@ internal object VideoPlaybackTest {
     private fun events() {
         val clip = heardClip(PAUSED)
         val heard = clip.heard
+        clip.player.finishSeek(0)
         heard.expect("durationchange 60.0", "a loaded video")
         clip.row(PLAYING or TICKS)
         for (ms in listOf(250, 250, 500)) heard.strike(clip.player, ms)
@@ -181,6 +182,7 @@ internal object VideoPlaybackTest {
         clip.player.position = 3_000
         clip.leaveAndReturn { check(!heard.ticking) { "the clock runs off screen" } }
         clip.player.prepare()
+        heard.strike(clip.player, 100)
         clip.player.finishSeek(3_000)
         heard.expect("play, timeupdate 3.0", "the way off screen and back")
         clip.leaveAndReturn { clip.row(PAUSED or TICKS) }
