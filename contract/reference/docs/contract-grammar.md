@@ -384,6 +384,23 @@ plan; a host carries none.
 | Write status | `pending(result)` lasts until settlement. `failed(result)` tests whether the latest attempt was refused, and `failure(result)` supplies its reason. Use `current` on the collection itself. |
 | Write continuation | Use a named result and its status reads to show the outcome of a collection write. |
 
+## ARIA attributes for composite widgets
+
+The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the listed value or an option of it. `none` omits the attribute. The web prints both `true` and `false`.
+
+| Attribute | Value | Role or element |
+| --- | --- | --- |
+| `aria-multiselectable` | `bool` | `listbox`, `tree`, `grid`, `treegrid`, `tablist` |
+| `aria-readonly` | `bool` | A `select` element or the role `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`. |
+| `aria-posinset`, `aria-setsize` | Position, size | `article`, `comment`, `listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`, `row`, `tab`, `treeitem` |
+| `aria-rowcount`, `aria-colcount` | Size | `table`, `grid`, `treegrid` |
+| `aria-rowindex`, `aria-colindex` | Position | `row`, `cell`, `gridcell`, `columnheader`, `rowheader` |
+| `aria-roledescription` | Nonempty `string` | Any element with an explicit or native role |
+
+Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers from 0 to the same limit, or `-1` for an unknown size. Contract refuses an invalid literal. The web omits a computed value while it is out of range.
+
+A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
+
 ## Authored tests
 
 `app.test.contract` holds the tests and [properties](#properties) of the app beside it.

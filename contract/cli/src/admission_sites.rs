@@ -262,7 +262,7 @@ fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
 }
 
 impl SourceMap {
-    pub(crate) fn alert_default_error(target: &str, span: Span) -> CompileError {
+    pub(crate) fn return_default_error(target: &str, span: Span) -> CompileError {
         contract_lower::LowerError {
             id: "lower-attr-value",
             span,
@@ -292,10 +292,10 @@ impl SourceMap {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
         if let Some(span) = sites
-            .alert_default
+            .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
-            errors.push(Self::alert_default_error(target, span));
+            errors.push(Self::return_default_error(target, span));
         }
         if let Some(error) = sites
             .form_width

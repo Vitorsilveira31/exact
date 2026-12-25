@@ -15,13 +15,13 @@ const { chromium: selectChromium, chromiumSandboxArgs } = await import(
 );
 const { cargoArtifact } = await import('../../scripts/artifact.mjs');
 const { decodePng } = await import('../inspect.mjs');
-const { startWebReloadServer } = await import('../loop.mjs');
+const { loadPageShellOptions, startWebReloadServer } = await import('../loop.mjs');
 const { copyGenerationArtifacts } = await import('../snapshot.mjs');
 
 const ENGINE = resolve(import.meta.dir, '../../..');
 const STARTER_DIR = join(ENGINE, 'game/starter/2d');
 
-async function buildWasmAndSchema(name) {
+async function buildWasmAndSchema(name, example) {
   const wasmPath = await cargoArtifact(
     [
       'build',
@@ -31,10 +31,10 @@ async function buildWasmAndSchema(name) {
       name,
       '--target',
       'wasm32-unknown-unknown',
-      '--lib',
+      ...(example ? ['--example', example] : ['--lib']),
       '--quiet',
     ],
-    { name: name.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' },
+    { name: example ?? name.replaceAll('-', '_'), kind: example ? 'example' : 'cdylib', extension: 'wasm' },
     { cwd: ENGINE },
   );
   assert(existsSync(wasmPath), `${name} wasm artifact missing at ${wasmPath}`);
@@ -165,6 +165,8 @@ try {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (record, ...rest) {
       if (record?.op === 'input') window.inputs.push(record.payload.kind);
+      if (record?.op === 'warm') window.startArgs = record.payload.defaultArgs;
+      if (record?.op === 'adopt') window.usesSchemaSeed = record.payload.seed === undefined;
       if (record?.op === 'hold' && window.releaseDuringHold) {
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD', bubbles: true }));
       }
@@ -441,17 +443,20 @@ try {
     gen: 3, wasmUrl: '/gen/3/fixture.wasm', schemaUrl: '/gen/3/schema.mjs',
   });
   const retry = await context.newPage();
+  retry.on('pageerror', err => pageErrors.push(String(err)));
   const pageFiles = label => new Map([
-    [htmlFile, starter],
+    [htmlFile, starter + '<meta name="exact-page" content="custom">'],
     ['web/app.mjs', "import './extra.js';"],
     ['web/extra.js', `document.title = '${label}';`],
   ]);
   server.setPage(pageFiles('First'), 'first');
-  let historyUpdate = false;
+  let incoming = '';
+  let documents = 0;
   await retry.route(server.url + '/', async route => {
+    documents++;
     const response = await route.fetch();
-    const incoming = historyUpdate ? '<script>navigation.updateCurrentEntry({ state: { map: 6 } });</script>' : '';
     const body = incoming + await response.text() + '<script type="module" src="./web/app.mjs"></script>';
+    incoming = '';
     await route.fulfill({ response, body });
   });
   await retry.goto(server.url + '/');
@@ -489,7 +494,6 @@ try {
     navigation.updateCurrentEntry({ state: { map: 4 } });
   });
   const before = await retry.evaluate(() => window.__exactReload.status());
-  historyUpdate = true;
   server.setPage(pageFiles('Second'), 'second');
   // Choosing Stay keeps the working generation, including its controls.
   await retry.evaluate(() => navigation.addEventListener('navigate', event => {
@@ -503,10 +507,28 @@ try {
   });
   await retry.waitForFunction(() => window.cancelled && window.__exactReload.events.some(e => e.gen === 6));
   assert.equal(await retry.evaluate(() => window.__exactReload.activeGen()), 2);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).ok), false);
   assert.deepEqual(await retry.evaluate(() => navigation.currentEntry.getState()), { map: 4 });
   assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  // Retry the same event ID. This time the page handles the reload itself.
+  await retry.evaluate(() => navigation.addEventListener('navigate', event => {
+    if (event.navigationType !== 'reload' || window.intercepted) return;
+    event.intercept();
+    window.intercepted = true;
+  }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.intercepted && window.__exactReload.events.filter(e => e.gen === 6).length === 2);
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  await retry.evaluate(() => navigation.addEventListener('navigate', function setView(event) {
+    if (event.navigationType !== 'reload') return;
+    navigation.removeEventListener('navigate', setView);
+    event.intercept({ handler: () => history.replaceState('view', '') });
+  }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 6).length === 3);
+  assert.equal(await retry.evaluate(() => history.state), 'view');
   await retry.evaluate(() => {
-    history.replaceState({ ...history.state, level: 8 }, '');
+    history.replaceState({ level: 8 }, '');
     navigation.updateCurrentEntry({ state: { map: 5 } });
   });
   const continued = await retry.evaluate(() => window.__exactReload.applyGeneration({
@@ -514,15 +536,47 @@ try {
   }));
   assert.equal(continued.outcome, 'continued');
   assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
-  server.broadcast('generation', {
+  // A second page edit reaches the new document before it has a worker.
+  // Intercept its reload, then send a build for the document that stayed open.
+  await retry.route(server.url + '/', async route => {
+    server.broadcast('generation', {
+      gen: 16, pageDigest: 'other', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+    });
+    await route.fallback();
+  }, { times: 1 });
+  incoming = `<script>
+    navigation.updateCurrentEntry({ state: { map: 6 } });
+    navigation.addEventListener('navigate', event => {
+      if (event.navigationType === 'reload') event.intercept();
+    }, { once: true });
+  </script>`;
+  const second = {
     gen: 7, digest: 'edit', pageDigest: 'second', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
-  });
+  };
+  server.broadcast('generation', second);
+  await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.events.some(e => e.gen === 16));
+  assert.equal(await retry.evaluate(() => window.__exactReload.activeGen()), null);
+  assert.ok(await retry.evaluate(() => !!history.state?.__exactPageReload?.kept.carried));
+  // Cancelling a retry before any worker starts must leave the same save available.
+  await retry.evaluate(() => navigation.addEventListener('navigate', e => e.preventDefault(), { once: true }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 16).length === 2);
+  server.broadcast('generation', second);
   await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.activeGen() === 7);
   const resumed = await retry.evaluate(() => window.__exactReload.events.at(-1));
   assert.equal(resumed.outcome, 'continued');
   assert.ok(resumed.tick >= before.tick);
   assert.deepEqual(await retry.evaluate(() => navigation.currentEntry.getState()), { map: 6 });
   assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  const loaded = documents;
+  const back = await retry.evaluate(() => window.__exactReload.back());
+  assert.equal(back.outcome, 'rolled-back');
+  assert.equal(back.gen, 2);
+  const fresh = await retry.evaluate(() => window.__exactReload.restart());
+  assert.equal(fresh.outcome, 'restarted');
+  assert.equal(fresh.gen, 2);
+  assert.equal(fresh.tick, 0);
+  assert.equal(documents, loaded);
   // The first successful build can already target different files from the open document.
   server.broadcast('generation', {
     gen: 3, pageDigest: 'second', wasmUrl: '/gen/3/fixture.wasm', schemaUrl: '/gen/3/schema.mjs',
@@ -538,18 +592,72 @@ try {
     gen: 8, digest: 'repair', pageDigest: 'third', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
   });
   await retry.waitForFunction(() => document.title === 'Repaired' && window.__exactReload?.activeGen() === 8);
+  // A legacy reload still carries a save to the generation it requested.
+  await retry.evaluate(() => { Object.defineProperty(window, 'navigation', { value: undefined }); });
+  server.setPage(pageFiles('Legacy'), 'legacy');
+  server.broadcast('generation', {
+    gen: 17, digest: 'legacy', pageDigest: 'legacy', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  });
+  await retry.waitForFunction(() => document.title === 'Legacy' && window.__exactReload?.activeGen() === 17);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).outcome), 'continued');
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  // Hide navigation from the shell but cancel location.reload() in the browser.
+  await retry.evaluate(() => {
+    history.replaceState(null, '');
+    let cancellations = 0;
+    function cancel(event) {
+      if (event.navigationType !== 'reload') return;
+      event.preventDefault();
+      if (++cancellations === 2) event.currentTarget.removeEventListener('navigate', cancel);
+    }
+    navigation.addEventListener('navigate', cancel);
+    Object.defineProperty(window, 'navigation', { value: undefined });
+  });
+  server.broadcast('generation', { ...second, gen: 18 });
+  await retry.waitForFunction(() => window.__exactReload.events.some(e => e.gen === 18));
+  assert.equal(await retry.evaluate(() => history.state.__exactPageReload.target), 18);
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 18).length === 2);
+  await retry.evaluate(() => window.__exactReload.close());
+  server.broadcast('generation', { ...second, gen: 19, pageDigest: 'legacy' });
+  await retry.reload();
+  await retry.waitForFunction(() => window.__exactReload?.activeGen() === 19);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).outcome), 'started');
+  assert.equal(await retry.evaluate(() => history.state), null);
+
+  // Restart on the same port with a different logic identity and an empty argument record.
+  const empty = await buildWasmAndSchema('exact-game-look-rows-literal', 'plain');
+  const emptyDir = join(cacheRoot, 'gen', '20');
+  copyGenerationArtifacts([{ from: empty.wasmPath, to: 'fixture.wasm' }], emptyDir);
+  writeFileSync(join(emptyDir, 'schema.mjs'), empty.schemaSource);
+  await retry.unroute(server.url + '/');
+  const port = server.port;
+  server.stop();
+  server = startWebReloadServer({ cacheRoot, port });
+  server.setPage(new Map([[htmlFile, '<title>Empty</title><canvas></canvas>']]), 'empty');
+  server.broadcast('generation', {
+    gen: 20, pageDigest: 'empty', defaultArgs: null, wasmUrl: '/gen/20/fixture.wasm', schemaUrl: '/gen/20/schema.mjs',
+  });
+  await retry.waitForFunction(() => window.__exactReload?.events.some(e => e.gen === 20));
+  const reset = await retry.evaluate(() => window.__exactReload.events.at(-1));
+  assert.equal(reset.outcome, 'restarted', reset.error);
+  assert.equal(await retry.evaluate(() => window.startArgs), null, 'an empty start must clear the old arguments');
+  assert.equal(await retry.evaluate(() => window.usesSchemaSeed), true, 'a restart must use the new schema seed');
+  assert.match(reset.refusal, /identity/);
+  assert.equal(reset.tick, 0);
+  assert.equal(await retry.title(), 'Empty');
   await retry.close();
   // Verify the page's first value even when the worker has already started ticking.
   server.stop();
-  server = startWebReloadServer({ cacheRoot });
+  const options = await loadPageShellOptions(join(ENGINE, 'game/fixtures/bridge'));
+  const defaultArgs = { ...options.defaultArgs, names: 2 };
+  server = startWebReloadServer({ cacheRoot, ...options, defaultArgs });
   const counter = await buildWasmAndSchema('exact-game-bridge');
   const dir = join(cacheRoot, 'gen', '7');
   copyGenerationArtifacts([{ from: counter.wasmPath, to: 'fixture.wasm' }], dir);
-  writeFileSync(join(dir, 'schema.mjs'), counter.schemaSource + `
-    export const defaultArgs = { names: 2, every: 1, wide: 0n, automatic: false, paused: false, large: 0 };
-  `);
+  writeFileSync(join(dir, 'schema.mjs'), counter.schemaSource);
   const info = { gen: 7, wasmUrl: '/gen/7/fixture.wasm', schemaUrl: '/gen/7/schema.mjs' };
-  server.broadcast('generation', info);
+  server.broadcast('generation', { ...info, defaultArgs });
   const hud = await context.newPage();
   // Begin at the canvas's intrinsic size to expose a shrink-to-fit wrapper on enlargement.
   await hud.setViewportSize({ width: 300, height: 150 });
@@ -619,6 +727,7 @@ try {
   await surfaceAt(1120, 860);
   await hud.waitForFunction(() => window.moves.length, null, { timeout: 3000 });
   assert.deepEqual(await hud.evaluate(() => window.moves), [0]);
+  assert.equal(await hud.evaluate(() => window.startArgs.wide), 0n);
   // Withhold the next acknowledgement while the counter advances.
   await hud.evaluate(async () => {
     const send = Worker.prototype.postMessage;
@@ -644,7 +753,7 @@ try {
   };
   await move();
   const swapped = await hud.evaluate(async info => {
-    const result = await window.__exactReload.applyGeneration({ ...info, gen: 8 });
+    const result = await window.__exactReload.applyGeneration({ ...info, gen: 8, digest: 'same-source' });
     return { ok: result.ok, count: window.moves.length };
   }, info);
   assert(swapped.ok);
@@ -687,12 +796,24 @@ try {
     }
     await route.fallback();
   });
-  server.broadcast('generation', { ...info, gen: 10, digest: 'hud-edit', pageDigest: 'hud' });
+  server.broadcast('generation', { ...info, gen: 10, digest: 'same-source', pageDigest: 'hud' });
   await hud.waitForFunction(() =>
     !window.outgoing && window.__exactReload?.activeGen() === 11 && window.moves.length);
   assert.equal(requests, 1);
   assert(await hud.evaluate(() => window.moves.at(-1) > 0));
   assert.equal(await hud.evaluate(() => sessionStorage.getItem('oldReader')), null);
+  // After a page edit, back restores the retained game inside the open document.
+  const previous = await hud.evaluate(() => window.__exactReload.back());
+  assert.equal(previous.outcome, 'rolled-back');
+  assert.equal(await hud.evaluate(() => window.__exactReload.activeGen()), 8);
+  assert.equal(requests, 1);
+  await move();
+  // A custom host has no marker. Back must not change its inferred page identity.
+  const codeOnly = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 13, pageDigest: 'updated-hud',
+  }), info);
+  assert.equal(codeOnly.outcome, 'continued');
+  assert.equal(requests, 1);
   // The first callback closes the page midway through a two-value packet.
   await hud.evaluate(async () => {
     const handle = await window.game;

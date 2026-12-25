@@ -1896,3 +1896,21 @@ component NotFoundPage:
   before removing a previously published slug.
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
+
+## aria: describe a composite widget on the web
+names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
+
+Give an item its position and the full size even when only a few items are mounted.
+
+```contract
+component App:
+  view:
+    column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
+      row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
+        text "Apple"
+```
+
+- `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
+- `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
+- `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
