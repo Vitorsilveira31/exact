@@ -233,6 +233,9 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -1314,6 +1317,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}

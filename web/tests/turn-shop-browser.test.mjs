@@ -7,11 +7,11 @@ import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {shopSizes,shopActions,shopFailures} from './turn-shop-laws.mjs';
 const once=(s,a,b)=>{if(s.split(a).length!==2)throw Error('shop probe requires one hook: '+a);return s.replace(a,b)};
-const cardMapping='resources[0].value.map((a0,a1)=>[a0[0],(m0=>((m0!==null)?$fixed(m0,2):"-"))($parsed(a0,1))])';
-const countedCard=cardMapping.slice(0,-1).replace('=>[','=>($work.calls++,[')+'))';
+// The rows of the cards, each made by the callback over the first reply.
+const cards=/\$each\(resources\[0\]\.value,\w+,\(a0,a1\)=>(\[[^;]*?\$(?:parsed|num)\([^;]*?\)\)\])\)/;
 describe('routed source turn costs',()=>{
  const modules=new Map();
- let temp,browser,server,html,releaseDir,release,served,n,invalidRow=false,requests=0;
+ let temp,browser,server,html,releaseDir,release,served,countedRows,n,invalidRow=false,requests=0;
  beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-shop-turn-'));
   const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn','turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
@@ -38,10 +38,10 @@ describe('routed source turn costs',()=>{
   s=once(s,'function scopeKeep(identity,scope){','function scopeKeep(identity,scope){$work.scopeOps++;');
   s=once(s,'function walk(a,b){','function walk(a,b){$work.scopeOps++;');
   s=once(s,'function scopeCapture(identity,compute,site,key,inputs){','function scopeCapture(identity,compute,site,key,inputs){$work.scopes++;');
-  const mapping=s.includes('$parsed(')?cardMapping:cardMapping.replaceAll('$parsed(a0,1)','$num(a0[1])');
-  const counted=mapping.slice(0,-1).replace('=>[','=>($work.calls++,[')+'))';
-  if(s.split(mapping).length===2)s=once(s,mapping,counted);
-  else {s=once(s,mapping+'.length',counted+'.length');s=once(s,'$slice('+mapping+',','$slice('+counted+',');}
+  const [rows,card]=s.match(cards)??[];
+  if(!rows)throw Error('shop probe requires the card rows');
+  countedRows=rows.replace(card,()=>'($work.calls++,'+card+')');
+  s=once(s,rows,countedRows);
   // Count setters independently of MutationObserver, including native properties.
   const probe=`globalThis.shopWrites=0;globalThis.domCalls=0;for(const [type,name]of [[Node,'textContent'],[CharacterData,'data'],[HTMLInputElement,'value'],[HTMLElement,'inert'],...["onclick","oninput","onbeforeinput"].map(name=>[HTMLElement,name])]){const d=Object.getOwnPropertyDescriptor(type.prototype,name);if(!d?.get||!d?.set)throw Error('DOM probe needs '+name);Object.defineProperty(type.prototype,name,{...d,set(v){domCalls++;if(!Object.is(d.get.call(this),v))shopWrites++;return d.set.call(this,v)}})}for(const [type,name]of [[Element,'setAttribute'],[Node,'insertBefore'],[Element,'remove'],[Element,'addEventListener'],[HTMLInputElement,'setSelectionRange']]){const f=type.prototype[name];type.prototype[name]=function(...a){domCalls++;shopWrites++;return f.apply(this,a)}};`;
   s=once(s,'node=document.createElement(row.tag);node.dataset.k=row.key;','node=document.createElement(row.tag);node.dataset.k=row.key;shopWrites++;domCalls+=2;');
@@ -112,7 +112,7 @@ describe('routed source turn costs',()=>{
   await expect(run(64,'other',{hide:true,seed:s=>once(s,'[resources[0].value,routeTop()?.[4]?.[0]]','[resources[0].value]')})).rejects.toThrow();
  });
  test('re-expanding a mapped argument per group fails the same card-call bound',async()=>{
-  const row=await run(64,'append',{seed:s=>once(s,'$slice(l0,',`$slice(${countedCard},`)});
+  const row=await run(64,'append',{seed:s=>once(s,'(l0,(a1*4)',`(${countedRows},(a1*4)`)});
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='pure')).toBe(true);
  });
  test('re-parsing retained decimal fields fails the same append bound',async()=>{

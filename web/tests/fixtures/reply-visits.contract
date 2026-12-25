@@ -20,8 +20,10 @@ source detail() -> Detail:
 
 component App:
   resource list = catalogue() as shape Catalogue else empty()
-  resource answer = detail() when top(nav).name == "homeDetail" as shape Detail else empty()
+  state asked = false
+  resource answer = detail() when asked || top(nav).name == "homeDetail" as shape Detail else empty()
   action open:
+    asked = true
     nav = push(nav, "/detail")
   action pick(tab: string):
     nav = select(nav, tab)

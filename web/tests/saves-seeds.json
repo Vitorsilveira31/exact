@@ -424,8 +424,8 @@
     "browser": true,
     "edits": [
       {
-        "from": "r.contains(node)&&node._press?node._press(e)",
-        "to": "r.contains(node)?node._press(e)"
+        "from": "if(row.control)controlRow(",
+        "to": "if(row.tag==='input')controlRow("
       }
     ]
   }

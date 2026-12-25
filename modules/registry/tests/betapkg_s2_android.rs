@@ -39,7 +39,7 @@ const SLICES: &[Slice] = &[
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
-        kotlin: &[],
+        kotlin: &["android/ExactNotifications.kt"],
     },
     Slice {
         dir: "photos",

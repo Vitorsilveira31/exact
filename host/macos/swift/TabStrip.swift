@@ -99,9 +99,11 @@ final class MacTabStrip: NSSegmentedControl {
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
       else { return nil }
       let labels = snapshot.children(child)
-      guard labels.count == 1, let label = snapshot.node(labels[0]),
-        label.kind == SceneKind.text.rawValue, label.width == 0,
-        !button.axLabel.isEmpty, button.axLabel == snapshot.text(labels[0])
+      // AppKit draws a segment's template in its own ink. Another picture stays a button.
+      guard labels.count == 1, let label = snapshot.node(labels[0]), label.width == 0,
+        !button.axLabel.isEmpty,
+        label.kind == SceneKind.text.rawValue
+          ? button.axLabel == snapshot.text(labels[0]) : radio && button.symbol?.isTemplate == true
       else { return nil }
       if let previous = tabs.last?.frame {
         guard abs(previous.maxX - button.frame.minX) <= 1, previous.minY == button.frame.minY,
@@ -138,7 +140,12 @@ final class MacTabStrip: NSSegmentedControl {
     let width = min(row.width, max(0, group.bounds.maxX - row.minX))
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
-      if label(forSegment: i) != button.axLabel { setLabel(button.axLabel, forSegment: i) }
+      let symbol = button.symbol
+      // AppKit names a segment that has no label by its image.
+      symbol?.accessibilityDescription = button.axLabel
+      if image(forSegment: i) !== symbol { setImage(symbol, forSegment: i) }
+      let title = symbol == nil ? button.axLabel : ""
+      if label(forSegment: i) != title { setLabel(title, forSegment: i) }
       if toolTip(forSegment: i) != button.toolTip {
         setToolTip(button.toolTip, forSegment: i)
       }

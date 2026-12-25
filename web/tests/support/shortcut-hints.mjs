@@ -133,6 +133,8 @@ export async function shortcutHints(build, visit) {
   await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
     await page.setViewportSize({width: 320, height: 150});
     await page.goto(url.href);
+    // The pointer starts at 0,0, over the first button; its hover must end before the clock stops.
+    await page.mouse.move(790, 590);
     await page.clock.install();
     const anchor = page.getByRole('button', {name:'Read help'});
     const tip = page.locator('[role=tooltip]:popover-open');
@@ -160,6 +162,8 @@ async function visitHints(build, visit, name, contract, run, policy = {}) {
   await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
     await page.setViewportSize({width:800,height:600});
     await page.goto(url.href);
+    // The pointer starts at 0,0, over the first button; its hover must end before the clock stops.
+    await page.mouse.move(790, 590);
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now()+1000));
     const tip = page.locator('[role=tooltip]:popover-open');

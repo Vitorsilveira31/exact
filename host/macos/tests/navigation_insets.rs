@@ -205,7 +205,12 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("ZoomScroll.swift"),
         include_str!("ListPlacementRows.swift"),
     ];
-    run_appkit(&[&links[..], &scroll_sources::sources(), &tests].concat());
+    // `Pull.swift` drives the control that earlier systems get.
+    let system = "{ return MacSystemRefresh(scroll, generation) }";
+    let sources = scroll_sources::sources().join("\n");
+    assert_eq!(sources.matches(system).count(), 1);
+    let sources = sources.replace(system, "{}");
+    run_appkit(&[&links[..], &[&sources], &tests].concat());
 }
 
 #[cfg(target_os = "macos")]

@@ -237,7 +237,8 @@ for (const [proto,name] of [[Element.prototype,'setAttribute'],[Node.prototype,'
 const turn = 'function turn(body){';
 const patchRow = 'for(const row of rows){let node';
 const shadow = '(s0?"box-shadow:';
-const rowKey = 'key(v,site)';
+// A page passes the site to its key only when a key reads it.
+const rowKeyIn = source => source.match(/\bkey\(v(?:,s(?:ite)?)?\)/)?.[0] ?? 'key(v)';
 
 // Large release ranges inline the shadow and use an indexed loop. Both
 // paths evaluate the same style expression and compute one key per row.
@@ -248,6 +249,7 @@ function bareInstrument(source) {
 }
 function instrument(source, excess=false, missingBinding=false) {
   source = bareInstrument(source);
+  const rowKey = rowKeyIn(source);
   source = once(source, rowKey, `(shadowWork.rowVisits++,${rowKey})`);
   if (missingBinding) source = once(source, 'shadowWork.bindings++', '0');
   if(excess) {
@@ -325,7 +327,7 @@ test('shadow instrumentation refuses missing and duplicate anchors',()=>{
     const original = readFileSync(resolve(temp, `rows-${size}-${mode}.html`), 'utf8');
     instrument(original);
     const writer = mode === 'development' ? "node.setAttribute('style',value);" : 'node.setAttribute(name,value);';
-    for(const anchor of [turn, patchRow, shadow, rowKey, writer])
+    for(const anchor of [turn, patchRow, shadow, rowKeyIn(original), writer])
       for(const replacement of ['',anchor+anchor])expect(()=>instrument(once(original,anchor,replacement),true)).toThrow('shadow hook needs one anchor');
   }
 });

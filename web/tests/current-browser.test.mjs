@@ -107,10 +107,11 @@ for(const [name,source] of Object.entries(apps))test(`current follows the argume
     await click('Again');
     await answer(200,'Ada');
     await item('current settled Ada');
+    // An answer leaves with the condition that asked for it.
     await click('Off');
-    await item('old settled Ada');
+    await item('old settled ');
     await click('Off');
-    await item('old asking Ada');
+    await item('old asking ');
     // A resource gated on `current(item)` asks in the turn that makes it true.
     expect(noted).toEqual(['a','b','a']);
     expect(errors).toEqual([]);

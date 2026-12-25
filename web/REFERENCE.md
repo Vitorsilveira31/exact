@@ -51,7 +51,8 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment omits the host element,
+Insert `index.html` inside that element and keep the rest of your page outside it:
+the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.

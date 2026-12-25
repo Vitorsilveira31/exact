@@ -8,7 +8,7 @@ function hostChanged(records){
   for(const record of records){
     hostMutationVisits++;
     if(record.type==='attributes')changed||=record.oldValue!==record.target.getAttribute(record.attributeName);
-    else for(const node of [...record.addedNodes,...record.removedNodes]){hostMutationVisits++;changed||=node.nodeType===1;}
+    else for(const node of [...record.addedNodes,...record.removedNodes]){hostMutationVisits++;changed||=!!(node.dataset?.site||node.querySelector?.('[data-site]'));}
   }
   if(changed)hostIndex();
 }

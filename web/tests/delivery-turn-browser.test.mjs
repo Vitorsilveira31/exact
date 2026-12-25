@@ -461,7 +461,7 @@ describe('resource delivery', () => {
           await page.evaluate("requests[1].reply('Invalid', true)");
           await fixtureReady(page, 'refused detail', `${get('detail-state')}?.textContent==='Failed'`);
           const cancelled = await page.evaluate('requests[0].signal.aborted');
-          // Complete even after abort. The covered pane repaints when Back reveals it.
+          // Complete even after abort. The closed request keeps its empty value either way.
           await page.evaluate("requests[0].reply('Stale', false)");
           await fixtureReady(page, 'late home delivery', 'deliveryReceipts.length === 2');
           expect(await page.evaluate('deliveryReceipts[0]')).toBe('CommitRefused');
@@ -473,7 +473,7 @@ describe('resource delivery', () => {
           await page.evaluate(`${get('previous')}.click()`);
           await fixtureReady(page, 'revealed home', "location.pathname==='/' && !navigation.transition");
           const home = await page.evaluate(`[${get('home-value')}.textContent, ${get('home-pending')}.textContent, requests.length, errors]`);
-          expect([cancelled, ...home]).toEqual([!seed, seed ? 'Stale' : 'Empty', 'Settled', 2, []]);
+          expect([cancelled, ...home]).toEqual([!seed, 'Empty', 'Settled', 2, []]);
         }, seed ? html => {
           const release = 'function release(){';
           expect(html.split(release)).toHaveLength(2);

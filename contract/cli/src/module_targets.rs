@@ -206,11 +206,11 @@ pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileE
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (target != "linux" && local::routed_reminders(plan)).then(|| {
+    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
         name_error(
             "contract-module-target-unsupported",
             format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
             ),
             Span::default(),
         )

@@ -591,7 +591,7 @@ component App:
 }
 
 #[test]
-fn seeded_linux_reminder_destination_needs_a_host_that_delivers_it() {
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
     let source = br#"use scheduleLocal as post from "@exact/notifications"
 component Notes:
   action remind:
@@ -605,11 +605,15 @@ component Notes:
         "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
     })
     .to_string();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "ios", "macos", "web"] {
         let (out, _) = run(
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
+        if host == "android" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
         assert_ne!(out.exit_code, 0, "{host}");
         assert!(
             out.findings.iter().any(|e| e.message.contains("tapUrl")),

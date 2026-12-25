@@ -106,8 +106,10 @@ test('the active split tab takes clicks and owns its divider in both directions'
 });
 
 test('omitting the enclosing container navigation input fails the same tab check',async()=>{
- const from="kept('n6',k,[s0,nav,items]";
- expect(await page('enclosed',enclosed,s=>captureColdPanels(once(s,from,"kept('n6',k,[s0,items]")))).not.toEqual(wantedEnclosed);
+ // The split and its panes each keep their rows until the navigation or the split's own count changes.
+ const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=items\])/g;
+ const omit=s=>{expect(s).toMatch(inputs);return s.replace(inputs,'$1');};
+ expect(await page('enclosed',enclosed,s=>captureColdPanels(omit(s)))).not.toEqual(wantedEnclosed);
 });
 
 test('a modal blocks both visits to the same split URL',async()=>{

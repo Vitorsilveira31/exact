@@ -72,6 +72,29 @@ struct Trace {
     marked: Option<String>,
     automatic: bool,
 }
+/// A rewrite keeps the selection beside the text around it. Only the part between the common start
+/// and end of the two texts changes, and a position inside that part moves to the end of its
+/// replacement.
+fn kept_selection(old: &str, new: &str, selection: &Json) -> Json {
+    let (old, new) = (
+        old.encode_utf16().collect::<Vec<_>>(),
+        new.encode_utf16().collect::<Vec<_>>(),
+    );
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (from, to) = (old.len() - tail, new.len() - tail);
+    let keep = |position: &Json| match position.as_u64().unwrap() as usize {
+        at if at <= start => at,
+        at => to + at.saturating_sub(from),
+    };
+    json!([keep(&selection[0]), keep(&selection[1]), selection[2]])
+}
+
 impl Trace {
     fn frame(&mut self, verdict: &str, delivery: Option<Json>) {
         if self.automatic && !self.hidden {
@@ -183,9 +206,8 @@ impl Trace {
             .unwrap()
             .to_owned();
         if value != self.input {
-            let end = value.encode_utf16().count();
+            self.selection = kept_selection(&self.input, &value, &self.selection);
             self.input = value;
-            self.selection = json!([end, end, "none"]);
         }
         self.steps
             .push(json!({"action":"press","id":match name {"assign0"=>"assign",_=>name}}));

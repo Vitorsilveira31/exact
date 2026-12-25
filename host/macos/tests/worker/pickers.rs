@@ -42,8 +42,7 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
                 assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
                 let combined = kind == "datetime-local";
                 assert_eq!(swift.contains("MacDateTimePicker"), combined, "{kind}");
-                let wall = combined || kind == "time";
-                assert_eq!(swift.contains("MacTimePicker"), wall, "{kind}");
+                assert_eq!(swift.contains("MacTimePicker"), expected, "{kind}");
                 assert_eq!(swift.contains("MacDatePicker"), kind == "date", "{kind}");
                 if expected {
                     assert!(
@@ -134,16 +133,15 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.swift");
     std::fs::write(&main, include_str!("../DatePickerHarness.swift")).unwrap();
-    let build = |name: &str, picker: &std::path::Path| {
+    let build = |name: &str, date: &std::path::Path, time: &std::path::Path| {
         let bin = dir.path().join(name);
         let built = Command::new("xcrun")
             .args([
                 "swiftc",
                 "../../apple/scene/PickerValue.swift",
-                "swift/MacDatePicker.swift",
                 "swift/MacDateTimePicker.swift",
             ])
-            .args([picker, main.as_path()])
+            .args([date, time, main.as_path()])
             .arg("-o")
             .arg(&bin)
             .status()
@@ -151,7 +149,9 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         assert!(built.success(), "{name}");
         bin
     };
-    let bin = build("picker", "swift/MacTimePicker.swift".as_ref());
+    let [date, time] =
+        ["swift/MacDatePicker.swift", "swift/MacTimePicker.swift"].map(AsRef::as_ref);
+    let bin = build("picker", date, time);
     let french = dir.path().join("fr.lproj");
     std::fs::create_dir(&french).unwrap();
     std::fs::create_dir(dir.path().join("en.lproj")).unwrap();
@@ -179,18 +179,29 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         );
     }
 
-    let source = std::fs::read_to_string("swift/MacTimePicker.swift").unwrap();
     let halves = "[.oneToTwelve, .zeroToEleven].contains(Locale.current.hourCycle)";
-    for (name, find, replacement, sent) in [
-        ("limits", ">= 86_400", "< 0", "change 3 23:00"),
-        ("arrows", " && typed", "", "change 3 00:45"),
-        ("typed", " && typed", " && false", "change 3 20:00"),
-        ("halves", halves, "false", "change 3 23:00"),
+    for (name, file, find, replacement, sent) in [
+        ("limits", time, ">= 86_400", "< 0", "change 3 23:00"),
+        ("arrows", time, " && typed", "", "change 3 00:45"),
+        ("typed", time, " && typed", " && false", "change 3 20:00"),
+        ("halves", time, halves, "false", "change 3 23:00"),
+        (
+            "today",
+            date,
+            "value.valid",
+            "true",
+            "an empty date shows a day",
+        ),
     ] {
+        let source = std::fs::read_to_string(file).unwrap();
         assert_eq!(source.matches(find).count(), 1, "{name}");
         let seeded = dir.path().join("Seeded.swift");
         std::fs::write(&seeded, source.replace(find, replacement)).unwrap();
-        let bin = build(name, &seeded);
+        let bin = if file == date {
+            build(name, &seeded, time)
+        } else {
+            build(name, date, &seeded)
+        };
         let out = run(&bin, "UTC", "(en)", "en_US");
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(

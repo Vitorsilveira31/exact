@@ -90,6 +90,9 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let plain = compile(SOURCE);
     let app = live::describe(root.path(), &plain, false, "sample").unwrap();
     assert_eq!(app.provider(&plain), Provider::Queries);
+    let context = compile(&SOURCE.replace("press=increment", "contextmenu=increment"));
+    let refusal = live::describe(root.path(), &context, false, "sample").unwrap_err();
+    assert!(refusal.contains("context menus"), "{refusal}");
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));

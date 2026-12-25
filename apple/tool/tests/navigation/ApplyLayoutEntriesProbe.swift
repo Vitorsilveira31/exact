@@ -258,6 +258,7 @@ final class SessionView: UIView {
   var applyingRevision = false, joinsLayout = false, publishingLayout = false
   var layoutEntriesJoins: [Bool] = []
   var contentRect = CGRect(x: 0, y: 0, width: 390, height: 844)
+  var viewportOutlet: UInt32? { navigation.keys.first }
   var objectIDs: [UInt32] { Array(views.keys) }
   func viewShapeFlags() -> UInt32 {
     SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.fieldMultiline

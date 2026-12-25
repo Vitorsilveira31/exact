@@ -33,6 +33,46 @@ test "read":
 }
 
 #[test]
+fn only_the_web_publisher_takes_a_websocket_source() {
+    let app = App::new("socket-target");
+    app.write(
+        "app.contract",
+        r#"type Update = {
+  message: string,
+}
+source updates() -> Update:
+  url "wss://example.test/updates"
+
+component App:
+  resource value = updates() as shape Update else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${count} ${value.message}`
+"#,
+    );
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},
+          "grants":["net.websocket wss://example.test"],
+          "event_streams":{"value":{"on_event":"record","idle_ms":30000}}}"#,
+    );
+    let mut args = PLAIN.to_vec();
+    args.extend(["--target", "ios"]);
+    let errors = diagnostics(&app.run(&args), 1);
+    assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
+    assert_eq!(errors[0]["line"], 4);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("`updates` requires the web publisher"));
+    assert!(!app.0.join("out.plan").exists());
+    let path = app.0.join("app.contract");
+    let web =
+        contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new());
+    assert_eq!(web.unwrap().0.fetches.len(), 1);
+}
+
+#[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let app = App::new("typescript-unsupported");
     app.write(

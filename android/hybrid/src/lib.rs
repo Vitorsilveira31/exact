@@ -460,20 +460,28 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match inputs.kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine.open_kept(url, bytes),
-            None => engine.open(url),
-        }
-        .map_err(|r| {
-            #[cfg(exact_android_diagnostics)]
-            log_warning(style_warning("launch", &r.detail));
-            format!(
-                "the window refused to open {}: {:?} ({})",
-                window::url_named(url),
-                r.reason,
-                r.fix
-            )
-        })?;
+        let kept = inputs.kept.filter(|b| !b.is_empty());
+        let open = |engine: &mut ActiveEngine, url: &str| {
+            match kept {
+                Some(bytes) => engine.open_kept(url, bytes),
+                None => engine.open(url),
+            }
+            .map_err(|r| {
+                #[cfg(exact_android_diagnostics)]
+                log_warning(style_warning("launch", &r.detail));
+                format!(
+                    "the window refused to open {}: {:?} ({})",
+                    window::url_named(url),
+                    r.reason,
+                    r.fix
+                )
+            })
+        };
+        match open(&mut engine, url) {
+            // A link or an old reminder can name a page that this version does not have.
+            Err(_) if url.starts_with('/') && url != "/" => open(&mut engine, "/")?,
+            opened => opened?,
+        };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }

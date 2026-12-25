@@ -34,6 +34,8 @@ pub struct Binding {
     pub area: exact_schema::PositionArea,
     pub rtl: bool,
     pub hide: bool,
+    /// Where a context menu was asked for, in the window: x, y, width and height.
+    pub anchor: Option<[i32; 4]>,
     name: String,
     site: u32,
     pub parent: Option<u32>,
@@ -171,6 +173,7 @@ impl TerminalCompanion {
             area: hint.area,
             rtl: self.rtl(scene, root),
             hide: false,
+            anchor: None,
             name: name.clone(),
             site: hint.site,
             parent: None,
@@ -222,11 +225,62 @@ impl TerminalCompanion {
             area: menu.area,
             rtl: self.rtl(scene, root.node),
             hide: p.hide,
+            anchor: None,
             name: name.clone(),
             site: p.site,
             parent,
             label: scene.name(node).unwrap_or_default(),
         })
+    }
+
+    /// The menu that `contextPopover` names on `node`, asked for at `anchor`.
+    #[cfg(feature = "shortcut-menu")]
+    pub fn context_binding(
+        &self,
+        scene: &Snapshot,
+        node: u32,
+        anchor: [i32; 4],
+        covered: impl Fn(u32) -> bool,
+    ) -> Option<Binding> {
+        let name = self.nodes.get(&node)?.context_popover.as_ref()?;
+        if covered(node) || scene.item(node)?.node.flags & flag::DISABLED != 0 {
+            return None;
+        }
+        let opener = self.mounted(scene, node)?;
+        let root = self.resolve_id(scene, opener, name, |to| self.window_menu(to), covered)?;
+        let menu = self.nodes.get(&root.node)?;
+        (menu.auto_menu && self.menu_root(root.node)).then(|| Binding {
+            opener,
+            root,
+            area: Default::default(),
+            rtl: self.rtl(scene, root.node),
+            hide: false,
+            anchor: Some(anchor),
+            name: name.clone(),
+            site: 0,
+            parent: None,
+            label: String::new(),
+        })
+    }
+
+    /// Where a secondary click on `hit` goes: the closest element with a
+    /// `contextmenu` action and the closest one that names a menu. A disabled
+    /// element passes the click outward.
+    #[cfg(feature = "shortcut-menu")]
+    pub fn context_owners(&self, scene: &Snapshot, hit: u32) -> (Option<u32>, Option<u32>) {
+        let near = |wants: fn(&crate::TerminalNodeMeta) -> bool| {
+            ancestors(scene, hit)
+                .take_while(|&n| !self.menu_root(n))
+                .filter(|&n| {
+                    let item = scene.item(n);
+                    item.is_some_and(|i| i.node.flags & flag::DISABLED == 0)
+                })
+                .find(|n| self.nodes.get(n).is_some_and(|m| wants(m)))
+        };
+        (
+            near(|m| m.has_context),
+            near(|m| m.context_popover.is_some()),
+        )
     }
 }
 
@@ -259,7 +313,11 @@ impl Menus {
     ) {
         for depth in 0..self.stack.len() {
             let opener = self.stack[depth].opener.node;
-            let next = companion.menu_binding(scene, opener, &self.stack, &covered);
+            let next = match self.stack[depth].anchor {
+                #[cfg(feature = "shortcut-menu")]
+                Some(at) => companion.context_binding(scene, opener, at, &covered),
+                _ => companion.menu_binding(scene, opener, &self.stack, &covered),
+            };
             if let Some(next) = &next {
                 self.stack[depth].rtl = next.rtl;
             }
@@ -383,6 +441,7 @@ mod tests {
             area: Default::default(),
             rtl,
             hide: false,
+            anchor: None,
             name: "menu".into(),
             site: 1,
             parent: None,

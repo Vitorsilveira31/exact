@@ -526,8 +526,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
             let opener = menu.opener.node;
-            let r = match out.controls.iter().find(|c| c.node == opener) {
-                Some(anchor) => anchor.rect,
+            let button = || out.controls.iter().find(|c| c.node == opener);
+            let asked = menu.anchor.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+            let r = match asked.or_else(|| Some(button()?.rect)) {
+                Some(anchor) => anchor,
                 // A menu lifted above a folded pane keeps its projected anchor.
                 None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
                     let Some((x, y, w, h)) = scene.window_frame(opener) else {

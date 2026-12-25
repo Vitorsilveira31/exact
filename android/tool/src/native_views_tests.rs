@@ -1099,7 +1099,7 @@ fn location_asks_for_the_approximate_permission_it_explains() {
     assert!(manifest.contains("android.permission.ACCESS_COARSE_LOCATION"));
     assert!(!manifest.contains("android.permission.ACCESS_FINE_LOCATION"));
     assert!(read("calls.kt").contains(
-        r#""local/@exact/location/getCurrentPosition") setOf("android.permission.ACCESS_COARSE_LOCATION")"#
+        r#""local/@exact/location/getCurrentPosition" -> setOf("android.permission.ACCESS_COARSE_LOCATION")"#
     ));
 
     let copy = dir.path().join("unexplained");
@@ -1154,6 +1154,12 @@ fn network_changes_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn reminders_through_generated_calls() {
+    run_generated_calls("notifications", "ring", "exact.android.ReminderTestKt");
 }
 
 #[test]

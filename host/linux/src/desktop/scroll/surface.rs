@@ -113,6 +113,7 @@ fn plain(c: &Control) -> bool {
         && c.meta.opacity == 1.
         && !c.meta.mouse_press
         && !c.meta.has_hover
+        && !layers::asks_context(&c.meta)
         && !c.meta.has_gesture
         && !c.meta.has_key
         && !c.meta.height_owner
