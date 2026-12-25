@@ -321,6 +321,7 @@ impl Library {
         };
         let others = read.iter().filter(|path| !made(path));
         let reported: BTreeSet<_> = others.flat_map(|path| path.canonicalize()).collect();
+        let place = |path: &Path| path.canonicalize().unwrap_or_default();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -328,11 +329,15 @@ impl Library {
         // Cargo builds the app's code in this folder. What it builds elsewhere runs in the build and
         // can read any file of its crate.
         let app = record.ancestors().nth(2).unwrap_or(record);
-        let place = |path: &Path| path.canonicalize().unwrap_or_default();
         for row in core_product::artifacts(messages, "") {
             let path = |at| Path::new(row.pointer(at).and_then(|v| v.as_str()).unwrap_or_default());
             let source = path("/target/src_path");
-            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
+            let pinned = downloads.iter().any(|folder| {
+                source.starts_with(folder)
+                    || folder
+                        .canonicalize()
+                        .is_ok_and(|folder| place(source).starts_with(folder))
+            });
             if pinned || source.starts_with(stage) {
                 continue;
             }

@@ -296,7 +296,7 @@ fn rust_providers_join_an_app_with_other_unwinders() {
         // A provider sees settings from the app’s configuration and no shell override.
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .arg("rust_providers_join_an_app_with_other_unwinders")
-            .env("CARGO_HOME", cache_path)
+            .env("CARGO_HOME", cache.path())
             .env(CHILD, " from the developer")
             .env("EXACT_PROVIDER_VALUE", "17")
             .output()
