@@ -1927,6 +1927,7 @@ grow = [
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
 ]
 
 [[piece]]
@@ -4211,6 +4212,7 @@ grow = [
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
+  [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
 ]
 
 [[piece]]
