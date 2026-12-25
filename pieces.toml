@@ -649,6 +649,7 @@ grow = [
   [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
   [96, "A page can hold a details whose state the app owns: a press on its summary runs the app's action, also when that press is the one that starts the page's script."],
   [17, "A page opened or reloaded at an address with a query, or below other visits, shows the arm its address chooses and no element of the arm it was built with."],
+  [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
 ]
 
 [[piece]]
@@ -2071,6 +2072,7 @@ grow = [
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
 ]
 
 [[piece]]
@@ -3329,6 +3331,7 @@ grow = [
   [14, "Report package icon paths to the live preview when a read succeeds or fails (LLP 1199 D4)."],
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
+  [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
 ]
 
 [[piece]]

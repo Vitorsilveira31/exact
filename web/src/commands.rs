@@ -1029,11 +1029,9 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(&crate::routes::select_template(
-                include_str!("reveal-row.js"),
-                "development",
-                development,
-            ));
+            let row = select_template(include_str!("reveal-row.js"), "development", development);
+            let holds = crate::list_window::holds_end(plan);
+            script.push_str(&select_template(&row, "holds-end", holds));
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {

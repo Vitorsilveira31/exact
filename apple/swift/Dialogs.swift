@@ -566,7 +566,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       _ = deliver(action, close)
     }
     handlers[part.node] = handler
-    let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
+    let action = UIAlertAction(
+      title: s.name(part.node), style: servesAsCancel(part, in: s) ? .cancel : style
+    ) { [weak self] _ in
       handler { target, close in self?.deliverAlert(target, then: close) == true }
     }
     action.isEnabled = actionEnabled(part.node, in: s, host: host)
@@ -587,10 +589,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   /// UIKit reports a tap outside an action sheet only to its cancel action. Before iOS 26 an
   /// iPhone does not even close a sheet that has none.
   private func addCancel(_ id: UInt32, to alert: UIAlertController) {
-    let title = Bundle(for: UIAlertController.self)
-      .localizedString(forKey: "Cancel", value: nil, table: nil)
     alert.addAction(
-      UIAlertAction(title: title, style: .cancel) { [weak self, weak alert] _ in
+      UIAlertAction(title: cancelWord, style: .cancel) { [weak self, weak alert] _ in
         guard let self, let alert, self.controllers[id] === alert else { return }
         // UIKit has closed the sheet, so a `cancel` handler cannot keep it open.
         if self.pending == nil, let shown = self.presented[id]?.shown {

@@ -3,12 +3,26 @@ import UIKit
 extension DialogHost {
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
+  /// The system's own word for Cancel, in the person's language.
+  var cancelWord: String {
+    Bundle(for: UIAlertController.self).localizedString(forKey: "Cancel", value: nil, table: nil)
+  }
+
+  /// In a sheet without a cancel, the plain action with the system's word is the cancel, as it is
+  /// for Escape in AppKit. A tap outside then runs its `press`.
+  func servesAsCancel(_ part: ExactSceneDialogPart, in s: Snapshot) -> Bool {
+    let actions = alertActions(part.owner)
+    return row(part.owner)?.kind == 2 && !actions.contains { $0.style == 1 }
+      && actions.first { $0.style == 0 && s.name($0.node) == cancelWord }?.node == part.node
+  }
+
   /// What UIKit fixes when it creates the actions. `isEnabled` can change in place.
   func alertShape(_ actions: [ExactSceneDialogPart], in s: Snapshot) -> [String] {
     actions.map { part in
       let node = s.node(part.node)
       let flags = (node?.flags ?? 0) & ~SceneFlag.disabled
-      return "\(part.node):\(node?.generation ?? 0):\(flags):\(part.style):\(s.name(part.node))"
+      let style = servesAsCancel(part, in: s) ? 1 : part.style
+      return "\(part.node):\(node?.generation ?? 0):\(flags):\(style):\(s.name(part.node))"
     }
   }
 

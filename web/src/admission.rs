@@ -324,6 +324,15 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
+        if let Some(why) = crate::list_window::end_refusal(plan, exact_plan::NodesId(site as u32)) {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                why,
+                "Use a `list virtualized=true` with a height, or with `flex=1 min-height=0`, and one keyed row",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)
             && map

@@ -1,0 +1,29 @@
+component App:
+  state log = "opened"
+  action keep:
+    log = `${log}, kept`
+  action remove:
+    log = `${log}, removed`
+  action closed:
+    log = `${log}, closed`
+  action finish:
+    log = `${log}, done`
+  view:
+    column padding=80 gap=20 height="100%":
+      button "No cancel" commandfor="no-cancel" command="show-modal"
+      button "Dismissible" commandfor="dismissible" command="show-modal"
+      button "Press" commandfor="press" command="show-modal"
+      button "Done" press=finish
+      text log
+      dialog id="no-cancel" role="alertdialog" aria-label="Delete the note?" close=closed:
+        text "You cannot get it back."
+        button "Delete" press=remove commandfor="no-cancel" command="close"
+        button "Keep" press=keep commandfor="no-cancel" command="close"
+      dialog id="dismissible" role="alertdialog" closedby="any" aria-label="Delete the note?" close=closed:
+        text "You cannot get it back."
+        button "Delete" press=remove commandfor="dismissible" command="close"
+        button "Cancel" commandfor="dismissible" command="close"
+      dialog id="press" role="alertdialog" aria-label="Delete the note?" close=closed:
+        text "You cannot get it back."
+        button "Delete" press=remove commandfor="press" command="close"
+        button "Cancel" press=keep commandfor="press" command="close"

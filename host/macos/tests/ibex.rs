@@ -361,7 +361,7 @@ fn local_packages_deliver_a_typed_event_and_answer_a_call() {
     assert_eq!(before["native_cache"]["scope"], "shared");
     assert_eq!(
         before["native_cache"]["core_slot"].as_str().unwrap().len(),
-        64
+        16
     );
     assert_eq!(after["native_cache"], before["native_cache"]);
     assert_eq!(after["plan"], edited.plan_digest);

@@ -23,6 +23,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const nearest=Math.max(Math.min(start,end),Math.min(y,Math.max(start,end)));
       const top=(block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?nearest:start)+(offset??0);
       (port===node?node:window).scrollTo({top:port===node?top:scrollY+top-y,behavior:behavior??'auto'});
+      /*holds-end{*/if(state.hold)windowReveal(state,top);/*}else{*//*}holds-end*/
       windowBand(node,state);
     }
     place();

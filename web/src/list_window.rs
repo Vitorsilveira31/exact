@@ -33,6 +33,8 @@ pub(crate) struct Window {
     pub end: bool,
     pub start: bool,
     pub scroll: bool,
+    /// Bit 1: `scroll-start="end"`. Bit 2: `scrollFollowEnd=true`.
+    hold: u8,
     pub fragments: bool,
     patch_items: bool,
     fragment_children: bool,
@@ -78,6 +80,9 @@ impl Window {
                 ",windowKeep:{}",
                 crate::expr::lower(plan, code, scope)?
             ));
+        }
+        if self.hold != 0 {
+            fields.push_str(&format!(",windowHold:{}", self.hold));
         }
         let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
         for (selected, property) in [
@@ -171,6 +176,36 @@ pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
                     ))
         })
         || node.child_nodes().any(contains_margin)
+}
+
+/// Where a list asks to open and to stay, as `Window::hold`. Lowering checks the word.
+fn hold(plan: &Plan, node: &NodesRow) -> Option<u8> {
+    let read = |id| first_prop(plan, node, id).map(|b| scalar_literal(plan, b.expr));
+    let opens = read(PropId::ScrollStart).flatten();
+    let opens = opens.as_ref().and_then(Value::as_str) == Some("end");
+    let follows = match read(PropId::ScrollFollowEnd) {
+        None => false,
+        Some(Some(Value::Bool(follows))) => follows,
+        Some(_) => return None,
+    };
+    Some(u8::from(opens) | u8::from(follows) << 1)
+}
+
+/// Why this list can't keep its place at the end, if it asks for that.
+pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
+    let node = plan.node(id);
+    if node.node_type != NodeType::List as u8 {
+        return None;
+    }
+    match hold(plan, &node) {
+        Some(0) => None,
+        None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
+        Some(_) => match pitch(plan, id) {
+            None => Some("The web draws every row of this list at once, so it can't open or stay at its end."),
+            Some(window) if window.document => Some("This list grows with its page, so it has no end of its own to scroll to."),
+            Some(_) => None,
+        },
+    }
 }
 
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
@@ -287,8 +322,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             }
         }
     };
+    let hold = hold(plan, node)?;
     // The HTML already holds every row of a short list that is written out in the source.
     if bounded
+        && hold == 0
         && !flex_port
         && port.is_none()
         && estimate.is_none()
@@ -390,6 +427,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         pins,
         start,
         scroll,
+        hold,
         fragments,
         patch_items,
         fragment_children,
@@ -543,6 +581,10 @@ pub(crate) fn widgets(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.widget.is_some())
 }
 
+pub(crate) fn holds_end(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.hold != 0)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
@@ -693,6 +735,7 @@ window_flags! {
     start => window.start,
     end => window.end,
     pub scroll => window.scroll,
+    pub holds_end => window.hold != 0,
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
@@ -867,6 +910,7 @@ pub(crate) fn runtime(
     source.push_if(keyed, include_str!("list-window-item.js"));
     source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
     source.push_if(selection.keep, include_str!("list-window-keep.js"));
+    source.push_if(selection.holds_end, include_str!("list-window-end.js"));
     source.push_if(intersection, include_str!("list-window-intersection.js"));
     if selection.lazy {
         source.push_str(include_str!("list-window-lazy.js"));
@@ -983,6 +1027,7 @@ pub(crate) fn runtime(
             ("end", selection.end),
             ("after-scroll", after_scroll && selection.scroll),
             ("scroll", selection.scroll),
+            ("holds-end", selection.holds_end),
             ("measured", selection.estimated),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),

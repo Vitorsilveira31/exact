@@ -465,3 +465,44 @@ component Options(kind: string):
         }
     }
 }
+
+#[test]
+fn a_list_that_holds_its_end_selects_the_code_for_it() {
+    let source = |policy: &str| {
+        format!(
+            r#"component App:
+  state count = 20
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      list virtualized=true {policy} height=200 estimated-item-height=40:
+        for i in range(count) key=i:
+          text i.toString() height=40
+"#
+        )
+    };
+    for (policy, bits) in [
+        (r#"scroll-start="end" scrollFollowEnd=true"#, "windowHold:3"),
+        (r#"scroll-start="end""#, "windowHold:1"),
+        ("scrollFollowEnd=true", "windowHold:2"),
+    ] {
+        let html = crate::expr_tests::build(&source(policy)).unwrap();
+        assert!(html.contains(bits), "{policy} does not emit {bits}");
+        assert!(html.contains("function windowStay"), "{policy}");
+    }
+    // The defaults, written out, cost nothing.
+    let plain = crate::expr_tests::build(&source("")).unwrap();
+    assert!(!plain.contains("windowStay") && !plain.contains("windowHold"));
+    let written = source(r#"scroll-start="start" scrollFollowEnd=false"#);
+    assert_eq!(crate::expr_tests::build(&written).unwrap(), plain);
+    // An ordinary scroll has no window. The browser leaves its reader in place.
+    let scroll = source("").replace(
+        "list virtualized=true  height=200 estimated-item-height=40",
+        "scroll scrollFollowEnd=true height=200",
+    );
+    assert!(!crate::expr_tests::build(&scroll)
+        .unwrap()
+        .contains("windowHold"));
+}
