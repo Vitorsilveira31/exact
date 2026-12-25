@@ -156,7 +156,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Presentation, Sites, Written,
+    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
+    Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
@@ -374,8 +375,7 @@ pub(crate) struct Lowerer<'a> {
     /// Enclosing compiled-once `slot` host instances (`Sites::instances` indices, outermost first)
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
-    parent_bounded_column: bool,
-    parent_stacks: bool,
+    parents: scroll_bounds::Parents,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -405,8 +405,7 @@ struct Inside {
     button_context: Option<&'static str>,
     sizing_titles: Option<(Attr, bool)>,
     menu_parent: Option<menu_rows::Parent>,
-    bounded: bool,
-    stacks: bool,
+    parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
     horizontal_flex: Option<bool>,
     row_depth: u8,
@@ -536,8 +535,7 @@ fn lower_with_sites(
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
-        parent_bounded_column: false,
-        parent_stacks: true,
+        parents: scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
         sizing_titles: None,
@@ -590,6 +588,9 @@ fn lower_with_sites(
     *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
+            if let Some(sites) = &mut l.sites {
+                sites.expansions = std::mem::take(&mut l.b.expansions);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -1199,8 +1200,7 @@ impl<'a> Lowerer<'a> {
             button_context: step.button_context.or(self.button_context),
             sizing_titles: std::mem::replace(&mut self.sizing_titles, sizing_titles),
             menu_parent: step.menu_parent,
-            bounded: step.bounded,
-            stacks: step.stacks,
+            parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
             horizontal_flex: step.horizontal_flex,
             row_depth: match step.rows {
@@ -1224,8 +1224,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.button_context, &mut inside.button_context);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
-        swap(&mut self.parent_bounded_column, &mut inside.bounded);
-        swap(&mut self.parent_stacks, &mut inside.stacks);
+        swap(&mut self.parents, &mut inside.parents);
         swap(&mut self.nav_place, &mut inside.nav_place);
         swap(
             &mut self.parent_horizontal_flex,

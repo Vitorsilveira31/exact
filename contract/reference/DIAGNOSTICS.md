@@ -707,6 +707,37 @@ an `…` is a heading of level …: drop its `…`, or write `text … role="hea
 `Id` carrier must be `string` or `number`, found `…`
 ```
 
+### `syntax-inline-copies`
+
+```contract
+component App:
+  state on = false
+  view:
+    column:
+      Wrap(on=on):
+        Wrap(on=on):
+          Wrap(on=on):
+            Wrap(on=on):
+              Wrap(on=on):
+                Wrap(on=on):
+                  Wrap(on=on):
+                    text "leaf"
+component Wrap(on: bool):
+  slot
+  view:
+    column role="group" aria-label="wrap":
+      if on:
+        children
+        children
+      else:
+        children
+        children
+```
+
+```text
+12:21 [syntax-inline-copies] The page holds more than 4096 copies of this, because the calls around it draw `children` at several places: `Wrap`. Draw `children` at one place in each and put the conditions on what surrounds it
+```
+
 ### `syntax-inline-depth`
 
 ```text
@@ -6707,14 +6738,13 @@ component App:
 ### `lower-fn-depth`
 
 ```text
-`…` expands too deeply
+… calls go more than … deep. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: move shared work into a `derive`
-`…` expands past … calls: move shared work into a `derive`
+… expands past …. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-font-duplicate`

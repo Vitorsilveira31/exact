@@ -298,10 +298,22 @@ fn seeded_windows_inputs_reject_another_app_and_unsupported_resources() {
     let source = app.join("app.contract");
     std::fs::write(&source, "invalid").unwrap();
     assert!(input(&app).unwrap_err().contains("app.contract:"));
-    let clicks = "component Hello:\n  state n = 0\n  action add(e: MouseEvent):\n    n = e.detail\n  view:\n    button aria-label=\"Add\" press=add:\n      text `${n}`\n";
-    std::fs::write(&source, clicks).unwrap();
-    contract::compile(clicks).unwrap();
-    assert!(input(&app).unwrap_err().contains("mouse-detail-target"));
+    let alert = r#"component Hello:
+  state muted = false
+  view:
+    column:
+      button commandfor="ask" command="show-modal":
+        text "Ask"
+      dialog id="ask" role="alertdialog" aria-labelledby="title":
+        text "Delete the file?" id="title"
+        input type="checkbox" bind=muted aria-label="Do not ask again"
+        button commandfor="ask" command="close":
+          text "Cancel"
+"#;
+    std::fs::write(&source, alert).unwrap();
+    contract::compile(alert).unwrap();
+    let refused = input(&app).unwrap_err();
+    assert!(refused.contains("cannot show a checkbox"), "{refused}");
     let themed = r#"theme:
   brand="oklch(0 0 0)"
 component Hello:

@@ -247,6 +247,9 @@ fn reversing_keyed_siblings_reorders_existing_views() {
 #[path = "package/mod.rs"]
 mod package;
 
+#[path = "control/mod.rs"]
+mod control;
+
 #[test]
 fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
     let source = check_viewport(&[

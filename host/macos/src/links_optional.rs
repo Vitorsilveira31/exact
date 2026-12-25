@@ -506,13 +506,14 @@ struct MacSectionHeaders {
   owner.scrollWheel(with: event)
   return true
 }"#], "false";
-        "scriptAppScroll(_ host: SessionView, _ id: UInt32, _ offset: Double) -> Bool" => [r#"{
+        "scriptAppScroll(_ host: SessionView, _ id: UInt32, _ offset: Double, relative: Bool = false) -> Bool" => [r#"{
   guard let scroll = host.views[id] as? SceneScrollView else { return false }
   if !scroll.isLiveScrolling { scroll.beginScrollGesture() }
   let axis = scroll.mainAxis()
   scroll.acceptScrollRequest(axis.across ? 1 : 2)
-  let clamped = max(0, min(axis.maximum, offset))
-  let pt = axis.across ? NSPoint(x: clamped, y: 0) : NSPoint(x: 0, y: clamped)
+  let clamped = max(0, min(axis.maximum, relative ? axis.offset + offset : offset))
+  let other = relative ? axis.position : .zero
+  let pt = axis.across ? NSPoint(x: clamped, y: other.y) : NSPoint(x: other.x, y: clamped)
   scroll.contentView.scrollToPosition(pt)
   scroll.reflectScrolledClipView(scroll.contentView)
   host.enqueueMacScroll(scroll, allowQuiet: true, interactive: true)
