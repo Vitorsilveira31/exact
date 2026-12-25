@@ -114,6 +114,8 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
+        full_dates: plan.has_full_dates(),
+        first_day: exact_origin_state::time::reads_first_day(plan),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -308,8 +310,14 @@ fn link_product<const EMIT: bool>(
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
     }
+    if module_development || p.has_full_dates() {
+        out.push_str(exact_plan::code_links::FULL_DATES);
+    }
     if module_development || uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
+    }
+    if module_development || exact_origin_state::time::reads_first_day(p) {
+        out.push_str(exact_plan::code_links::FIRST_DAY);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);

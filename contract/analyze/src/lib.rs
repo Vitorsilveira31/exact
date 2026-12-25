@@ -259,7 +259,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     for (ci, c) in file.components.iter().enumerate() {
         let ct = &types.components[ci];
         let scoped = if ci == 0 { &expanded.root } else { c };
-        let scope = types.component_scope(scoped, ct);
+        let scope = types.component_scope(scoped, ct).for_probe();
         errors.extend(check_tasks(c));
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,

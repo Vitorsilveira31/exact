@@ -1054,7 +1054,7 @@ fn admit_appkit_matches_emit_appkit_and_tracks_svg_rect_dimensions() {
 }
 
 #[test]
-fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
+fn only_an_app_that_follows_the_regional_settings_samples_them() {
     let app = tempfile::tempdir().unwrap();
     let strings = app.path().join("strings");
     std::fs::create_dir(&strings).unwrap();
@@ -1077,6 +1077,10 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
     assert!(formatted.texts.is_empty() && formatted.format.is_some());
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let clock = contract::compile(clock_source).unwrap();
+    let weekly = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1084,6 +1088,7 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
             (&clock, false),
             (&localized, true),
             (&formatted, true),
+            (&weekly, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();

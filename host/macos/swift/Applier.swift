@@ -269,6 +269,7 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
+    captureAppListRows(self, revision)
     accessibilityRoots += try snapshot.apply(revision)
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | tables

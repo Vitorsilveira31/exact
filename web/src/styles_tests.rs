@@ -1113,6 +1113,74 @@ theme
     }
 }
 
+/// Only a hint whose colour differs between fields or turns costs a property, and only a turn
+/// costs a script.
+#[test]
+fn a_hint_pays_for_the_colours_it_can_take() {
+    let hint = |color: &str| {
+        crate::expr_tests::build(&format!(
+            r##"component App:
+  view:
+    column:
+      for tone in ["#112233", "#445566"] key=tone:
+        input placeholder="Example" aria-label=tone:
+          ::placeholder:
+            color={color}
+"##
+        ))
+        .unwrap()
+    };
+    let fixed = hint("\"#385169\"");
+    assert!(
+        fixed.contains("::placeholder{color:#385169ff;opacity:1}"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("--exact-placeholder"), "{fixed}");
+    let rows = hint("tone");
+    for css in [
+        "::placeholder{color:var(--exact-placeholder,revert);opacity:1}",
+        "--exact-placeholder:#112233ff",
+        "--exact-placeholder:#445566ff",
+    ] {
+        assert!(rows.contains(css), "{css} in {rows}");
+    }
+    let cleared = hint("(tone == \"#112233\" ? \"unset\" : tone)");
+    assert_eq!(
+        cleared.matches("--exact-placeholder:").count(),
+        1,
+        "{cleared}"
+    );
+    for page in [fixed, rows, cleared] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+}
+
+/// An action with two writes needs turns, which a look of a button or a hint selects by itself.
+#[test]
+fn a_look_that_follows_state_takes_two_writes() {
+    for control in [
+        "button \"Look\" press=check appearance=\"none\":\n        :active:",
+        "input placeholder=\"Example\" aria-label=\"Name\":\n        ::placeholder:",
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r##"component App:
+  state invalid = false
+  state count = 0
+  action check:
+    count = count + 1
+    invalid = !invalid
+  view:
+    column:
+      {control}
+          color=(invalid ? "#BC002D" : "#385169")
+      button "Check" press=check
+"##
+        ))
+        .unwrap();
+        assert!(page.contains("#bc002dff"), "{control}: {page}");
+    }
+}
+
 /// `:active` takes the authored opacity and scale. A press eases, and the element's own
 /// `transition` outranks that rule.
 #[test]

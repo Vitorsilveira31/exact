@@ -93,6 +93,29 @@ pub fn calendar_add(key: &str, n: f64, unit: CalendarUnit) -> Option<String> {
         .then(|| alloc::format!("{y:04}-{m:02}-{d:02}"))
 }
 
+/// The Unix second at which the clocks of a zone show `day` at `time`, an `HH:MM` text. `None` for
+/// a local time that they skip or show twice. `offset` gives the seconds east of UTC at an instant.
+pub fn timestamp_at(day: &str, time: &str, offset: impl Fn(i64) -> Option<i64>) -> Option<i64> {
+    let &[h1, h2, b':', m1, m2] = time.as_bytes() else {
+        return None;
+    };
+    let below = |tens: u8, ones: u8, limit: i64| {
+        let (tens, ones) = (tens.wrapping_sub(b'0'), ones.wrapping_sub(b'0'));
+        let n = i64::from(tens) * 10 + i64::from(ones);
+        (tens <= 9 && ones <= 9 && n < limit).then_some(n)
+    };
+    let wall = iso_day(day)? * 86_400 + below(h1, h2, 24)? * 3600 + below(m1, m2, 60)? * 60;
+    // The clocks have the offset of the day before or that of the day after.
+    let shown = |near| {
+        let at = wall - offset(near)?;
+        (offset(at)? == wall - at).then_some(at)
+    };
+    match (shown(wall - 86_400), shown(wall + 86_400)) {
+        (Some(first), Some(second)) => (first == second).then_some(first),
+        (first, second) => first.or(second),
+    }
+}
+
 /// The first and last wall times a date or time is formatted at:
 /// 0001-01-01T00:00 and 9999-12-31T23:59:59.999 (LLP 1054.000.003 D7).
 const FIRST_WALL_MS: f64 = -62_135_596_800_000.0;

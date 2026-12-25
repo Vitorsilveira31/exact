@@ -303,6 +303,10 @@ fn fixed_and_inert_offsets_keep_the_direct_counter_script() {
         ),
         (r#"utcOffsetAt(at + 100, "America/New_York") ?? 0"#, "-300"),
         (r#"utcOffsetAt(0, "Z") ?? 22"#, "22"),
+        (
+            r#"timestampAt("2026-03-08", "05:00", "America/New_York") ?? 0"#,
+            "1772960400000",
+        ),
     ] {
         let html = build(&counter.replace("OFFSET", lookup)).unwrap();
         assert!(html.contains(&format!(">0 {value}<")), "{lookup}");
@@ -346,7 +350,46 @@ pub(super) fn offset_pages() -> serde_json::Value {
         names.map(|name| format!(r#"utcOffsetAt(1772944200000, flag ? "{name}" : "UTC") ?? 1"#));
     let literal = offset_page(&calls.join("} ${"));
     assert!(!literal["html"].as_str().unwrap().contains("$zones"));
-    serde_json::json!({"branches": branches, "names": [literal, offset_page(&changing.join("} ${"))]})
+    let times = [
+        ("2026-03-07", "05:00", "America/New_York"),
+        ("2026-03-08", "05:00", "america/new_york"),
+        ("2026-10-31", "05:00", "America/New_York"),
+        ("2026-11-01", "05:00", "America/New_York"),
+        // The clocks skip the first of these and show the second twice.
+        ("2026-03-08", "02:30", "America/New_York"),
+        ("2026-11-01", "01:30", "America/New_York"),
+        ("2026-03-08", "01:59", "America/New_York"),
+        ("2026-03-08", "03:00", "America/New_York"),
+        ("2026-11-01", "00:59", "America/New_York"),
+        ("2026-11-01", "02:00", "America/New_York"),
+        ("1800-01-01", "00:00", "America/New_York"),
+        // Samoa had no December 30 in 2011.
+        ("2011-12-30", "12:00", "Pacific/Apia"),
+        ("2011-12-31", "12:00", "Pacific/Apia"),
+        ("0001-01-01", "00:00", "UTC"),
+        ("9999-12-31", "23:59", "UTC"),
+        ("2026-02-29", "05:00", "UTC"),
+        ("2026-03-07", "24:00", "UTC"),
+        ("2026-03-07", "05:60", "UTC"),
+        ("2026-03-07", "5:00", "UTC"),
+        ("2026-03-07", "05:00", "Mars/Olympus"),
+    ];
+    let fixed = times.map(|(day, time, zone)| {
+        format!(r#"timestampAt(flag ? "2026-07-01" : "{day}", "{time}", "{zone}") ?? 1"#)
+    });
+    let named = times.map(|(day, time, zone)| {
+        format!(r#"timestampAt("{day}", "{time}", flag ? "UTC" : "{zone}") ?? 1"#)
+    });
+    let instants = [fixed, named].map(|calls| offset_page(&calls.join("} ${")));
+    let label = instants[0]["labels"][0].as_str().unwrap();
+    let expected = "false 1772877600000 1772960400000 1793437200000 1793527200000 1 1 ";
+    assert!(label.starts_with(expected), "{label}");
+    let names = [
+        vec![literal, offset_page(&changing.join("} ${"))],
+        instants.into(),
+    ]
+    .concat();
+    serde_json::json!({"branches": branches, "names": names})
 }
 
 fn offset_page(expression: &str) -> serde_json::Value {

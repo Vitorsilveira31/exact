@@ -1,14 +1,19 @@
 import UIKit
 
-// UIKit can ask about the first replacement before it installs the mark.
-// Keep only the extents outside the edit, never a copy of the field's text.
-private struct FieldReplacement {
-  static let key = unsafeBitCast(FieldReplacement.self, to: UnsafeRawPointer.self)
-  let start: Int
-  let tail: Int
-  let removed: Int
-  var observer: CFRunLoopObserver?
-  var correcting = false
+// UIKit's Undo steps name the ranges UIKit itself inserted. Shortening such a text afterwards
+// leaves a step that reaches past its end, and Undo then ends the app. So the limit acts first:
+// here on a key or a replacement, in `FieldPaste.swift` on a paste, and in `limitMark` on a
+// composition that is about to be committed.
+private enum FieldEdit {
+  // What UIKit may insert next, by its distance from both ends of the text, and the text before.
+  case inserting(start: Int, tail: Int, before: String?)
+  case correcting
+  // The text that was left when a key did not fit.
+  case refused(String)
+  // An Undo or Redo is running. It began with a text that fits.
+  case restoring
+
+  static let key = unsafeBitCast(FieldEdit.self, to: UnsafeRawPointer.self)
 }
 
 /// `maxlength` in UTF-16 code units. Only a plan that sets it has the member.
@@ -17,81 +22,117 @@ private struct FieldReplacement {
 }
 
 extension SessionView {
+  func lengthLimit(_ input: TextInputView) -> Int? {
+    let row: ExactSceneFieldHints? = snapshot?.row(UInt32(clamping: input.tag), .fieldhints)
+    return fieldLimit(row)
+  }
+
+  // With a proposal: whether UIKit may insert it. Without one: whether to report the change.
   func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {
-    let id = UInt32(clamping: input.tag)
-    let key = FieldReplacement.key
-    let edit = objc_getAssociatedObject(input, key) as? FieldReplacement
-    if edit?.correcting == true { return proposal != nil }
-    func remember(_ change: FieldReplacement?) { rememberReplacement(input, change) }
-    let row: ExactSceneFieldHints? = snapshot?.row(id, .fieldhints)
-    guard let limit = fieldLimit(row) else {
-      if edit != nil { remember(nil) }
+    let edit = objc_getAssociatedObject(input, FieldEdit.key) as? FieldEdit
+    if case .correcting = edit { return proposal != nil }
+    guard let limit = lengthLimit(input) else {
+      if edit != nil { forgetFieldLength(input) }
       return true
     }
+    let whole = input.textInputText
+    let length = whole.utf16.count
+    let restores = restoresText(input)
     if let (range, text) = proposal {
-      // Unmark and the following space can arrive in the same turn.
-      var range = range
-      if edit?.observer != nil, input.textInputText.utf16.count > limit {
-        textInputDidEdit(input)
-        range = input.textInputSelection ?? range
+      let room = limit - length + range.length
+      if restores {
+        if length <= limit { remember(input, .restoring) }
+        return true
       }
-      let start = range.location
-      let tail = input.textInputText.utf16.count - NSMaxRange(range)
-      if !text.isEmpty && start + tail + text.utf16.count > limit {
-        remember(FieldReplacement(start: start, tail: tail, removed: range.length))
-      } else if edit != nil {
-        remember(nil)
+      // UIKit can end a composition in an editor of its own without a report.
+      if case .inserting(_, _, nil) = edit, length > limit {
+        settleFieldLength(input)
+        if input.textInputText != whole { return false }
       }
-      return true
+      if text.isEmpty || text.utf16.count <= room {
+        if edit != nil { forgetFieldLength(input) }
+        return true
+      }
+      var refused = false
+      if case .refused(whole) = edit { refused = true }
+      if text.utf16.count == 1, mayCompose(input, refused: refused) {
+        remember(
+          input,
+          .inserting(start: range.location, tail: length - NSMaxRange(range), before: whole))
+        return true
+      }
+      let kept = fitting(text, room)
+      if !kept.isEmpty || range.length > 0, let target = input.textInputRange(range) {
+        forgetFieldLength(input)
+        input.replace(target, withText: kept)
+      }
+      return false
+    }
+    if restores, let undo = input.undoManager {
+      guard case .restoring = edit, length > limit else {
+        forgetFieldLength(input)
+        return true
+      }
+      // A key that was cut left two steps: the key and the cut. Take both together.
+      let back = undo.isUndoing
+      DispatchQueue.main.async { [weak self, weak input] in
+        guard let self, let input, self.views[UInt32(clamping: input.tag)] === input,
+          let limit = self.lengthLimit(input), input.textInputText.utf16.count > limit
+        else { return }
+        self.forgetFieldLength(input)
+        if back ? undo.canUndo : undo.canRedo {
+          back ? undo.undo() : undo.redo()
+        } else {
+          self.textInputDidEdit(input)
+        }
+      }
+      return false
     }
     if let mark = input.markedTextRange {
       let start = input.offset(from: input.beginningOfDocument, to: mark.start)
       let tail = input.offset(from: mark.end, to: input.endOfDocument)
-      // Removing a mark alone may produce neither a change nor a selection callback.
-      let generation = snapshot?.node(id)?.generation
-      let observer = CFRunLoopObserverCreateWithHandler(
-        nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
-      ) { [weak self, weak input] observer, _ in
-        if let self, let input, self.views[id] === input,
-          self.snapshot?.node(id)?.generation == generation
-        {
-          guard input.markedTextRange == nil else { return }
-          self.textInputDidEdit(input)
-        }
-        CFRunLoopObserverInvalidate(observer)
-      }
-      remember(FieldReplacement(start: start, tail: tail, removed: 0, observer: observer))
-      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      remember(input, .inserting(start: start, tail: tail, before: nil))
       return true
     }
-    guard var edit else { return true }
-    defer { remember(nil) }
-    let value = input.textInputText as NSString
-    let end = value.length - edit.tail
-    var cut = max(edit.start, limit - edit.tail)
-    guard cut < end else { return true }
-    if cut > edit.start && (0xDC00...0xDFFF).contains(value.character(at: cut)) { cut -= 1 }
-    guard let range = input.textInputRange(NSRange(location: cut, length: end - cut)) else {
-      return false
+    guard case .inserting(let start, let tail, let before) = edit else { return true }
+    forgetFieldLength(input)
+    guard start + tail <= length else { return true }
+    let inserted = NSRange(location: start, length: length - tail - start)
+    let kept = fitting((whole as NSString).substring(with: inserted), limit - start - tail)
+    guard kept.utf16.count < inserted.length, let target = input.textInputRange(inserted) else {
+      return true
     }
-    edit.correcting = true
-    remember(edit)
-    input.replace(range, withText: "")
-    return edit.observer != nil || edit.removed > 0 || cut > edit.start
+    // Replacing the whole insertion keeps UIKit's own Undo step inside the text.
+    remember(input, .correcting)
+    input.replace(target, withText: kept)
+    let left = input.textInputText
+    remember(input, .refused(left))
+    return left != before
   }
 
-  private func rememberReplacement(_ input: TextInputView, _ change: FieldReplacement?) {
-    let key = FieldReplacement.key
-    let edit = objc_getAssociatedObject(input, key) as? FieldReplacement
-    edit?.observer.map(CFRunLoopObserverInvalidate)
-    objc_setAssociatedObject(input, key, change, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  // Some keyboards build a character from several keys. The first key can start marked text, and
+  // a later one can replace the character before it. Only the result shows whether that fits.
+  // A Korean or Vietnamese keyboard does not see that its key was cut and would next replace the
+  // character before it, so it gets one such key at a full field.
+  private func mayCompose(_ input: TextInputView, refused: Bool) -> Bool {
+    guard let mode = input.textInputMode?.primaryLanguage else { return !refused }
+    let language = Locale.Language(identifier: mode)
+    switch language.languageCode {
+    case .chinese, .japanese: return true
+    case .vietnamese: return !refused
+    default: return !refused && language.script != .latin
+    }
   }
 
-  // Return or the end of editing can come before the run loop settles an unmarked composition.
+  private func remember(_ input: TextInputView, _ edit: FieldEdit?) {
+    objc_setAssociatedObject(input, FieldEdit.key, edit, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  // UIKit makes the editor of a header search and of a prompt, so `limitMark` does not reach
+  // them. Return or the end of editing can come before UIKit reports their commit.
   func settleFieldLength(_ input: TextInputView) {
-    let edit = objc_getAssociatedObject(input, FieldReplacement.key) as? FieldReplacement
-    guard edit?.observer != nil, input.markedTextRange == nil,
-      let node = snapshot?.node(UInt32(clamping: input.tag))
+    guard case .inserting(_, _, nil) = objc_getAssociatedObject(input, FieldEdit.key) as? FieldEdit,
+      input.markedTextRange == nil, let node = snapshot?.node(UInt32(clamping: input.tag))
     else { return }
     // The change event reads the field. An input handler needs the corrected text.
     if textInputIsChangeOnly(node.flags) {
@@ -102,5 +143,17 @@ extension SessionView {
   }
 
   // The limit does not apply to a value that the app assigns.
-  func forgetFieldLength(_ input: TextInputView) { rememberReplacement(input, nil) }
+  func forgetFieldLength(_ input: TextInputView) { remember(input, nil) }
+}
+
+extension TextInputView {
+  // Shorten a composition while it is still marked: UIKit then commits, and undoes, what fits.
+  func limitMark(_ mark: (String, NSRange) -> Void) {
+    guard let range = markedTextRange, let text = text(in: range),
+      let limit = textInputHost?.lengthLimit(self)
+    else { return }
+    let kept = fitting(text, limit - textInputText.utf16.count + text.utf16.count)
+    guard kept.utf16.count < text.utf16.count else { return }
+    mark(kept, NSRange(location: kept.utf16.count, length: 0))
+  }
 }

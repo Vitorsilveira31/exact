@@ -115,5 +115,106 @@ extension ExactMacAppDelegate {
     check(editor.textStorage!.length == 4, "a moved picture became text")
     undo(album, "one undo returns the pictures")
     undo(swapped, "one undo removes the pictures")
+
+    let handle = editor.subviews.compactMap { $0 as? MacBlockHandle }.first!
+    check(
+      !area("plain").subviews.contains { $0 is MacBlockHandle }
+        && area("plain").textContainerOrigin.x < 28, "a plain field has a gutter")
+    func line(_ part: String) -> NSRect {
+      let screen = editor.firstRect(forCharacterRange: range(part), actualRange: nil)
+      return editor.convert(window.convertFromScreen(screen), from: nil)
+    }
+    func event(_ type: NSEvent.EventType, _ at: NSPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: editor.convert(at, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    func beside(_ part: String) -> Bool {
+      !handle.isHidden && abs(handle.frame.midY - line(part).midY) < 3
+        && handle.frame.minX >= 0 && handle.frame.maxX <= line(part).minX
+    }
+    func hover(_ at: NSPoint) {
+      host.updatePointerTarget(windowPoint: editor.convert(at, to: nil))
+    }
+    /// Hovers a line, then moves the pressed handle to a point. Nil releases it in place.
+    /// The handle stands beside the first line of the block.
+    func grab(_ part: String, _ to: NSPoint?, first: String? = nil, escape: Bool = false) {
+      hover(NSPoint(x: 200, y: line(part).midY))
+      check(beside(first ?? part), "no handle beside \(first ?? part)")
+      let start = NSPoint(x: handle.frame.midX, y: handle.frame.midY)
+      check(
+        editor.hitTest(editor.convert(start, to: editor.superview)) === handle,
+        "the text takes the press of its handle")
+      hover(start)
+      check(beside(first ?? part) && host.currentCursor == .openHand, "no hand on the handle")
+      if let to { NSApp.postEvent(event(.leftMouseDragged, to), atStart: false) }
+      if escape {
+        let key = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+          charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        NSApp.postEvent(key, atStart: false)
+      }
+      NSApp.postEvent(event(.leftMouseUp, to ?? start), atStart: false)
+      handle.mouseDown(with: event(.leftMouseDown, start))
+      while NSApp.nextEvent(
+        matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil
+      {}
+    }
+    window.makeFirstResponder(nil)
+    let first = NSPoint(x: 200, y: line("Weekly").minY + 1)
+    grab("runs", first, escape: true)
+    grab("runs", NSPoint(x: 200, y: editor.visibleRect.maxY + 60))
+    for near in [-5, 5] { grab("runs", NSPoint(x: 200, y: line("runs").midY + CGFloat(near))) }
+    check(
+      editor.string == swapped && window.firstResponder !== editor && text("edits") == "\(edits)",
+      "a cancelled drag changed the editor")
+    grab("runs", first)
+    edits += 1
+    let dropped = [runs, review, list].joined(separator: "\n\n")
+    until("a drop moves the block") {
+      text("draft") == dropped && text("edits") == "\(edits)" && macEditsSettled(host)
+    }
+    check(
+      window.firstResponder === editor && editor.selectedRange() == range(runs),
+      "the dropped block is not selected")
+    undo(swapped, "one undo removes the drop")
+
+    var menu: [String] = []
+    let opened = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+    ) { note in
+      let shown = note.object as! NSMenu
+      menu = shown.items.filter(\.isEnabled).map(\.title)
+      RunLoop.main.perform(inModes: [.eventTracking]) { shown.cancelTracking() }
+    }
+    grab("Sam", nil, first: "Buy")
+    NotificationCenter.default.removeObserver(opened)
+    check(menu == ["Move Block Up", "Move Block Down"], "the handle opened \(menu)")
+    check(editor.selectedRange() == range(list), "the handle did not select its block")
+
+    let scroll = editor.enclosingScrollView!
+    let height = scroll.frame.height
+    scroll.frame.size.height = line("runs").minY - 8
+    let above = scroll.contentView.bounds.minY
+    grab("Weekly", NSPoint(x: 200, y: editor.visibleRect.maxY - 2), escape: true)
+    check(scroll.contentView.bounds.minY > above, "a drag at the edge did not scroll")
+    scroll.frame.size.height = height
+    scroll.contentView.scroll(to: .zero)
+
+    editor.setSelectedRange(NSRange(location: 3, length: 0))
+    host.leavePointer()
+    check(beside("Weekly"), "no handle at the caret")
+    window.makeFirstResponder(nil)
+    until("the handle stayed in an unfocused editor") { handle.isHidden }
+    window.makeFirstResponder(editor)
+    let none = NSRange(location: NSNotFound, length: 0)
+    editor.setMarkedText(
+      "ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+    hover(NSPoint(x: 10, y: line("Sam").midY))
+    check(
+      handle.isHidden && editor.hasMarkedText() && window.firstResponder === editor,
+      "the pointer in the gutter ended a composition")
   }
 }

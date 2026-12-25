@@ -254,11 +254,18 @@ final class SessionView: UIView {
 
 #if UNPADDED
 extension SessionView {
-  typealias PlatformTextField = UITextField
+  typealias PlatformTextField = LimitedTextField
   @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}
   @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }
 }
 #endif
+
+final class Keyboard: UITextInputMode {
+  var language = "en-US"
+  var sendsEdits = false
+  var splitsKey = false
+  override var primaryLanguage: String? { language }
+}
 
 @MainActor
 @main
@@ -294,122 +301,273 @@ struct Runner {
     return h
   }
 
-  static func limits(_ field: UITextField) {
-    let host = SessionView()
+  // This program has no keyboard, so each check names the language of the one it stands for.
+  static let keyboard = Keyboard()
+  static func installKeyboard() {
+    let mode: @convention(block) (UIResponder) -> UITextInputMode? = { _ in keyboard }
+    class_replaceMethod(
+      UITextField.self, #selector(getter: UIResponder.textInputMode),
+      imp_implementationWithBlock(mode), "@@:")
+    // UIKit sends a field's changes through UIApplication, which this program does not have.
+    let send: @convention(block) (UITextField, Selector, NSObject?, UIEvent?) -> Void = {
+      field, action, target, _ in
+      guard keyboard.sendsEdits else { return }
+      if keyboard.splitsKey {
+        keyboard.splitsKey = false
+        field.undoManager!.endUndoGrouping()
+        field.undoManager!.beginUndoGrouping()
+      }
+      target?.perform(action, with: field)
+    }
+    class_replaceMethod(
+      UITextField.self, #selector(UIControl.sendAction(_:to:for:)),
+      imp_implementationWithBlock(send), "v@::@@")
+  }
+
+  // UIKit asks before it inserts, marks or pastes. The harness follows the order it uses.
+  static func limits(_ window: UIWindow, _ field: UITextField) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
     let snap = host.snapshot!
-    snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldInput)
+    let flags = SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldInput
+    snap.nodes[1] = makeNode(1, flags: flags)
     snap.hints[1] = makeHints(1, keyboard: 0, returnkey: 0, search: 0)
     field.tag = 1
     host.views[1] = field
     host.addSubview(field)
     installEditor(host, field)
-    func insert(_ text: String, marked: Bool = false) {
-      let range = field.textInputSelection!
-      check(host.textField(field, shouldChangeCharactersIn: range, replacementString: text),
-        "UIKit must be able to mark the proposed text")
-      let before = host.postedTexts.count
-      let original = field.text
-      if marked {
-        field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
-      } else {
-        field.insertText(text)
-      }
-      if before == host.postedTexts.count && original != field.text { host.edit(field) }
+    func start(_ text: String, _ limit: Int, _ selection: NSRange? = nil) {
+      snap.hints[1]!.max_length_plus_one = UInt32(limit + 1)
+      host.forgetFieldLength(field)
+      field.text = text
+      field.selectedTextRange = field.textInputRange(
+        selection ?? NSRange(location: text.utf16.count, length: 0))
+      check(field.isFirstResponder || field.becomeFirstResponder(), "the field did not focus")
+      field.undoManager?.removeAllActions()
+      host.postedTexts.removeAll()
     }
-    snap.hints[1]!.max_length_plus_one = 5
-    field.text = "a12z"
-    field.selectedTextRange = field.textInputRange(NSRange(location: 1, length: 2))
-    insert("x😀")
-    check(field.text == "axz" && host.postedTexts.last?.1 == "axz", "paste must keep the suffix")
-    insert("😀")
-    check(field.text == "axz" && host.postedTexts.count == 1, "a refused insertion must post nothing")
-    field.text = "abcd"
-    field.selectedTextRange = field.textInputRange(NSRange(location: 2, length: 1))
-    insert("😀")
-    check(field.text == "abd" && host.postedTexts.last?.1 == "abd" && host.postedTexts.count == 2,
-      "a replacement must delete the selection even when no scalar fits")
+    func report(_ change: () -> Void) {
+      let (before, old) = (host.postedTexts.count, field.text)
+      change()
+      if before == host.postedTexts.count && old != field.text { host.edit(field) }
+    }
+    func type(_ text: String) {
+      let range = field.textInputSelection!
+      let marked = field.markedTextRange != nil
+      report {
+        if host.textField(field, shouldChangeCharactersIn: range, replacementString: text) {
+          field.insertText(text)
+        } else {
+          check(!marked, "a composition must take every key")
+        }
+      }
+    }
+    func mark(_ text: String) {
+      report {
+        field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+      }
+    }
+    func paste(_ text: String) -> NSRange {
+      let end = host.textPasteConfigurationSupporting(
+        field, performPasteOf: NSAttributedString(string: text), to: field.selectedTextRange!)
+      if field.text != host.postedTexts.last?.1 { host.edit(field) }
+      return NSRange(
+        location: field.offset(from: field.beginningOfDocument, to: end.start),
+        length: field.offset(from: end.start, to: end.end))
+    }
+    func posts(_ expected: [String], _ reason: String) {
+      let posted = host.postedTexts.map { $0.1 }
+      check(posted == expected && (expected.isEmpty || field.text == expected.last),
+        "\(reason): \(posted), \(field.text ?? "")")
+    }
 
-    snap.hints[1]!.max_length_plus_one = 3
-    field.text = ""
-    insert("nihao", marked: true)
-    check(field.text == "nihao" && field.markedTextRange != nil, "leave the first candidate intact")
-    insert("你好啊")
-    check(field.text == "你好" && field.markedTextRange == nil && host.postedTexts.last?.1 == "你好",
-      "limit the committed text before posting")
+    start("abcd", 4)
+    type("x")
+    posts([], "a key that does not fit must post nothing")
+    check(field.undoManager?.canUndo == false, "a key that does not fit must leave no Undo step")
+    start("a12z", 4, NSRange(location: 1, length: 2))
+    type("x😀")
+    posts(["axz"], "a replacement must keep the part that fits")
+    start("abcd", 4, NSRange(location: 2, length: 1))
+    type("😀")
+    posts(["abd"], "a replacement must delete the selection even when no scalar fits")
+
+    // Only a field that can refuse or shorten a paste takes it over from UIKit.
+    start("abcd", 5, NSRange(location: 1, length: 2))
+    host.fieldFace(1)
+    check(field.pasteDelegate === host, "a limited field must insert its own paste")
+    let pasted = paste("XYZW")
+    posts(["aXYZd"], "a paste must keep the part that fits")
+    check(pasted == NSRange(location: 1, length: 3), "report the pasted range")
+    start("abcd", 4)
+    check(paste("X").length == 0 && field.text == "abcd", "a full field must take no paste")
+    // UIKit's own paste, then its Undo and Redo.
+    func pasteAndUndo(
+      _ limit: Int, _ pasted: String, _ reason: String, after change: () -> Void = {}
+    ) {
+      start("ab", limit)
+      host.fieldFace(1)
+      field.paste(itemProviders: [NSItemProvider(object: "XYZW" as NSString)])
+      let deadline = Date(timeIntervalSinceNow: 5)
+      while field.text != pasted && deadline.timeIntervalSinceNow > 0 {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      check(field.text == pasted, "\(reason): pasted \(field.text ?? "")")
+      change()
+      field.undoManager?.undo()
+      check(field.text == "ab", "\(reason): Undo left \(field.text ?? "")")
+      field.undoManager?.redo()
+      check(field.text == pasted, "\(reason): Redo left \(field.text ?? "")")
+    }
+    pasteAndUndo(4, "abXY", "undo a paste that was cut")
+    pasteAndUndo(9, "abXYZW", "undo a paste that fits")
+    pasteAndUndo(4, "abXY", "undo a paste that made its field read-only") {
+      snap.nodes[1] = makeNode(1, flags: flags | SceneFlag.fieldReadonly)
+      host.fieldFace(1)
+    }
+    snap.nodes[1] = makeNode(1, flags: flags)
+    snap.hints[1]!.max_length_plus_one = 0
+    host.fieldFace(1)
+    check(field.pasteDelegate == nil, "a field that takes every edit must keep UIKit's paste")
+    start("abcd", 9)
+    snap.hints[1]!.max_length_plus_one = 0
+    snap.nodes[1] = makeNode(1, flags: flags | SceneFlag.fieldReadonly)
+    host.fieldFace(1)
+    check(field.pasteDelegate === host && paste("X").length == 0 && field.text == "abcd",
+      "a read-only field must take no paste")
+    snap.nodes[1] = makeNode(1, flags: flags)
+
+    // The first key of a composition arrives before any mark, also in a full field.
+    keyboard.language = "zh-Hans"
+    start("ab", 2)
+    check(
+      host.textField(
+        field, shouldChangeCharactersIn: field.textInputSelection!, replacementString: "n"),
+      "a full field must let a composition start")
+    // A Korean keyboard would replace the character before a key that was cut.
+    keyboard.language = "ko-KR"
+    start("가나", 2)
+    type("ㄷ")
+    check(field.text == "가나", "a full field must cut a letter that does not compose")
+    type("ㄹ")
+    check(field.text == "가나", "a full field must keep its last syllable")
+    // A vowel takes the final consonant out of the syllable before it.
+    start("", 2)
+    for key in ["가", "난"] { type(key) }
+    check(
+      host.textField(
+        field, shouldChangeCharactersIn: field.textInputSelection!, replacementString: "ㅏ"),
+      "a full field must let a syllable change")
+    // The Undo step of a real key is closed before UIKit reports the change.
+    let undo = field.undoManager!
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    undo.groupsByEvent = false
+    undo.beginUndoGrouping()
+    keyboard.splitsKey = true
+    field.replace(field.textInputRange(NSRange(location: 1, length: 1))!, withText: "나나")
+    undo.endUndoGrouping()
+    undo.groupsByEvent = true
+    check(field.text == "가나" && host.postedTexts.last?.1 == "가나",
+      "report the syllable that a cut key changed: \(host.postedTexts.map { $0.1 })")
+    for restore in [undo.undo, undo.redo] {
+      restore()
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+      check(field.text!.utf16.count <= 2 && host.postedTexts.last?.1 == field.text,
+        "Undo and Redo must stop at a text that fits: \(field.text!)")
+    }
+    check(field.text == "가나", "Redo must return to the cut text: \(field.text!)")
+    keyboard.language = "en-US"
 
     for (original, candidate, limit, expected) in [
-      ("ab", "nihao", 2, "ab"), ("ab", "😀", 2, "ab"), ("", "hello", 3, "hel"),
+      ("ab", "nihao", 2, "ab"), ("ab", "😀", 2, "ab"), ("", "hello", 3, "hel"), ("a", "你好", 2, "a你"),
     ] {
-      for notify in [false, true] {
-        snap.hints[1]!.max_length_plus_one = UInt32(limit + 1)
-        field.text = original
-        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
-        host.postedTexts.removeAll()
-        insert(candidate, marked: true)
-        check(field.text == original + candidate && field.markedTextRange != nil, "keep the live mark")
-        field.unmarkText()
-        if notify { host.textInputDidChangeSelection(field) }
-        insert(" ")
-        check(field.text == expected && host.postedTexts.map { $0.1 } == [original + candidate, expected],
-          "settle the composition before the next edit")
-      }
+      start(original, limit)
+      mark(candidate)
+      check(field.text == original + candidate && field.markedTextRange != nil,
+        "keep the live mark")
+      // Without its memory of the mark, the field cannot cut the text after the commit.
+      host.forgetFieldLength(field)
+      report { field.unmarkText() }
+      check(field.text == expected && field.markedTextRange == nil && host.postedTexts.last?.1 == expected,
+        "commit what fits of a composition: \(host.postedTexts.map { $0.1 }), \(field.text ?? "")")
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      field.undoManager?.undo()
+      check(field.text == original, "Undo must remove a composition: \(field.text ?? "")")
+      field.undoManager?.redo()
+      check(field.text == expected, "Redo must return a composition: \(field.text ?? "")")
     }
+    start("", 3)
+    mark("nihao")
+    type("你好啊吗")
+    check(field.text == "你好啊" && field.markedTextRange == nil && host.postedTexts.last?.1 == "你好啊",
+      "limit the text that replaces a composition")
 
-    // Blur and Return can come before the run loop settles a composition that UIKit unmarked.
-    snap.hints[1]!.max_length_plus_one = 4
-    func compose() {
-      field.text = ""
-      host.postedTexts.removeAll()
-      insert("hello", marked: true)
-      field.unmarkText()
-    }
-    compose()
-    host.textFieldDidEndEditing(field)
-    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hello", "hel"],
-      "post the limited composition at the end of editing")
-    compose()
-    _ = host.textFieldShouldReturn(field)
-    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hello", "hel"],
-      "post the limited composition before Return")
-    compose()
+    start("", 3)
+    mark("hello")
     host.writeTextInput(1, field, "wxyz", from: nil, source: .assignment)
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
     check(field.text == "wxyz", "keep a longer assignment after a composition")
+
     snap.hints[1]!.editor_events = 2
-    compose()
+    start("", 3)
+    mark("hello")
+    report { field.unmarkText() }
     host.textInputDidChangeSelection(field)
-    // After a handled source, the run loop drains the main queue before it calls the observer.
-    var context = CFRunLoopSourceContext()
-    context.perform = { _ in }
-    let source = CFRunLoopSourceCreate(nil, 0, &context)!
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    CFRunLoopSourceSignal(source)
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-    CFRunLoopSourceInvalidate(source)
     check(host.completions == ["helhel"], "report the limited composition as completed")
     snap.hints[1]!.editor_events = 0
 
-    // UIKit can end editing in the same turn as the composition, before any callback.
     snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldChange)
-    snap.hints[1]!.max_length_plus_one = 4
-    field.text = ""
-    host.postedTexts.removeAll()
-    let start = NSRange(location: 0, length: 0)
-    check(host.textField(field, shouldChangeCharactersIn: start, replacementString: "hello"),
-      "UIKit must be able to mark the proposed text")
+    start("", 3)
     field.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
-    _ = host.acceptFieldLength(field, nil)
     field.unmarkText()
     let owner = snap.shown(ExactSceneTarget(revision: 1, node: 1, generation: 1))
     host.changeDrafts[1] = FieldChangeDraft(original: "", owner: owner, capture: FieldCapture())
     host.textInputDidEnd(field)
-    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hel"],
-      "limit the composition before the change event")
+    posts(["hel"], "limit the composition before the change event")
+    snap.nodes[1] = makeNode(1, flags: flags)
+
+    // UIKit makes the editor of a header search itself. It has none of our overrides.
+    let own = UISearchTextField(frame: field.frame)
+    own.tag = 1
+    host.addSubview(own)
+    host.views[1] = own
+    host.postedTexts.removeAll()
+    own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+    host.edit(own)
+    own.unmarkText()
+    host.textInputDidEnd(own)
+    check(own.text == "hel" && host.postedTexts.last?.1 == "hel",
+      "limit a composition in an editor of UIKit when editing ends: \(own.text ?? "")")
+    for (key, range) in [("", NSRange(location: 4, length: 1)), (" ", NSRange(location: 5, length: 0))] {
+      own.text = ""
+      own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+      host.edit(own)
+      own.unmarkText()
+      let accepted = host.textField(own, shouldChangeCharactersIn: range, replacementString: key)
+      check(!accepted && own.text == "hel",
+        "limit a composition in an editor of UIKit before the next edit: \(own.text ?? "")")
+    }
+    own.text = ""
+    own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+    host.edit(own)
+    own.unmarkText()
+    _ = host.textPasteConfigurationSupporting(
+      own, performPasteOf: NSAttributedString(string: "X"),
+      to: own.textInputRange(NSRange(location: 4, length: 1))!)
+    check(own.text == "hel",
+      "limit a composition in an editor of UIKit before a paste: \(own.text ?? "")")
+    host.removeFromSuperview()
   }
 
   static func main() {
-    limits(SessionView.PlatformTextField())
-    limits(SessionView.PlatformSearchField())
+    installKeyboard()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    keyboard.sendsEdits = true
+    limits(window, SessionView.PlatformTextField())
+    limits(window, SessionView.PlatformSearchField())
+    keyboard.sendsEdits = false
     for rtl in [false, true] {
       exercise(rtl)
       print("\(rtl ? "RTL" : "LTR") edits, drafts and adopted editors passed")
@@ -695,6 +853,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         ];
         let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
         source.push_str(include_str!("../../controls/FieldLength.swift"));
+        source.push_str(include_str!("../../controls/FieldPaste.swift"));
         source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../search/SearchField.swift"));
@@ -722,56 +881,102 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     let seeds = [
         (
             compile(
-                "unmark",
-                false,
-                Some(("if edit?.observer != nil,", "if false,")),
-            ),
-            "settle the composition before the next edit",
-        ),
-        (
-            compile(
-                "end",
+                "mark",
                 false,
                 Some((
-                    "  func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {\n",
-                    "  func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {\n    if proposal == nil, changeDrafts[1] != nil { return true }\n",
+                    "    guard kept.utf16.count < text.utf16.count else { return }\n",
+                    "    return;\n",
                 )),
             ),
-            "limit the composition before the change event",
+            "commit what fits of a composition",
         ),
         (
             compile(
-                "deliver",
+                "settle",
                 false,
                 Some((
-                    "      textInputDidEdit(input)\n    }\n  }",
-                    "      _ = acceptFieldLength(input, nil)\n    }\n  }",
+                    "guard case .inserting(_, _, nil)",
+                    "guard false, case .inserting(_, _, nil)",
                 )),
             ),
-            "post the limited composition at the end of editing",
+            "limit a composition in an editor of UIKit when editing ends",
         ),
         (
             compile(
-                "completion",
+                "next",
                 false,
-                Some(("      self.settleFieldLength(input)\n", "")),
+                Some(("        settleFieldLength(input)\n", "")),
             ),
-            "report the limited composition as completed",
-        ),
-        (
-            compile("return", false, Some(("    settleFieldLength(field)\n", ""))),
-            "post the limited composition before Return",
+            "limit a composition in an editor of UIKit before the next edit",
         ),
         (
             compile(
-                "assignment",
+                "pasted",
                 false,
-                Some(("{ rememberReplacement(input, nil) }", "{}")),
+                Some(("    settleFieldLength(input)\n    guard", "    guard")),
             ),
-            "keep a longer assignment after a composition",
+            "limit a composition in an editor of UIKit before a paste",
         ),
         (
-            compile("selection", false, Some(("edit.removed > 0", "false"))),
+            compile(
+                "syllable",
+                false,
+                Some(("return left != before", "return !kept.isEmpty")),
+            ),
+            "report the syllable that a cut key changed",
+        ),
+        (
+            compile(
+                "steps",
+                false,
+                Some(("if back ? undo.canUndo : undo.canRedo {", "if false {")),
+            ),
+            "Undo and Redo must stop at a text that fits",
+        ),
+        (
+            compile(
+                "key",
+                false,
+                Some((
+                    "text.utf16.count == 1, mayCompose(input, refused: refused)",
+                    "true",
+                )),
+            ),
+            "a key that does not fit must leave no Undo step",
+        ),
+        (
+            compile(
+                "paste",
+                false,
+                Some((
+                    "fitting(text.string, $0 -",
+                    "fitting(text.string, 99 + $0 -",
+                )),
+            ),
+            "a paste must keep the part that fits",
+        ),
+        (
+            compile("undo", false, Some((" || lengthLimit(input) != nil", ""))),
+            "a limited field must insert its own paste",
+        ),
+        (
+            compile(
+                "restore",
+                false,
+                Some(("$0.isUndoing || $0.isRedoing", "$0.isRedoing")),
+            ),
+            "undo a paste that made its field read-only",
+        ),
+        (
+            compile("readonly", false, Some(("!permitsEdit(flags) || ", ""))),
+            "a read-only field must take no paste",
+        ),
+        (
+            compile(
+                "selection",
+                false,
+                Some(("!kept.isEmpty || range.length > 0", "!kept.isEmpty")),
+            ),
             "a replacement must delete the selection",
         ),
         (
@@ -779,11 +984,11 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 "commit",
                 false,
                 Some((
-                    "let end = value.length - edit.tail",
-                    "let end = edit.observer == nil ? value.length - edit.tail : edit.start",
+                    "guard kept.utf16.count < inserted.length, let target",
+                    "guard false, let target",
                 )),
             ),
-            "limit the committed text",
+            "a full field must cut a letter that does not compose",
         ),
         (
             compile("hint", true, Some(("r.search != 0", "false"))),

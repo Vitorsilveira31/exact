@@ -575,6 +575,25 @@ pub(super) fn drop_unread_character(shapes: &mut Shapes) {
     }
 }
 
+const FIRST_DAY: &str = "firstDayOfWeek";
+
+/// The one field of the built-in clock record that needs a region's week.
+pub(super) fn is_first_day(shape: &str, field: &str) -> bool {
+    shape == "ExactTime" && field == FIRST_DAY
+}
+
+/// Without a read the clock has no such field, as with [`drop_unread_character`].
+pub(super) fn drop_unread_first_day(shapes: &mut Shapes) {
+    let Some(read) = &shapes.reads_first_day else {
+        return;
+    };
+    if !read.load(Ordering::Relaxed) {
+        if let Some(fields) = shapes.map.get_mut("ExactTime") {
+            fields.retain(|(name, _)| name != FIRST_DAY);
+        }
+    }
+}
+
 /// Built-in host resource shapes (`LLP 1259.004`), registered after authored `file.shapes` so
 /// user declarations shadow cleanly without hitting `type-duplicate-shape`.
 pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
@@ -591,6 +610,7 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         );
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
+        shapes.reads_first_day = Some(Default::default());
         vec![
             ("epochAtZero".into(), Ty::Number),
             ("utcOffset".into(), Ty::Number),
@@ -599,6 +619,7 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             ("resolvedLocale".into(), Ty::String),
             ("timeZone".into(), Ty::String),
             ("seed".into(), Ty::Number),
+            (FIRST_DAY.into(), Ty::Number),
         ]
     });
     shapes.map.entry("ExactAccount".into()).or_insert_with(|| {

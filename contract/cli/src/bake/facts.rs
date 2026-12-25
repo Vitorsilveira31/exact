@@ -92,6 +92,7 @@ pub(super) fn host_fact_answer(
                     "epochAtZero" => Value::Number(epoch_at_zero),
                     "utcOffset" => Value::Number(utc_offset),
                     "locale" | "formatLocale" => Value::str("en-US"),
+                    "firstDayOfWeek" => Value::Number(7.0),
                     "resolvedLocale" => Value::str(resolved_locale),
                     "timeZone" => Value::str("UTC"),
                     "seed" => Value::Number(0.0),

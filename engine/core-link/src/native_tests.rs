@@ -628,6 +628,46 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
 }
 
 #[test]
+fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
+    use exact_plan::code_links::{Archive, FIRST_DAY};
+    let source =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.FIELD}`\n";
+    for (field, linked) in [("utcOffset", false), ("firstDayOfWeek", true)] {
+        let plan = contract::compile(&source.replace("FIELD", field)).unwrap();
+        let clock = plan.resources[0].ty;
+        assert_eq!(plan.field_index(clock, "firstDayOfWeek").is_some(), linked);
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FIRST_DAY), linked, "{field}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FIRST_DAY), linked);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FIRST_DAY).count(), 1, "{field}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
+    use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
+    for (style, names, full) in [
+        ("medium", false, false),
+        ("weekday-short", true, false),
+        ("full", true, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    text formatDate(\"2026-12-24\", 0, \"{style}\")\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(DATE_STYLES), names, "{style}");
+        assert_eq!(links.contains(FULL_DATES), full, "{style}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
+    }
+}
+
+#[test]
 fn runtime_translations_select_the_place_without_a_data_source() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, localized) in [

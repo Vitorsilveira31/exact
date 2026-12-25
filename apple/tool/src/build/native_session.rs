@@ -322,6 +322,7 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
+        hooks.field_length = selection::field_length(plan);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -390,7 +391,9 @@ impl Host {
         let native = receiver || keys || hooks.hover || hooks.alerts || composition;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
-            files.swift(selection::field_length(plan), "controls/FieldLength");
+            files.swift(hooks.field_length, "controls/FieldLength");
+            let refuses = hooks.field_length || selection::field_refuses(plan);
+            files.swift(refuses, "controls/FieldPaste");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

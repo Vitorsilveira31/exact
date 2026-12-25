@@ -29,10 +29,16 @@ impl Helper {
             // The localized fixture in region_tx_tests also checks the names table.
             Helper::DateName => return None,
             Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),
+            Helper::FullDate => ("$date", r#"formatDate(slug, 0, "full")"#),
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
             Helper::UtcOffsetAt => ("$utcOffsetAt", r#"utcOffsetAt(count, "UTC")"#),
             Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),
             Helper::Shortcut => ("$shortcut", "formatShortcut(slug)"),
+            Helper::TimestampAt => ("$timestampAt", r#"timestampAt(slug, "05:00", "UTC") ?? 0"#),
+            Helper::NamedTimestampAt => (
+                "$namedTimestampAt",
+                r#"timestampAt("2026-03-08", slug, slug) ?? 0"#,
+            ),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
             Helper::DateRange => ("$dateRange", r#"formatDateRange(slug, slug, "medium")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),

@@ -203,7 +203,10 @@ component App:
         Session::boot::<false>(&bytes, 1, 390., 700., 17., Box::new(Measured)).unwrap();
     let loaded = session.engine().unwrap();
     loaded.engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "America/St_Johns", "en_CA@calendar=gregorian");
+        core_product::clock_place::apply(
+            facts,
+            ("America/St_Johns", "en_CA@calendar=gregorian", 1),
+        );
         Ok((1_700_000_000_000., -210.))
     });
     loaded.open("/").unwrap();
@@ -253,7 +256,7 @@ fn standalone_wall_clock_keeps_each_missing_setting_at_its_default() {
         ("", "en_CA1234567", "UTC", "en-US"),
     ] {
         let mut facts = HostFacts::default();
-        core_product::clock_place::apply(&mut facts, zone, identifier);
+        core_product::clock_place::apply(&mut facts, (zone, identifier, 0));
         assert_eq!(facts.time_zone, expected_zone);
         assert_eq!(facts.locale, expected_locale);
         assert_eq!(facts.resolved_locale, expected_locale);
@@ -1391,7 +1394,7 @@ fn translations_use_the_device_place_without_exact_time() {
         Session::boot::<false>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
     let loaded = session.engine().unwrap();
     loaded.engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        core_product::clock_place::apply(facts, ("UTC", "de_DE", 0));
         facts.preferred_languages = vec!["de-DE".into(), "fr-CA".into()];
         Ok((0., 0.))
     });
@@ -1402,7 +1405,7 @@ fn translations_use_the_device_place_without_exact_time() {
     );
     let engine = &mut session.engine().unwrap().engine;
     engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        core_product::clock_place::apply(facts, ("UTC", "de_DE", 0));
         facts.preferred_languages = vec!["de-DE".into(), "en-US".into()];
         Ok((0., 0.))
     });

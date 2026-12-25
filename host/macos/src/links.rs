@@ -172,6 +172,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             include_str!("../../../apple/fonts/FieldAtoms.swift"),
             include_str!("../swift/AtomTextArea.swift")
         ]);
+        swift_sources!(swift; selected.block_handles => [include_str!("../swift/BlockHandle.swift")]);
     } else {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
@@ -179,6 +180,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
              @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
+    }
+    if !selected.block_handles {
+        swift.push_str("struct MacBlockHover { @discardableResult @inline(__always) func move(_ hit: NSView?, _ point: NSPoint = .zero) -> NSCursor? { nil } }\n");
     }
     if !selected.field || !selected.archive_plan.composition {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
@@ -1012,7 +1016,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         } else {
             "    area.applyPlainStyle(font, color"
         },
-        optional(selected.markdown_editor && selected.block_moves, ", moves: markdown & 4 != 0"),
+        optional(selected.block_handles, ", moves: editable && markdown & 4 != 0"),
         ")\n",
         optional(selected.field_atoms, "    area.applyAtoms(snapshot)\n"),
         "    let growing = hints?.contentSizing == 1\n",

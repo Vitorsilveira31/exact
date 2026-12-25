@@ -105,7 +105,7 @@ impl Configuration {
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
-            localized: plan.locale.is_some(),
+            localized: exact_origin_state::time::reads_region(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,

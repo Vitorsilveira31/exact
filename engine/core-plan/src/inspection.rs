@@ -998,7 +998,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 sig.push((page * PAGE + usize::from(row)) as u32);
             }
             let rule = rules.by_index(checked.rule_idx).1;
-            if let Some(Lower::Paint(field)) = rule {
+            // A product without styles or host controls does not link these checks.
+            if let Some(Lower::Paint(field)) = rule.filter(|_| styled || controls()) {
                 let linked = |id, b: &_| {
                     rules.by_index(binding(id).rule_idx).1?;
                     opt_out(b)

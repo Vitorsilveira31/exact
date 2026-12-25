@@ -344,6 +344,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .lines()
         .filter(|line| {
             line.contains("func appList")
+                || line.contains("func captureAppListRows(")
                 || line.contains("func setAppScrollActive(")
                 || line.contains("typealias ListPlacementRow")
                 || line.contains("typealias MacGeometryClip")
@@ -414,6 +415,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/ListPlacement.swift"),
             include_str!("../swift/WheelDelta.swift"),
             include_str!("../swift/LineWheel.swift"),
             include_str!("../../../apple/list-placement/AppliedPlacement.swift"),

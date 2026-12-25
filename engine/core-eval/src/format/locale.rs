@@ -84,7 +84,8 @@ enum Field {
 
 const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
 /// After the standalone names.
-const RANGES: usize = FIELD_COUNT + 1 + exact_plan::DATE_STYLES.len();
+const RANGES: usize = FIELD_COUNT + exact_plan::DATE_STYLES.len();
+const FULL: usize = RANGES + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -210,6 +211,7 @@ fn write_pair(mut tpl: &str, a: &str, b: &str, out: &mut Buf, mut f: impl FnMut(
 /// Standalone names in the compiler's locale record, shared with the web publisher.
 pub fn date_names<'a>(data: &'a str, style: &str) -> Option<&'a str> {
     let field = match style {
+        "full" => return None,
         "weekday" => Field::Weekdays as usize,
         "weekday-narrow" => FIELD_COUNT,
         _ => FIELD_COUNT + 1 + exact_plan::DATE_STYLES.iter().position(|&s| style == s)?,
@@ -295,6 +297,14 @@ pub(super) fn formatting(
                     names.split('\u{1f}').nth(i).unwrap_or("")
                 });
                 return Some(Value::str(name));
+            }
+            if exact_plan::FULL_DATES && style == "full" {
+                if let Some(w) = wall {
+                    let form = data.split('\u{1e}').nth(FULL)?;
+                    let (template, names) = form.split_once('\u{1f}').unwrap_or((form, ""));
+                    fill_into(&r.digits(), template, w, names, "", &mut out);
+                }
+                return Some(Value::str(out.as_str()));
             }
             let pair = match style {
                 "medium" => (F::Medium, F::MediumNames),

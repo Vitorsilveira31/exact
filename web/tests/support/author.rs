@@ -120,6 +120,7 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if *id == StyleId::PlaceholderColor => "Color of the field’s `::placeholder`".into(),
                 _ if styles::part(*id).is_some() => {
                     "Literal value on the control’s CSS state or part".into()
                 }

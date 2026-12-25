@@ -286,7 +286,7 @@ const speak = tags => {
 
 test('calendar labels follow the selected table and keep the day key in every time zone', async () => {
   const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
-  const labels = oracle.rows.filter(([, fn, [key]]) => fn === 'formatDate' && typeof key === 'string');
+  const labels = oracle.rows.filter(([, fn, [key, , style]]) => fn === 'formatDate' && typeof key === 'string' && style !== 'full');
   const columns = labels.filter(([tag]) => tag === 'en').map(([, , [key, , style]]) => [key, style]);
   expect(columns.length).toBe(12 * 2 + 7 * 3);
   const tags = Object.keys(oracle.records);

@@ -24,6 +24,7 @@ pub(crate) fn elements(plan: &Plan) -> &'static str {
 fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
     Some(match name {
         "epochAtZero" | "utcOffset" | "seed" => ("0", TypeKind::Number),
+        "firstDayOfWeek" => ("7", TypeKind::Number),
         "locale" | "formatLocale" => ("'en-US'", TypeKind::String),
         "resolvedLocale" => ("''", TypeKind::String),
         "timeZone" => ("'UTC'", TypeKind::String),
@@ -160,8 +161,14 @@ pub(crate) fn sample(plan: &Plan) -> String {
         ));
     }
     js.push_if(
-        fields.contains("formatLocale") || fields.contains("timeZone"),
+        ["firstDayOfWeek", "formatLocale", "timeZone"]
+            .iter()
+            .any(|&name| fields.contains(name)),
         "const format=Intl.DateTimeFormat().resolvedOptions();",
+    );
+    js.push_if(
+        fields.contains("firstDayOfWeek"),
+        "const place=new Intl.Locale(format.locale),week=place.getWeekInfo?.()??place.weekInfo;",
     );
     let locale =
         if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
@@ -184,6 +191,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
             }
             "timeZone" => "format.timeZone",
             "formatLocale" => "format.locale",
+            "firstDayOfWeek" => "week?.firstDay??7",
             "resolvedLocale" => locale,
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
@@ -198,7 +206,7 @@ pub(crate) fn events(plan: &Plan) -> Option<String> {
     let minute = ["epochAtZero", "utcOffset", "timeZone"]
         .iter()
         .any(|&name| fields.contains(name));
-    let language = ["locale", "formatLocale", "resolvedLocale"]
+    let language = ["firstDayOfWeek", "locale", "formatLocale", "resolvedLocale"]
         .iter()
         .any(|&name| fields.contains(name));
     if !minute && !language {

@@ -23,6 +23,7 @@ component App:
       text windowSize.prefersColorScheme testId="scheme"
       text place.locale testId="locale"
       text place.formatLocale testId="format"
+      text `${place.firstDayOfWeek}` testId="week"
       text place.resolvedLocale testId="resolved"
       text place.timeZone testId="zone"
       text `${utcOffsetAt(1772944200000, place.timeZone) ?? 0} ${utcOffsetAt(1772955000000, place.timeZone) ?? 0}` testId="history"

@@ -100,6 +100,13 @@ pub(super) fn format_date(args: &[Value]) -> Option<Value> {
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
+        "full" if exact_plan::FULL_DATES => {
+            return Some(Value::str(&wall.map_or(String::new(), |w| {
+                let (year, month, day) = civil(day_index(w));
+                let (month, weekday) = (MONTHS[month as usize - 1], WEEKDAYS[name_index(w, false)]);
+                format!("{weekday}, {month} {day}, {year}")
+            })));
+        }
         _ => return None,
     };
     Some(match wall {

@@ -267,6 +267,14 @@ test('the document samples wall time and viewport on the same session clock', as
     expect(await page.getByTestId('locale').textContent()).toBe('fr-CA');
     expect(await page.getByTestId('format').textContent()).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().locale));
     expect(await page.getByTestId('zone').textContent()).toBe('America/New_York');
+    expect(await value('week')).toBe(7);
+    const german = await page.context().browser().newContext({locale: 'de-DE'});
+    try {
+      const other = await german.newPage();
+      await other.goto(url);
+      await other.waitForFunction(() => document.querySelector('[data-testid="locale"]')?.textContent === 'de-DE');
+      expect(await other.getByTestId('week').textContent()).toBe('1');
+    } finally { await german.close(); }
     expect(await page.getByTestId('resolved').textContent()).toBe('fr-CA');
     const seed = await value('seed');
     expect(seed >>> 0).toBe(seed);

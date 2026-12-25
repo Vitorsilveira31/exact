@@ -455,12 +455,15 @@ pub(super) fn argument_type(
     } else {
         String::new()
     };
+    let hint = match scope.probing {
+        true => String::new(),
+        false => super::enums::rejection(pt, arg),
+    };
     err(
         "type-argument",
         format!(
-            "`{}` expects `{pt}`, given `{t}`{}{note}",
-            shown(callee),
-            super::enums::rejection(pt, arg)
+            "`{}` expects `{pt}`, given `{t}`{hint}{note}",
+            shown(callee)
         ),
         arg.span(),
     )

@@ -254,6 +254,8 @@ component App:
           background-color="light-dark(#bfdbfe, #1e3a8a)"
 ```
 
+A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6b7280")` for an empty field that fails a check.
+
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
 | Part | Web | iOS | macOS | Android | Linux |

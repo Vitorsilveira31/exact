@@ -113,7 +113,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
   }
 
   @objc private func softReturn() {
-    if activeMode == 2 && !applyMarkdown("newline") { super.insertText("\n") }
+    guard activeMode == 2, !applyMarkdown("newline"),
+      // UIKit does not ask about a line that a command inserts.
+      delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: "\n") != false
+    else { return }
+    super.insertText("\n")
   }
 
   override func insertText(_ text: String) {

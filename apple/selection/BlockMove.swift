@@ -9,6 +9,9 @@ struct BlockMove {
   static let down = Self(target: 1, title: "Move Block Down")
   static let offered = [up, down]
 
+  /// Before block `n`, or after the last one.
+  static func gap(_ n: Int) -> Self { Self(target: UInt32(n) + 2, title: "") }
+
   static func named(_ command: String) -> Self? {
     switch command {
     case "moveBlockUp": return up

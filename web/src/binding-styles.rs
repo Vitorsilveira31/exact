@@ -35,7 +35,10 @@ pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
                 StyleId::BoxShadow | StyleId::Animation | StyleId::ClipPath | StyleId::PressHaptic,
             ) => crate::active::reads_state(plan, b.expr),
             Some(StyleId::ExitAnimation) => plan.facts.motion.closing_choice(plan, b.expr),
-            Some(id) if matches!(disposition(id), Disposition::Print(_)) => {
+            Some(id)
+                if id == StyleId::PlaceholderColor
+                    || matches!(disposition(id), Disposition::Print(_)) =>
+            {
                 crate::active::depends(plan, b.expr)
             }
             _ => false,
@@ -198,8 +201,30 @@ impl Site<'_> {
         let mut style_scope = scope.clone();
         style_scope.string_choices = true;
         style_scope.optional_style = true;
+        if crate::projection::styles::changing_hint(plan, b) {
+            style_scope.swatch = Some(crate::expr::Swatch {
+                id: style,
+                reset: String::new(),
+                arm: plan.node(exact_plan::NodesId(node_site as u32)).arm,
+            });
+            let (css, _) = crate::expr::finite(plan, b.expr, &style_scope, &mut |value| {
+                if matches!(value, exact_plan::Value::Option(None)) {
+                    return Ok(quote(""));
+                }
+                let (css, _) = mode::leaf(plan, b, value, tuples, census)?;
+                census.paired_paint |= css.paired;
+                Ok(quote(&css.text))
+            })?;
+            let css = if shaped {
+                css
+            } else {
+                crate::bindings::value(plan, b.expr, scope, id, css, census)?
+            };
+            live_styles.push((b.id, css));
+            return Ok(());
+        }
         if let Some((selector, property)) = crate::projection::styles::part(style) {
-            if live_choice(plan, b) {
+            if style != StyleId::PlaceholderColor && live_choice(plan, b) {
                 let paint = BindingsRow {
                     id: property as u16,
                     ..*b

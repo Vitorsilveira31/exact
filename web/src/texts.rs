@@ -13,6 +13,7 @@ const DIR: &str = "exact-texts";
 pub(crate) fn date_field(style: &str) -> Option<&'static str> {
     exact_plan::DATE_STYLES
         .into_iter()
+        .filter(|&s| s != "full")
         .chain(["weekday", "weekday-narrow"])
         .find(|&s| s == style)
 }

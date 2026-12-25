@@ -384,6 +384,7 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
         {
             return Some("value.style.shadow_clip");
         }
+        let index = index.filter(|_| SELECT & crate::COMPONENTS != 0);
         if glyph && (!text || !leaf) || !owns_ink(plan, index, node) {
             return Some("value.style.text_shadow");
         }

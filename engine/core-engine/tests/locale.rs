@@ -293,3 +293,41 @@ component App:
     session.action(ActionsId(0), &[Value::str("x")]).unwrap();
     assert_eq!(shown(&session), ["Member Ada", "Member Ada", "One"]);
 }
+
+#[test]
+fn the_week_starts_on_the_day_of_the_region_or_of_the_person() {
+    let p = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
+    )
+    .unwrap();
+    // `Intl.Locale.prototype.getWeekInfo().firstDay` in ICU 78.1.
+    let mut session = open(&p, 1, "en-US", "");
+    let first = |session: &Session| match session.resource_by_name("clock") {
+        Some(Value::Record(clock)) => clock.last().and_then(Value::as_number),
+        _ => None,
+    };
+    assert_eq!(first(&session), Some(7.0));
+    for (tag, day) in [
+        ("en-GB", 1.0),
+        ("de-DE", 1.0),
+        ("ja-JP", 7.0),
+        ("zh-Hant-TW", 7.0),
+        ("pt-PT", 7.0),
+        ("ar-EG-u-nu-latn", 6.0),
+        ("fa", 6.0),
+        ("fil", 7.0),
+        ("ckb", 6.0),
+        ("hsb", 1.0),
+        ("dv-MV", 5.0),
+        ("es-419", 1.0),
+        ("en-US-u-fw-mon", 1.0),
+        ("en-GB-u-fw-sun-hc-h12", 7.0),
+    ] {
+        session.update_host_facts(HostFacts {
+            locale: "en-US".into(),
+            format_locale: tag.into(),
+            ..Default::default()
+        });
+        assert_eq!(first(&session), Some(day), "{tag}");
+    }
+}

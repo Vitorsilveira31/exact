@@ -53,6 +53,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       if let self, let bar, let host = self.current(bar) {
         let field = bar.searchTextField
         guard field.markedTextRange == nil else { return }
+        host.settleFieldLength(field)
         if host.fieldValues[self.id] == nil && !self.cancelled { self.draft = field.text }
         host.textInputDidChangeSelection(field)
       }

@@ -69,8 +69,10 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
 pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
+pub use control_hooks::{
+    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+};
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
-pub use control_hooks::{standalone_search_hooks, text_input_hints, HEADER_SELECTION};
 #[path = "hook_selection.rs"]
 mod hook_selection;
 #[path = "row_raster.rs"]
@@ -262,6 +264,7 @@ pub(super) struct SwiftHooks {
     pub header_search: bool,
     pub search_field: bool,
     pub padded_fields: bool,
+    pub field_length: bool,
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
@@ -781,7 +784,13 @@ struct HistoryPop {
         }
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
-            out.when(!self.padded_fields, "  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+            let limited = "  typealias PlatformTextField = LimitedTextField\n";
+            let plain = "  typealias PlatformTextField = UITextField\n";
+            out.when(
+                !self.padded_fields,
+                swift(self.field_length, limited, plain),
+            );
+            out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance

@@ -48,6 +48,7 @@ final class SessionView: SessionViewBase {
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
+  let blockHover = MacBlockHover()
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var hoverPath = MacHoverPath()

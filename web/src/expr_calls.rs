@@ -119,6 +119,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
         F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
         F::FormatShortcut => Lowered("$shortcut({0},{1})"),
+        F::TimestampAt => Lowered("$timestampAt({0},{1},{2})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDateRange => Lowered("$dateRange({0},{1},{2})"),
@@ -166,8 +167,8 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
         | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
-        | UtcOffsetAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
-        | FirstGraphemes | Fragment => Total,
+        | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
+        | Pow | FirstGraphemes | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

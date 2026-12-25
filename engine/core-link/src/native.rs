@@ -301,6 +301,8 @@ pub fn enable_plan_updates(links: &mut String) {
         TEXT_FIT,
         REREADS,
         FORMAT_HOURS,
+        FIRST_DAY,
+        FULL_DATES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);

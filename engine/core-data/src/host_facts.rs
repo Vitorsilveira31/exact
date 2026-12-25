@@ -191,6 +191,9 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
             "utcOffset" => Value::Number(facts.utc_offset),
             "locale" => Value::str(&facts.locale),
             "formatLocale" => Value::str(format_locale),
+            "firstDayOfWeek" if cfg!(exact_first_day) => {
+                Value::Number(exact_plan::strings::first_day_of_week(format_locale).into())
+            }
             "resolvedLocale" => Value::str(&facts.resolved_locale),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),

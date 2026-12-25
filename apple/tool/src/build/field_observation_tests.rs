@@ -226,3 +226,25 @@ fn composition_links_only_for_an_input_record_on_the_editor() {
         assert!(sources.iter().all(|p| p.ends_with("MarkedInput.swift")));
     }
 }
+
+#[test]
+fn only_a_field_that_can_refuse_an_edit_inserts_its_own_paste() {
+    for (attributes, refuses) in [
+        ("value=text input=edit", false),
+        ("value=text input=edit readonly=false", false),
+        ("value=\"Fixed\"", false),
+        ("value=text", true),
+        ("value=text input=edit readonly=true", true),
+        ("value=text input=edit readonly=locked", true),
+    ] {
+        let source = format!(
+            "component App\n  state text = \"\"\n  state locked = false\n  action edit(value: string)\n    text = value\n    locked = true\n  view\n    input {attributes} aria-label=\"Field\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            crate::selection::field_refuses(&plan),
+            refuses,
+            "{attributes}"
+        );
+    }
+}

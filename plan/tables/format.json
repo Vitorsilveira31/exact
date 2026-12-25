@@ -1376,8 +1376,8 @@
     },
     {
       "name": "date_styles", "format_extension": true,
-      "_comment": "LLP 1248 D4. One nonzero mask of standalone formatDate styles in bit order. Older readers must reject these calls even in a plan without locale tables.",
-      "styles": ["month", "month-short", "weekday-short"],
+      "_comment": "LLP 1248 D4. One nonzero mask of the later formatDate styles in bit order. Older readers must reject these calls even in a plan without locale tables.",
+      "styles": ["month", "month-short", "weekday-short", "full"],
       "fields": [
         {"name": "mask", "codec": "u8"}
       ]
@@ -2320,6 +2320,12 @@
       "params": ["string"],
       "returns": "option<ScrollMetrics>",
       "_comment": "The offsets, extents and visible size of the scroller with this `id`, as its `scroll` event reports them, read in an action. A virtualized list answers its whole extent, measured rows and the estimate for the rest, and mounts none to answer. `none` when no shown element with this `id` scrolls."
+    },
+    {
+      "name": "timestampAt",
+      "params": ["string", "string", "string"],
+      "returns": "option<number>",
+      "_comment": "@ref LLP 1172.013 E3. Unix milliseconds of a `YYYY-MM-DD` day at `HH:MM` in a named IANA zone. A local time that the clocks skip or show twice gives none, as `disambiguation: 'reject'` refuses it in Temporal."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

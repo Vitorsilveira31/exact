@@ -153,6 +153,8 @@ helpers! {
     Data => include_str!("dataset.js"),
     Custom => include_str!("custom-properties.js"),
     UtcOffsetAt => include_str!("utc-offset-at.js"),
+    TimestampAt => include_str!("timestamp-at.js"),
+    NamedTimestampAt => "const $namedTimestampAt=(d,t,z)=>$timestampAt(d,t,z,$namedOffset);",
     ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
     PressRole => concat!(
         "function $pressRole(role,index){",
@@ -171,6 +173,7 @@ helpers! {
         "return s==='weekday'?name:s==='weekday-short'?name.slice(0,3):name[0]}",
     ),
     Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
+    FullDate => "if(style==='full')return ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getUTCDay()]+', '+month+' '+d.getUTCDate()+', '+year;",
     DateName => concat!(
         "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
         "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
@@ -221,6 +224,9 @@ pub(crate) fn call_form(
         if is_text(2, "month") || is_text(2, "month-short") {
             return (function(f), Some(Month));
         }
+        if is_text(2, "full") {
+            return (function(f), Some(FullDate));
+        }
         if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
             return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
         }
@@ -232,19 +238,32 @@ pub(crate) fn call_form(
     if f == Stdlib::Slice && known(2) == Some(Value::Number(f64::MAX)) {
         return (Disposition::Lowered("$slice({0},{1})"), Some(Slice));
     }
-    if f == Stdlib::UtcOffsetAt {
-        let Some(zone) = known(1) else {
-            return (
-                Disposition::Lowered("$namedOffset({0},{1})"),
-                Some(ZoneNames),
-            );
+    if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+        let reverse = f == Stdlib::TimestampAt;
+        let Some(zone) = known(f.arity() - 1) else {
+            return if reverse {
+                (
+                    Disposition::Lowered("$namedTimestampAt({0},{1},{2})"),
+                    Some(NamedTimestampAt),
+                )
+            } else {
+                (
+                    Disposition::Lowered("$namedOffset({0},{1})"),
+                    Some(ZoneNames),
+                )
+            };
         };
         let names = contract_lower::formats::TZ_NAMES;
         if !zone
             .as_str()
             .is_some_and(|z| names.iter().any(|name| name.eq_ignore_ascii_case(z)))
         {
-            return (Disposition::Lowered("({0},null)"), None);
+            let form = if reverse {
+                "({0},{1},null)"
+            } else {
+                "({0},null)"
+            };
+            return (Disposition::Lowered(form), None);
         }
     }
     let helper = match f {
@@ -265,6 +284,7 @@ pub(crate) fn call_form(
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
+        Stdlib::TimestampAt => Some(TimestampAt),
         Stdlib::FormatDate => Some(Date),
         Stdlib::FormatShortcut if known(0).is_some() => None,
         Stdlib::FormatShortcut => Some(Shortcut),
@@ -295,8 +315,9 @@ impl Helpers {
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
-            ZoneNames => self.with(UtcOffsetAt),
-            Weekday | Month | DateName | DateRange => self.with(Date),
+            ZoneNames | TimestampAt => self.with(UtcOffsetAt),
+            NamedTimestampAt => self.with(TimestampAt).with(ZoneNames),
+            Weekday | Month | FullDate | DateName | DateRange => self.with(Date),
             _ => self,
         }
     }
@@ -343,7 +364,7 @@ impl Helpers {
                     definitions.push_str(&crate::texts::date_names(plan));
                     definitions.push_str(helper.source());
                 }
-                Month => {
+                Month | FullDate => {
                     use crate::events::Template;
                     definitions.before("if(style==='month-year')", helper.source())?;
                 }

@@ -267,10 +267,9 @@ impl CoreLeaf {
                     _ => [w, h],
                 };
                 #[cfg(exact_switch_control)]
-                let [w, h] = if k == LayoutKind::Switch {
-                    self.measurer.borrow().switch_size.unwrap_or([w, h])
-                } else {
-                    [w, h]
+                let [w, h] = match self.measurer.borrow().switch_size {
+                    size if k == LayoutKind::Switch && size != [0; 2] => size,
+                    _ => [w, h],
                 };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;

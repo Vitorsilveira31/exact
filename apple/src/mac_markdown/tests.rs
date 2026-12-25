@@ -74,3 +74,13 @@ fn a_block_move_carries_its_announcement_with_and_without_an_edit() {
     assert_eq!(run(2), moved);
     assert_eq!(run(1), json!({"announcement": "Block is already last"}));
 }
+
+#[test]
+fn block_ranges_are_utf16() {
+    let text = "🌊\n\n- one\n- two\n\nthree";
+    let blocks: serde_json::Value = unsafe {
+        let json = exact_mac_markdown_blocks(text.as_ptr().cast(), text.len());
+        serde_json::from_slice(CString::from_raw(json).as_bytes()).unwrap()
+    };
+    assert_eq!(blocks, json!({"blocks": [[0, 2], [4, 15], [17, 22]]}));
+}

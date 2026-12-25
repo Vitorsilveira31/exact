@@ -142,7 +142,7 @@ impl MeasureLeaf for FittingLeaf {
         };
         let metrics = text.measure(known)?;
         let line = [text.units(), text.first_line()];
-        self.own.base.measurer.borrow().shrunk.set(Some(line));
+        self.own.base.measurer.borrow().shrunk.set(line);
         Ok(metrics)
     }
 }
@@ -165,11 +165,14 @@ pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32
     });
     let leaf = driver.job.tree().measured_leaf(key)?;
     // The leaf keeps the text it measured at this width.
-    driver.measurer.borrow().shrunk.set(None);
+    driver.measurer.borrow().shrunk.set([0; 2]);
     leaf.measure([Some(width.max(LayoutUnit::ZERO)), None])
         .ok()?;
     let shrunk = driver.measurer.borrow().shrunk.take();
-    Some(shrunk.unwrap_or_else(|| [0, leaf.first_line()]))
+    Some(match shrunk {
+        [0, _] => [0, leaf.first_line()],
+        line => line,
+    })
 }
 
 fn attach(base: CoreLeaf, style: &ComputedStyle) -> Rc<dyn MeasureLeaf> {

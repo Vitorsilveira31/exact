@@ -231,6 +231,11 @@ fn only_a_named_zone_lookup_links_time_zone_rules() {
             assert_eq!(links.unwrap().contains("calls::utc_offset_at"), needed);
         }
     }
+    let reverse = r#"timestampAt("2026-03-08", "05:00", "America/New_York") ?? 0"#;
+    let reverse = contract::compile(&source.replace(lookup, reverse)).unwrap();
+    assert_eq!(reverse.time_zones.len(), 1);
+    let links = exact_core_link::emit(&reverse).unwrap();
+    assert!(links.contains("calls::timestamp_at") && !links.contains("calls::utc_offset_at"));
     for bad in [
         "utcOffsetAt(at)",
         "utcOffsetAt(at, 0)",
