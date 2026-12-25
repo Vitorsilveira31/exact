@@ -109,7 +109,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         min_sdk: 29,
         allow_cleartext: false,
     };
-    // The last exports of the built library, and one more library that it needs.
+    // The last exports of the built library, and the library that it needs.
     let tools = |exports: &str, needed: &str| {
         let mut tools = MockTools::plain(&expected.package, false);
         for call in ["take", "complete", "sample"] {
@@ -117,12 +117,14 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
             tools.android_symbols += &format!("0000000000001100 T {name}\n");
         }
         let class = "Java_exact_local_my_1notes_RustProvider";
-        for name in
-            format!("{class}_open {class}_invoke {class}_cancel {class}_{exports}").split(' ')
-        {
-            tools.android_exports += &format!("{name} T 00001000 00000010\n");
-        }
-        tools.android_needed += &format!(" 0x01 (NEEDED) Shared library: [{needed}]\n");
+        let exports = format!("{class}_open {class}_invoke {class}_cancel {class}_{exports}");
+        tools.module = [
+            format!(" 0x01 (NEEDED) Shared library: [{needed}]\n"),
+            exports
+                .split(' ')
+                .map(|name| format!("{name} T 00001000 00000010\n"))
+                .collect(),
+        ];
         tools
     };
     let package = |tools: MockTools, class: &str, libraries: &[(&str, u16)], keep: Option<&str>| {
@@ -158,7 +160,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
 
     let (class, library) = ("Lexact/local/my_notes/RustProvider;", (LIBRARY, 0));
     let exported = "free cxxbridge1$string$new";
-    let sizes = verify(tools(exported, "liblog.so"), class, &[library]).unwrap();
+    let sizes = verify(tools(exported, "libz.so"), class, &[library]).unwrap();
     assert_eq!(sizes.android_library, 2 * elf.len() as u64);
 
     // An approved library of an Android archive lies in the same folder and has a check of its own.
