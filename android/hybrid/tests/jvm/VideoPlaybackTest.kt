@@ -202,6 +202,31 @@ internal object VideoPlaybackTest {
         clip.player.prepare()
         clip.player.finishSeek(3_000)
         heard.expect("pause", "a stop off screen")
+        clip.row(PLAYING or TICKS)
+        clip.player.position = 3_100
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS) }
+        heard.expect("play, timeupdate 3.1, pause", "the last time comes before a stop off screen")
+        fun arrive(ms: Int, label: String) {
+            heard.expect("", "$label, before it")
+            clip.player.prepare()
+            clip.player.finishSeek(ms)
+            heard.expect("timeupdate ${ms / 1000.0}", label)
+        }
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS, position = 30f) }
+        arrive(30_000, "the end of a move off screen")
+        clip.leaveAndReturn {
+            clip.row(PAUSED or TICKS)
+            clip.row(PAUSED or TICKS, position = 30f)
+        }
+        arrive(30_000, "the end of a move off screen to the same time")
+        clip.row(PLAYING or TICKS)
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS, position = 31f) }
+        heard.expect("play, pause", "a move and a stop off screen")
+        arrive(31_000, "the end of that move")
+        clip.row(PLAYING or TICKS)
+        clip.leaveAndReturn(leaving = { clip.row(PAUSED or TICKS, position = 32f) })
+        heard.expect("play, pause", "a move and a stop as the video leaves")
+        arrive(32_000, "the end of a move as the video leaves")
         clip.leaveAndReturn { clip.scene.nodes.getValue(1).generation++ }
         clip.player.prepare()
         heard.expect("durationchange 60.0", "another node with the same source")

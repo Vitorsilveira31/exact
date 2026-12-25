@@ -738,7 +738,9 @@ internal class ExactVideoHost(
     private fun reportState(id: Int) {
         val spec = specs[id] ?: return
         val binding = bindings[id]
-        val override = if (binding != null) binding.userPausedOverride else savedPositions.at(id)?.userPausedOverride
+        val saved = savedPositions.at(id)
+        if (saved?.moved == true) reports?.moves(id, saved.positionMs)
+        val override = if (binding != null) binding.userPausedOverride else saved?.userPausedOverride
         reports?.follow(id, runs = binding?.started == true, paused = override ?: spec.paused)
     }
 
@@ -1131,7 +1133,10 @@ internal class ExactVideoHost(
         var authoredPaused: Boolean = true,
         var authoredMuted: Boolean = false,
         var authoredPosition: Float = -1f,
-    )
+    ) {
+        /** The app moved the video while it had no player. The next one makes the move. */
+        var moved = false
+    }
 
     internal class VideoPositionStore {
         private val positions = HashMap<Int, SavedPlaybackPosition>(4)
@@ -1192,6 +1197,7 @@ internal class ExactVideoHost(
             if ((!spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
             if (!spec.controls || saved.authoredMuted != spec.muted) saved.userMutedOverride = null
             if (saved.authoredPosition != spec.position) spec.positionMs?.let {
+                saved.moved = true
                 saved.positionMs = it
                 saved.completed = saved.ended && atEnd(it, saved.durationMs)
             }
