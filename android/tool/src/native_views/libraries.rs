@@ -480,13 +480,19 @@ impl Libraries {
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
-    pub(super) fn for_app(app: &Path, routes: &BTreeMap<String, String>) -> Result<Self> {
+    pub(super) fn for_app(
+        app: &Path,
+        routes: &BTreeMap<String, String>,
+        web: &[super::protocol::Filter],
+    ) -> Result<Self> {
         let mut libs = Self {
             natives: native::Natives::for_app(app)?,
             ..Self::default()
         };
         if let Some(xml) = local::android_manifest(app)? {
             libs.approvals.protocols.extend(routes.keys().cloned());
+            let hosts = super::protocol::hosts(web);
+            libs.approvals.hosts.extend(hosts.cloned());
             let mut requests = Requests::new();
             manifest(
                 (APP.into(), xml, None),

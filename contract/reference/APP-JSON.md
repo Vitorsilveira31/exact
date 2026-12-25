@@ -125,7 +125,7 @@ This applies to an app that can open more than one window: it calls `openWindow`
 }
 ```
 
-A prefix starts and ends with a slash. `/items/` covers `/items/42` but not `/items` or `/items-old`. An entry without `pathPrefixes` and `paths` covers every address of its host. The app opens at the path and query of the link, so declare a route for each path. When no route takes the address, a closed app opens at `/` and a running app stays where it is.
+A prefix starts and ends with a slash. `/items/` covers `/items/42` but not `/items` or `/items-old`. An entry without `pathPrefixes` and `paths` covers every address of its host. A library's activity, such as one that ends a sign-in, cannot handle the same host. The app opens at the path and query of the link, so declare a route for each path. When no route takes the address, a closed app opens at `/` and a running app stays where it is.
 
 A link opens the app when its host confirms the app. Serve this file at `https://www.example.com/.well-known/assetlinks.json`, without a redirect:
 

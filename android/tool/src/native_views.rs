@@ -305,9 +305,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
+    let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes)?
+        libraries::Libraries::for_app(&root, &routes, &web)?
     } else {
         Default::default()
     };
@@ -394,7 +395,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let mut held = String::new();
     let mut closes = Vec::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes)?
+        libraries::Libraries::for_app(&root, &routes, &web)?
     } else {
         Default::default()
     };

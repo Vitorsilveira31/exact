@@ -10,6 +10,7 @@ pub(crate) type Filter = Vec<(&'static str, String)>;
 
 const NAME: &str = "name(0x01010003)";
 const SCHEME: &str = "scheme(0x01010027)";
+const HOST: &str = "host(0x01010028)";
 
 /// A filter for each entry of `host.android.appLinks`.
 pub(crate) fn web_links(app: &Path) -> Result<Vec<Filter>> {
@@ -22,7 +23,7 @@ pub(crate) fn web_links(app: &Path) -> Result<Vec<Filter>> {
     let filter = |link: &serde_json::Value| {
         let mut filter = vec![(SCHEME, "https".into())];
         for (attribute, key) in [
-            ("host(0x01010028)", "host"),
+            (HOST, "host"),
             ("pathPrefix(0x0101002b)", "pathPrefixes"),
             ("path(0x0101002a)", "paths"),
         ] {
@@ -34,6 +35,12 @@ pub(crate) fn web_links(app: &Path) -> Result<Vec<Filter>> {
         filter
     };
     Ok(links.as_array().into_iter().flatten().map(filter).collect())
+}
+
+/// The hosts that the web links name.
+pub(super) fn hosts(web: &[Filter]) -> impl Iterator<Item = &String> {
+    let named = web.iter().flatten().filter(|(key, _)| *key == HOST);
+    named.map(|(_, host)| host)
 }
 
 fn filters(routes: &BTreeMap<String, String>, web: &[Filter]) -> Vec<Filter> {

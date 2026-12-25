@@ -25,6 +25,8 @@ pub(super) struct Approvals {
     /// Elements that the app has not approved as its libraries declare them, with those libraries.
     unapproved: BTreeMap<String, (Component, BTreeSet<String>)>,
     pub(super) protocols: BTreeSet<String>,
+    /// The hosts of `host.android.appLinks`.
+    pub(super) hosts: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
     /// The slug of the local module whose manifest is read.
@@ -83,6 +85,7 @@ impl Approvals {
                 "Approve {key} from {sources} with this element in {APP}, or do without it:\n{xml}"
             ));
         }
+        self.check_hosts(package, errors);
         let mut activities = BTreeSet::new();
         let mut aliases = Vec::new();
         let mut authorities = BTreeSet::new();
@@ -312,6 +315,29 @@ impl Approvals {
             }
         }
         Ok(())
+    }
+
+    /// A library's filter names no path, so it takes every address of its hosts.
+    fn check_hosts(&self, package: &str, errors: &mut Vec<String>) {
+        for item in &self.selected {
+            let AndroidComponent(c) = item else { continue };
+            if !matches!(c.element.as_str(), "activity" | "activity-alias") {
+                continue;
+            }
+            for filter in &c.filters {
+                let filter = filter.replace("${applicationId}", package);
+                let has = |name: &str, value: &str| {
+                    filter.contains(&format!(r#" android:{name}="{value}""#))
+                };
+                // Android combines each scheme of a filter with each of its hosts.
+                if !has("name", "android.intent.action.VIEW") || !has("scheme", "https") {
+                    continue;
+                }
+                for host in self.hosts.iter().filter(|host| has("host", host)) {
+                    errors.push(format!("{} and app.json host.android.appLinks both handle https://{host}. Remove the host from appLinks or remove the library activity.", c.name));
+                }
+            }
+        }
     }
 
     fn select(&mut self, key: &str, item: BundleContribution) -> bool {
