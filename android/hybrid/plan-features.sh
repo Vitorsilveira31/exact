@@ -42,6 +42,7 @@ plan_answers \
     --has-page \
     --has-pan \
     --has-paragraphs \
+    --has-player-events \
     --has-popovers \
     --has-press-detail \
     --has-press-feedback \
@@ -112,6 +113,7 @@ read -r \
     has_page \
     has_pan \
     has_paragraphs \
+    has_player_events \
     has_popovers \
     has_press_detail \
     has_press \

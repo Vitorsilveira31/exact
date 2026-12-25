@@ -1,4 +1,4 @@
-//! Reports from the audio player of a UIKit host.
+//! Reports from the players of a UIKit or an Android host.
 use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -6,6 +6,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Whether the app takes `event` from this mounted player.
+    pub fn hears_player(&self, node: u32, generation: u32, event: EventKind) -> bool {
+        self.shown_node(node, generation)
+            .is_some_and(|(session, id)| session.handler(id, event).is_some())
+    }
+
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
     /// `seconds` holds the bits of a time or a length.
     pub(super) fn dispatch_media(

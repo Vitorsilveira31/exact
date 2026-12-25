@@ -55,6 +55,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, any(exact_video, exact_audio)))]
+pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
 #[cfg(exact_rust_sources)]

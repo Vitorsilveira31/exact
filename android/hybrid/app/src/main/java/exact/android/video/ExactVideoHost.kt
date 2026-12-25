@@ -204,6 +204,7 @@ internal class ExactVideoHost(
             val removedId = buf.int
             if (specs.remove(removedId) != null) membershipChanged = true
             savedPositions.remove(removedId)
+            if (PLAYER_REPORTS) reports?.drop(removedId)
         }
         check(buf.remaining() >= 4) { "truncated EXVD upsert count" }
         val upsertCount = buf.int
@@ -335,6 +336,9 @@ internal class ExactVideoHost(
                 node = node,
                 density = density,
             )
+            if (PLAYER_REPORTS && binding.spec !== spec) {
+                reports?.watch(id, node.generation, spec.src, spec.flags) { playhead(id) }
+            }
             syncPlayback(binding, spec, forceRebuild = isNew)
             if (EXACT_VIDEO_CONTROLS_ENABLED) binding.controls?.setInteractive(isControlsInteractive(node))
         }
@@ -365,6 +369,7 @@ internal class ExactVideoHost(
                 liveSpec.src == saved.src &&
                 liveSpec.bundled == saved.bundled
         }
+        if (PLAYER_REPORTS) for (id in specs.keys) reportState(id)
         syncStackOrder(live)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             val nextVisibleAnc = computeVideoAncestors(scene, bindings.keys)
@@ -635,6 +640,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
                     mp.seekTo(0)
                 }
                 if (!pausedByLifecycle || (BACKGROUND_PLAYBACK && owns(mp))) start(binding, mp)
@@ -649,6 +655,7 @@ internal class ExactVideoHost(
             val dur = mp.duration
             val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
             binding.completed = binding.ended && atEnd(clamped, dur)
+            if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
             mp.seekTo(clamped)
         }
     }
@@ -708,10 +715,14 @@ internal class ExactVideoHost(
 
     private fun start(binding: VideoBinding, mp: MediaPlayer) {
         if (BACKGROUND_PLAYBACK && binding.spec.background && !effectiveMuted(binding) &&
-            binding.spec.volume > 0f && !claimStory(binding, mp)) return
+            binding.spec.volume > 0f && !claimStory(binding, mp)) {
+            if (PLAYER_REPORTS) reports?.refuses(binding.nodeId)
+            return
+        }
         mp.start()
         binding.started = true
         binding.ended = false
+        if (PLAYER_REPORTS) reportState(binding.nodeId)
         applyRate(binding, mp)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
     }
@@ -720,7 +731,20 @@ internal class ExactVideoHost(
         binding.started = false
         val player = binding.player ?: return
         player.pause()
+        if (PLAYER_REPORTS) reportState(binding.nodeId)
         if (BACKGROUND_PLAYBACK && owns(player)) syncStory(binding, player)
+    }
+
+    private fun reportState(id: Int) {
+        val spec = specs[id] ?: return
+        val binding = bindings[id]
+        val override = if (binding != null) binding.userPausedOverride else savedPositions.at(id)?.userPausedOverride
+        reports?.follow(id, runs = binding?.started == true, paused = override ?: spec.paused)
+    }
+
+    private fun playhead(id: Int): Int? {
+        val binding = bindings[id] ?: return savedPositions.at(id)?.positionMs
+        return binding.player?.takeIf { binding.prepared }?.currentPosition
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
@@ -814,6 +838,7 @@ internal class ExactVideoHost(
             }
             if (seekToMs != null) {
                 binding.completed = binding.ended && atEnd(seekToMs, mp.duration)
+                if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
                 mp.seekTo(seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
             }
             if (pausedChanged || (loopChanged && spec.loop)) {
@@ -838,6 +863,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
                     mp.seekTo(0)
                 }
             }
@@ -915,6 +941,7 @@ internal class ExactVideoHost(
             )
             if (!mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
+                if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 return
             }
             mp.setSurface(surface)
@@ -923,9 +950,10 @@ internal class ExactVideoHost(
                 binding.videoHeight = h
                 updateTransform(binding)
             }
-            if (BACKGROUND_PLAYBACK) {
+            if (BACKGROUND_PLAYBACK || PLAYER_REPORTS) {
                 mp.setOnSeekCompleteListener { player ->
                     if (owns(player)) syncStory(binding, player)
+                    if (PLAYER_REPORTS && binding.player === player) reports?.arrives(binding.nodeId)
                 }
             }
             mp.setOnCompletionListener { player ->
@@ -936,6 +964,7 @@ internal class ExactVideoHost(
                     binding.ended = true
                     binding.started = false
                     binding.userPausedOverride = null
+                    if (PLAYER_REPORTS) reports?.ends(binding.nodeId)
                     binding.controls?.onPlaybackCompleted()
                 }
             }
@@ -954,6 +983,7 @@ internal class ExactVideoHost(
                     } catch (_: Throwable) {
                         -1
                     }
+                    if (PLAYER_REPORTS) reports?.loads(binding.nodeId, durationMs)
                     val plan = planPreparedPlayback(
                         paused = pausedByLifecycle || effectivePaused(binding),
                         loop = cur.loop,
@@ -984,6 +1014,7 @@ internal class ExactVideoHost(
                 android.util.Log.w("Exact", formatVideoErrorLog(binding.nodeId, what, extra, spec.bundled))
                 if (binding.player === player) {
                     releasePlayer(binding)
+                    if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 }
                 true
             }
@@ -999,6 +1030,7 @@ internal class ExactVideoHost(
                 } catch (_: Throwable) {
                 }
             }
+            if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
         }
     }
 
@@ -1050,6 +1082,7 @@ internal class ExactVideoHost(
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
         binding.started = false
+        if (PLAYER_REPORTS) reports?.follow(binding.nodeId, runs = false, paused = false)
         val mp = binding.player ?: return
         if (BACKGROUND_PLAYBACK) releaseStory(mp)
         binding.player = null
@@ -1185,6 +1218,8 @@ internal class ExactVideoHost(
                 if (!predicate(e.key, e.value)) it.remove()
             }
         }
+
+        fun at(nodeId: Int) = positions[nodeId]
 
         fun remove(nodeId: Int) {
             positions.remove(nodeId)

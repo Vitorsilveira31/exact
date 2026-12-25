@@ -638,7 +638,9 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
+            || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
@@ -758,7 +760,7 @@ impl Links {
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
-                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,

@@ -846,6 +846,7 @@ grow = [
   [1, "Show the steps of an Android build while it runs."],
   [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
   [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
+  [1, "The check of an Android app names the elements that can have a player event."],
 ]
 
 [[piece]]
@@ -3117,6 +3118,7 @@ grow = [
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [12, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
 ]
 
 [[piece]]
@@ -4556,6 +4558,7 @@ grow = [
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
+  [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
 ]
 
 [[piece]]
@@ -4618,6 +4621,7 @@ grow = [
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [3, "The check of an APK pairs the player events of the app with the class and the library that send them."],
 ]
 
 [[piece]]

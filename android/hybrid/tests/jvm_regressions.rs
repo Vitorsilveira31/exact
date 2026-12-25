@@ -650,6 +650,7 @@ object PlainStubParityTest {
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "PlayerNative.class",
             "SchemeNative.class",
             "MotionNative.class",
             "MotionActivity.class",
@@ -738,6 +739,11 @@ object PlainStubParityTest {
             assert!(bases.contains("HapticNative.take:"));
             assert!(bases.contains("OpenUrlNative.take:"));
         }
+        assert_eq!(
+            activity.contains("PlayerReportsKt.playerReports:"),
+            selected
+        );
+        assert!(!activity.contains("PlayerReportsStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
@@ -770,6 +776,7 @@ object PlainStubParityTest {
         "exact/android/RustSourcesStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
+        "exact/android/PlayerReportsStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/WindowSchemeStubKt.class",
@@ -1032,6 +1039,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();

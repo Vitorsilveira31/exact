@@ -1151,7 +1151,7 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// The events that UIKit reports from its players alone, with their handler keys.
+/// The events of a player, with their handler keys.
 pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Play, "handlers.event.play"),
     (EventKind::Pause, "handlers.event.pause"),
@@ -1171,10 +1171,14 @@ pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
         && events.any(|event| event == EventKind::Error || player_event(event))
 }
 
-/// Whether the player reports nothing and takes no position. Android has only such a player.
-pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
-    node.handlers.is_empty()
-        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+/// Whether a video or an audio of the app has a handler.
+pub fn uses_player_events(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| hears_player(plan, &node))
+}
+
+/// Whether the app moves no playhead of this audio. Android has no player that it can move.
+pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
+    !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
 }
 
 /// Only an app that is built for this plan can carry the foreground player.

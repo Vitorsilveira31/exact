@@ -763,6 +763,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let reports = AUDIO_REPORTS && (uikit || host == AndroidCanvas);
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
@@ -850,14 +851,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = AUDIO_REPORTS && uikit && name == Some("Video");
+        let player = reports && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            let plays = host == UIKit || host == AndroidCanvas && native_tables::plain_audio(p, &n);
+            let plays =
+                host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
@@ -946,7 +948,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
-                event if AUDIO_REPORTS && uikit && native_tables::player_event(event) => {
+                event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {

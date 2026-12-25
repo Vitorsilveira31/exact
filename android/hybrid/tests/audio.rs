@@ -26,18 +26,113 @@ fn a_library_without_the_player_refuses_audio() {
 
 #[cfg(all(exact_native, exact_audio))]
 #[test]
-fn the_player_takes_no_handler_and_no_position() {
+fn the_player_takes_each_handler_and_no_position() {
     let app = |rest: &str| {
         boot(&format!(
             "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  action failed(message: string)\n    at = 1\n  view\n    audio \"assets/song.mp3\" {rest}\n"
         ))
         .map(|_| ())
     };
-    assert_eq!(app("playbackRate=1.5"), Ok(()));
-    for rest in ["timeupdate=moved", "error=failed", "currentTime=at"] {
-        let error = app(rest).unwrap_err();
-        assert!(error.contains("node.Audio"), "{rest}: {error}");
+    for rest in ["playbackRate=1.5", "timeupdate=moved", "error=failed"] {
+        assert_eq!(app(rest), Ok(()), "{rest}");
     }
+    let error = app("currentTime=at").unwrap_err();
+    assert!(error.contains("node.Audio"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_audio))]
+#[test]
+fn what_the_player_does_runs_the_handlers_of_its_source() {
+    use exact_android::player::PLAYER_TICKS;
+    use exact_scene::NativeEvent::{
+        self, DurationChange, Ended, MediaError, Pause, Play, TimeUpdate,
+    };
+
+    let mut session = boot(
+        r#"component App
+  state said = ""
+  state song = "assets/one.mp3"
+  action plays
+    said = "plays"
+  action stops
+    said = "stops"
+  action ends
+    said = "ends"
+  action fails(message: string)
+    said = message
+  action moves(at: number)
+    said = `at ${at}`
+  action loads(length: number)
+    said = `of ${length}`
+  action next
+    song = "assets/two.mp3"
+  view
+    column width="100%" height="100%"
+      audio song play=plays pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
+      audio "assets/ping.mp3" play=plays
+      text said testId="said"
+      button press=next testId="next"
+        text "Next"
+"#,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    let list = scene
+        .apply(&session.take_and_acknowledge_delta().unwrap())
+        .audio
+        .unwrap();
+    let [song, ping] = &list[..] else {
+        panic!("{list:?}")
+    };
+    assert_eq!(song.flags & PLAYER_TICKS, PLAYER_TICKS);
+    assert_eq!(ping.flags & PLAYER_TICKS, 0, "no handler takes its times");
+
+    let report = |session: &mut Session, revision, event: NativeEvent, seconds: f64, from: &str| {
+        let target = exact_scene::Target::new(revision, song.node, song.generation);
+        session.player_report(target, event as u32, seconds, from.into(), 10)
+    };
+    let one = "assets/one.mp3";
+    for (event, seconds, expected) in [
+        (DurationChange, 60.5, "of 60.5"),
+        (Play, 0.0, "plays"),
+        (TimeUpdate, 1.25, "at 1.25"),
+        (Pause, 0.0, "stops"),
+        (Ended, 0.0, "ends"),
+        (MediaError, 0.0, "error"),
+    ] {
+        assert!(report(&mut session, scene.revision, event, seconds, one));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let said = scene.by_test_id("said").unwrap();
+        assert_eq!(scene.nodes[&said].text, expected);
+    }
+
+    // The player of the last source can still tell of it.
+    let next = scene.by_test_id("next").unwrap();
+    let generation = scene.nodes[&next].generation;
+    assert!(session.press(scene.revision, next, generation, 20));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (source, runs) in [(one, false), ("assets/two.mp3", true)] {
+        assert_eq!(
+            report(&mut session, scene.revision, Ended, 0.0, source),
+            runs,
+            "{source}"
+        );
+    }
+
+    let kotlin = include_str!("../app/src/main/java/exact/android/media/PlayerReports.kt");
+    for (name, event) in [
+        ("PLAY", Play),
+        ("PAUSE", Pause),
+        ("ENDED", Ended),
+        ("ERROR", MediaError),
+        ("TIME", TimeUpdate),
+        ("DURATION", DurationChange),
+    ] {
+        let line = format!("const val {name} = {}\n", event as u32);
+        assert!(kotlin.contains(&line), "{line}");
+    }
+    let ticks = PLAYER_TICKS.trailing_zeros();
+    assert!(kotlin.contains(&format!("const val TICKS = 1 shl {ticks}\n")));
 }
 
 #[cfg(all(exact_native, exact_audio))]

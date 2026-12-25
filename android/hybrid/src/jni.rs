@@ -75,6 +75,8 @@ mod layout;
 mod page;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_audio_reports))]
+mod player;
 mod raw;
 #[cfg(test)]
 mod strings_tests;
