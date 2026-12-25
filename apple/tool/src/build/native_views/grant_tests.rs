@@ -29,6 +29,7 @@ component App:
         ("media.camera", "NSCameraUsageDescription", true),
         ("media.microphone", "NSMicrophoneUsageDescription", true),
         ("geolocation", "NSLocationWhenInUseUsageDescription", false),
+        ("local-auth", "NSFaceIDUsageDescription", false),
         ("device.health-read", "NSHealthShareUsageDescription", false),
         (
             "device.health-write",
@@ -72,7 +73,7 @@ component App:
             false,
         );
         assert_eq!(app.healthkit, grant.starts_with("device.health-"));
-        assert!(!app.share_extension().healthkit);
+        assert!(!app.share_extension(&Default::default()).healthkit);
     }
     fs::write(
         dir.join("module.contract"),

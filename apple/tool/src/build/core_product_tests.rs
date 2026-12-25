@@ -296,30 +296,29 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_ios_development")),
-                development
-            );
+            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
+            }
         }
     }
-    let dev = dynamic_recipe(
+    let mut host = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-typography",
-        "inputs",
-        false,
+        ("rust-typography", "inputs"),
+        &host,
     );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
-    let dev_img = dynamic_recipe(
+    host.config.images = true;
+    let dev_img = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-vectors-admission-images",
-        "inputs",
-        true,
+        ("rust-vectors-admission-images", "inputs"),
+        &host,
     );
     let flags = dev_img
         .iter()
@@ -335,6 +334,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
+        "exact_vector_clips",
         "exact_file_input",
         "exact_file_cancel",
         "exact_arrangement",
@@ -930,17 +930,14 @@ fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
         own.config.bar_menus = enabled;
+        own.config.header_default = enabled;
         own.config.leading_titles = !enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_bar_menus")),
-            enabled
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_leading_titles")),
-            !enabled
-        );
+        let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        assert_eq!(selected("exact_header_default"), enabled);
+        assert_eq!(selected("exact_bar_menus"), enabled);
+        assert_eq!(selected("exact_leading_titles"), !enabled);
     }
 }
 
@@ -1105,7 +1102,12 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", false);
+    let dev = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
+    );
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),

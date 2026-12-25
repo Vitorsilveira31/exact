@@ -29,6 +29,12 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
                 refused.push(((c.name.clone(), p.name.clone()), unknown));
                 continue;
             }
+            if let Some(ty) = &p.ty {
+                types
+                    .shapes
+                    .defaulted_inputs
+                    .insert(ty.span(), want.clone());
+            }
             for expr in default.walk() {
                 if let Expr::Call(_, _, span) = expr {
                     types.shapes.unbound_calls.insert(*span);
@@ -78,12 +84,16 @@ fn check_default(
     let id = if inject { "type-provide" } else { "type-prop" };
     // Only a component declares actions, so no file-level value is one.
     if matches!(want, Ty::Action(_)) && !matches!(default, Expr::Hole(_)) {
+        // Normalization has named the action behind a prop's `noop`.
+        if matches!(default, Expr::Ident(name, _) if name.starts_with(contract_syntax::NOOP)) {
+            return Ok(());
+        }
         return Err(TypeError::new(
             id,
             if inject {
                 format!("injected action `{prop}` takes no default. Provide it in an ancestor of `{component}`")
             } else {
-                format!("`{prop}` is an `action` prop, which takes no default: only a component declares actions, and a default is read outside every component. Pass an action where `{component}` is used")
+                format!("`{prop}` is an `action` prop, whose only default is `noop`: only a component declares actions, and a default is read outside every component. Write `= noop` so that a use can omit it, or pass an action where `{component}` is used")
             },
             default.span(),
         ));

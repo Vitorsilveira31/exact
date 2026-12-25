@@ -322,6 +322,20 @@ const jumps = `component App:
       button "End" press=go(0.5) testId="end"
       text \`\${at}\` testId="place"
 `;
+// The same command runs again although its time stays the same.
+const sentences = `component App:
+  state at = 0
+  action moved(currentTime: number):
+    at = currentTime
+  action read(start: number):
+    fastSeek("player", start)
+  view:
+    column:
+      audio src="/sound.wav" id="player" timeupdate=moved testId="player"
+      button "Sentence" press=read(0.25) testId="sentence"
+      text \`\${at}\` testId="place"
+`;
+const placed = sentences.replace('    fastSeek', '    at = start\n    fastSeek');
 // Lists what the script does to a player.
 const command = n => {
   window.commands = [];
@@ -378,6 +392,47 @@ const has = event => reported.some(([name,type]) => name + ' ' + type === event)
 
 const gestures = ['edit-submit-edit','restored-submit','restored-submit-clear','restored-clear','dialog-controls'];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
+  // A field beside the button gives the page the recorder of ordered input.
+  for (const [doc,lock] of [['button','inert'],['field','inert'],...(mode==='release'?[['shared','inert'],['shared','disabled']]:[])]) test([engine,mode,'discard '+lock+' presses',doc].join('/'),async()=>{
+    const split=doc==='shared';
+    const source=`component App:
+  state n = 0
+  state draft = ""
+  action add:
+    n = n + 1
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      fieldset testId="group":
+        button "Press" press=add testId="press"
+      text n.toString() testId="count"
+${doc==='field'?'      input value=draft input=edit aria-label="Draft"\n':''}`;
+    const origin=site(publication('inert',doc,mode,split?share(source):source),split?undefined:'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    const modules=Promise.withResolvers();
+    try {
+      if(split)await page.route('**/regions/**',async route=>{await modules.promise;await route.fallback();});
+      await page.goto(origin.url,{waitUntil:'commit'});
+      if(!split)await origin.requested;
+      const button=page.getByTestId('press'), group=page.getByTestId('group');
+      // Lock the group after hit testing, before the recorder sees the trusted click.
+      await group.evaluate((n,lock)=>document.addEventListener('click',()=>n[lock]=true,{capture:true,once:true}),lock);
+      await button.click();
+      const enable=()=>group.evaluate((n,lock)=>n[lock]=false,lock);
+      // A shared page also discards the press while its button is still inert.
+      if(!split||lock==='disabled')await enable();
+      origin.release();
+      modules.resolve();
+      await page.waitForFunction(()=>typeof document.querySelector('[data-testid=press]').onclick==='function');
+      const count=()=>page.getByTestId('count').textContent();
+      expect(await count()).toBe('0');
+      await enable();
+      await button.click();
+      expect(await count()).toBe('1');
+    } finally {modules.resolve();origin.close();await browser.close();}
+  },15000);
+
   for (const doc of ['request','split']) for (const act of gestures) {
     test([engine,mode,doc,act].join('/'),async()=>{
       let source=contract({field:'submit',next:act.endsWith('clear')?'clear':'press',transition:'keep'},doc);
@@ -694,6 +749,95 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
+  for (const refuse of [true,false]) test([engine,mode,refuse?'refused history publishes no media errors':'only the last invalid volume reports'].join('/'),async()=>{
+    const source=`routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state level = 1
+  state errors = ""
+  action loud:
+    level = 2
+  action reset:
+    level = 1
+  action visit:
+    level = 3
+    nav = push(nav, "/other")
+  action report(code: string):
+    errors = errors + code + ";"
+  view:
+    column:
+      text top(nav).name testId="route"
+      text errors testId="errors"
+      button "Loud" testId="loud" press=loud
+      button "Reset" testId="reset" press=reset
+      button "Visit" testId="visit" press=visit
+      video volume=level error=report
+      if top(nav).name == "other":
+        video volume=level error=report
+`;
+    const origin=site(publication('media','errors',mode,source));
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.goto(origin.url);
+      const errors=()=>page.getByTestId('errors').textContent();
+      if(refuse){
+        await page.getByTestId('loud').click();
+        expect(await errors()).toBe('invalid-value;');
+        const attempted=await page.evaluate(()=>{
+          let route;
+          history.pushState=()=>{
+            route=document.querySelector('[data-testid=route]').textContent;
+            throw new DOMException('refused','SecurityError');
+          };
+          document.querySelector('[data-testid=visit]').click();
+          return route;
+        });
+        expect(attempted).toBe('other');
+        expect(await page.getByTestId('route').textContent()).toBe('home');
+      }else{
+        await page.evaluate(()=>{
+          for(const id of ['loud','reset','loud'])document.querySelector('[data-testid='+id+']').click();
+        });
+      }
+      expect(await errors()).toBe('invalid-value;');
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a native pause supersedes a held play without media actions'].join('/'),async()=>{
+    const source = `component App:
+  state paused = true
+  action start:
+    paused = false
+  view:
+    column:
+      button "Play" press=start testId="press"
+      video src="/sound.wav" controls=true loop=true muted=true paused=paused testId="player"
+      text paused.toString() testId="state"
+`;
+    const origin=site(publication('media','silent',mode,source),'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await click(page);
+      const video=page.getByTestId('player');
+      await video.evaluate(async n=>{
+        await n.play();
+        await new Promise(done=>{
+          n.addEventListener('pause',done,{once:true});
+          n.pause();
+        });
+      });
+      expect(await page.getByTestId('state').textContent()).toBe('true');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await page.getByTestId('state').textContent()).toBe('false');
+      expect(await video.evaluate(n=>n.paused)).toBe(true);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   // A browser blocks the `autoplay` of a video with sound.
   for (const start of ['muted','autoplay']) for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play',start,'paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
     const origin=site(publication('media',['player',start,paused].join('-'),mode,player.replace('muted',start).replace('paused=paused','paused='+paused)),'script');
@@ -876,6 +1020,82 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         return n.currentTime;
       });
       expect([position,await page.getByTestId('place').textContent()]).toEqual([.5,'0.5']);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a sentence leaves a later seek that no action hears'].join('/'),async()=>{
+    const unheard=placed.replace(' timeupdate=moved','');
+    const origin=site(publication('media','unheard',mode,unheard),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      await sentence.click();
+      await player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      origin.release();
+      await page.waitForFunction(()=>document.querySelector('[data-testid=place]').textContent==='0.25');
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      const place=()=>player.evaluate(n=>n.currentTime);
+      expect(await place()).toBe(.4);
+      await sentence.click();
+      expect(await place()).toBe(.25);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  for(const bound of [false,true])test([engine,mode,'a player takes the last finite time that it is given',bound?'as a value':'by a command'].join('/'),async()=>{
+    let known=placed.replace(' timeupdate=moved',' preload="auto" durationchange=known')
+      .replace('moved(currentTime: number):\n    at = currentTime','known(duration: number):\n    fastSeek("player", 0.4)\n    at = duration')+
+      '      button "Back" press=read(-1 / 0) testId="back"\n';
+    if(bound)known=known.replace('  state at','  state goal = 0\n  state at').replace(' id="player"',' currentTime=goal')
+      .replaceAll(/fastSeek\("player", (.+)\)/g,'goal = $1');
+    const origin=site(publication('media',bound?'known-bound':'known',mode,known),'script'),sound=Promise.withResolvers();
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>sound.promise.then(()=>play(route)));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      origin.release();
+      const player=page.getByTestId('player');
+      const shows=place=>page.waitForFunction(place=>document.querySelector('[data-testid=place]').textContent===place,place);
+      await page.getByTestId('sentence').click();
+      await shows('0.25');
+      sound.resolve();
+      await shows(await player.evaluate(n=>new Promise(done=>{
+        const known=()=>done(String(n.duration));
+        n.readyState?known():n.addEventListener('loadedmetadata',known,{once:true});
+      })));
+      await player.evaluate(n=>n.seeking&&new Promise(done=>n.addEventListener('seeked',done,{once:true})));
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+      await page.getByTestId('back').click();
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+    } finally {sound.resolve();origin.close();await browser.close();}
+  },15000);
+
+  for(const later of [false,true])test([engine,mode,'a sentence moves a paused player each time',later?'after a later seek':'from the first press'].join('/'),async()=>{
+    const origin=site(publication('media','sentences',mode,sentences),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      const seek=()=>player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      const rests=async at=>{
+        await page.waitForFunction(at=>document.querySelector('[data-testid=place]').textContent===at,at,{timeout:5000});
+        expect(await player.evaluate(n=>[n.currentTime,n.paused])).toEqual([Number(at),true]);
+      };
+      await sentence.click();
+      if(later)await seek();
+      origin.release();
+      await rests(later?'0.4':'0.25');
+      for(let i=0;i<2;i++){
+        await seek();
+        await rests('0.4');
+        await sentence.click();
+        await rests('0.25');
+      }
     } finally {origin.close();await browser.close();}
   },15000);
 

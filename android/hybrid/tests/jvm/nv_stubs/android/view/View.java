@@ -162,13 +162,22 @@ public class View {
     }
     public Runnable frameForTest;
     public void setWillNotDraw(boolean value) {}
-    public void setPivotX(float value) {}
-    public void setPivotY(float value) {}
+    private float pivotX, pivotY;
+    public void setPivotX(float value) { pivotX = value; }
+    public void setPivotY(float value) { pivotY = value; }
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public void setTranslationX(float value) {}
+    public void setTranslationY(float value) {}
+    public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
     }
     public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }
@@ -190,6 +199,7 @@ public class View {
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
     public void sendAccessibilityEvent(int eventType) {}
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

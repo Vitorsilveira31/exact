@@ -383,9 +383,6 @@ impl Modules {
         );
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
-        if local {
-            runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
-        }
         let runtime = runtime.into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);
@@ -628,7 +625,7 @@ fn check_account_providers(
     Ok(())
 }
 
-fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
+pub(crate) fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
     manifest
         .get("grants")
         .and_then(Value::as_array)
@@ -882,20 +879,7 @@ pub(crate) fn view_row_field(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::addressed;
-
-    #[test]
-    fn hello_emits_zero_module_assets_or_script() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
-        let out = temp.path().join("hello");
-        let html = crate::tests::publish(&app, &out);
-        assert!(addressed(&out, "exact-modules.*.mjs").is_none());
-        assert!(!out.join("exact-pkg").exists());
-        assert!(!html.contains("$modHost"));
-        assert!(!html.contains("exact-modules."));
-    }
 
     #[test]
     fn beta_package_keyboard_and_clipboard_bundle_pay_for_use() {

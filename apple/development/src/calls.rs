@@ -1,4 +1,4 @@
-use super::{c_void, json, slice, Engine, Session, Ticket, Verdict};
+use super::{c_void, carries_press, json, slice, Engine, Session, Ticket, Verdict};
 use crate::calls_wire::{
     AppCallExchange, AppCallInspection, AppCallRecord, AppCallRequest,
     AppCalls as AppCallRequestWire,
@@ -6,7 +6,7 @@ use crate::calls_wire::{
 #[cfg(exact_apple_canvas)]
 use exact_apple_session::canvas::Interim as CallEngine;
 use exact_apple_session::CoreEngine;
-use exact_engine_api::{Call, Calls as _, Reply, Turn};
+use exact_engine_api::{Call, Calls as _, Node, Reply, Turn};
 #[cfg(not(exact_apple_canvas))]
 type CallEngine = CoreEngine;
 type Capability = <CallEngine as Engine>::Capability;
@@ -278,14 +278,19 @@ unsafe extern "C" fn exact_app_calls_exchange(
     }
 }
 
-pub(super) trait PressTurns {
-    fn latest_press_verdict(&self) -> Verdict;
+pub(super) trait InputTurns {
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict;
 }
 
-impl PressTurns for exact_apple_session::SessionLoader<CallEngine> {
-    fn latest_press_verdict(&self) -> Verdict {
-        calling(&self.engine)
-            .latest_turn()
+impl InputTurns for exact_apple_session::SessionLoader<CallEngine> {
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict {
+        let engine = calling(&self.engine);
+        press
+            .and_then(|(node, from)| {
+                let mut turns = engine.call_turns(from);
+                turns.find(|turn| carries_press(turn, node))
+            })
+            .or_else(|| engine.latest_turn())
             .map_or(Verdict::Idle, |turn| turn.verdict)
     }
 }

@@ -1,5 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
-use exact_core_plan::{lists, needs_date_picker, open_url_required, wakelock_required};
+use exact_core_plan::{
+    lists, needs_date_picker, open_url_required, share_required, wakelock_required,
+};
 use exact_plan::Plan;
 
 pub(super) fn product(
@@ -56,6 +58,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             &[],
         ),
         ("ProgressStubKt", false, &[]),
+        ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
+        ("TogglesStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
@@ -78,7 +82,14 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             &["take"],
         ),
         ("HapticsStubKt", false, &[]),
-        ("OpenUrlNative", open_url_required(plan), &["take"]),
+        (
+            "OpenUrlNative",
+            open_url_required(plan) || share_required(plan),
+            &["take"],
+        ),
+        // The sheet reads from OpenUrlNative too, so its own class tells the two readers apart.
+        ("ShareKt", share_required(plan), &[]),
+        ("ShareStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
         .lines()

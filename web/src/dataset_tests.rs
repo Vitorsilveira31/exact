@@ -4,10 +4,16 @@ impl Helper {
     pub(crate) fn example(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
             Helper::Equal => ("equal", r#"( [count] == [1] ? "one" : "many" )"#),
+            Helper::CountScalars => ("$scalars", "Array.from(slug).length"),
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
-            Helper::Trig => return None,
+            Helper::MsunNotice | Helper::Trig | Helper::High | Helper::ExpKernel => return None,
+            Helper::Cbrt => ("$cbrt", "cbrt(count)"),
+            Helper::Atan2 => ("$atan2", "atan2(count, 2)"),
+            Helper::Exp => ("$exp", "exp(count)"),
+            Helper::Log => ("$log", "log(count)"),
+            Helper::Pow => ("$pow", "pow(count, 2)"),
             Helper::Sin => ("$sin", "sin(count)"),
             Helper::Cos => ("$cos", "cos(count)"),
             Helper::Fixed => ("$fixed", "count.toFixed(2)"),
@@ -19,16 +25,21 @@ impl Helper {
                 "$calendarDiff",
                 r#"calendarDiff(slug, "2026-01-01", "days")"#,
             ),
+            // The localized fixture in region_tx_tests also checks the names table.
+            Helper::DateName => return None,
+            Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
             Helper::UtcOffsetAt => ("$utcOffsetAt", r#"utcOffsetAt(count, "UTC")"#),
             Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),
+            Helper::Shortcut => ("$shortcut", "formatShortcut(slug)"),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),
             Helper::Time => ("$time", r#"formatTime(count, 60, "short")"#),
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
-            Helper::PressRole
+            Helper::Custom
+            | Helper::PressRole
             | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat
@@ -220,10 +231,6 @@ fn live_native_props_match_the_engine_for_nested_options_and_lists() {
     let script = format!(
         r#"const s0 = [[null,[2.5,null,Infinity]],["B",[]]]; console.log(JSON.stringify({js}))"#
     );
-    let result = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
+    let result = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8(result).unwrap().trim(), expected);
 }

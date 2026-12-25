@@ -91,7 +91,7 @@ where
                 }
                 #[cfg(not(exact_literal_timers))]
                 Some(ActionError::TaskInterval) => {
-                    return "TaskInterval: use a whole delay from 1 through 4294967295 ms".into();
+                    return "TaskInterval: use a finite delay of at most 4294967295 ms".into();
                 }
                 _ => {}
             }

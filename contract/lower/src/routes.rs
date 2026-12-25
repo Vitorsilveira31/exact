@@ -514,8 +514,9 @@ impl Lowerer<'_> {
             message: e.message,
             span: e.span,
         };
-        let parts = contract_types::routes::expand_path(args, span, scope, &self.types.shapes)
-            .map_err(lower)?;
+        let parts =
+            contract_types::routes::expand_absolute_path(args, span, scope, &self.types.shapes)
+                .map_err(lower)?;
         let reservations = if self.cx.reserve_literals {
             contract_types::routes::reservations(
                 self.types.shapes.routes.as_ref().unwrap(),
@@ -757,6 +758,7 @@ pub(crate) enum NavPlace {
     /// Inside a route, with its literal primary scroller when known.
     InRoute {
         scroll: Option<std::rc::Rc<str>>,
+        bar_child: bool,
         cover_sides: bool,
     },
 }
@@ -1074,6 +1076,9 @@ impl NavPlace {
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
+                        bar_child: attrs.iter().rev().find(|a| a.name == "navigationBar")
+                            .is_none_or(|a| shorthands::literals(&a.value)
+                                .is_some_and(|modes| modes.iter().all(|(mode, _)| *mode != "none"))),
                         cover_sides: attrs.iter().any(covers_sides),
                     });
                 }
@@ -1108,7 +1113,9 @@ impl NavPlace {
             NavPlace::InRoute {
                 scroll,
                 cover_sides,
+                ..
             } => NavPlace::InRoute {
+                bar_child: false,
                 scroll: scroll.clone(),
                 cover_sides: *cover_sides || attrs.iter().any(covers_sides),
             },

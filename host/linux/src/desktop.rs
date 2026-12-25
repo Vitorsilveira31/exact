@@ -72,7 +72,7 @@ mod workspace;
 #[cfg(feature = "world-trial")]
 #[path = "../trials/gtk/world_backend.rs"]
 pub mod world;
-use crate::Http;
+use crate::{settings, Http};
 use exact_linux_api as api;
 use exact_scene::Kind;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
@@ -748,6 +748,7 @@ pub fn run_providers(
     }
     use api::providers::Transport;
     let options = Options {
+        settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
         #[cfg(all(feature = "notifications", feature = "commands"))]
@@ -873,6 +874,7 @@ struct Options {
     gesture: Option<Gesture>,
     reorder: bool,
     drain_on_close: bool,
+    settings: Option<settings::Store>,
     #[cfg(feature = "showcase")]
     sample_failure: Option<futures_channel::oneshot::Receiver<()>>,
     #[cfg(feature = "sends")]
@@ -884,6 +886,21 @@ struct Options {
 }
 
 impl Options {
+    fn failure_title(&self) -> &'static str {
+        #[cfg(feature = "world-trial")]
+        if self.game.is_some() {
+            return "Game unavailable";
+        }
+        let collection = self.drain_on_close;
+        #[cfg(feature = "sends")]
+        let collection = collection && self.notices.is_none();
+        if collection {
+            "Collection unavailable"
+        } else {
+            "Unable to display this application"
+        }
+    }
+
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
@@ -914,6 +931,7 @@ impl Options {
             dev,
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
+            settings: settings::open(plan, || data_dir(app)),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -949,6 +967,7 @@ async fn session(
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     let dev = options.dev;
+    let failure_title = options.failure_title();
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
@@ -1109,6 +1128,7 @@ async fn session(
     let observer = std::cell::OnceCell::new();
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
+    let drain_on_close = options.drain_on_close || options.settings.is_some();
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
@@ -1116,7 +1136,8 @@ async fn session(
         }),
         scale: window.scale_factor(),
         whole: false,
-        drain_on_close: options.drain_on_close,
+        drain_on_close,
+        settings: options.settings,
         system,
         entry: options.entry,
         #[cfg(feature = "commands")]
@@ -1187,8 +1208,6 @@ async fn session(
             state.input.clone(),
         );
     }
-    #[cfg(feature = "sends")]
-    let submitting = options.notices.is_some();
     #[cfg(feature = "sends")]
     let warning = options.notices.map(|mut notices| {
         let parent = window.clone();
@@ -1343,7 +1362,7 @@ async fn session(
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
-    if options.drain_on_close {
+    if drain_on_close {
         window.set_sensitive(false);
         // The sender lives until the writer has drained, regardless of display receipts.
         while let Some(page) = frames.next().await {
@@ -1358,21 +1377,8 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
-                let message = "Collection unavailable";
-                #[cfg(feature = "sends")]
-                let message = if submitting {
-                    "Unable to display this application"
-                } else {
-                    message
-                };
-                #[cfg(feature = "world-trial")]
-                let message = if game.is_some() {
-                    "Game unavailable"
-                } else {
-                    message
-                };
                 let alert = gtk4::AlertDialog::builder()
-                    .message(message)
+                    .message(failure_title)
                     .detail(error)
                     .buttons(["Close"])
                     .build();
@@ -1398,25 +1404,15 @@ async fn session(
     result
 }
 
-#[cfg(any(
-    feature = "local",
-    feature = "sends",
-    feature = "origin",
-    feature = "providers"
-))]
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(&app.id))
+    app_dir(&app.id, app.dev)
 }
 
-#[cfg(any(
-    feature = "local",
-    feature = "sends",
-    feature = "origin",
-    feature = "world-trial",
-    feature = "providers",
-    feature = "documents"
-))]
+fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
+    let space = if dev { "dev" } else { "apps" };
+    Ok(data_root()?.join(space).join(id))
+}
+
 fn data_root() -> Result<std::path::PathBuf, String> {
     use std::path::PathBuf;
     let base = std::env::var_os("XDG_DATA_HOME")

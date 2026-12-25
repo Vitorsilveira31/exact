@@ -43,18 +43,20 @@ impl AndroidApp {
 /// the engine's refusal detail repeats the URL, so a refusal reports its
 /// reason and fix instead. The web host's `openURL` names it alike.
 pub(crate) fn url_named(url: &str) -> String {
-    let url = url.trim_start_matches(|c: char| c <= ' ');
-    let end = url
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-        .unwrap_or(url.len());
-    let scheme = &url[..end];
-    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !url[end..].starts_with(':') {
-        "a URL with no scheme".to_owned()
-    } else if scheme.len() > 64 {
-        "a URL whose scheme is longer than 64 characters".to_owned()
-    } else {
-        format!("{}:", scheme.to_ascii_lowercase())
+    match url_scheme(url) {
+        None => "a URL with no scheme".to_owned(),
+        Some(scheme) if scheme.len() > 64 => {
+            "a URL whose scheme is longer than 64 characters".to_owned()
+        }
+        Some(scheme) => format!("{}:", scheme.to_ascii_lowercase()),
     }
+}
+
+pub(crate) fn url_scheme(url: &str) -> Option<&str> {
+    let url = url.trim_start_matches(|c: char| c <= ' ');
+    let end = url.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))?;
+    let named = url.starts_with(|c: char| c.is_ascii_alphabetic()) && url[end..].starts_with(':');
+    named.then_some(&url[..end])
 }
 
 #[cfg(test)]
@@ -140,6 +142,7 @@ impl Session {
 
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
     pub(crate) fn resize_window(
         &mut self,
         window: Viewport,
@@ -217,7 +220,8 @@ impl Session {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_in_app_with_hook<M: AndroidMeasure>(
+    #[doc(hidden)]
+    pub fn new_in_app_with_hook<M: AndroidMeasure>(
         app: &AndroidApp,
         session_id: u64,
         is_primary: bool,

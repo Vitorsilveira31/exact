@@ -119,12 +119,12 @@ impl LineHeights {
 
 pub type TypographyLink = fn(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>;
 
-/// The explicit columns used by both plan admission and the layout driver.
+/// The explicit tracks used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
     pub guard_in_scope: Option<fn(&Plan, Option<ArmsId>, ArmsId) -> bool>,
     pub configure: fn(&Plan, Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>,
-    pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
+    pub tracks: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
 /// All declarations use the scalar layout operands. No parser or mount table is needed.
@@ -555,6 +555,11 @@ fn open_colour(s: &str) -> Option<StyleValue> {
     let colours = [srgb(halves.next()?)?, srgb(halves.next()?)?];
     let pair = StyleValue::ColorPair(colours);
     halves.next().is_none().then_some(pair)
+}
+
+/// A CSS colour in sRGB, or a `light-dark()` pair of them, as its light and dark values.
+pub fn colour_text(text: &str) -> Option<[u32; 2]> {
+    colour_pair(open_colour(text.trim())?)
 }
 
 /// Read an open style or paint binding with all supported scalar forms.

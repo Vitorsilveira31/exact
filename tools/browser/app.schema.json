@@ -833,8 +833,8 @@
     "background_color": {
       "type": "string",
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS systemBackground, or the grouped background where the first route scrolls a grouped list; on Android the theme's surface.",
-      "x-ios-impact": "metadata-only"
+      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS white, or black in a dark scheme; on Android the theme's surface. On iOS this colors the light launch screen and color_scheme_dark.background_color the dark one; where userInterfaceStyle is dark, this colors the dark one if no dark colour is set.",
+      "x-ios-impact": "stamp-payload"
     },
     "lang": {
       "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
@@ -1785,6 +1785,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "head": {
               "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
               "type": "array",
@@ -1947,6 +1948,17 @@
               ],
               "x-ios-impact": "stamp-payload"
             },
+            "keychainGroups": {
+              "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use a name such as org.example.signin without the App ID prefix or a wildcard."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
               "oneOf": [
@@ -1980,7 +1992,7 @@
             },
             "launchImage": {
               "type": "object",
-              "description": "Launch screen image asset compiled into Assets.car on macOS.",
+              "description": "Launch screen image. iOS builds do not draw it yet.",
               "x-ios-impact": "native-binary"
             },
             "appClip": {
@@ -2010,6 +2022,7 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "resources": {
               "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
               "type": "array",
@@ -2038,6 +2051,7 @@
           "type": "object",
           "description": "The Android host's settings.",
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "applicationId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
@@ -2066,21 +2080,25 @@
         "linux": {
           "type": "object",
           "description": "The linux host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "windows": {
           "type": "object",
           "description": "The windows host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "tvos": {
           "type": "object",
           "description": "The tvos host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "watchos": {
           "type": "object",
           "description": "The watchos host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         }
       },
@@ -2545,6 +2563,10 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "keychainGroupsOutsideIos": {
+      "not": {},
+      "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
     "spokenAppName": {
       "type": "string",
       "minLength": 1,

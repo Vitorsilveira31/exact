@@ -13,9 +13,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) positioned: bool,
     pub(super) button_context: Option<&'static str>,
     pub(super) menu_parent: Option<menu_rows::Parent>,
-    pub(super) bounded: bool,
-    /// Whether this element stacks its children top to bottom.
-    pub(super) stacks: bool,
+    pub(super) parents: scroll_bounds::Parents,
     pub(super) horizontal_flex: Option<bool>,
     pub(super) nav_place: routes::NavPlace,
     /// How many element levels below this one a list's rows are (LLP 1121
@@ -78,6 +76,8 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
+        let placed_row = attrs.iter().any(|a| a.name == grouped::ROW);
+        let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -253,6 +253,8 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
+        let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
@@ -269,7 +271,14 @@ impl Lowerer<'_> {
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
-        atoms::check_field(tag, expanded)?;
+        if let Some(atoms) = atoms::check_field(tag, expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.atoms.get_or_insert(atoms);
+                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
+                    sites.unfaced_atoms.get_or_insert(atoms);
+                }
+            }
+        }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
@@ -288,6 +297,7 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
@@ -376,6 +386,7 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
@@ -385,11 +396,13 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
-        let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
+        let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
+        let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
+        let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
@@ -405,6 +418,7 @@ impl Lowerer<'_> {
                     list,
                     reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
+                        inspect: self.sites.is_some(),
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
                         cx: Some(&self.cx),
@@ -478,14 +492,12 @@ impl Lowerer<'_> {
             );
         }
         if tag == "scroll" {
-            scroll_bounds::check(
-                expanded,
-                self.parent_stacks,
-                self.parent_bounded_column,
-                *span,
-            )?;
+            scroll_bounds::check(expanded, self.parents, *span)?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
+        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
@@ -639,9 +651,10 @@ impl Lowerer<'_> {
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
-        let styled = states
-            .as_ref()
-            .map_or_else(|| disabled_look::styled(expanded), |s| s.disabled_look);
+        let styled = states.as_ref().map_or_else(
+            || self.styles_disabled(expanded, scope),
+            |s| s.disabled_look,
+        );
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -766,7 +779,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }
@@ -1277,6 +1290,15 @@ impl Lowerer<'_> {
                 origins,
                 look_sites,
             );
+            site.presentation = match tag.as_str() {
+                _ if grouped_row => Some(Presentation::Grouped(if native_button {
+                    Err((*span, "the platform draws this button"))
+                } else {
+                    grouped::value_row(&self.cx, n, expanded)
+                })),
+                "header" => Some(Presentation::Header),
+                _ => None,
+            };
             site.component_def = self.components.active_def;
             site.slot_hosts = self.site_slot_hosts.clone();
             site.omitted = if look_omissions.is_empty() {
@@ -1345,8 +1367,7 @@ impl Lowerer<'_> {
                     .any(|(id, v)| *id == StyleId::PositionType && *v != "static"),
             button_context,
             menu_parent,
-            bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
-            stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
+            parents: self.parents.inside(tag, t.fixed_styles, expanded),
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))

@@ -14,7 +14,7 @@ pub mod keyed;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
-pub use ordered::Ordered;
+pub use ordered::{small_map, Ordered};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;
@@ -774,6 +774,18 @@ impl Turn<'_> {
                 change.column().is_some_and(|(id, _)| id == presentation)
             }
             _ => false,
+        })
+    }
+    /// Whether this open turn gives a node a navigation key, as a page that mounts does.
+    pub fn pane_mounted(&self) -> bool {
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(
+                write,
+                Write::Property(
+                    _,
+                    PropertyWrite::String(scene_delta::StringProperty::NavigationKey, Some(_))
+                )
+            )
         })
     }
     /// Whether `id` is live and has not been removed in this open turn.

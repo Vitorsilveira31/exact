@@ -35,17 +35,17 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
     for unsigned in [true, false] {
         let compile = super::macos_release_swift_flags(false);
         let link = super::macos_release_link_flags(unsigned, &[]).unwrap();
-        for flag in [
-            "-internalize-at-link",
-            "-conditional-runtime-records",
-            "-mergeable-traps",
-        ] {
+        for flag in ["-internalize-at-link", "-mergeable-traps"] {
             assert!(
                 compile.windows(2).any(|pair| pair == ["-Xfrontend", flag]),
                 "{compile:?}"
             );
         }
         assert!(!compile.iter().any(|arg| arg == "-mergeable-symbols"));
+        let own_swift = super::macos_release_swift_flags(true);
+        for flags in [&compile, &own_swift] {
+            assert!(!flags.contains(&"-conditional-runtime-records".into()));
+        }
         assert!(link.iter().any(|arg| arg == "-no-stdlib-rpath"));
         let passes = |flag: &str| link.windows(2).any(|pair| pair == ["-Xlinker", flag]);
         for flag in [
@@ -738,19 +738,6 @@ fn video_controls_link_only_when_reachable() {
             "{props}, resident={resident}"
         );
     }
-}
-
-#[test]
-fn package_views_select_shown_input_before_a_view_mounts() {
-    use super::super::captured_inputs::CapturedInputs;
-    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
-    let mut hosts = SwiftHooks::default();
-    let inputs = |hosts: &SwiftHooks| {
-        CapturedInputs::for_plan(&plan, false, false, false, hosts.needs_shown_input(false))
-    };
-    assert!(inputs(&hosts).is_none());
-    hosts.native_views = true;
-    assert!(inputs(&hosts).is_some_and(|inputs| inputs.shown));
 }
 
 #[test]

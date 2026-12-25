@@ -1,4 +1,5 @@
-//! Only development pages include turn diagnostics and work counters.
+//! Development pages include turn diagnostics and work counters. A published page that
+//! computes a delay reports the cause of a refused turn, once while the cause repeats.
 use crate::events::{replace_once, Template};
 
 pub(crate) fn instrument(mut runtime: String) -> Result<String, String> {
@@ -9,6 +10,19 @@ pub(crate) fn instrument(mut runtime: String) -> Result<String, String> {
     runtime.before("turn.error=error;", report)?;
     Ok(runtime)
 }
+
+pub(crate) fn report(plan: &crate::plan::Plan, mut runtime: String) -> Result<String, String> {
+    let mut timers = plan.timers.iter();
+    if timers.any(|t| t.interval_ms == 0 && !t.frame && !t.change) {
+        // Waiting for a page's module also ends a turn, with a cause that has no message.
+        runtime.after(
+            "turn.error=error;",
+            "if(error.message&&!error.handleLength&&turn.told!==(turn.told=error.message))console.error(error);",
+        )?;
+    }
+    Ok(runtime)
+}
+
 #[test]
 fn seeded_turn_instruments_require_one_hook_each() {
     let turn = "function turn(body){turn.error=error;}";

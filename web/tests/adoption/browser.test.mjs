@@ -543,7 +543,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
   buttons.push(['buttonListeners','button with two listeners'], ['mixedListeners','button with two listeners beside a field']);
   buttons.push(['buttonListeners','seed/button property guard',true], ['mixedListeners','seed/mixed button property guard',true]);
   for (const [fixture, label, seeded = false] of buttons) test([engine, mode, label].join('/'), async () => {
-    const condition = fixture==='mixedListeners'?'action.call(n,e);':'action?.call(n,e);';
+    const condition = fixture==='mixedListeners'?'action.call(n,e);':'acts.get(n)?.call(n,e);';
     const edit = editSource(condition, 'if(n.onclick)'+condition);
     const origin=site(published.dirs.get(fixture+'/'+mode),'script',seeded ? edit.apply : undefined);
     const page=await (await browserFor(engine,'none')).newPage();
@@ -649,12 +649,14 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 }
 
 // No state reads these controls, so only the published elements hold what a person did. The seed
-// adopts the rows only for a press: the first turn then makes them again and moves what follows.
+// adopts the rows only for a press: the first turn then makes them again. What follows the rows stays
+// in place even then, so the seed for it puts the elements of the page in again.
 const onlyForPress=['adopt(r,view());','if(r._log?.length)adopt(r,view());'];
+const putAgain=['adopt(r,view());','r.append(...r.childNodes);adopt(r,view());'];
 for (const engine of ['chromium','firefox']) for (const [mode, seeded] of [['release',false],['development',false],['release',true]]) {
   const name=what => [engine,mode,...(seeded ? ['seed'] : []),what].join('/');
-  const opened=async (kind,before,after) => {
-    const edit=seeded && editSource(...onlyForPress);
+  const opened=async (kind,before,after,seed=onlyForPress) => {
+    const edit=seeded && editSource(...seed);
     const origin=site(published.dirs.get(kind+'/'+mode),'script',edit?.apply);
     const page=await (await browserFor(engine,'none')).newPage();
     try {
@@ -712,11 +714,11 @@ for (const engine of ['chromium','firefox']) for (const [mode, seeded] of [['rel
     await opened('below', page => page.getByLabel('Below').pressSequentially('ab'), async page => {
       await page.keyboard.type('cd');
       expect(await page.getByLabel('Below').inputValue()).toBe(seeded ? 'ab' : 'abcd');
-    });
+    }, putAgain);
     await opened('below', page => page.getByRole('button',{name:'Pick below'}).focus(), async page => {
       await page.keyboard.press('Enter');
       expect(await page.getByTestId('picked').textContent()).toBe(seeded ? 'none' : '1 below');
-    });
+    }, putAgain);
   });
 }
 
@@ -831,7 +833,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const guard = 'if(t===n&&e instanceof Event&&e.isTrusted)';
     const edit = mode === 'release'
       ? editSource(guard + 'press(e);', (seeded ? 'if(false)' : guard) + '{window.delivered++;press(e);}')
-      : editSource('action?.call(n,e);', 'if(action)window.delivered++;action?.call(n,e);');
+      : editSource('acts.get(n)?.call(n,e);', '{if(acts.get(n))window.delivered++;acts.get(n)?.call(n,e);}');
     const origin = site(published.dirs.get('literalMode/'+mode),'script',edit.apply);
     const page = await (await browserFor(engine,'none')).newPage();
     try {

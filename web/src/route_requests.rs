@@ -9,16 +9,24 @@ use exact_plan::{RenderPolicy, TypeKind, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The URL decoder that the launch script shares where a window's identity reads the query.
+fn shared_decoder(plan: &Plan) -> &'static str {
+    pick(crate::route_window::decodes(plan), "urlDecode,")
+}
+
 const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 
-pub(crate) fn attach_launch(startup: bool) -> String {
+pub(crate) fn attach_launch(plan: &Plan, startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,encode,formatters,fetchRequest,requestArgs}=launch;";
+    let share = format!(
+        "const {{{}routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}}=launch;",
+        shared_decoder(plan)
+    );
     if startup {
-        format!("{ATTACH}{SHARE}")
+        format!("{ATTACH}{share}")
     } else {
-        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
+        format!("{ATTACH}{share}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
     }
 }
 
@@ -219,14 +227,19 @@ pub(crate) fn document(
         return Ok(Launch::default());
     }
 
-    let helpers = draft.facts.expr_helpers.get().definitions(false, false)?;
+    let helpers = draft
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&draft, false, false)?;
     let eager = !plan.facts.development && mutation::large_view(plan);
     let boot = launch_template(
         include_str!("route-request-launch.js"),
         plan.facts.development,
         compares,
         eager,
-    )?;
+    )?
+    .replace("/*decode*/", shared_decoder(plan));
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -238,7 +251,7 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer");
+    let options = request_options(",referrer", plan.has_timeouts());
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
         format!("return fetch(request.url,options){response};")
@@ -261,7 +274,7 @@ pub(crate) fn document(
         helpers
     };
     let html = format!(
-        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const encode=value=>urlEncode(String(value)),formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
+        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
     );
     let preconnect = origins
         .into_iter()
@@ -467,7 +480,9 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
 }
 
 pub(crate) fn refreshable(plan: &Plan) -> bool {
-    !scalar_reads(plan) || has_refresh(plan)
+    !scalar_reads(plan)
+        || has_refresh(plan)
+        || !crate::resource::sources::guard_sources(plan).is_empty()
 }
 
 /// Only the scalar resource gates can omit the refresh set. The fallback
@@ -491,6 +506,7 @@ pub(crate) struct Transport {
     pub app_mutations: bool,
     pub account: bool,
     pub modules: bool,
+    pub timeouts: bool,
 }
 
 const TRACE_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
@@ -544,17 +560,40 @@ pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
-/// Ask the guards before a document adopts its published view. A refused page leaves, and the first
-/// turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
-/// The fragment of the refused address goes into `next` and not after the new address. An embedded
-/// app with a history of its own (`foreign`) leaves the address of the document alone.
-pub(crate) fn guard_opening(foreign: bool) -> &'static str {
-    if foreign {
-        "{const top=routeTop();routeGuardEnforce();if(r._refused=routeTop()!==top)for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}"
+/// The fragment of an embedded app's own address, with its `#`. The document around the app has
+/// another one.
+pub(crate) const OWN_HASH: &str = "(typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash)";
+
+/// Ask the guards before a document adopts its published view. The view of a refused page leaves, and
+/// the first turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
+/// So does the view of a page whose own guard waits for an answer (`waits`), until it is allowed.
+/// The fragment of the refused address goes into `next` and not after the new address. While the
+/// guard waits, `routePart` holds it, so that it never becomes a part of the visit. An embedded app
+/// with a history of its own (`foreign`) leaves the address of the document alone. The document is
+/// visible from here on (`GUARDED_HEAD`).
+pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
+    let (hash, leave, show) = if foreign {
+        (OWN_HASH, "", "")
     } else {
-        "{const top=routeTop(),part=top[5],hash=location.hash.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;if(r._refused=routeTop()!==top){if(hash)history.replaceState(history.state,'',location.pathname+location.search);for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}}"
-    }
+        (
+            "location.hash",
+            "if(left&&hash)history.replaceState(history.state,'',location.pathname+location.search);",
+            "document.documentElement.style.opacity='';",
+        )
+    };
+    let held = pick(
+        waits,
+        "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
+    );
+    let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
+    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
 }
+
+/// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
+/// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
+/// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
+/// `startupBoundary`.
+pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -620,14 +659,14 @@ pub(crate) fn startup_activation(
         shared_media,
         "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
     );
-    // The guards are asked once the address is open, as in every other start.
-    js.push_str(if guards.is_empty() {
-        "try{if(routeOpen())return;"
-    } else {
-        "try{const admit=routeAdmit;routeAdmit=undefined;try{if(routeOpen())return;}finally{routeAdmit=admit;}"
-    });
+    js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
+    // The first patch writes the published values over what the browser restored.
+    js.push_if(
+        restore_controls && controls.ordinary,
+        "if(adoption)controlSnapshot();",
+    );
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
     if !cold_patch {
@@ -740,7 +779,6 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
-    let encode = pick(!launch, "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());");
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
@@ -755,7 +793,7 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer");
+            let options = request_options(",referrer", transport.timeouts);
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -768,7 +806,8 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
         } else {
-            format!("{}fetch(request.url,options)", request_options(""))
+            let options = request_options("", transport.timeouts);
+            format!("{options}fetch(request.url,options)")
         };
         format!("function carry(capability,request,controller,forced){{{send}{response};}}")
     };
@@ -826,12 +865,12 @@ pub(crate) fn wire_transport(
     let mut source = source.to_owned();
     source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
-        ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
         ("/*request.startup*/", deferred),
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
         ("/*request.decode*/", decode.as_str()),
+        ("/*request.limit*/", pick(transport.timeouts, OWN_LIMIT)),
     ])?;
     const RETIRE: &str = "entry.controller/*request.retire*/.abort();";
     if source.matches(RETIRE).count() != 2 {
@@ -842,8 +881,20 @@ pub(crate) fn wire_transport(
 
 const RESPONSE: &str = include_str!("request-transport.js");
 
-fn request_options(referrer: &str) -> String {
-    format!("const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};if(request.method==='GET')options.cache=forced?'reload':'default';")
+/// Abort a request at its source's limit (LLP 1162.002). A timer this late found the page
+/// stopped, so the reply gets a second to arrive.
+const TIME_LIMIT: &str = concat!(
+    "if(request.timeout){const at=Date.now()+request.timeout,",
+    "end=()=>controller.abort(new DOMException('the request took too long','TimeoutError'));",
+    "setTimeout(()=>Date.now()-at>100?setTimeout(end,1000):end(),request.timeout);}",
+);
+
+/// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
+const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
+
+fn request_options(referrer: &str, timeouts: bool) -> String {
+    let limit = pick(timeouts, TIME_LIMIT);
+    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};if(request.method==='GET')options.cache=forced?'reload':'default';")
 }
 
 fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result<String, String> {

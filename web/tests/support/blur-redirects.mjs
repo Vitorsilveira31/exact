@@ -2,6 +2,15 @@ import {test,expect} from 'bun:test';
 import {countDoors} from '../route-loading/literal-browser.mjs';
 import {fixtureReady,frozenDocument} from './browser.mjs';
 
+// The next deadline of the page is refused, and the page counts the reports of it in `reports`.
+export function rejectTimer(focus=true){
+ const refused=new TypeError('timer refused'),set=exactClock.set,log=console.error;
+ window.reports=0;
+ console.error=error=>{if(error===refused)reports++;else log(error)};
+ exactClock.set=()=>{exactClock.set=set;throw refused};
+ if(focus)get('modal-blur').focus();
+}
+
 export function blurRedirectTests(page,once){
  function watchEdit(kind){
   if(kind==='back')click('push');
@@ -211,7 +220,7 @@ export function blurRedirectTests(page,once){
     [['pushState','/other','initial',false]],[['/other','initial']],[]]);
    const [lost]=await run('push',s=>once(
     once(s,'routePaint();const old=published','const old=published'),
-    'function commitView(){routeCommit();','function commitView(){routePaint();routeCommit();'));
+    'routeCommit();if(!routeBlur.undo){','routePaint();routeCommit();if(!routeBlur.undo){'));
    expect([lost[1],lost[3],lost[7],lost[8]]).toEqual(['/detail','initial',[],[]]);
   });
  }

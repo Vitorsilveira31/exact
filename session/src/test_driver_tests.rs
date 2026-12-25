@@ -37,12 +37,18 @@ mod host_styles_tests;
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/mutation_guide_tests.rs"]
+mod mutation_guide_tests;
 #[path = "test_driver_tests/off_screen_tests.rs"]
 mod off_screen_tests;
+#[path = "test_driver_tests/script_http_tests.rs"]
+mod script_http_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/stream_tests.rs"]
+mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
 
@@ -62,6 +68,8 @@ mod refusal_tests;
 mod select_text_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
+#[path = "test_driver_tests/timeout_tests.rs"]
+mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
 mod toggle_tap_tests;
 

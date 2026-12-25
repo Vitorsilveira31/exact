@@ -13,6 +13,7 @@ mod reads;
 mod replies;
 #[path = "selection.rs"]
 mod selection;
+pub(crate) mod streams;
 mod style;
 use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
@@ -28,6 +29,7 @@ pub(crate) const CALL: &str = "call";
 pub(crate) struct Asked {
     pub epoch: u64,
     pub ticket: Ticket,
+    pub issued: crate::carried::Issued,
     pub source: String,
     pub args: Vec<u8>,
     pub saved: Option<Reply>,
@@ -40,6 +42,7 @@ enum Entry {
     Clock(Box<exact_engine_api::ClockFiring>),
     /// `None`: the turn was a delivery the session did not make, so it cannot replay it.
     Deliver(Ticket, Option<Reply>),
+    Stream(Ticket, exact_core_engine::TestStream),
     /// An edit the engine recorded as a turn; the session replays its own between turns.
     Edit,
 }
@@ -274,7 +277,9 @@ pub(crate) struct State<E: Engine> {
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
+    streams: BTreeMap<Ticket, streams::Subscription>,
     browsers: BTreeSet<Ticket>,
+    withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
@@ -341,7 +346,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authorization_counts: std::cell::Cell::new([0; 4]),
             work: vec![],
             test_work: None,
+            streams: BTreeMap::new(),
             browsers: BTreeSet::new(),
+            withheld: BTreeSet::new(),
             sends: Default::default(),
             deferred: None,
             pending_failures: None,
@@ -496,14 +503,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
             Op::TestPreference { .. } | Op::TestViewport(..) => return Ok(self.configure_test(op)),
             Op::TestDeadline => return Ok(Answer::TestDeadline(self.test_schedule())),
-            Op::TestClock(step) => Answer::TestClock(
-                self.require_test()
-                    .and_then(|()| self.engine.test_clock(step)),
-            ),
+            Op::TestClock(step) => {
+                Answer::TestClock(self.require_test().and_then(|()| self.advance_test(step)))
+            }
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
                     self.require_test()
-                        .and_then(|()| self.engine.test_matches(&path, &comparison)),
+                        .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
             Op::TestBurst
@@ -593,7 +599,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::Turns(from) => Answer::Turns(self.engine.turns(from)),
             Op::Progress => Answer::Progress(self.progress()),
             Op::Effects { from, reply } => self.effects(from, reply),
-            Op::Outstanding => Answer::Work(self.books.outstanding()),
+            Op::Outstanding => Answer::Work(self.outstanding()),
             Op::Reopen(id) => return self.reopen(&id),
             Op::Record(range) => return self.record(&range).map(Answer::Record),
             Op::Why(subject) => return Ok(Answer::Why(self.why(&subject).map(Box::new))),
@@ -778,7 +784,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         work
     }
 
-    fn absorb(&mut self, mut admitted: Option<(Ticket, Reply)>) {
+    fn absorb(&mut self, mut admitted: Option<(Ticket, Entry)>) {
         #[cfg(test)]
         let generation = self.restore_generation;
         #[cfg(not(test))]
@@ -788,6 +794,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
+            self.streams
+                .retain(|ticket, _| self.books.outstanding.contains(ticket));
             self.sends
                 .retain_live(&self.books.outstanding, |ticket, reply| {
                     if self.books.is_call(&ticket) {
@@ -814,10 +822,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }
                 Cause::Event(event) => Entry::Event(event, turn.arrival),
                 Cause::ClockFired(firing) => Entry::Clock(firing),
-                Cause::Deliver(ticket) => {
-                    let reply = admitted.take_if(|(t, _)| *t == ticket);
-                    Entry::Deliver(ticket, reply.map(|(_, reply)| reply))
-                }
+                Cause::Deliver(ticket) => admitted
+                    .take_if(|(t, _)| *t == ticket)
+                    .map_or(Entry::Deliver(ticket, None), |(_, entry)| entry),
                 Cause::Edit(_) => Entry::Edit,
             };
             let (moved, at) = self.digests[self.journal.len()];
@@ -866,6 +873,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 Some(Asked {
                     epoch: seen.capability.generation,
                     ticket,
+                    issued: crate::carried::Issued {
+                        capability: seen.capability.clone(),
+                        target: seen.target.clone(),
+                    },
                     source: seen.url.clone(),
                     args: seen.body.clone(),
                     saved,
@@ -1175,6 +1186,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .retain(|ticket| books.held.contains_key(ticket));
         self.browsers
             .retain(|ticket| books.outstanding.contains(ticket));
+        self.withheld.retain(|t| books.outstanding.contains(t));
         self.sends.retain_live(&books.outstanding, |_, _| {});
         self.asked = books
             .outstanding
@@ -1373,6 +1385,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     engine.replay_delivery(capability, reply.clone(), arrival);
                     books.outstanding.remove(ticket);
                 }
+                Entry::Stream(ticket, event) => books.replay_stream(&mut engine, *ticket, event)?,
                 Entry::Deliver(_, None) | Entry::Edit => {
                     return Err(format!("turn {i}'s input was not recorded"));
                 }

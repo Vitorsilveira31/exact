@@ -1,30 +1,8 @@
 use super::*;
+pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::{PropId, StyleId};
-
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
-    };
-    let mut open = false;
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        return_if!(found => true);
-    }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
-}
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
@@ -53,6 +31,11 @@ fn image_data_swift(enabled: bool) -> String {
         RASTER_DATA_IMAGE_PREFIXES.iter().map(|h| h.len()).max().unwrap(),
         include_str!("../../../image-pipeline/ImageData.swift")
     )
+}
+
+/// An atom's icon can be a picture that only a running app names.
+pub fn uses_images(plan: &exact_plan::Plan) -> bool {
+    selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
@@ -94,9 +77,8 @@ impl core_product::Selected {
         resident: bool,
         canvas: Option<canvas::Configuration>,
     ) -> (bool, bool, ImageEvents) {
-        let shared = resident || self.is_stamp_device();
-        let images =
-            canvas.map_or_else(|| shared || selection::native(plan, "Image"), |c| c.images);
+        let shared = resident || self.is_dynamic_core();
+        let images = canvas.map_or_else(|| shared || uses_images(plan), |c| c.images);
         let control_hit = images && (shared || selection::image_control_hit(plan));
         let events = ImageEvents::select(plan, images, shared && canvas.is_none());
         (images, control_hit, events)
@@ -330,7 +312,7 @@ let titles: @convention(c) (
             (BuildAction::LinkOwn(Own::DynamicCore), false, true),
             (BuildAction::Compile, true, true),
             (BuildAction::LinkOwn(Own::Core), false, false),
-            (BuildAction::ModuleHost(Path::new("kit")), false, false),
+            (BuildAction::ModuleHost(Path::new("kit")), false, true),
         ] {
             let host = Selected::of(&action);
             let (images, hit, events) = host.image_readers(&plan, resident, None);

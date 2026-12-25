@@ -32,6 +32,7 @@ pub mod choosing;
 mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
+mod focus;
 mod follow;
 #[cfg(feature = "headless")]
 pub mod headless;
@@ -42,10 +43,14 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+#[cfg(feature = "status-item")]
+pub mod bar;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
+#[cfg(feature = "status-item")]
+pub mod status;
 use stage::Aim;
 mod typing;
 
@@ -312,6 +317,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
+    /// The buttons placed outside the page, in a plan that has one.
+    #[cfg(feature = "status-item")]
+    placed: Option<status::Placed>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
@@ -344,6 +352,9 @@ pub struct Host<
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
+    /// Whether the app last asked to show its window or to hide it.
+    #[cfg(feature = "kept-window")]
+    asked_window: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -372,6 +383,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]
@@ -672,7 +684,8 @@ where
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
             for item in work {
-                let answer = HttpAnswer::to(item.capability.clone(), &self.mailbox);
+                let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single
@@ -738,7 +751,7 @@ where
             return Ok(());
         }
         self.engine
-            .prepare_list_viewports()
+            .prepare_list_viewports_at(|node| self.scroll.get(&node).map(|&at| at.into()))
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
         // and metadata. A fallback takes a fresh companion in the same turn.
@@ -1082,9 +1095,10 @@ where
     }
 
     fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion.menu_binding(&self.snapshot, node, |n| {
-            self.navigation.covered(&self.snapshot, n)
-        })
+        self.companion
+            .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {
@@ -1227,149 +1241,6 @@ where
         keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
     }
 
-    fn focused_control(&self) -> Option<&Control> {
-        let focus = self.focus?;
-        let shown = self.presented.as_ref()?;
-        shown.controls.iter().find(|c| c.node == focus)
-    }
-
-    /// The focus, if the presented frame shows it and it is enabled: the control a key
-    /// acts on. A focus behind an open dialog, or one not yet shown, takes no key.
-    fn live_focus(&self) -> Option<u32> {
-        let node = self.focused_control()?.node;
-        self.enabled(node).then_some(node)
-    }
-
-    fn editable(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        item.is_some_and(|item| item.node.flags & flag::EDITABLE != 0)
-    }
-
-    fn enabled(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        item.is_some_and(|item| item.node.flags & flag::DISABLED == 0)
-    }
-
-    /// The first button presented whose `aria-keyshortcuts` names `key` with the
-    /// modifiers `held`, enabled or not: a disabled one still takes its key. Enter and
-    /// Space on a focused button are that button's.
-    fn answers(&self, key: &str, held: Held, typed: bool) -> Option<u32> {
-        let shown = self.presented.as_ref()?;
-        let presses = matches!(key, "Enter" | " ") && held.types();
-        if typed || (presses && self.focus.is_some_and(|focus| self.button(focus))) {
-            return None;
-        }
-        shown.controls.iter().find_map(|c| {
-            let meta = self.companion.nodes.get(&c.node)?;
-            let mut keys = meta.aria_keyshortcuts.as_ref()?.split_ascii_whitespace();
-            (self.button(c.node) && keys.any(|k| chord_matches(k, key, held))).then_some(c.node)
-        })
-    }
-
-    fn kind(&self, node: u32) -> Option<Kind> {
-        Kind::of(self.snapshot.item(node)?.node.kind)
-    }
-
-    /// A button, or a box an author made pressable.
-    fn button(&self, node: u32) -> bool {
-        matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
-    }
-
-    fn pressable(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        let flagged = item.is_some_and(|item| item.node.flags & flag::PRESSABLE != 0);
-        #[cfg(feature = "toggles")]
-        let flagged = flagged || self.kind(node) == Some(Kind::Select);
-        flagged || self.companion.nodes.get(&node).is_some_and(|m| m.has_press)
-    }
-
-    /// A node that is focusable for its handlers alone: not a control, a field or a
-    /// pressable. One that holds a stop is no stop itself.
-    fn container(&self, node: u32) -> bool {
-        let plain = |kind: Kind| !kind.drawn_by_role() && kind != Kind::Pressable;
-        self.kind(node).is_some_and(plain) && !self.pressable(node)
-    }
-
-    fn inside(&self, node: u32, ancestor: u32) -> bool {
-        std::iter::successors(self.snapshot.parent(node), |&id| self.snapshot.parent(id))
-            .any(|id| id == ancestor)
-    }
-
-    /// A control a keypad reaches by a key of its own: its `aria-keyshortcuts` names a
-    /// key the keypad has, as a soft key's label does.
-    fn keyed(&self, chords: Option<&str>) -> bool {
-        let Keys::Keypad(keypad) = self.keys else {
-            return false;
-        };
-        let names = keypad.iter().filter_map(|(_, key)| key.name());
-        chords.unwrap_or("").split_ascii_whitespace().any(|chord| {
-            names
-                .clone()
-                .any(|name| chord_matches(chord, name, Held::default()))
-        })
-    }
-
-    /// The presented controls the focus stops at, in paint order, each with its box. On
-    /// a keypad a control with a key of its own is reached by that key and is no stop for
-    /// the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
-    fn stops(&self, keyed: bool) -> Vec<(u32, Rect)> {
-        let Some(shown) = self.presented.as_ref() else {
-            return Vec::new();
-        };
-        let reachable = |node: u32| {
-            let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
-            let takes =
-                flags & flag::DISABLED == 0 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0;
-            takes
-                && self.companion.nodes.get(&node).is_none_or(|meta| {
-                    !meta.negative_tab_index
-                        && (keyed || !self.keyed(meta.aria_keyshortcuts.as_deref()))
-                })
-        };
-        let all: Vec<(u32, Rect)> = shown
-            .controls
-            .iter()
-            .filter(|control| reachable(control.node))
-            .map(|control| (control.node, control.rect))
-            .collect();
-        let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
-        let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
-        all.iter().copied().filter(stop).collect()
-    }
-
-    /// An arrow: the focus moves to the nearest stop that way, which is scrolled into
-    /// view. From no focus it takes the first stop; from a container, the first stop in
-    /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
-    fn step(&mut self, direction: Direction) {
-        let mut stops = self.stops(false);
-        let next = if let Some(control) = self.focused_control() {
-            let focus = control.node;
-            if self.container(focus) {
-                if let Some(&(child, _)) = stops.iter().find(|&&(id, _)| self.inside(id, focus)) {
-                    return self.focus_by_key(child);
-                }
-            }
-            stops.retain(|stop| stop.0 != focus);
-            (self.search)(direction, control.rect, &stops)
-        } else {
-            stops.first().map(|stop| stop.0)
-        };
-        match (next, direction) {
-            (Some(next), _) => self.focus_by_key(next),
-            (None, Direction::Down) => self.scroll_by(|_| font::LINE as f32),
-            (None, Direction::Up) => self.scroll_by(|_| -(font::LINE as f32)),
-            (None, _) => {}
-        }
-    }
-
-    /// A key moved the focus to `node`: it is shown there and scrolled into view.
-    fn focus_by_key(&mut self, node: u32) {
-        self.focus = Some(node);
-        self.ring = true;
-        self.stale = true;
-        self.reveal(node);
-    }
-
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
@@ -1464,6 +1335,18 @@ where
     #[cfg(feature = "place")]
     pub fn follow_window(&mut self, focused: bool, hidden: bool) -> Result<(), String> {
         let changed = self.engine.set_window_visibility(focused, hidden);
+        self.follow_page(changed)
+    }
+
+    /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
+        let changed = self.engine.keep_window(focused, false, kept, restores);
+        self.follow_page(changed)
+    }
+
+    #[cfg(feature = "place")]
+    fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;
         }

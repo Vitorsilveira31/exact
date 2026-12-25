@@ -43,7 +43,7 @@ impl super::SwiftHooks {
         own: &Selected,
         resident: Option<&Recipe>,
     ) {
-        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.live);
+        let template = own.is_dynamic_core() || resident.is_some_and(|recipe| recipe.live);
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
@@ -81,6 +81,21 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
             | EventKind::Panrelease
             | EventKind::Reorderdrop
     )
+}
+
+// A layout pan delivers its own release and cancellation through native input.
+pub(crate) fn bridge_events<'a>(
+    plan: &'a exact_plan::Plan,
+    node: &'a exact_plan::NodesRow,
+) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
+    use exact_plan::EventKind::{Pan, Pancancel, Panrelease};
+    let direct = exact_core_plan::handles(plan, node, Pan);
+    node.handlers
+        .iter()
+        .map(move |id| plan.handler(id).event)
+        .filter(move |&event| {
+            is_gesture_commit(event) && !(direct && matches!(event, Pan | Pancancel | Panrelease))
+        })
 }
 
 pub(super) fn emit_face(out: &mut String, transform: bool) {

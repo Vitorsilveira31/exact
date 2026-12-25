@@ -45,18 +45,20 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     census.check_only = true;
     let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
         Err(errors) => errors,
-        Ok(prepared) => {
-            return prepared
-                .warnings
-                .into_iter()
-                .filter(|w| {
-                    w.id == crate::app_data::types::SKIPPED.name
-                        || w.id == crate::diagnostic::SHARE_TARGET.name
-                        || w.id == crate::diagnostic::MOTION_IGNORED.name
-                })
-                .collect()
-        }
+        Ok(prepared) => prepared
+            .warnings
+            .into_iter()
+            .filter(|w| {
+                w.id == crate::app_data::types::SKIPPED.name
+                    || w.id == crate::diagnostic::SHARE_TARGET.name
+                    || w.id == crate::diagnostic::MOTION_IGNORED.name
+                    || w.id == crate::diagnostic::REPEATED_SHEET.name
+            })
+            .collect(),
     };
+    if findings.is_empty() {
+        return findings;
+    }
 
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
@@ -261,6 +263,25 @@ pub(crate) fn images(
     }
 }
 
+fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_kernel_style::PropId;
+    let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
+        return false;
+    };
+    if let Some(value) = crate::bindings::fixed_value(plan, material.expr) {
+        return value.as_str() == Some("progressive-blur");
+    }
+    let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+    scope.validate_only = true;
+    let mut blur = false;
+    // Leave an unbounded material to the material writer's own diagnostic.
+    let values = crate::expr::finite(plan, material.expr, &scope, &mut |value| {
+        blur |= value.as_str() == Some("progressive-blur");
+        Ok(String::new())
+    });
+    values.is_err() || blur
+}
+
 fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -275,6 +296,19 @@ fn authored_nodes(
     for (site, node) in plan.view_nodes() {
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
+        }
+        if node.node_type == NodeType::TextInput as u8 {
+            if let Err(why) = props::password_type(plan, site) {
+                let mut diagnostic = refusal(
+                    crate::diagnostic::INPUT,
+                    why,
+                    r#"Use a constant type or choose between "text" and "password""#,
+                );
+                diagnostic.range = first_prop(plan, &node, PropId::Type)
+                    .and_then(|b| provenance::binding(map, site, &b, app).map(|(_, range)| range))
+                    .or_else(|| provenance::range(map, site, app).ok());
+                census.record_refusal(format!("node:{site}"), diagnostic);
+            }
         }
         if node.node_type == NodeType::List as u8
             && first_prop(plan, &node, PropId::Virtualized)
@@ -305,7 +339,38 @@ fn authored_nodes(
                 ),
             );
         }
-        for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
+        for index in node.bindings.iter() {
+            let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::Id)
+                && props::idref::reserved_alert_id(plan, site, binding.expr)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        format!(
+                            "An id beginning with `{}` is reserved for alert titles and messages",
+                            props::idref::ALERT_PREFIX
+                        ),
+                        "Choose a different prefix for the id and its references",
+                    ),
+                );
+            }
+            if crate::grouped::is_prop(&binding, PropId::ProgressiveBlurRadius)
+                && !can_paint_progressive_blur(plan, &node)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        r#"progressiveBlurRadius needs backgroundMaterial="progressive-blur" on the same box"#,
+                        "Set the material or remove progressiveBlurRadius",
+                    ),
+                );
+            }
+            if !props::hatch(&binding) {
+                continue;
+            }
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
                 Some(word) if plan.handles_hatch(word, "web") => {
@@ -346,23 +411,8 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    if let Some(input) = plan
-        .visit_inputs
-        .iter()
-        .find(|input| !input.initial_only)
-        .or_else(|| plan.visit_inputs.first())
-    {
-        let name = plan.str(plan.resource(input.resource).name);
-        let shown = |n: &str| n.split('#').next().unwrap().to_owned();
-        let mut d = unsupported(
-            format!("The web cannot read visit state `{}` in route resource `{}`.", shown(plan.str(plan.slot(input.slot).name)), shown(name)),
-            "For server-side search, pass a query parameter on submit. For loaded rows, use a local `filter`.",
-        );
-        d.range = provenance::declared(map, name, app)
-            .map_err(input_error("Check the resource declaration"))?;
-        return Err(d);
-    }
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =

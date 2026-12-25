@@ -160,7 +160,10 @@ fn sanitize_embed_body(
             "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
             "",
         )),
-        HistoryMode::Document => {}
+        // The browser cannot target a shadow child or a prefixed light DOM id.
+        HistoryMode::Document => {
+            rules.push(("current()!==fresh", "current()!==fresh||location.hash"))
+        }
     }
 
     rewrite_code(raw_js, &rules)
@@ -254,19 +257,21 @@ pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
 pub(crate) fn fragment_document(
     root: &str,
     scheme: Option<&str>,
-    mode_css: &str,
     layout_css: &str,
     page_html: &str,
 ) -> String {
     let scheme = scheme
         .map(|s| format!(";color-scheme:{s}"))
         .unwrap_or_default();
-    const SHEET: &str = " data-exact-mode-sheet";
-    let sheet = if mode_css.is_empty() { "" } else { SHEET };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
-    format!("<style{sheet}>{style_body}</style>{page_html}")
+    // Only a script that moves or removes the mount's rows looks for the mark.
+    let mark = crate::control_emission::pick(
+        page_html.contains(crate::bindings::SHEET),
+        " data-exact-sheet",
+    );
+    format!("<style{mark}>{style_body}</style>{page_html}")
 }
 
 /// Bundle a projected root page into a self-contained ES module (`index.js`).
@@ -290,8 +295,11 @@ pub(crate) fn bundle_module(
     let light_css_json = serde_json::to_string(&light_sheet).unwrap_or_else(|_| "\"\"".into());
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
-    let raw_body = unwrap_script(&page.activation);
-    let mut sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
+    if page.retry_masks() {
+        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    }
+    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     let (cancel, retire) = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
@@ -319,6 +327,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
+    adapter.extend(plan.facts.motion.closing_script("r"));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }

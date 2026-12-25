@@ -10,7 +10,7 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     write_hello_app(
         app.path(),
         serde_json::json!({"app":{"id":"com.example.scan","name":"Scan"},"packages":["local/barcode"],
-            "grants":["signin.apple"],
+            "grants":["signin.apple"], "background_color":"#1a1040",
             "host":{"ios":{"associatedDomains":["applinks:example.org"]}},
             "protocol_handlers":[{"protocol":"scan","url":"/open?source=%s"}]}),
     );
@@ -60,7 +60,10 @@ component App:
         host_pack_dir: pack.path(),
         sdk: SdkTarget::Device,
         host_target: Target::MacArm64,
-        host_env: HostEnvironment::default(),
+        host_env: HostEnvironment {
+            has_xcode: true,
+            ..Default::default()
+        },
         expected_commit: Some(COMMIT_A),
         allow_unpinned_host_pack: false,
         bundle_id_override: Some("org.example.override"),
@@ -76,6 +79,7 @@ component App:
             Tools {
                 link: Some(&|input| {
                     assert_eq!(input.plan.modules.len(), 1);
+                    input.plist.launch_colour = true;
                     assert!(!input.bundle.join("Hello").exists());
                     fs::write(input.bundle.join(&input.plist.executable_name), b"linked").unwrap();
                     fs::write(input.bundle.join("ExactModules.json"), b"receipt").unwrap();
@@ -87,7 +91,7 @@ component App:
                     }
                     Ok(())
                 }),
-                icons: None,
+                icons: Some(|_, _, _, _| panic!("the link compiled the launch colour")),
                 prepare_signer: None,
                 archive: Some(&|bundle, dest| {
                     assert_eq!(
@@ -286,6 +290,75 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
                 (false, link),
                 "{plan:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let manifest = |groups| {
+        json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"bundleId":"org.example.store","keychainGroups":groups}}})
+    };
+    for groups in [
+        json!("org.example.signin"),
+        json!([""]),
+        json!(["org..signin"]),
+        json!(["org.*"]),
+        json!(["$(AppIdentifierPrefix)org.example.signin"]),
+        json!(["org.example.signin", "org.example.signin"]),
+    ] {
+        write_hello_app(app.path(), manifest(groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/keychainGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        let mut config = manifest(json!(["org.example.signin"]));
+        config["host"] = json!({(host):config["host"]["ios"]});
+        write_hello_app(app.path(), config);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/keychainGroups")),
+            "{error}"
+        );
+        assert!(error.contains("host.ios.keychainGroups"), "{error}");
+    }
+    for (sdk, prefix) in [
+        (SdkTarget::Device, "$(AppIdentifierPrefix)"),
+        (SdkTarget::Simulator, ""),
+    ] {
+        let plain = development_plan(app.path(), sdk, manifest(json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains("keychain-access-groups"));
+        let own = "org.example.store";
+        let shared = "org.example.signin";
+        let files = "org.example.files";
+        for declared in [vec![shared, files], vec![own], vec![shared, own, files]] {
+            let plan = development_plan(app.path(), sdk, manifest(json!(declared)));
+            assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+            assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+            let source = contract::Manifest::read(app.path()).unwrap();
+            let grants = Entitlements::new(&source, own, sdk, true, false, false);
+            assert_eq!(plan.entitlements, grants.plist(false));
+            for (target, suffix) in [
+                (grants.share_extension(&source), ".share"),
+                (grants.widget_extension(&source), ".widgets"),
+                (grants, ""),
+            ] {
+                let id = format!("{own}{suffix}");
+                let mut expected = vec![format!("{prefix}{id}")];
+                for group in &declared {
+                    if *group != id {
+                        expected.push(format!("{prefix}{group}"));
+                    }
+                }
+                assert_eq!(target.keychain_access_groups, expected);
+            }
         }
     }
 }
@@ -728,5 +801,74 @@ fn alternate_icons_need_xcode_and_a_catalog_compiler() {
                 "{err}"
             );
         }
+    });
+}
+
+#[test]
+fn a_launch_colour_is_compiled_with_xcode_and_left_to_ios_without_it() {
+    use exact_apple_stamp::stamp::{assemble, Tools};
+    use exact_apple_stamp::StampError;
+    fn compile(
+        _: &StampRequest,
+        manifest: &contract::Manifest,
+        _: &Path,
+        plist: &mut exact_apple_stamp::plist::PlistOptions,
+    ) -> Result<(), StampError> {
+        plist.launch_colour = exact_apple_stamp::icons::launch_colour(&manifest.json).is_some();
+        Ok(())
+    }
+    with_template(SdkTarget::Simulator, |template, _| {
+        for (colour, has_xcode, icons, named) in [
+            ("#1a1040", true, true, true),
+            ("#1a1040", false, true, false),
+            ("#1a1040", true, false, false),
+            ("#ffffff", true, true, false),
+        ] {
+            let app = TempDir::new().unwrap();
+            write_hello_app(
+                app.path(),
+                serde_json::json!({
+                    "app":{"id":"org.example.dusk","name":"Dusk"},
+                    "background_color":colour,
+                    "color_scheme_dark":{"theme_color":"#000000"}
+                }),
+            );
+            let out = TempDir::new().unwrap();
+            let req = StampRequest {
+                app_dir: app.path(),
+                out_dir: out.path(),
+                host_target: Target::MacArm64,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let tools = Tools {
+                icons: icons.then_some(compile as _),
+                ..Default::default()
+            };
+            let built = assemble(&req, |_| {}, tools).unwrap();
+            let plist = fs::read_to_string(built.bundle_path.join("Info.plist")).unwrap();
+            assert_eq!(
+                plist.contains("UIColorName"),
+                named,
+                "{colour} {has_xcode} {icons}"
+            );
+        }
+        let app = TempDir::new().unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.dusk","name":"Dusk"},
+                "color_scheme_dark":{"icons":[{"src":"night.png"}]}
+            }),
+        );
+        let req = StampRequest {
+            app_dir: app.path(),
+            ..*template
+        };
+        let err = stamp(&req, |_| {}).unwrap_err();
+        assert!(err.message.contains("color_scheme_dark"), "{err}");
     });
 }

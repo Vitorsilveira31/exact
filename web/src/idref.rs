@@ -1,4 +1,5 @@
 //! Prove IDs and native references from plan sites and their component calls.
+use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
@@ -8,7 +9,28 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "field_ids.rs"]
 pub(crate) mod field;
 
-const ALERT_PREFIX: &str = "_exact_alert_";
+pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
+
+pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
+    if let Some(name) = crate::plan::literal_string(plan, code) {
+        return name.starts_with(ALERT_PREFIX);
+    }
+    let mut scope = id_scope(plan, site);
+    match crate::expr::id_text(plan, code, &scope) {
+        Some(IdText::Constant(name)) => return name.starts_with(ALERT_PREFIX),
+        Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,
+        _ => {}
+    }
+    let mut reserved = false;
+    scope.validate_only = true;
+    let _ = crate::expr::finite(plan, code, &scope, &mut |value| {
+        reserved |= value
+            .as_str()
+            .is_some_and(|name| name.starts_with(ALERT_PREFIX));
+        Ok(String::new())
+    });
+    reserved
+}
 
 type MountedView = (
     exact_core_engine::SsrViewId,
@@ -24,6 +46,27 @@ pub(crate) struct MountedIds {
 }
 
 impl MountedIds {
+    // A reference can precede its target, including in another root.
+    pub(crate) fn check(
+        &self,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        census: &mut crate::census::Census,
+    ) {
+        for (name, &(count, site, id)) in &self.names {
+            if count > 1 {
+                census.refuse(
+                    property_owner(runner, site, id),
+                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
+                );
+            }
+        }
+        for (name, site, id) in &self.references {
+            if !self.names.contains_key(name) {
+                census.refuse(property_owner(runner, *site, *id), nonconstant());
+            }
+        }
+    }
+
     // A shared declaration can print once per call. Generated alert IDs
     // have no declaration in the plan, even on a page without shared calls.
     pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {

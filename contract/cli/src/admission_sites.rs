@@ -5,19 +5,33 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
+    StrId,
 };
+use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` that `target` accepts and does not play.
-pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+/// What `target` accepts and does nothing with, and rows its window cannot reach.
+pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
-    let mut uses = Vec::new();
+    let native = matches!(target, "android" | "ios" | "macos");
+    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
+    let mut uses = Vec::from_iter(rows.flatten());
     if target != "android" {
         return uses;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.handlers.iter() {
+            let event = match plan.handler(id).event {
+                EventKind::Key => "keydown",
+                EventKind::Keycapture => "keycapture",
+                EventKind::Keyup => "keyup",
+                _ => continue,
+            };
+            let site = AdmissionSite::Handler(NodesId(index as u32), id);
+            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+        }
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
             let style = [StyleId::Animation, StyleId::ExitAnimation]
@@ -74,6 +88,34 @@ pub fn binding_declarations(
 
 #[path = "press_detail.rs"]
 mod press_detail;
+
+/// A release plan has to supply the raster header. The payload may arrive at runtime.
+pub fn uses_image_data(plan: &Plan) -> bool {
+    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
+    use exact_core_plan::BindingKey;
+
+    let raster = |s: &str| {
+        let s = s.trim_start_matches(' ');
+        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
+            s.get(..prefix.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+        })
+    };
+    let mut open = exact_core_plan::atom_faces(plan);
+    for b in plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ImageSource))
+    {
+        let mut found = false;
+        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
+        if found {
+            return true;
+        }
+    }
+    // A helper or template may supply the header separately from a live payload.
+    open && plan.strings.iter().any(|s| raster(s))
+}
 
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
@@ -186,6 +228,10 @@ pub(crate) fn check_saved_host_support(
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::writes_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -193,6 +239,14 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -222,7 +276,7 @@ fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
 }
 
 impl SourceMap {
-    pub(crate) fn alert_default_error(target: &str, span: Span) -> CompileError {
+    pub(crate) fn return_default_error(target: &str, span: Span) -> CompileError {
         contract_lower::LowerError {
             id: "lower-attr-value",
             span,
@@ -235,6 +289,11 @@ impl SourceMap {
     /// Reads in the actions that survived publication pruning.
     pub fn event_fields(&self) -> &contract_lower::EventFields {
         &self.sites.event_fields
+    }
+
+    /// The `fn` bodies that the plan holds in place of calls.
+    pub fn expansions(&self) -> &contract_lower::Expansions {
+        &self.sites.expansions
     }
 
     /// Name each authored construct that `target` cannot run.
@@ -252,10 +311,10 @@ impl SourceMap {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
         if let Some(span) = sites
-            .alert_default
+            .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
-            errors.push(Self::alert_default_error(target, span));
+            errors.push(Self::return_default_error(target, span));
         }
         if let Some(error) = sites
             .form_width
@@ -271,8 +330,17 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
-        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .list_selection
+            .filter(|_| !crate::module_targets::can_select_rows(target))
+        {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(error) = sites
+            .default_focus
+            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
+        {
+            errors.push(error);
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
@@ -286,6 +354,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }
@@ -298,7 +371,41 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
-        if let Some(span) = sites.atoms {
+        if target == "android" {
+            let mut files = BTreeSet::new();
+            for (&(id, pc), &span) in &sites.share_files {
+                let body = full.code_at(full.action(id).body);
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                    .flatten()
+                    .collect();
+                let at = ops.iter().position(|op| op.pc == pc);
+                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
+                    files.insert(span);
+                }
+            }
+            for span in files {
+                let message = "`android` cannot share pictures or files yet. \
+                               Share text with `text=` or a link with `url=`, or share pictures only \
+                               where the `canSharePictures` field of `exactPage()` is true.";
+                errors.push(refusal("share-file-target", span, message.into()));
+            }
+        }
+        if let Some(span) = sites.block_handles {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+            ));
+        }
+        if target == "ios" {
+            errors.extend(sites.unfaced_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
@@ -363,36 +470,37 @@ impl SourceMap {
                 ));
             }
         }
-        let counts = matches!(target, "macos" | "ios" | "android");
+        let counts = matches!(target, "macos" | "ios" | "android" | "linux" | "windows");
         if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", read.first,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target."),
             ));
         }
         for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
             let Some(read) = sites.event_fields.get(field) else {
                 continue;
             };
-            if target == "ios" {
+            if matches!(target, "ios" | "android") {
                 let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
                 if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                     errors.push(refusal(
                         "mouse-offset-target", sites.nodes[node].span,
-                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                        format!("On `{target}` a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
                     ));
                 }
-            } else if !matches!(target, "macos" | "web") {
+            } else if !counts {
                 errors.push(refusal(
                     "mouse-offset-target", read.first,
-                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
         }
-        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+        let character = sites.event_fields.get("PointerEvent.characterRange");
+        if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

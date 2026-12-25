@@ -30,7 +30,7 @@ pub(super) fn script(
             .flat_map(|site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr))
             .chain(active::placement(plan))
     };
-    // The small script cannot load the texts of another language.
+    // The small script cannot change the language.
     if crate::texts::translated(plan, shown()) {
         return Ok(None);
     }
@@ -122,11 +122,12 @@ pub(super) fn script(
             bindings.push((site, b.expr));
         }
     }
-    let locale = plan.locale.filter(|_| crate::texts::loads(plan));
-    if [plan.router, locale]
-        .iter()
-        .flatten()
-        .any(|slot| reached.contains(&slot.0))
+    let router = plan.router.map(|slot| slot.0);
+    let language = crate::texts::writes(plan).filter(|_| crate::texts::loads(plan));
+    if router
+        .into_iter()
+        .chain(language)
+        .any(|slot| reached.contains(&slot))
     {
         return Ok(None);
     }
@@ -170,11 +171,12 @@ pub(super) fn script(
         js.push_str(&super::literal::opening(plan));
     }
     if !urls.is_empty() {
+        let fragment = super::cold::fragment(plan);
         if literal_build {
-            js.push_str("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         } else {
             js.push_str(&crate::routes::prelude(plan, true, false));
-            js.push_str("let d;try{d=routeURL(location.pathname+location.search,true);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("let d;try{{d=routeURL(location.pathname+location.search,true);}}catch(refusal){{r.textContent=JSON.stringify(refusal);return;}}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         }
         js.push_str(&crate::routes::href_helper(plan)?);
         for (site, value, away) in urls {
@@ -251,7 +253,11 @@ pub(super) fn script(
         js.push_str(&format!("r.querySelector('[data-k=\"n{}\"]').onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}};",site.0));
     }
     let finite = crate::expr::finite_helper(plan);
-    let helpers = plan.facts.expr_helpers.get().definitions(false, false)?;
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(plan, false, false)?;
     let encoder = crate::routes::encoder(plan, encodes);
     let maximum =
         crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::ScalarRegion);

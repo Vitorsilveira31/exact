@@ -1,12 +1,12 @@
 import ExactAppModules
 import ExactModules
 import Foundation
-internal import ModuleNameRust
 
-/// A provider written in Rust. The build puts the package's names in place of `ModuleName`,
-/// `ModuleClass` and `module-folder`. `module_worker.rs` runs the calls on a thread of its own.
 @MainActor
-final class ModuleClass: ExactModule {
+public func moduleNameProvider() -> ExactModule.Type { RustProvider.self }
+
+@MainActor
+private final class RustProvider: ExactModule {
   private var worker: RustWorker?
 
   fileprivate func run(_ operation: String, _ ticket: UInt64, _ fields: Data) async throws -> Data {
@@ -17,17 +17,17 @@ final class ModuleClass: ExactModule {
         let reply = Unmanaged.passRetained(RustReply(continuation)).toOpaque()
         Data(operation.utf8).withUnsafeBytes { operation in
           fields.withUnsafeBytes { fields in
-            exact_module_ModuleName_call(
+            exact_module_moduleName_call(
               worker.pointer, ticket, operation.bindMemory(to: UInt8.self).baseAddress,
               operation.count, fields.bindMemory(to: UInt8.self).baseAddress, fields.count, reply,
               answer)
           }
         }
         // The handler below finds no call when the task ended before this line.
-        if Task.isCancelled { exact_module_ModuleName_cancel(worker.pointer, ticket) }
+        if Task.isCancelled { exact_module_moduleName_cancel(worker.pointer, ticket) }
       }
     } onCancel: {
-      exact_module_ModuleName_cancel(worker.pointer, ticket)
+      exact_module_moduleName_cancel(worker.pointer, ticket)
     }
   }
 
@@ -46,11 +46,11 @@ private final class RustWorker: @unchecked Sendable {
     let folder = URL.applicationSupportDirectory.appending(path: "modules/module-folder")
     let path = Data(folder.path(percentEncoded: false).utf8)
     pointer = path.withUnsafeBytes {
-      exact_module_ModuleName_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+      exact_module_moduleName_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
     }
   }
 
-  deinit { exact_module_ModuleName_close(pointer) }
+  deinit { exact_module_moduleName_close(pointer) }
 }
 
 private final class RustReply: Sendable {
@@ -78,11 +78,11 @@ private func answer(
 }
 
 @MainActor
-public func ModuleNameInvoke(
+public func moduleNameInvoke(
   _ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data,
   _ publish: @MainActor (Data) -> Bool = { _ in false }
 ) async throws -> Data {
-  guard let provider = instance as? ModuleClass else {
+  guard let provider = instance as? RustProvider else {
     throw ModuleCallError.declaredRefusal(reason: "wrong provider")
   }
   return try await provider.run(name, context.requestId, bytes)

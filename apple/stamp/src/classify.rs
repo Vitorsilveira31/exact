@@ -153,6 +153,18 @@ pub(crate) struct ClassifiedCompiled {
     pub map: contract::SourceMap,
 }
 
+/// A Simulator template cannot add entitlement sections after linking.
+pub fn simulator_link_fields(
+    manifest: &contract::Manifest,
+) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    [
+        ("associatedDomains", "associated_domains_unlinked"),
+        ("keychainGroups", "keychain_groups_unlinked"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
+}
+
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
     classify_with_manifest(req).map(|(classification, _)| classification)
 }
@@ -252,26 +264,33 @@ pub(crate) fn classify_and_compile(
         }
     }
     let writer = crate::clipboard_writer(&plan, &manifest.json);
-    match &writer {
-        Ok(true) if req.development_host.is_some() => contract_reason(
-            &mut reasons,
-            "clipboard_writer_unlinked",
-            "copyText requires a per-app link with the clipboard writer",
-        ),
-        Err(message) => contract_reason(&mut reasons, "clipboard_writer_invalid", message),
-        Ok(_) => {}
+    if let Err(message) = &writer {
+        contract_reason(&mut reasons, "clipboard_writer_invalid", message);
     }
     let plan_bytes = plan.encode();
     let plan_digest = sha256_hex(&plan_bytes);
     let packages = plan.package_extensions();
+    let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
         let unused = unused_local_packages(req.app_dir, &manifest, &packages);
+        stock_copy = writer == Ok(true)
+            && template.supports_copy_text(req.sdk)
+            && packages.is_empty()
+            && (unused || manifest.json.get("packages").is_none());
+        if writer == Ok(true) && !stock_copy {
+            contract_reason(
+                &mut reasons,
+                "clipboard_writer_unlinked",
+                "Use a host with the built-in copyText writer or a per-app link.",
+            );
+        }
         classify_manifest(
             &manifest,
             template,
             unused,
             plan.router.is_some(),
+            stock_copy,
             &mut reasons,
         );
         if req.app_dir.join("delivery.json").is_file() {
@@ -361,45 +380,86 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
-    let domains = development
-        && req.sdk == SdkTarget::Simulator
-        && !entitlements.associated_domains.is_empty();
-    if domains {
-        push(
-            &mut reasons,
-            "associated_domains_unlinked",
-            "Use a per-app Simulator link on macOS with Xcode for host.ios.associatedDomains.",
-            Some("app.json"),
-            Some("/host/ios/associatedDomains".into()),
-        );
+    let mut needs_entitlements = false;
+    if development && req.sdk == SdkTarget::Simulator {
+        for (field, kind) in simulator_link_fields(&manifest) {
+            needs_entitlements = true;
+            push(
+                &mut reasons,
+                kind,
+                format!("Use a per-app Simulator link on macOS with Xcode for host.ios.{field}."),
+                Some("app.json"),
+                Some(format!("/host/ios/{field}")),
+            );
+        }
     }
     let custom_scheme = development
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
-    let needs_link = local || writer == Ok(true) || domains || custom_scheme;
+    let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
+    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
-        let mut unsupported = |kind: &str, feature: &str| {
-            let detail = if needs_link {
-                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
-            } else {
+        let part = if needs_link { "module SDK" } else { "template" };
+        let lacks = |ready| !needs_link.then_some(host.module_readers).unwrap_or(ready);
+        let linked = |package, symbol| {
+            !needs_link && (host.engine != "core" || host.supports_surface(package, symbol))
+        };
+        if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
+            contract_reason(
+                &mut reasons,
+                "video_unsupported",
                 format!(
-                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
-                    host.id
-                )
-            };
+                    "The {part} lacks native video playback. Build a standalone app from source."
+                ),
+            );
+        }
+        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
+            contract_reason(&mut reasons, "tab_bar_unsupported",
+                format!("The {part} lacks native UITabBarController support. Build a standalone app from source."));
+        }
+        let mut unsupported = |kind: &str, feature: &str| {
+            let detail = format!(
+                "The host pack's {part} lacks {feature} support. Update the pack or build from source."
+            );
             contract_reason(&mut reasons, kind, detail);
         };
-        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+        use exact_schema::{safe_area, PropId};
+        if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
+            unsupported("scroll_policy_unlinked", "UIKit scroll policy");
+        }
+        if lacks(host.view_margins)
+            && (uses_any_prop(full, &safe_area::MARGIN_PROPERTIES)
+                || uses_any_prop(full, &[PropId::RespectsSystemMinimumLayoutMargins]))
+        {
+            unsupported("view_margins_unlinked", "UIKit margins");
+        }
+        if needs_link && !host.module_readers {
+            if uses_any_prop(full, &[PropId::Href]) {
+                unsupported("href_unsupported", "link href");
+            }
+            if full
+                .handlers
+                .iter()
+                .any(|h| h.event == exact_plan::EventKind::Scrollend)
+            {
+                unsupported("scrollend_unsupported", "scrollend");
+            }
+            if let Some(fetch) = full.fetches.iter().next() {
+                let name = full.str(full.source(fetch.source).name);
+                unsupported("http_unsupported", &format!("HTTP source `{name}`"));
+            }
+        }
+        if lacks(host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
-        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+        if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
-        if (needs_link || !host.has_font_reader())
+        if lacks(host.has_font_reader())
             && (exact_core_link::plan_uses_custom_fonts(full)
                 || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
         {
@@ -531,6 +591,7 @@ fn classify_manifest(
     template: &HostTemplate,
     unused_local_packages: bool,
     routed: bool,
+    stock_copy: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
     use ManifestImpact::*;
@@ -575,6 +636,10 @@ fn classify_manifest(
             Some(NativeBinary)
                 if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
+            Some(NativeBinary)
+                if stock_copy
+                    && key == "grants"
+                    && value == &serde_json::json!(["clipboard.write"]) => {}
             Some(NativeBinary) => classify_native_key(manifest, key, value, reasons),
             Some(Scoped | MetadataOnly | StampPlist | StampEntitlements) => {}
         }
@@ -626,6 +691,7 @@ fn classify_native_key(
     let (kind, detail) = match key {
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
+        "color_scheme_dark" if value.get("icons").is_none() => return,
         "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (
             "world_unlinked",
@@ -727,10 +793,8 @@ fn module_link(
         || packages.values().any(|id| {
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
-        || exact_core_link::admit_ios(plan, false).is_err()
+        || exact_core_link::admit_ios(plan, true).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
-        || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
     }
@@ -748,6 +812,7 @@ fn module_link(
         "surface_not_linked"
         | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
+        | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
@@ -765,6 +830,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     exact_core_plan::lists::starts_at_end(plan).then_some((
         "list.window-policy",
         r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
+    ))
+}
+
+pub fn unlinked_list_selection(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::uses_selection(plan).then_some((
+        "list.bind",
+        "List `bind` requires a standalone UIKit app. On this host remove `bind` and use row buttons to toggle selected IDs.",
     ))
 }
 
@@ -797,6 +869,19 @@ pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
         .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
+/// A shared host moves no video for a command.
+pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let video = |n: &exact_plan::NodesRow| {
+        n.node_type == exact_schema::NodeType::Video as u8
+            && !exact_core_plan::native_tables::is_audio(plan, n)
+    };
+    let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
+    (seeks && plan.nodes.iter().any(|n| video(&n))).then_some((
+        "command.fastSeek",
+        "Build a standalone UIKit app to move a video with fastSeek.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
@@ -809,6 +894,22 @@ pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static
     exact_core_plan::field_decorations(plan).then_some((
         "prop.decorations",
         "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
+    ))
+}
+
+/// A host without a face reader would show a link's text in place of its label (LLP 1045.000 D2).
+pub fn unlinked_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Omit `atomFaces` to show each link's text, or build a standalone UIKit app.",
+    ))
+}
+
+/// Tier-2 text lays out glyphs of its own, with no attachment among them.
+pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Tier-2 text cannot draw `atomFaces`. Remove them, or the styles that need Tier-2 text.",
     ))
 }
 
@@ -893,35 +994,18 @@ fn classify_plan(
         ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
+        ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
+        ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);
         }
-    }
-    if !template.scroll_policy && uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
-        contract_reason(
-            reasons,
-            "scroll_policy_unlinked",
-            "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
-        );
-    }
-    if !template.view_margins
-        && (uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-            || uses_any_prop(
-                plan,
-                &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-            ))
-    {
-        contract_reason(
-            reasons,
-            "view_margins_unlinked",
-            "This host lacks the UIKit margin writers. Update the host pack or build from source.",
-        );
     }
     if !template.system_bars && system_bars(plan) {
         contract_reason(
@@ -948,7 +1032,7 @@ fn classify_plan(
         push(
             reasons,
             "app_data_source",
-            format!("plan queries custom data sources {app_sources:?}"),
+            format!("The plan queries custom data sources {app_sources:?}. Build a standalone app from source."),
             path,
             None,
         );
@@ -982,13 +1066,6 @@ fn classify_plan(
             );
         }
     }
-    if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
-        contract_reason(
-            reasons,
-            "video_unsupported",
-            link_error("native video playback"),
-        );
-    }
     if exact_core_link::plan_uses_native_views(plan)
         && !linked("exact/native-views", "native-views")
     {
@@ -1005,13 +1082,6 @@ fn classify_plan(
     }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
-    }
-    if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
-        contract_reason(
-            reasons,
-            "tab_bar_unsupported",
-            link_error("native UITabBarController projection"),
-        );
     }
     for h in &plan.hatches {
         contract_reason(
@@ -1045,7 +1115,8 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = exact_core_link::dynamic_window(column, template.has_image_reader());
+    let links = exact_core_link::dynamic_window(column, template.has_image_reader())
+        .with_clipboard_writer(template.clipboard_writer);
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();

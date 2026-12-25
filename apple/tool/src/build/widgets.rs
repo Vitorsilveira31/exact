@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use swift_link::SwiftLinkInputs;
 
 pub(super) const EXTENSION: &str = "PlugIns/ExactWidgets.appex";
+const NAME: &str = "ExactWidgets";
 
 pub(crate) fn check(
     manifest: &contract::Manifest,
@@ -161,24 +162,37 @@ fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str
 pub(super) fn package(
     ctx: &SwiftLinkInputs<'_>,
     opts: &mut exact_apple_stamp::plist::PlistOptions,
+    app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     return_if!(ctx.manifest.json.get("controls").is_none() => Ok(()));
     metadata(ctx, ctx.bundle, &opts.module_name, "app")?;
     opts.live_activities = true;
+    let (args, sections) = link_arguments(ctx, opts, app)?;
+    run_swift(&args, ctx.swift_cache_root)?;
+    sections.remove()?;
     let bundle = ctx.bundle.join(EXTENSION);
-    let name = "ExactWidgets";
+    metadata(ctx, &bundle, NAME, "widget")?;
+    publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
+}
+
+pub(super) fn link_arguments(
+    ctx: &SwiftLinkInputs<'_>,
+    opts: &exact_apple_stamp::plist::PlistOptions,
+    app: &exact_apple_stamp::plist::Entitlements,
+) -> Result<(Vec<String>, swift_link::SimulatorEntitlements)> {
+    let bundle = ctx.bundle.join(EXTENSION);
     let info = publication::extension_info(
         opts,
-        name,
+        NAME,
         "widgets",
         json!({
             "NSExtensionPointIdentifier": "com.apple.widgetkit-extension"
         }),
     );
     publication::prepare_extension(&bundle, &info)?;
-    let executable = bundle.join(name);
+    let executable = bundle.join(NAME);
     let mut args = strings(&["--sdk", ctx.sdk_name]);
-    args.extend(swift_link::optimized_module(name, "6", ctx.sdk, ctx.triple));
+    args.extend(swift_link::optimized_module(NAME, "6", ctx.sdk, ctx.triple));
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     collect(ctx, &mut args, "widget");
     args.extend(strings(&[
@@ -192,7 +206,11 @@ pub(super) fn package(
         "-o",
         &executable.display().to_string(),
     ]));
-    run_swift(&args, ctx.swift_cache_root)?;
-    metadata(ctx, &bundle, name, "widget")?;
-    publication::finish_extension(&bundle, &executable, ctx.options.simulator)
+    let sections = swift_link::entitle_simulator(
+        &mut args,
+        &bundle,
+        ctx.options.simulator,
+        &app.widget_extension(ctx.manifest),
+    )?;
+    Ok((args, sections))
 }

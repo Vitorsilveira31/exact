@@ -19,10 +19,7 @@ export const mutations = {
   'closed select Escape': [["if(e.key==='Escape'&&n._offer)controlCancel(n)", "if(e.key==='Escape'){n._ended=n._edit??=0;controlCancel(n)}"]],
   // With count treated as a copied scalar leaf, ordinary reconciliation
   // no longer sees its writes and the attached copy stays at its initial text.
-  'copied list count': [
-    [/kept\('n0',k,\[((?:hostStyles,)?s0,)s1,(s2,s3)\]/, "kept('n0',k,[$1$2]"],
-    [/kept\('n1',k,\[((?:hostStyles,)?s0,)s1,(s2)\]/, "kept('n1',k,[$1$2]"],
-  ],
+  'copied list count': [["leaf('n3',k,()=>[s1]", "leaf('n3',k,()=>[]"]],
   'readonly window reader': [["'data-testid':\"target\"", "'data-testid':\"target\",'readonly':''"],
     ['data-testid="target"', 'data-testid="target" readonly']],
   'window starts below its port': [['</head>', '<style>[aria-posinset="1"]{transform:translateY(240px)}</style></head>']],

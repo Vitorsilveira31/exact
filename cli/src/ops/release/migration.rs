@@ -58,7 +58,8 @@ fn rewrite(request: &Request, checklist: &mut Vec<String>) -> Result<(), Vec<Dia
     let action = if before == after {
         "unchanged"
     } else {
-        super::super::fmt::write_atomic_source(&path, after.as_bytes()).map_err(io)?;
+        super::super::fix::write_source(&path, &before, &after)
+            .map_err(|why| refuse(format!("{file}: {why}")))?;
         "migrated"
     };
     checklist.push(format!("{file}: {action}"));
@@ -87,7 +88,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 continue;
             }
         };
-        let music = "the sampler, transport, MIDI and sequence playback are unavailable in the beta. For timed samples on standalone iOS, Android and web, run `exact module install audio` and use `scheduleSounds`.";
+        let music = "the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.";
         let start = steps.len();
         session.set_contract_overlay(&path, after.as_str());
         match session.compile_path_all(&path, false) {

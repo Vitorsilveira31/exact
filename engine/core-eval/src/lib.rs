@@ -26,7 +26,11 @@ pub mod format;
 pub use format::formatting;
 pub mod lists;
 pub use exact_core_route as routes;
+mod shared;
 pub mod strings;
+#[cfg(exact_shared_derives)]
+pub use shared::Shareable;
+pub use shared::{shares, Shared};
 
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
@@ -376,6 +380,8 @@ scope_methods! {
     resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
     mutation_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
     executable(&, id: u32) -> Option<alloc::rc::Rc<[exact_core_eval::Step]>>;
+    shareable(&) -> Option<&exact_core_eval::Shareable>;
+    values(&mut, region: Option<u32>) -> Option<&mut exact_core_eval::Shared>;
     cut(&, region: Option<u32>) -> Option<u16>;
     param(&, index: u16, pc: usize) -> Result<Value, Trap>;
     index(&, depth: u16, pc: usize) -> Result<Value, Trap>;
@@ -398,7 +404,8 @@ pub type SlotChanges<'a> = (
 pub trait Scope {
     /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
     /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1243.002` D2).
-    /// Returns `Ok(None)` outside a component frame or for non-prop derives.
+    /// A scope can also answer another at-read derive whose value it can look up.
+    /// `Ok(None)` leaves the derive's body to run.
     fn component_prop(
         &mut self,
         _plan: &Plan,
@@ -407,6 +414,10 @@ pub trait Scope {
         _depth: usize,
     ) -> Result<Option<Value>, Trap> {
         Ok(None)
+    }
+    /// Whether [`Scope::component_prop`] can answer derives in a plan without components.
+    fn indexes_derives(&self) -> bool {
+        false
     }
     fn routes(&self) -> Option<&routes::Routes> {
         None
@@ -443,6 +454,16 @@ pub trait Scope {
     }
     /// A derive's lowered body, which the scope that owns the plan's derives holds.
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
+    /// Which expressions this session can share.
+    #[cfg(exact_shared_derives)]
+    fn shareable(&self) -> Option<&Shareable> {
+        None
+    }
+    /// The values held in the frame of `region`, or at the root for derives that read no frame.
+    #[cfg(exact_shared_derives)]
+    fn values(&mut self, _region: Option<u32>) -> Option<&mut Shared> {
+        None
+    }
     /// The frame depth a region's owner sits at; `None` region names the root.
     fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -737,6 +758,9 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
 
 /// Maximum number of nested derive and component argument evaluations.
 pub const MAX_CALL_DEPTH: usize = 64;
+/// List steps and derive calls one evaluation may take.
+const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
+const MAX_CALLS: usize = 65_536;
 
 /// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
@@ -805,6 +829,11 @@ where
 struct Fuel {
     lists: usize,
     calls: usize,
+    /// The deepest derive call since the innermost shared body began.
+    #[cfg(exact_shared_derives)]
+    deepest: usize,
+    #[cfg(exact_shared_derives)]
+    inputs: Option<Vec<shared::Input>>,
 }
 
 #[inline(never)]
@@ -844,6 +873,8 @@ pub mod op {
     pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
     pub use crate::expressions::*;
+    #[cfg(exact_count_scalars)]
+    pub use crate::strings::count_scalars;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         f.stack.push(Value::Number(f64::from_bits(s.operand)));
         Ok(())
@@ -858,6 +889,8 @@ pub mod op {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
             if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
+                #[cfg(exact_shared_derives)]
+                f.fuel.record(shared::Input::Slot(SlotsId(slot)));
                 let region = f.plan.arm(owner).region.0;
                 if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
                     return Err(Trap::BadScope { pc: s.pc, depth: 0 });
@@ -867,9 +900,16 @@ pub mod op {
         f.stack.push(f.scope.slot(SlotsId(slot), s.pc)?);
         Ok(())
     }
+    /// The step for a plan in which no derive [`shares`](super::shares) its value.
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        load::<false>(f, s)
+    }
+    pub fn load_shared_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        load::<true>(f, s)
+    }
+    fn load<const SHARE: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let derive = f.index(s, f.plan.derives.len())?;
-        let value = derive_value(f, derive, s.pc)?;
+        let value = derive_value::<SHARE>(f, derive, s.pc)?;
         f.stack.push(value);
         Ok(())
     }
@@ -887,13 +927,22 @@ pub mod op {
         }
         let mut frame = Frame::new(&[], plan, scope, &mut fuel);
         frame.depth = depth;
-        derive_value(&mut frame, id, 0)
+        derive_value::<false>(&mut frame, id, 0)
     }
 
-    fn derive_value(f: &mut Frame<'_>, derive: u32, pc: usize) -> Result<Value, Trap> {
+    fn derive_value<const SHARE: bool>(
+        f: &mut Frame<'_>,
+        derive: u32,
+        pc: usize,
+    ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
-            if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
-                return Ok(prop_val);
+            // Only a component has props. A scope with an index can answer other derives.
+            if !f.plan.component_defs.is_empty() || f.scope.indexes_derives() {
+                if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
+                    #[cfg(exact_shared_derives)]
+                    f.fuel.record(shared::Input::Prop(derive));
+                    return Ok(prop_val);
+                }
             }
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
             let cut = f
@@ -901,37 +950,48 @@ pub mod op {
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
-            if f.depth >= super::MAX_CALL_DEPTH {
-                return Err(Trap::CallDepth { pc });
+            #[cfg(exact_shared_derives)]
+            if SHARE {
+                return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
             }
-            f.fuel.calls += 1;
-            if f.fuel.calls > 65_536 {
-                return Err(Trap::CallLimit { pc });
-            }
-            let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
-            // A derive starts above the caller's values and suspended callbacks.
-            // A trap discards the entire evaluation, including the borrowed storage.
-            let mut child = Frame {
-                stack_base: f.stack.len(),
-                locals_base: f.locals.len(),
-                callback_base: f.callbacks.len(),
-                stack: core::mem::take(&mut f.stack),
-                locals: core::mem::take(&mut f.locals),
-                callbacks: core::mem::take(&mut f.callbacks),
-                depth: f.depth + 1,
-                cut,
-                ..Frame::new(&body, f.plan, f.scope, f.fuel)
-            };
-            let result = execute(&mut child)?;
-            child.stack.truncate(child.stack_base);
-            child.locals.truncate(child.locals_base);
-            f.stack = child.stack;
-            f.locals = child.locals;
-            f.callbacks = child.callbacks;
-            Ok(result)
+            derive_body(f, derive, cut, pc)
         } else {
             f.scope.derive(derive, pc)
         }
+    }
+    fn derive_body(f: &mut Frame<'_>, derive: u32, cut: u16, pc: usize) -> Result<Value, Trap> {
+        if f.depth >= super::MAX_CALL_DEPTH {
+            return Err(Trap::CallDepth { pc });
+        }
+        f.fuel.calls += 1;
+        if f.fuel.calls > MAX_CALLS {
+            return Err(Trap::CallLimit { pc });
+        }
+        #[cfg(exact_shared_derives)]
+        {
+            f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
+        }
+        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
+        // A derive starts above the caller's values and suspended callbacks.
+        // A trap discards the entire evaluation, including the borrowed storage.
+        let mut child = Frame {
+            stack_base: f.stack.len(),
+            locals_base: f.locals.len(),
+            callback_base: f.callbacks.len(),
+            stack: core::mem::take(&mut f.stack),
+            locals: core::mem::take(&mut f.locals),
+            callbacks: core::mem::take(&mut f.callbacks),
+            depth: f.depth + 1,
+            cut,
+            ..Frame::new(&body, f.plan, f.scope, f.fuel)
+        };
+        let result = execute(&mut child)?;
+        child.stack.truncate(child.stack_base);
+        child.locals.truncate(child.locals_base);
+        f.stack = child.stack;
+        f.locals = child.locals;
+        f.callbacks = child.callbacks;
+        Ok(result)
     }
     // Keep one independently linkable step for each part a product reads or requests.
     macro_rules! data_steps {
@@ -1096,13 +1156,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
-        #[cfg(exact_functions)]
-        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
-        #[cfg(not(exact_functions))]
-        handlers!(@selected local { $($locals)* } $($rest)*);
+    (local { $($locals:tt)* } #[cfg($reader:ident)] $arity:expr => { $($ops:tt)* } $($rest:tt)*) => {
+        #[cfg($reader)]
+        handlers!(local { $($locals)* $arity => { $($ops)* } } $($rest)*);
+        #[cfg(not($reader))]
+        handlers!(local { $($locals)* } $($rest)*);
     };
-    (@selected
+    (
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1157,11 +1217,14 @@ handlers! {
             Record => record, List => list,
         }
     }
-    functions {
+    #[cfg(exact_count_scalars)] Some(1) => {
+        CountScalars => count_scalars,
+    }
+    #[cfg(exact_functions)] None => {
         CallFn => call_fn,
     }
     reads {
-        Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,
+        Unit => unit, LoadSlot => load_slot, LoadDerive => load_shared_derive,
         LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
         LoadResource => load_resource, PendingResource => pending_resource,
         FailedResource => failed_resource, FailureResource => failure_resource,
@@ -1279,6 +1342,15 @@ pub fn resolve_symbols(
     })
 }
 
+/// The step that a product links for `op`. The dynamic step is `name`, which shares.
+pub fn linked_name(op: Opcode, name: &'static str, shares: bool) -> &'static str {
+    if op == Opcode::LoadDerive && !shares {
+        "op::load_derive"
+    } else {
+        name
+    }
+}
+
 /// Dynamic loading for the hostless plan adapter.
 pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
     resolve_symbols(bytes, None, |_, _, _| {})
@@ -1300,11 +1372,14 @@ pub fn lower_linked(
 pub fn write_linked_body(
     bytes: &[u8],
     plan: Option<&Plan>,
+    shares: bool,
     source: &mut String,
 ) -> Result<(), String> {
     use core::fmt::Write;
     let mut names = Vec::new();
-    let steps = resolve_symbols(bytes, plan, |_, _, name| names.push(name))?;
+    let steps = resolve_symbols(bytes, plan, |op, _, name| {
+        names.push(linked_name(op, name, shares))
+    })?;
     source.push_str("&[\n");
     for (step, name) in steps.iter().zip(names) {
         writeln!(

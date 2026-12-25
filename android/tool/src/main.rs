@@ -6,7 +6,7 @@ use exact_android_tool::{
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -36,10 +36,10 @@ fn run() -> Result<()> {
                 Some("play") => true,
                 _ => return Err(USAGE.into()),
             };
-            println!(
-                "{}",
-                exact_android_tool::hybrid_settings(Path::new(app), play)?
-            );
+            println!("{}", host::hybrid_settings(Path::new(app), play)?);
+        }
+        [command, app, res] if command == "stage-icon" => {
+            exact_android_tool::stage_icon(Path::new(app), Path::new(res))?;
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
             // The generator resolves the checkout only after it finds a world.
@@ -100,9 +100,13 @@ fn run() -> Result<()> {
             flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
             flag("child_order", host::needs_child_order(&plan));
+            flag("image_data", contract::uses_image_data(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
-            flag("tap_positions", plan.uses_tap_positions());
+            flag(
+                "tap_positions",
+                plan.uses_tap_positions() || plan.reads_mouse_record(),
+            );
             use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
@@ -142,6 +146,7 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

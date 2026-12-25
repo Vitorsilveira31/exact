@@ -57,6 +57,7 @@ pub(crate) struct CodecSpec {
 pub(crate) struct Options {
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    pub(crate) sheets: std::collections::BTreeSet<String>,
     pub(crate) slide: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
@@ -255,6 +256,19 @@ pub(crate) fn pattern_literals(pattern: &str) -> Vec<Option<String>> {
         .collect()
 }
 
+/// Whether the page that a guard names takes the refused address as `next`.
+fn takes_next(plan: &Plan, guard: &exact_plan::RouteGuardsRow) -> bool {
+    let next = |id| plan.str(id) == "next";
+    (plan.route_params.iter()).any(|p| p.route == guard.redirect_to && p.is_query && next(p.name))
+        || plan.query_params.iter().any(|q| next(q.name))
+}
+
+/// Whether `routePart` keeps the fragment of the opening address for a guard that decides later.
+pub(crate) fn keeps_part(plan: &Plan) -> bool {
+    crate::resource::sources::guards_wait(plan)
+        && plan.route_guards.iter().any(|g| takes_next(plan, g))
+}
+
 /// Emit standalone guard admission (`routeGuards`, `routeAdmit`, `routeGuardEnforce`)
 /// compiled from full plan predicate bytecode (`plan.route_guards[].predicate`), placed
 /// after slot and `resources` declarations in `mutation.rs` so `routeURL` stays pure and
@@ -263,9 +277,15 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
     if plan.route_guards.is_empty() {
         return Ok(String::new());
     }
+    // The tab that the author put a page into; a page beside the tabs opens in any of them.
+    let tab_of = |index| {
+        std::iter::once(index)
+            .chain(super::declared_ancestors(plan, index))
+            .find(|&i| plan.routes[i].tab)
+            .map(|i| plan.str(plan.routes[i].name))
+    };
     let mut by_route = std::collections::BTreeMap::<&str, Vec<String>>::new();
-    let mut has_settled = false;
-    let mut forwards_next = false;
+    let has_settled = crate::resource::sources::guards_wait(plan);
     for g in &plan.route_guards {
         let Some(route) = plan.routes.get(g.route.0 as usize) else {
             continue;
@@ -274,21 +294,17 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             continue;
         };
         let target_idx = g.redirect_to.0 as usize;
-        let accepts_next = plan.route_params.iter().any(|rp| {
-            rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
-        }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
-        forwards_next |= accepts_next;
         let pred_js = crate::expr::expr(plan, g.predicate)?;
         let res_ids = plan.route_guard_resources(g);
-        has_settled |= !res_ids.is_empty();
         let res_js = comma(res_ids.iter());
         by_route
             .entry(plan.str(route.name))
             .or_default()
             .push(format!(
-                "[()=>({pred_js})===true,{},{},[{res_js}]]",
+                "[()=>({pred_js})===true,{},{},[{res_js}]{}]",
                 quote(plan.str(target.pattern)),
-                if accepts_next { "1" } else { "0" },
+                if takes_next(plan, g) { "1" } else { "0" },
+                tab_of(target_idx).map_or(String::new(), |name| format!(",{}", quote(name))),
             ));
     }
     let mut js = String::new();
@@ -298,8 +314,13 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .and_then(|id| reached.binary_search(&id.0).ok())
             .map(|idx| format!("s{idx}=v;"))
             .unwrap_or_default();
+        let part = keeps_part(plan);
+        let (part, decided) = (
+            pick(part, ",routePart=[]"),
+            pick(part, "if(!v)routePart=[];"),
+        );
         js.push_str(&format!(
-            "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
+            "var routeSettled=new Set(),routeAsk;let routeHolding=false{part};function routeSetHold(v){{routeHolding=!!v;{decided}{hold_set}}}"
         ));
     }
     js.push_str("const routeGuards=new Map([");
@@ -310,34 +331,78 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
     js.push_str("]);");
-    let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
+    let reset = super::operations(plan).reset;
+    let (hold_check, set_hold_true, set_hold_false) = if has_settled {
+        // A reading of the browser has arrived once its row carries a sequence number.
+        let read = pick(
+            crate::resource::sources::guards_read(plan),
+            "||resources[r].platform?.sequence",
+        );
+        let fenced = pick(reset, "!routeFenceNext&&");
         (
-            if super::operations(plan).reset {
-                "if(g[3].length&&(routeFenceNext||!g[3].every(r=>routeSettled.has(r))))return {...cur,held:true};"
-            } else {
-                "if(g[3].length&&!g[3].every(r=>routeSettled.has(r)))return {...cur,held:true};"
-            },
+            format!(
+                "if(!g[3].every(r=>{fenced}routeSettled.has(r){read}))return {{...cur,held:true}};"
+            ),
             "routeSetHold(true);",
             "routeSetHold(false);",
-            "const wasH=routeHolding;routeSetHold(false);const op=wasH&&nav.stack.length>1?'replace':'open';",
         )
     } else {
-        ("", "", "", "const op='open';")
+        (String::new(), "", "")
     };
-    let (original, forward) = if forwards_next {
+    // A refused first page of another tab resets the router, unless the page that its guard names is
+    // open and every other tab stands on its first page. One such page is enough: guards that name
+    // two pages would otherwise take turns. The refusal signals the other windows. After a signal
+    // sent or heard (`routeRefused`) they know, so a page that is still refused sends no other.
+    let (mut refusals, mut note_refusal, mut reset_tabs) = ("", "", String::new());
+    if super::refusable_tabs(plan) {
+        refusals = "let refused=false;";
+        let (signal, before, after) = if reset {
+            js.push_str("let routeRefused=false;");
+            note_refusal = "routeRefused=refused;";
+            (
+                "routeRefused||routeFenceNext||routeFenceBump();",
+                "const told=routeRefused||routeFenceNext,sent=routeFenceNext;",
+                "if(told)routeFenceNext=sent;",
+            )
+        } else {
+            Default::default()
+        };
+        reset_tabs = format!(
+            "if(refused||=nav.stack.at(-1)[1]===adm.row.name&&tabs.every(t=>t[0]===nav.tab||t[1].length<2)){{{signal}break;}}\
+{before}{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{after}return;"
+        );
+    }
+    // `next` names the page that the visitor asked for, also where a page below it or another tab
+    // is the refused one. The page that a guard names can have a guard that reads the router, so
+    // `routeGuardEnforce` asks again once that page is open.
+    let part = pick(
+        keeps_part(plan),
+        "routePart[0]===top&&routePart[1]?'#'+routePart[1]:",
+    );
+    let (from, top, forward) = if plan.route_guards.iter().any(|g| takes_next(plan, g)) {
         (
-            "const origFull=d.url+(d.fragment?'#'+d.fragment:'');",
-            "const target=routeURL(t,true);\
-if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(origFull);",
+            "(d,top=[0,d.row.name,d.url,0,0,d.fragment])",
+            ",asked",
+            format!("if(routeURL(t,true).row.name!==top[1]&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(top[2]+(top[5]?'#'+top[5]:{part}''));"),
         )
     } else {
-        ("", "")
+        ("d", "", String::new())
     };
-    // The session opens the initial URL before the slots and guard table exist.
-    // Hoist only the binding so routeMove's typeof check waits for this assignment.
+    let tabs = plan.routes.iter().any(|row| row.tab);
+    let tab = pick(tabs, "cur.tab=g[4];");
+    // The compact router has one tab and does not name it.
+    let same_tab = pick(super::expanded(plan), "&&(!adm.tab||adm.tab===nav.tab)");
+    // What opens over a refused first page is no sheet, since that page no longer shows. A modal page
+    // that is open already stays what it is.
+    let sheets = super::split::declared_sheets(plan);
+    let page = pick(
+        sheets,
+        "if(!(routeTop()[0]<published?.next))sheetShown.delete(e[0]);",
+    );
+    // A message of another window can arrive before the slots and the guard table exist. Hoist
+    // only the binding, so its `typeof` check waits for this assignment.
     js.push_str(&format!(
-        "var routeAdmit=d=>{{\
-{original}\
+        "var routeAdmit={from}=>{{\
 let cur=d,hop=0,red=false;\
 while(hop++<routeRows.length){{\
 const gs=routeGuards.get(cur.row.name);if(!gs)break;\
@@ -348,7 +413,7 @@ let ok=false;try{{ok=g[0]()===true;}}catch{{ok=false;}}\
 if(!ok){{\
 let t=g[1];\
 {forward}\
-cur=routeURL(t,true);red=true;moved=true;break;\
+cur=routeURL(t,true);{tab}red=true;moved=true;break;\
 }}\
 }}\
 if(!moved)break;\
@@ -357,25 +422,25 @@ if(red){{cur.redirected=true;cur.status=302;}}\
 return cur;}};"
     ));
     js.push_str(&format!(
-        "function routeGuardEnforce(){{\
-const stack=nav.stack;if(!stack.length)return;\
+        "function routeGuardEnforce(hop=0,asked){{\
+const stack=nav.stack,top=stack.at(-1);if(!top)return;asked??=top;\
 for(const e of stack){{\
-const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
+const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}break;}}\
+if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{page}if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
 }}\
 if(nav.tabs){{\
-let tabs=nav.tabs,cloned=false;\
+let tabs=nav.tabs,cloned=false;{refusals}\
 for(let ti=0;ti<tabs.length;ti++){{\
 const t=tabs[ti];\
 if(t[0]===nav.tab)continue;\
 for(let i=0;i<t[1].length;i++){{\
-const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
+const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
+if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{reset_tabs}}}break;}}\
 }}\
 }}\
-if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});\
+if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});{note_refusal}\
 }}\
 {set_hold_false}}}"
     ));

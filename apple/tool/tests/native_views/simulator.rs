@@ -1,4 +1,64 @@
-use super::{repo_root, xctest};
+use super::{fs, repo_root, xctest, Path};
+use exact_apple_tool::simulator::Simulator;
+
+pub(super) fn check_keychain_sections(
+    executable: &Path,
+    expected: &[(&str, usize)],
+) -> exact_apple_tool::Result<()> {
+    let bytes = fs::read(executable)?;
+    let commands = exact_apple_tool::sdk_tool(
+        "xcrun",
+        &exact_apple_tool::strings(&["otool", "-l", executable.to_str().unwrap()]),
+    )?;
+    let fields: Vec<_> = commands.split_whitespace().collect();
+    for name in ["__entitlements", "__ents_der"] {
+        let section = fields
+            .windows(10)
+            .find(|entry| entry[..4] == ["sectname", name, "segname", "__TEXT"])
+            .unwrap_or_else(|| panic!("missing Simulator section {name}"));
+        assert_eq!((section[6], section[8]), ("size", "offset"));
+        let size = usize::from_str_radix(section[7].trim_start_matches("0x"), 16).unwrap();
+        let offset = section[9].parse::<usize>().unwrap();
+        let data = &bytes[offset..offset + size];
+        for &(value, count) in expected {
+            assert_eq!(
+                data.windows(value.len())
+                    .filter(|s| *s == value.as_bytes())
+                    .count(),
+                count,
+                "{name} in {}: {value}",
+                executable.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "links the recording widget for Simulator"]
+fn widget_links_shared_keychain_groups_in_both_sections() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build::{build_path, Options};
+    let fixture = repo_root().join("modules/packages/media/tests/record-control");
+    let app = tempfile::tempdir()?;
+    let source = app.path().join("app.contract");
+    fs::copy(fixture.join("app.contract"), &source)?;
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json"))?)?;
+    let shared = "org.example.signin";
+    manifest["host"]["ios"]["keychainGroups"] = serde_json::json!([shared]);
+    fs::write(app.path().join("app.json"), manifest.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build_path(options, "widget-keychain", &source, true)?;
+    let executable = product
+        .bundle
+        .join("PlugIns/ExactWidgets.appex/ExactWidgets");
+    let id = format!("{}.widgets", product.identifier);
+    check_keychain_sections(&executable, &[(&id, 2), (shared, 1)])
+}
 
 pub(super) fn check_native_fixture(
     name: &str,
@@ -6,7 +66,17 @@ pub(super) fn check_native_fixture(
     test: &str,
     source: &str,
 ) -> exact_apple_tool::Result<()> {
-    use exact_apple_tool::{build, simulator::Simulator};
+    check_fixture_on(Simulator::named, name, contract, test, source)
+}
+
+pub(super) fn check_fixture_on(
+    device: fn(&str) -> exact_apple_tool::Result<Simulator>,
+    name: &str,
+    contract: &str,
+    test: &str,
+    source: &str,
+) -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
     let product = build::build_app_core_from(
         build::Options {
             simulator: true,
@@ -16,7 +86,7 @@ pub(super) fn check_native_fixture(
         name,
         &repo_root().join("apple/tool/tests").join(contract),
     )?;
-    let mut device = Simulator::named(&format!("{name}-{}", std::process::id()))?;
+    let mut device = device(&format!("{name}-{}", std::process::id()))?;
     let result = device.install(&product).and_then(|()| {
         let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
         xctest::run_xctest(&device, test, &source)

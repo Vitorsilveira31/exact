@@ -21,6 +21,9 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod routing;
+pub(crate) use routing::RouterCache;
+
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(
     plan: &RawPlan,
@@ -185,6 +188,7 @@ pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
+    pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -223,47 +227,6 @@ impl std::ops::Index<usize> for Timers<'_> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct RouterCache {
-    key: Option<[u8; 32]>,
-    routes: OnceCell<Result<Option<Rc<Routes>>, String>>,
-}
-
-impl RouterCache {
-    pub(crate) fn for_publication(&mut self, key: [u8; 32]) -> &Self {
-        if self.key != Some(key) {
-            self.key = Some(key);
-            self.routes.take();
-        }
-        self
-    }
-}
-
-/// Checked tables shared by all projection threads.
-pub(crate) struct SharedRouting {
-    pub(crate) routes: Result<Option<Arc<RouteTables>>, String>,
-    pub(crate) index: Arc<IndexTables>,
-}
-
-impl SharedRouting {
-    /// A router cache over the shared tables, with reading caches of its own.
-    pub(crate) fn router_cache(&self) -> RouterCache {
-        let routes = self
-            .routes
-            .clone()
-            .map(|tables| tables.map(|tables| Rc::new(Routes::sharing(tables))));
-        RouterCache {
-            key: None,
-            routes: routes.into(),
-        }
-    }
-
-    /// A plan index over the shared tables, with evaluation caches of its own.
-    pub(crate) fn index(&self) -> OnceCell<Rc<PlanIndex>> {
-        Rc::new(PlanIndex::sharing(self.index.clone())).into()
-    }
-}
-
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
@@ -283,6 +246,7 @@ pub(crate) struct ViewIndex {
     slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
     pub(crate) every_page_lists: OnceLock<bool>,
     session_fieldset: OnceLock<bool>,
     /// Whether the window scrolls a page of the app, and whether one has a header.
@@ -315,6 +279,9 @@ pub(crate) struct Facts {
     dialog_arguments: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
+    pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
+    pub(crate) slider_css: OnceCell<String>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -324,6 +291,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
@@ -376,6 +344,9 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    /// The place among the page's functions of each `fn` body it prints once and calls.
+    pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -389,6 +360,10 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    /// The routes whose views this page leaves out. A link to one loads its document.
+    pub(crate) undrawn_routes: BTreeSet<String>,
+    /// The route-name arms that each route selects, for a live page beside documents.
+    pub(crate) route_selections: OnceCell<Vec<Option<std::collections::BTreeMap<u32, usize>>>>,
     /// A cold document needs URL reads, but has not activated the navigation session.
     pub(crate) cold_region: Option<ColdRegion>,
     pub(crate) route_href: Cell<bool>,
@@ -569,6 +544,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
+        target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.split_navigation = self.split_navigation;
@@ -663,6 +639,7 @@ impl<'p> Plan<'p> {
             plan,
             idref_sources: None,
             event_fields: None,
+            expansions: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -706,6 +683,7 @@ impl<'p> Plan<'p> {
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
+        plan.expansions = self.expansions;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -876,24 +854,6 @@ impl<'p> Plan<'p> {
         node.handlers.iter().map(move |id| self.handler(id).event)
     }
 
-    fn cached_routes(&self, cache: &RouterCache) -> Result<Option<Rc<Routes>>, String> {
-        cache
-            .routes
-            .get_or_init(|| {
-                if self.router.is_none() {
-                    return Ok(None);
-                }
-                #[cfg(all(test, debug_assertions))]
-                if let Some(work) = &self.facts.publication_work.routing {
-                    use std::sync::atomic::Ordering::Relaxed;
-                    work.metadata.fetch_add(1, Relaxed);
-                    work.table_checks.fetch_add(1, Relaxed);
-                }
-                Routes::with_index(self.plan, true).map(|r| Some(Rc::new(r)))
-            })
-            .clone()
-    }
-
     pub(crate) fn multiple_handlers(&self) -> bool {
         *self.facts.multiple_handlers.get_or_init(|| {
             self.nodes.iter().any(|n| {
@@ -940,21 +900,6 @@ impl<'p> Plan<'p> {
         })
     }
 
-    pub(crate) fn evaluation_router(&self) -> Result<Option<Rc<Routes>>, String> {
-        #[cfg(test)]
-        if self.facts.publication_work.rebuild_evaluation_router {
-            return self.cached_routes(&RouterCache::default());
-        }
-        match self.router_cache {
-            Some(cache) => self.cached_routes(cache),
-            None => self
-                .router
-                .is_some()
-                .then(|| Routes::new(self.plan).map(Rc::new))
-                .transpose(),
-        }
-    }
-
     pub(crate) fn boot(&self, url: &str) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         self.boot_document(url, false)
     }
@@ -962,6 +907,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn boot_document(
         &self,
         url: &str,
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
@@ -987,7 +954,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {
@@ -1002,91 +969,6 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Rc::new(PlanIndex::new(Arc::new(self.plan.clone())))
-    }
-
-    /// Builds this publication's routing tables and plan index, or reads the ones built.
-    pub(crate) fn shared_routing(&self) -> SharedRouting {
-        let cache = self
-            .router_cache
-            .expect("a publication plan caches its router");
-        let routes = self.cached_routes(cache);
-        SharedRouting {
-            routes: routes.map(|routes| routes.map(|routes| routes.tables().clone())),
-            index: self
-                .facts
-                .snapshot_index
-                .get_or_init(|| self.new_index())
-                .tables()
-                .clone(),
-        }
-    }
-
-    pub(crate) fn route_table(&self) -> &exact_route::Table {
-        self.facts
-            .view
-            .route_table
-            .get_or_init(|| exact_core_route::route_table(self.plan))
-    }
-
-    fn count_route_node(&self) {
-        #[cfg(test)]
-        self.facts
-            .route_index_work
-            .set(self.facts.route_index_work.get() + 1);
-    }
-
-    pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {
-        self.facts.view.route_index.get_or_init(|| {
-            let mut table = std::borrow::Cow::Borrowed(self.route_table());
-            for (i, row) in self.route_table().routes.iter().enumerate() {
-                if row.notfound {
-                    continue;
-                }
-                let key = web_path_key(&row.pattern, true).expect("checked web pattern");
-                if key != row.pattern {
-                    table.to_mut().routes[i].pattern = key.into_owned();
-                }
-            }
-            table.pattern_index(|| self.count_route_node())
-        })
-    }
-
-    pub(crate) fn route_pattern(&self, url: &str) -> Option<usize> {
-        let path = web_path_key(url.split(['?', '#']).next()?, false)?;
-        #[cfg(test)]
-        if self.facts.scan_route_patterns {
-            return self.scan_route_patterns(&path);
-        }
-        self.route_index().lookup(&path, || self.count_route_node())
-    }
-
-    #[cfg(test)]
-    fn scan_route_patterns(&self, path: &str) -> Option<usize> {
-        let segments = |path: &str| {
-            if path == "/" {
-                0
-            } else {
-                path[1..].split('/').count()
-            }
-        };
-        self.routes.iter().position(|row| {
-            self.count_route_node();
-            if row.notfound {
-                return false;
-            }
-            let pattern = web_path_key(self.str(row.pattern), true).unwrap();
-            segments(&pattern) == segments(path)
-                && pattern[1..]
-                    .split('/')
-                    .zip(path[1..].split('/'))
-                    .all(|(part, input)| {
-                        if part.starts_with(':') {
-                            !input.is_empty()
-                        } else {
-                            part == input
-                        }
-                    })
-        })
     }
 
     pub(crate) fn baked_arms(&self) -> &BTreeMap<exact_plan::RegionsId, usize> {
@@ -1209,6 +1091,16 @@ impl<'p> Plan<'p> {
             }
             repeated
         })
+    }
+
+    /// Every arm around children that a component shows more than once.
+    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
+        self.component_use_frames
+            .iter()
+            .filter_map(|frame| self.fill_call(frame.slot_arm?))
+            .filter(|u| self.keyed_fills().contains(&u.def))
+            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
+            .map(|(arm, _)| arm)
     }
 
     pub(crate) fn repeat_regions(
@@ -1388,6 +1280,21 @@ impl<'p> Plan<'p> {
     ) -> Option<(&[usize], &[usize])> {
         let (nodes, regions, uses, slots) = self.children_all(parent, arm);
         (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
+    }
+
+    /// Whether a region, component, slot or head outside any arm comes before `order` in a parent.
+    /// The markup leaves a head out, and the first update puts its place holder in.
+    pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(parent, None);
+        let head = |node: exact_plan::NodesRow| {
+            node.node_type == exact_kernel_style::NodeType::Head as u8 && node.order < order
+        };
+        nodes
+            .iter()
+            .any(|i| head(self.node(exact_plan::NodesId(*i as u32))))
+            || regions.iter().any(|i| self.regions[*i].order < order)
+            || uses.iter().any(|i| self.component_uses[*i].order < order)
+            || slots.iter().any(|i| self.component_slots[*i].order < order)
     }
 
     /// Whether an element of the root view holds this region and nothing else.

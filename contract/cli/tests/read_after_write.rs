@@ -86,6 +86,30 @@ fn every_read_is_reported_beyond_the_ordinary_diagnostic_cap() {
 }
 
 #[test]
+fn an_assignment_and_a_read_are_reported_once_however_many_actions_reach_them() {
+    let mut source = String::from("component App\n  state count = 0\n  state label = 0\n  action add\n    count = 1\n  action show\n    label = count\n    label = count + 1\n  action go\n    add()\n    show()\n");
+    for i in 0..5 {
+        source += &format!("  action key{i}\n    go()\n");
+    }
+    source += "  view\n    column\n      text label\n";
+    let dir = scratch("paths");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let errors = contract::compile_path_all(&path, false)
+        .err()
+        .expect("refused");
+    std::fs::remove_dir_all(dir).unwrap();
+    let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
+    assert_eq!(lines, [7, 8]);
+    for error in &errors {
+        assert_eq!(error.related[0].span.line, 5);
+        let count = "The same assignment reaches this read on 5 other paths through actions.";
+        assert!(error.message.ends_with(count), "{error}");
+    }
+}
+
+#[test]
 fn both_intents_in_the_message_compile() {
     for body in [
         "let next = count + 1\n    count = next\n    label = `n=${next}`",

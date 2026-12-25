@@ -324,7 +324,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects both global `fetch` and the `exact:http` import.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app, with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app, with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript). Android rejects this import at check time.
 
 `exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. On Android, run the build to catch unsupported imports because `exact check android` skips TypeScript compilation.
 
@@ -399,7 +399,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 `exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
 
-[Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
+[Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
 Without the tools, `exact check ios` still checks the Contract and grants. It warns that it skipped `app.ts` and exits 0 if there are no errors. `exact check ios --strict` fails on that warning. An app with `dataActor` requires the tools even without `--strict`.
 

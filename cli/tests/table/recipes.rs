@@ -118,6 +118,32 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if block.doc.ends_with("sentry.md") {
+        // Exercise the recipe against its real module contract without installing the SDKs.
+        // The checkout browser test runs the full web provider.
+        manifest["packages"] = serde_json::json!(["local/reporter"]);
+        let app: String = blocks
+            .iter()
+            .filter(|b| b.info == "ts app.ts")
+            .map(|b| b.body.as_str())
+            .collect();
+        examples::write(&dir.0, "app.ts", app);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/sentry");
+        for file in [
+            "report.ts",
+            "build-id.ts",
+            "modules/reporter/module.contract",
+            "modules/reporter/apple/Reporter.swift",
+            "modules/reporter/android/Reporter.kt",
+        ] {
+            examples::write(&dir.0, file, fs::read(sample.join(file)).unwrap());
+        }
+        examples::write(
+            &dir.0,
+            "modules/reporter/web/index.mjs",
+            "export function implementation() { return { async initialize() {}, async captureException() { return 'test'; } }; }",
+        );
+    }
     if block.doc.ends_with("combobox.md") {
         manifest["web_mounted_references"] = true.into();
     }
@@ -132,6 +158,9 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         .unwrap();
     }
     for b in blocks {
+        if b.info == "json app.json" && b.contract.as_deref() == Some(source) {
+            manifest = serde_json::from_str(&b.body).unwrap();
+        }
         if b.language() == "ts" && b.contract.as_deref() == Some(source) {
             fs::write(dir.0.join("app.ts"), &b.body).unwrap();
         }
@@ -148,14 +177,16 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
     dir
 }
 
+/// The first `tag` block after the start of `text`.
+fn block(text: &'static str, tag: &str) -> &'static [u8] {
+    let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+    code.split_once("\n```").unwrap().0.as_bytes()
+}
+
 #[test]
 fn translated_text_guide_distinguishes_launch_from_switching() {
     let guide = include_str!("../../../docs/site/pages/contract.md");
     let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
     let app = Scratch::new(&[
         ("app.json", block(guide, "json app.json")),
         ("app.contract", block(section, "contract")),
@@ -188,5 +219,55 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
             "{host}: {:?}",
             out.findings
         );
+    }
+}
+
+#[test]
+fn mac_workspace_guide_names_elements_of_its_view() {
+    let guide = include_str!("../../../docs/site/pages/platforms/macos.md");
+    let (_, section) = guide
+        .split_once("## Lay out a window with panes and a table\n")
+        .expect("workspace section");
+    let app = Scratch::new(&[
+        ("app.json", block(section, "json app.json")),
+        ("app.contract", block(section, "contract")),
+    ]);
+    let out = exact_cli::run(&["check".into(), "macos".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn window_width_style_guide_changes_the_card_on_every_host() {
+    let guide = include_str!("../../../docs/site/pages/styles.md");
+    let (_, section) = guide
+        .split_once("### Change a style with the width of the window\n")
+        .expect("window width section");
+    let widths = [(480, 8), (481, 16), (1023, 16), (1024, 32)]
+        .map(|(window, left)| {
+            format!("test \"{window}\":\n  size {window}x800\n  expect layout \"milk\" left == {left}\n")
+        })
+        .join("\n");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Card","app":{"name":"Card","id":"org.example.card"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+        ("app.test.contract", widths.as_bytes()),
+    ]);
+    for args in [
+        &["check", "web"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+        &["check", "linux"],
+        &["check", "windows"],
+        &["test"],
+    ] {
+        let out = exact_cli::run(
+            &args.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
+            &app.0,
+        );
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
     }
 }

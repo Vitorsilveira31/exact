@@ -7,27 +7,31 @@
 
 functions: call -> result
 xs.at(i) -> T?  (-1 is last)
+atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
-calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
+calendarDiff(from, to, "years"|"months"|"days") -> number?
+cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
 cos(rad) -> number
 depth(router) -> number
-elementFromPoint(x, y) -> option<string>
+elementFromPoint(x, y) -> string?
 elementsFromPoint(x, y) -> string[]
 encodeRouteSegment(text) -> string
 encodeURIComponent(text) -> string
 text.endsWith(suffix) -> bool
 escapeHtml(text) -> string
+exp(x) -> number
 xs.filter(x => bool) -> T[]
 first(xs) -> T?
 xs.flat() -> T[]
 floor(n) -> number
-formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
+formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
 formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatShortcut(chord) -> string
 formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
@@ -37,14 +41,16 @@ s.indexOf(x) -> number  (-1 for none)
 s.isEmpty() -> bool
 xs.join(sep) -> string
 s.length -> number  (text or list)
+log(x) -> number
 xs.map(x => U) -> U[]
 max(a, b) -> number
 measure("id") -> Geometry  (action)
 min(a, b) -> number
 open(router, location) -> Router
-params(router, parameterName) -> string[]
-parseNumber(text) -> option<number>  (none for "12px")
+params(router, name) -> string[]
+parseNumber(text) -> number?  (none for "12px")
 performanceNow() -> number  (ms since launch)
+pow(x, y) -> number
 push(router, location) -> Router
 querySelectorAll(selector) -> string[]
 range(n) -> number[]
@@ -54,12 +60,12 @@ text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
 searchParam(entry, name) -> string
-select(router, tabName) -> Router
+select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
 sin(rad) -> number
 s.slice(start, end?) -> text|list
 sortBy(xs, x => key, "desc"?) -> T[]  (stable)
-text.split(separator) -> string[]
+text.split(sep) -> string[]
 sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
@@ -71,7 +77,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
-utcOffsetAt(ms, timeZone) -> option<number>
+utcOffsetAt(ms, timeZone) -> number?
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
@@ -213,7 +219,7 @@ composing a screen: Use `buttonStyle="filled"` for one primary action. Put `inpu
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers may take an `InputEvent` after the text.
+- Text `input`/`change` handlers can take an `InputEvent` after text.
 
 ```contract
 component App:
@@ -232,7 +238,7 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract: abs pow sort reduce contains padStart parseInt.
-idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages
+- Not in Contract: abs sort reduce contains padStart parseInt.
+idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

@@ -61,11 +61,14 @@ mod startup;
 mod state;
 pub mod test_driver;
 mod test_faults;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod test_http;
 mod test_value;
 mod waiting;
 
 pub use carried::{
-    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
+    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Issued,
+    ModuleWorker, Starts,
 };
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
@@ -86,7 +89,7 @@ pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>,
 pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
-use exact_core_engine::{Compiled, CoreEngine};
+use exact_core_engine::{Compiled, CoreEngine, TestStream};
 use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
@@ -176,6 +179,7 @@ pub trait Carries: Engine {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict;
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
     /// Commit an authored size, fold and safe area in one layout transaction.
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict;
@@ -245,6 +249,10 @@ pub trait Carries: Engine {
 }
 
 impl Carries for CoreEngine {
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict {
+        CoreEngine::test_stream(self, cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         CoreEngine::test_clock(self, step)
     }
@@ -597,7 +605,7 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
-        ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
         if let Some(faults) = faults {
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
@@ -1330,57 +1338,6 @@ fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Ho
     carrier
 }
 
-/// Hand the calls the engine released to the carrier, and deliver what fails at once, until
-/// nothing more is released.
-fn ask<E: Carries + Resolved + Provenance>(
-    state: &mut state::State<E>,
-    carried: &mut Option<carried::Hostless>,
-    key: &mut u64,
-    faults: Option<&test_faults::Faults>,
-) {
-    use test_faults::Release;
-    loop {
-        let fetched = faults.is_some_and(|f| state.serve_fetches(f));
-        let asked = state.take_asked();
-        if asked.is_empty() && !fetched {
-            return;
-        }
-        let replies: Vec<_> = asked
-            .into_iter()
-            .flat_map(|asked| {
-                let capability = (asked.epoch, asked.ticket);
-                if let Some(reply) = asked.saved {
-                    return vec![(capability, reply)];
-                }
-                if let Some(faults) = faults {
-                    if !state.test_live(asked.ticket) {
-                        return vec![];
-                    }
-                    let mut table = faults.lock();
-                    if table.deliver(Release::Call(&asked.source), |reply, fixture| {
-                        state.test_delivery(asked.ticket, reply, fixture)
-                    }) {
-                        return vec![];
-                    }
-                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
-                        return vec![];
-                    }
-                    table.carrier_asks += usize::from(carried.is_some());
-                }
-                let Some(carrier) = carried.as_mut() else {
-                    let why = "no app carrier is configured; start the session with the app's data carrier";
-                    return vec![(capability, carried::failed(&asked.source, why))];
-                };
-                *key += 1;
-                carrier.ask(*key, capability, asked.source, asked.args)
-            })
-            .collect();
-        for ((epoch, ticket), reply) in replies {
-            state.called(epoch, ticket, reply);
-        }
-    }
-}
-
 /// Ask a session to close, by its directory: what its end left unsaved of the edits the app
 /// took for its origin collection, nothing for a clean close.
 pub fn close(dir: &Path) -> Result<api::Ended, Refused> {
@@ -1487,9 +1444,7 @@ pub fn core_engine(app: &Path) -> Result<CoreEngine, String> {
 }
 
 /// [`core_engine`] for an app whose plan has an app source: the engine that issues its calls.
-pub fn calling(app: &Path) -> Result<CoreEngine, String> {
-    CoreEngine::from_app(&app.join("app.contract"), identity(app))
-}
+pub use core_engine as calling;
 
 fn identity(app: &Path) -> u64 {
     (digest(0, app.as_os_str().as_encoded_bytes()) >> 1) | 1

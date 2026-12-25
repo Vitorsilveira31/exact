@@ -257,7 +257,8 @@ component Cell:
     assert!(matches!(&args[0], Expr::Binary(BinOp::Add, a, b, _)
         if matches!(**a, Expr::Binary(BinOp::Mul, ..)) && matches!(**b, Expr::Binary(BinOp::Mul, ..))));
     let expressions = || crate::Node::walk(&view).flat_map(crate::Node::exprs);
-    assert!(expressions().any(|e| matches!(e, Expr::Let { .. })));
+    // `twice` binds the prop it reads twice, wherever the view reads `twice`.
+    assert!(expressions().any(|e| e.walk().any(|e| matches!(e, Expr::Let { .. }))));
     let clock = expressions()
         .find(|e| {
             e.walk()

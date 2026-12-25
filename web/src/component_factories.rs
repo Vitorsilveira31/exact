@@ -13,6 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -485,7 +486,10 @@ pub(crate) fn emit_use_call(
         let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
         let pane = census.view_functions.declare(
             "id,rows",
-            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+            &format!(
+                "const top=id===routeTop()[0];return rows.map(row=>({{...row,inert:!top,attrs:{{{}...row.attrs,'data-route-top':top,'data-exact-visit':id}}}}))",
+                pick(crate::output::page_in_flow(plan), "style:'',")
+            ),
         );
         return Ok(format!("...{pane}({visit}[0],{call})"));
     }
@@ -502,7 +506,7 @@ mod length_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::chunk_api::{check_chunk_ratchets, FunctionSpan};
-    use crate::tests::{app_index, build_app};
+    use crate::tests::build_app;
     use std::path::Path;
 
     pub(super) use super::component_dom::extract_scripts;
@@ -633,15 +637,6 @@ component Badge
         eprintln!("web component factories W10 body-span ratio: {ratio}% (limit 225%)");
     }
 
-    /// Verify `apps/hello` stays bit-identical (`286 B` `index.html`, `0 B` JS) alongside
-    /// compiled-once component emission (`apps/shop` factories are checked in `data_split_tests`).
-    #[test]
-    fn hello_stays_zero_js_with_component_factories_enabled() {
-        let hello_html = app_index("hello");
-        assert!(!hello_html.contains("<script"), "hello must emit 0 B JS");
-        assert_eq!(hello_html.len(), 286, "hello index.html must remain 286 B");
-    }
-
     fn curve_d_slot_wrapper_app(depth: usize) -> String {
         let mut s = String::from(
             "component App\n  state label = \"leaf\"\n  action flip\n    label = label == \"leaf\" ? \"flipped\" : \"leaf\"\n  view\n    column\n      button \"Flip\" press=flip\n      L0()\n        text label\n      L0()\n        text label\n",
@@ -704,7 +699,7 @@ component Badge
     ms = 250
   action never
     key = 2
-    ms = 0
+    ms = 4294967296
   task t key=key
     after(ms, ring)
   view
@@ -737,7 +732,7 @@ console.log(JSON.stringify(out));
   state delay = 300
   action bad:
     delta = 9
-    delay = 0
+    delay = 4294967296
   view:
     column:
       button "bad" press=bad

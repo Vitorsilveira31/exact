@@ -91,9 +91,20 @@ pub(crate) fn check_root(
     }
     routes::check_params(file, types, &index, sink);
     let independent = sink.errors.len();
+    // Only substituted reads take the input type. The caller's original
+    // arguments and providers are checked below in their own scope.
+    for (literal, declaration) in &expanded.string_inputs {
+        if let Some(input) = types.shapes.defaulted_inputs.get(declaration).cloned() {
+            types.shapes.defaulted_inputs.insert(*literal, input);
+        }
+    }
     let expansion = component::Expansion::checked(expanded, file, types);
+    let view = sink.errors.len();
     types.components[0] =
         component::check_component_expanded(&expanded.root, types, &expansion, &[], sink);
+    for literal in expanded.string_inputs.keys() {
+        types.shapes.defaulted_inputs.remove(literal);
+    }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     // @ref LLP 1048.000 D2, LLP 1235 D1 — each route's `pages=` (pure expression or external source).
     for row in file.routes.iter().flat_map(|r| &r.rows) {
@@ -107,8 +118,21 @@ pub(crate) fn check_root(
             ));
         }
     }
+    let rest = sink.errors.split_off(view);
     crate::enums::as_written(types, |types| {
         routes::check_route_guards(file, &scope, types, sink)
+    });
+    // The branch of a guarded page repeats the condition of its guards. Their own errors stand for it.
+    let line = |span: Span| (span.source_id, span.line);
+    let mut told: Vec<_> = sink.errors[view..].iter().map(|e| line(e.span)).collect();
+    if !told.is_empty() {
+        let rows = file.routes.iter().flat_map(|r| &r.rows);
+        told.extend(rows.filter_map(|r| Some(line(r.guard.as_ref()?.span))));
+    }
+    let rest = rest.into_iter().filter(|e| !told.contains(&line(e.span)));
+    sink.errors.extend(rest);
+    crate::enums::as_written(types, |types| {
+        routes::check_link_attrs(file, &scope, types, sink)
     });
     let root = &file.components[0];
     uses::walk_uses(&root.view, &scope, types, file, &index, true, sink);

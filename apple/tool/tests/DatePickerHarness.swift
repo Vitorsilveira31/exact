@@ -24,6 +24,11 @@ for value in ["2024-03-10", "2024-11-03", "2018-11-04", "1969-12-31", "2019-12-3
   precondition(day.valid && local.format(day.chosen) == value)
   precondition(PickerValue.display(day.chosen, isTime: false) == value)
 }
+// In São Paulo the last allowed day started at 01:00.
+let limit = ExactSceneFormControl(flags: 16, min: 0, max: 17839)
+let bounded = PickerValue(isTime: false, text: "2018-11-04", bounds: limit)
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 4)) == "2018-11-04")
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 5)) == nil)
 for bad in ["2023-02-29", "2024-1-2", "0000-01-01", "2024-03-10T00:00:00Z", ""] {
   let before = Date()
   let day = PickerValue(isTime: false, text: bad, bounds: nil)
@@ -46,6 +51,17 @@ for invalid in ["", "1:00", "24:00", "00:60", "12:30:20", "11.30"] {
   let time = PickerValue(isTime: true, text: invalid, bounds: single)
   precondition(!time.valid && time.timeTitle == nil)
   precondition(PickerValue.display(time.chosen, isTime: true) == "01:15")
+}
+// An overnight range is one span that ends on the next day.
+let overnight = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
+for (value, shown) in [
+  ("01:30", "01:30"), ("23:00", "23:00"), ("02:00", "02:00"), ("12:00", "23:00"), ("", nil),
+] {
+  let time = PickerValue(isTime: true, text: value, bounds: overnight)
+  precondition(shown == nil || PickerValue.display(time.chosen, isTime: true) == shown)
+  precondition(time.lower?.timeIntervalSince1970 == 82800)
+  precondition(time.upper?.timeIntervalSince1970 == 93600)
+  precondition(time.lower! <= time.chosen && time.chosen <= time.upper!)
 }
 
 // Epoch days use the Gregorian leap rule even before Apple's calendar cutover.

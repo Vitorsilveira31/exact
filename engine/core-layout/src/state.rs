@@ -45,6 +45,9 @@ impl CoreLayoutDriver {
             env: _,
             env_before: _,
             covered: _,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing,
+            asides,
             math,
             math_slot: _,
             inset_changes: _,
@@ -56,7 +59,7 @@ impl CoreLayoutDriver {
             native_button_sizing: _,
             dirty_buttons: _,
             unmounting: _, // Complete before any other call.
-            columns: _,
+            tracks: _,
             typography: _,
             text_edit: _,
             text_runs,
@@ -122,7 +125,7 @@ impl CoreLayoutDriver {
         rules.sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
@@ -148,6 +151,12 @@ impl CoreLayoutDriver {
                 "lines {:?} runs {:?}",
                 inline.lines, inline.run_children
             );
+        }
+        system_spacing! {
+            // A refused turn can leave the empty table of a column that is gone again.
+            if let Some(spacing) = spacing.as_ref().filter(|s| !s.taken.is_empty()) {
+                let _ = writeln!(out, "spaced {:?}", spacing.taken);
+            }
         }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");

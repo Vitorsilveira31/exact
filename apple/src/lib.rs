@@ -75,6 +75,13 @@ pub use snapshot::*;
 pub use {drive::*, window::*};
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+
+/// The milliseconds the source of request `x` allows, or 0.
+pub fn request_limit(loaded: &SessionLoader<CoreEngine>, x: &exact_loader::Exchange) -> u32 {
+    let asker = loaded.loader.asker(x);
+    let limit = asker.and_then(|cap| loaded.engine.request_limit(cap));
+    limit.unwrap_or(0)
+}
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,
@@ -995,6 +1002,9 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
@@ -1063,12 +1073,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }

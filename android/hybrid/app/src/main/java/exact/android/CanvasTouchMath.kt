@@ -272,7 +272,7 @@ internal fun pointInsideRoundedNativeNode(
 }
 
 /** Whether an app can show a view behind the canvas. */
-internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED
+internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES
 
 /** Whether [id] lies inside the box [ancestor]. */
 internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
@@ -550,6 +550,10 @@ internal interface VideoTouch {
     fun hitsBar(fromBottomDp: Float): Boolean
     fun tap()
 }
+
+/** A date, a `select`, a checkbox and a switch have an action of their own, which needs no record of the press. */
+internal fun SceneState.recordsPress(id: Int) = !(DATE_PICKERS && isPicker(id)) &&
+    !(SELECT_MENUS && isSelect(id)) && !(TOGGLES && nodes[id]?.isToggle == true)
 
 internal fun shouldFirePressOnUp(
     dragging: Boolean,

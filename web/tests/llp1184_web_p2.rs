@@ -450,7 +450,7 @@ component NotFound
     }
     let guard_start = js.find("const routeGuards=").expect("routeGuards emitted");
     let guard_end = js[guard_start..]
-        .find("function routeGuardEnforce()")
+        .find("function routeGuardEnforce(")
         .expect("routeGuardEnforce emitted");
     let enforce_rest = &js[guard_start + guard_end..];
     // Extract routeGuards + routeAdmit + routeGuardEnforce by matching braces of routeGuardEnforce.
@@ -608,10 +608,14 @@ const r = {
 };
 let inertActive = false;
 const events = [];
-const control = (act, closest = () => null) => ({
+const control = (act, inert = () => false) => ({
   connected: true,
   disabled: false,
-  closest,
+  // The replay asks for both states in one selector.
+  closest(sel) {
+    const states = { "[inert]": inert(), ":disabled:not(fieldset)": this.disabled };
+    return sel.split(",").some(part => states[part]) ? {} : null;
+  },
   _press: true,
   _door() { throw new Error("Calling the action directly skips the browser's button command"); },
   click() { if (held === 0) act(); },
@@ -624,10 +628,7 @@ const btnA = control(() => {
   btnD.connected = false;
 });
 const btnB = control(() => events.push("B-LEAKED"));
-const btnC = control(
-  () => events.push("C-LEAKED"),
-  (sel) => (sel === "[inert]" && inertActive ? {} : null),
-);
+const btnC = control(() => events.push("C-LEAKED"), () => inertActive);
 const btnD = control(() => events.push("D-LEAKED"));
 const field = (type, value, checked, model) => ({
   type, value, checked, model,
@@ -1001,7 +1002,7 @@ const yielded = async (seed) => {
 if (await yielded([]) !== "1,0,true,error") throw new Error("a refused fence kept its lock or its requests: " + await yielded([]));
 for (const seed of [
   ["if(result!=='CommitRefused')return result;", "return result;"],
-  ["    accountFenceTurn();\n    accountRelease();", "    if(accountFenceTurn()==='Accepted')accountRelease();"],
+  ["accountFenceTurn();\naccountRelease();", "if(accountFenceTurn()==='Accepted')accountRelease();"],
 ]) {
   if (await yielded(seed) === "1,0,true,error") throw new Error("seed not refused: " + seed[0]);
 }

@@ -4,6 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
+use crate::scroll_bounds::Parents;
 use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_plan::{
@@ -99,6 +100,8 @@ impl<'a> Mappings<'a> {
 pub(crate) struct Compiled<'a> {
     pub(crate) defs: BTreeMap<(String, ContextKey), CompiledDef<'a>>,
     pub(crate) site_contexts: SiteContexts,
+    /// Known answers of [`Lowerer::fill_parents`].
+    pub(crate) fill_parents: BTreeMap<(String, Parents), Parents>,
     pub(crate) active_component: usize,
     pub(crate) active_props: Vec<Option<DerivesId>>,
     pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
@@ -137,11 +140,19 @@ pub(crate) fn component_inputs(c: &Component) -> impl Iterator<Item = &contract_
     c.props.iter().chain(&c.injects)
 }
 
-pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
+pub(crate) fn component_reads(
+    component: &Component,
+    web_target: bool,
+) -> (BTreeSet<&str>, Vec<usize>) {
     if component.props.is_empty() && component.injects.is_empty() && component.derives.is_empty() {
         return Default::default();
     }
-    fn view<'a>(nodes: &'a [Node], names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
+    fn view<'a>(
+        nodes: &'a [Node],
+        web_target: bool,
+        names: &mut BTreeSet<&'a str>,
+        bound: &mut Vec<&'a str>,
+    ) {
         for node in nodes {
             if let Node::Each { list, key, .. } = node {
                 expr_reads(list, names, bound);
@@ -152,12 +163,16 @@ pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usi
                 expr_reads(key, names, bound);
                 bound.truncate(start);
             } else if let Node::Element {
-                positional, attrs, ..
+                tag,
+                positional,
+                attrs,
+                ..
             } = node
             {
                 for value in positional.iter().chain(
                     attrs
                         .iter()
+                        .filter(|a| web_target || !crate::dataset::custom(tag, &a.name))
                         .flat_map(contract_syntax::inline::attribute_values),
                 ) {
                     expr_reads(value, names, bound);
@@ -170,14 +185,14 @@ pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usi
             for (children, binds) in node.scoped_child_lists() {
                 let start = bound.len();
                 bound.extend(binds.iter());
-                view(children, names, bound);
+                view(children, web_target, names, bound);
                 bound.truncate(start);
             }
         }
     }
     let (mut names, mut bound) = (BTreeSet::new(), Vec::new());
-    view(&component.view, &mut names, &mut bound);
-    crate::components_frames::extra_framed_reads(component, &mut names);
+    view(&component.view, web_target, &mut names, &mut bound);
+    crate::components_frames::extra_framed_reads(component, web_target, &mut names);
     let order = derive_order(component, &mut names);
     (names, order)
 }
@@ -259,7 +274,7 @@ impl<'a> Lowerer<'a> {
                 root
             });
             let start = self.b.plan().derives.len() as u32;
-            let (read, derives) = component_reads(c);
+            let (read, derives) = component_reads(c, self.cx.web_target);
             let mut props = Vec::with_capacity(ct.props.len());
             let def_name = context.def_name(&c.name);
             for (pi, p) in component_inputs(c).enumerate() {
@@ -568,7 +583,7 @@ impl<'a> Lowerer<'a> {
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             let view = self.scene_view(&view);
-            self.nodes(&view, None, Some(def.arm), &scope, 0, None)?;
+            self.nodes(&view, None, Some(def.arm), &scope, 0, None);
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
@@ -729,7 +744,9 @@ impl<'a> Lowerer<'a> {
             if let Some(inst) = host_instance {
                 self.site_slot_hosts.push(inst);
             }
-            let lowered_fill = self.nodes_ordered(
+            let parents = self.fill_parents(name, self.parents)?;
+            let outer = std::mem::replace(&mut self.parents, parents);
+            self.nodes_ordered(
                 children,
                 None,
                 Some(fill_arm),
@@ -738,10 +755,10 @@ impl<'a> Lowerer<'a> {
                 locals,
                 parent_tag,
             );
+            self.parents = outer;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }
-            lowered_fill?;
             Some(fill_arm)
         } else {
             None

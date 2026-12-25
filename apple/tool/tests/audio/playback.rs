@@ -72,8 +72,9 @@ fn foreground_audio_symbols_are_absent_from_hello() {
 fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let policy = exact_apple_tool::admit::Playback {
         audio: true,
-        audio_reports: false,
+        audio_reports: true,
         audio_ticks: false,
+        video_seek: false,
         video_policy: true,
         background: true,
         exclusive: true,
@@ -90,6 +91,8 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let probe =
         include_str!("../BackgroundPlayback.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     let host = format!("{policy}{files}\n{audio}\n{video}\n{controls}")
-        .replace(".setActive(true)", ".recordActivation()");
+        .replace(".setActive(true)", ".recordActivation()")
+        .replace("MPNowPlayingInfoCenter.default()", "checkedCenter()")
+        .replace(".removeTarget(self)", ".unregister(self)");
     check_simulator_probe(&format!("{host}\n{probe}"), "background playback passed");
 }

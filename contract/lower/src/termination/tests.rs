@@ -263,7 +263,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         (None, None),
         sites,
         false,
-        |_, warning| warnings.push(warning),
+        |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,
     );
@@ -319,6 +319,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     let classified = [
         // Admission and delivery.
         ("page_targets", "platform"),
+        ("date_styles", "mask"),
         ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
@@ -330,6 +331,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("fetches", "source method url origin params headers body document pointer"),
         ("refusals", "source field"),
         ("lives", "source"),
+        ("timeouts", "source ms"),
         ("module_events", "extension package declared action raised hold budget"),
         ("tools", "name consequence additive idempotent closed description action returns fails available face"),
         ("source_params", "ty"),
@@ -398,6 +400,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
         ("time_zones", "name rules"),
+        ("scalar_counts", ""),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,
@@ -418,7 +421,7 @@ fn seeded_omission_of_render_instances_is_refused() {
             (None, None),
             estimates,
             true,
-            |_, warning| warnings.push(warning),
+            |_, finding| warnings.push(finding.error),
             &mut visits,
             seed,
         );
@@ -453,9 +456,9 @@ fn incomplete_analysis_identifies_the_fault_and_affected_body() {
     assert_eq!(action.steps, Bound::AtMost(132_612));
     action.steps = Bound::FromInput(Input::AnalysisIncomplete);
     let mut observed = Vec::new();
-    check.warnings(&mapped.unwrap(), |site, warning| {
+    check.warnings(&mapped.unwrap(), |site, finding| {
         if matches!(site, Site::Action(_)) {
-            observed.push(warning);
+            observed.push(finding.error);
         }
     });
     let [warning] = observed.as_slice() else {

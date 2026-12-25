@@ -37,12 +37,11 @@ pub struct Library<'a> {
 }
 
 impl Provider {
-    pub fn new(directory: PathBuf, inputs: BTreeSet<PathBuf>) -> Self {
-        Self { directory, inputs }
-    }
-
-    pub fn source(&self) -> PathBuf {
-        self.directory.join("lib.rs")
+    pub fn new(directory: PathBuf, inputs: BTreeSet<PathBuf>) -> Result<Self, String> {
+        // Two apps can have the same relative path, and the cache key comes from it.
+        let whole = directory.canonicalize();
+        let directory = whole.map_err(|e| format!("{}: {e}", directory.display()))?;
+        Ok(Self { directory, inputs })
     }
 
     pub fn package(&self) -> Cow<'_, str> {
@@ -61,7 +60,8 @@ impl Provider {
         let (stage, target) = (library.stage, library.target);
         fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
         let stage = stage.canonicalize().map_err(|e| e.to_string())?;
-        let source = self.source().canonicalize().map_err(|e| e.to_string())?;
+        let source = self.directory.join("lib.rs");
+        let source = source.canonicalize().map_err(|e| e.to_string())?;
         let quoted = format!("{:?}", source.display().to_string());
         keep(
             &stage.join("Cargo.toml"),
@@ -152,15 +152,21 @@ impl Provider {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<String, String> {
         let sources = home(&self.directory, &self.inputs)?;
-        let mut folders = [
-            (Some(sources), ""),
+        let cache = cargo_home(&self.directory, variables);
+        let mut folders = vec![
             (Some(target_dir.to_owned()), "target"),
             (Some(rust.into()), "rust"),
-            (cargo_home(&self.directory, variables), "cargo"),
+            (
+                cache.as_ref().and_then(|dir| dir.canonicalize().ok()),
+                "cargo",
+            ),
+            (cache, "cargo"),
             (variables.get(OsStr::new("HOME")).map(PathBuf::from), "~"),
+            (Some(sources), ""),
         ];
-        // The last flag that fits wins, so put a folder after the one that holds it.
-        folders.sort();
+        // Rust uses the last match. Keep the source mapping last when the roots coincide.
+        folders.sort_by(|a, b| a.0.cmp(&b.0));
+        folders.dedup();
         let flags = folders.iter().filter_map(|(from, to)| {
             let from = from.as_ref()?.display();
             Some(format!("--remap-path-prefix={from}={to}"))
@@ -191,6 +197,7 @@ impl Provider {
         };
         let others = read.iter().filter(|path| !made(path));
         let reported: BTreeSet<_> = others.flat_map(|path| path.canonicalize()).collect();
+        let place = |path: &Path| path.canonicalize().unwrap_or_default();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -198,11 +205,15 @@ impl Provider {
         // Cargo builds the app's code in this folder. What it builds elsewhere runs in the build and
         // can read any file of its crate.
         let app = record.ancestors().nth(2).unwrap_or(record);
-        let place = |path: &Path| path.canonicalize().unwrap_or_default();
         for row in artifacts(messages) {
             let path = |at| Path::new(row.pointer(at).and_then(|v| v.as_str()).unwrap_or_default());
             let source = path("/target/src_path");
-            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
+            let pinned = downloads.iter().any(|folder| {
+                source.starts_with(folder)
+                    || folder
+                        .canonicalize()
+                        .is_ok_and(|folder| place(source).starts_with(folder))
+            });
             if pinned || source.starts_with(stage) {
                 continue;
             }
@@ -296,7 +307,10 @@ fn passes(name: &str) -> bool {
     name != "RUSTUP_TOOLCHAIN"
         && (names.contains(&name)
             || groups.iter().any(|group| name.starts_with(group))
-            || name.to_ascii_lowercase().ends_with("_proxy"))
+            || matches!(
+                name.to_ascii_lowercase().as_str(),
+                "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy"
+            ))
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.

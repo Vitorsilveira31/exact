@@ -12,12 +12,27 @@ fn provider(app: &Path, others: &[&str]) -> Provider {
     fs::write(dir.join("lib.rs"), "").unwrap();
     let mut inputs = inputs(dir.parent().unwrap()).unwrap();
     inputs.extend(others.iter().map(PathBuf::from));
-    Provider::new(dir, inputs)
+    Provider::new(dir, inputs).unwrap()
 }
 
 #[test]
 fn the_app_names_no_folder_of_the_developer() {
     let app = App::new();
+    // The developer's own folder can be the one that holds the app and its crates.
+    let home = app.0.canonicalize().unwrap();
+    let home = home.parent().unwrap().display().to_string();
+    let flags = provider(&app.0, &[&format!("{home}/words/Cargo.toml")]).shorter_paths(
+        "/target".as_ref(),
+        "/rust",
+        &[("HOME".into(), home.clone().into())].into(),
+    );
+    let source = format!("--remap-path-prefix={home}=");
+    let rules = flags.unwrap();
+    let mut rules = rules
+        .split('\u{1f}')
+        .filter(|rule| rule.starts_with(&source));
+    assert_eq!(rules.next_back(), Some(&*source));
+
     let provider = provider(&app.0, &["/crates/words/Cargo.toml"]);
     let variables = [("HOME", "/developer"), ("CARGO_HOME", "/cache")];
     let flags = provider.shorter_paths(

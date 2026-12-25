@@ -84,7 +84,9 @@ macro_rules! leaves {
     )* };
 }
 leaves!(
+    crate::StreamEvent,
     FetchCheck,
+    crate::SecretValue,
     String,
     Box<str>,
     bool,
@@ -223,15 +225,15 @@ structs! {
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, view_events, tests, properties, launch, components, members, deferred }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, call_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, view_events, tests, properties, launch, components, members, deferred }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
     ColorProfileDecl { name, attrs, span }
     ThemeDecl { entries, span }
     DesignSource { path, home, text, source_id, bindable, package, root }
     KeyframeDecl { selectors, attrs, span }
-    RoutesDecl { slot, fields, rows, redirects, span }
-    RouteDecl { name, pattern, parent, tab, notfound, split, presentation, component, path_params, query_params, guard, fields, span }
+    RoutesDecl { slot, fields, rows, fragments, unused_rows, redirects, span }
+    RouteDecl { name, pattern, parent, mount, tab, notfound, split, presentation, presentation_written, component, path_params, query_params, guard, fields, span }
     RoutePathParamDecl { name, kind, span }
     RouteQueryParamDecl { name, kind, default_value, identity, span }
     RouteRedirectDecl { from_pattern, typed_params, to_route, status, span }
@@ -322,7 +324,9 @@ record_variants! {
         Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Stored { name, value, span },
+        StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
+        AnswerEvents { resource, events, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
@@ -614,6 +618,8 @@ impl Step {
             | Step::Size { span, .. }
             | Step::At { span, .. }
             | Step::Stored { span, .. }
+            | Step::StoredSecret { span, .. }
+            | Step::ExpectStoredSecret { span, .. }
             | Step::Epoch { span, .. }
             | Step::TimeZone { span, .. }
             | Step::Locale { span, .. }
@@ -621,6 +627,7 @@ impl Step {
             | Step::Seed { span, .. }
             | Step::Fresh { span, .. }
             | Step::BeforeData { span }
+            | Step::AnswerEvents { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }

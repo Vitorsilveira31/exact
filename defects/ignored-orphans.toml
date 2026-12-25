@@ -251,8 +251,6 @@ rust = [
     "web/tests/duo_lab_publication.rs#duo_lab_publication_matches_its_awaited_refusals",
     "web/tests/duo_lab_publication.rs#prepare_duo_lab_census",
     "web/tests/dynamic_controls.rs#finite_and_keyed_control_targets_publish",
-    "web/tests/events.rs#control_free_apps_keep_current_main_artifacts",
-    "web/tests/events.rs#root_all_published_artifacts_keep_main_bytes",
     "web/tests/finite_values.rs#finite_style_results_lower_without_a_runtime_helper",
     "web/tests/form.rs#form_cases_for_chrome",
     "web/tests/form.rs#form_publication_reading",

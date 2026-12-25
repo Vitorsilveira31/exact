@@ -253,6 +253,13 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"value\":");
             s.push_str(value);
         }
+        Step::StoredSecret { .. } | Step::ExpectStoredSecret { .. } => {
+            let (op, name) = step.secret_step().unwrap();
+            s.push_str(r#"{"op":"#);
+            q(op, s);
+            s.push_str(r#","name":"#);
+            q(name, s);
+        }
         Step::Epoch { value, .. } => {
             s.push_str("{\"op\":\"epoch\",\"value\":");
             q(value, s);
@@ -310,6 +317,30 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Close { .. } => s.push_str("{\"op\":\"close\""),
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
+        Step::AnswerEvents {
+            resource, events, ..
+        } => {
+            use contract_syntax::StreamEvent;
+            s.push_str("{\"op\":\"answer-events\",\"resource\":");
+            q(resource, s);
+            s.push_str(",\"events\":[");
+            for (i, (at, event)) in events.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                s.push_str(&format!("{{\"at\":{at},"));
+                match event {
+                    StreamEvent::Value(body) => {
+                        s.push_str("\"body\":");
+                        q(body, s);
+                    }
+                    StreamEvent::Close => s.push_str("\"end\":\"close\""),
+                    StreamEvent::Error => s.push_str("\"end\":\"error\""),
+                }
+                s.push('}');
+            }
+            s.push(']');
+        }
         Step::AnswerFetch {
             prefix,
             method,

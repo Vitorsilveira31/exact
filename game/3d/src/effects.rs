@@ -172,12 +172,12 @@ fn apply_translucency(text: &mut String) {
     *text = text
         .replaced("rim: f32,\n}", "rim: f32,\ntranslucency: f32,\n}")
         .replaced(
-            "s.rim = m[7].w;",
-            "s.rim = m[7].w;\ns.translucency = f32((fx_packed >> 19u) & 31u) / 31.0;",
+            "s.rim = effect.w;",
+            "s.rim = effect.w;\ns.translucency = f32((fx_packed >> 19u) & 31u) / 31.0;",
         )
         .replaced(
             "if ((flags & 512u) != 0u) {\ns.rim = o[3].z;\n}",
-            "if ((flags & 512u) != 0u) {\ns.rim = o[3].z;\n}\nif ((flags & 1024u) != 0u && (o[2].w < 0.0 || m[2].w == o[2].w)) {\ns.translucency = o[6].w;\n}",
+            "if ((flags & 512u) != 0u) {\ns.rim = o[3].z;\n}\nif ((flags & 1024u) != 0u && (o[2].w < 0.0 || surface_id == o[2].w)) {\ns.translucency = o[6].w;\n}",
         );
 }
 
@@ -323,7 +323,7 @@ impl Effects {
             ""
         };
         let after_normal = format!(
-            "{normal_geom}\n    {dither_line}let fx_s = fx_eval_surface(in.world, fx_n_geom, m, base, m[1].rgb, metallic, rough, {over_expr});\n    base = fx_s.base;\n    metallic = fx_s.metallic;\n    rough = clamp(fx_s.roughness, 0.045, 1.0);\n    let alpha = rough * rough;\n    let n = fx_s.normal;"
+            "{normal_geom}\n    {dither_line}let fx_s = fx_eval_surface(in.world, fx_n_geom, m[2].w, m[6], m[7], base, m[1].rgb, metallic, rough, {over_expr});\n    base = fx_s.base;\n    metallic = fx_s.metallic;\n    rough = clamp(fx_s.roughness, 0.045, 1.0);\n    let alpha = rough * rough;\n    let n = fx_s.normal;"
         );
         *text = text
             .replaced(normal_anchor, &after_normal)

@@ -29,6 +29,7 @@ pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
             Some(
                 StyleId::BoxShadow | StyleId::Animation | StyleId::ClipPath | StyleId::PressHaptic,
             ) => crate::active::reads_state(plan, b.expr),
+            Some(StyleId::ExitAnimation) => plan.facts.motion.closing_choice(plan, b.expr),
             Some(id) if matches!(disposition(id), Disposition::Print(_)) => {
                 crate::active::depends(plan, b.expr)
             }
@@ -279,6 +280,10 @@ impl Site<'_> {
                 }
             }
             if matches!(disposition(style), Disposition::RemovalOrLayout) {
+                if style == StyleId::ExitAnimation {
+                    let exit = plan.facts.motion.closing_row(plan, scope, node_site)?;
+                    attrs.extend(exit.map(|exit| format!("'data-exact-exit':{exit}")));
+                }
                 return Ok(());
             }
             return Err(crate::projection::styles::unsupported(style));
@@ -309,6 +314,8 @@ impl Site<'_> {
             return Ok(());
         }
         style_scope.numeric_style = numeric(b);
+        style_scope.block_gutter = crate::projection::styles::gutter_side(style)
+            && plan.facts.replies.handle_sites.contains(&node_site);
         let length = crate::bindings::length(b);
         style_scope.root_background = root_background && style == StyleId::BackgroundColor;
         let icon_tint =
@@ -396,7 +403,12 @@ impl Site<'_> {
             } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
             } else {
-                crate::projection::styles::implied_margin(tag, style, css.text)
+                crate::projection::styles::element_spacing(
+                    tag,
+                    style,
+                    css.text,
+                    style_scope.block_gutter,
+                )
             };
             Ok(quote(&css))
         };

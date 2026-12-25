@@ -41,11 +41,11 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | A grouped settings screen | `list listStyle="inset-grouped"` with a `section` for each group |
 | `Pressable`, `Button` | `button` with `press` |
 | `TextInput`, `TextField`, `EditText` | `input` with `value` and `input` |
-| `Switch`, `Toggle` | `input type="checkbox" switch` on iOS. Android accepts it but doesn't draw it yet. |
+| `Switch`, `Toggle` | `input type="checkbox" switch` |
 | `Image`, `AsyncImage` | `image` with `alt` and a size |
 | SF Symbols or Material icons | [`image "symbol:add"`](styles.md#icons-and-symbols) |
 | `Alert` | `dialog role="alertdialog"` |
-| A sheet | A route with `navigationPresentation="modal"` |
+| A sheet | A route with `modal` |
 | A pull-down menu | `column popover="auto" role="menu"`, opened by a [button's `popovertarget`](interactions.md#dialogs-menus-and-sheets) |
 | A long-press menu | The same menu, named by [`contextPopover`](interactions.md#dialogs-menus-and-sheets) with a `contextmenu` action (on routed `link` elements on iOS) |
 

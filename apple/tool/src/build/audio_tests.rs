@@ -155,7 +155,6 @@ fn foreground_audio_agrees_at_check_and_build() {
         for host in [
             exact_core_plan::AdmissionHost::Portable,
             exact_core_plan::AdmissionHost::AppKit,
-            exact_core_plan::AdmissionHost::AndroidCanvas,
         ] {
             let admission = portable.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(admission.missing.contains_key("node.Audio"));
@@ -199,7 +198,7 @@ fn foreground_audio_agrees_at_check_and_build() {
 }
 
 #[test]
-fn fast_seek_moves_an_audio_and_no_video() {
+fn fast_seek_moves_an_audio_and_a_video() {
     let dir = tempfile::tempdir().unwrap();
     let check = |target: &str, leaves: &str| {
         let plan = contract::compile(&format!(
@@ -229,23 +228,38 @@ fn fast_seek_moves_an_audio_and_no_video() {
     };
     let song = r#"audio "song.mp3" id="song" timeupdate=tick"#;
     let both = format!("{song}\n      video \"clip.mp4\" id=\"clip\"");
-    for (target, leaves) in [("\"song\"", song), ("other", &both), ("\"song\"", &both)] {
+    for (target, leaves) in [("\"song\"", song), ("other", &both), ("\"clip\"", &both)] {
         let playback = check(target, leaves).unwrap();
         assert!(playback.audio_reports && playback.audio_ticks);
+        assert_eq!(playback.video_seek, leaves == both);
     }
     let silent = check("\"song\"", r#"audio "song.mp3" id="song""#).unwrap();
     assert!(silent.audio_reports && !silent.audio_ticks);
-    for (target, leaves) in [
-        ("\"clip\"", both.as_str()),
-        ("\"clip\"", r#"video "clip.mp4" id="clip""#),
-        ("other", "text \"Silent\""),
-    ] {
-        let errors = check(target, leaves).unwrap_err();
-        assert_eq!(
-            errors[0].key.as_deref(),
-            Some("command.fastSeek"),
-            "{errors:?}"
-        );
+    let video = check("\"clip\"", r#"video "clip.mp4" id="clip""#).unwrap();
+    assert!(video.video_seek && !video.audio_reports);
+    let errors = check("other", "text \"Silent\"").unwrap_err();
+    let key = errors[0].key.as_deref();
+    assert_eq!(key, Some("command.fastSeek"), "{errors:?}");
+}
+
+#[test]
+fn a_resident_host_refuses_a_command_that_moves_a_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.seek","name":"Seek"}}"#,
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    for (command, refused) in [("fastSeek(\"clip\", 3)", true), ("paused = false", false)] {
+        let text = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused\n      button \"Back\" press=back\n");
+        fs::write(&source, text).unwrap();
+        let (plan, map) = contract::compile_path_mapped(&source).unwrap();
+        let result = super::super::resident::admit(&plan, &map, app, app, None);
+        let error = result.err().map(|error| error.to_string());
+        let message = "Build a standalone UIKit app to move a video with fastSeek.";
+        assert_eq!(error.is_some_and(|e| e.contains(message)), refused);
     }
 }
 
@@ -261,6 +275,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
     let placed =
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\" currentTime=75\n")
             .unwrap();
+    let sought = contract::compile("component App\n  action back\n    fastSeek(\"clip\", 3)\n  view\n    column\n      video \"assets/demo.mp4\" id=\"clip\"\n      button \"Back\" press=back\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
     for (plan, sound, picture, events) in [
         (&hello, false, false, false),
@@ -268,6 +283,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&heard, true, false, true),
         (&placed, true, false, true),
         (&video, false, true, false),
+        (&sought, false, true, false),
         (&mixed, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -292,16 +308,22 @@ fn only_audio_products_link_the_audio_row_and_player() {
         }
         .emit(&mut swift);
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        assert_eq!(core_archive_recipe("out", &archive, None).is_err(), sound);
+        let seeks = own.config.playback.video_seek;
+        let unlinked = core_archive_recipe("out", &archive, None).is_err();
+        assert_eq!(unlinked, sound || seeks);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-        assert_eq!(args.iter().any(|a| a.contains("exact_audio")), sound);
+        assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
         let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
-        assert_eq!(reports, events);
+        assert_eq!(reports, events || seeks);
         assert_eq!(swift.contains("audioReports = true"), events);
         assert!(!swift.contains("audioTicks = true"));
         assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
         assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
-        for (file, linked) in [("Audio", sound), ("AudioReports", events)] {
+        for (file, linked) in [
+            ("Audio", sound),
+            ("AudioReports", events),
+            ("VideoSeek", seeks),
+        ] {
             let path = format!("video/{file}.swift");
             assert_eq!(sources.iter().any(|s| s.ends_with(&path)), linked, "{path}");
         }
@@ -370,6 +392,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         let swift = selected.config.playback.swift();
         assert!(swift.contains(&format!("background = {background}")));
         assert!(swift.contains(&format!("mix = {mix}")));
+        assert_eq!(swift.contains("import MediaPlayer"), background && !mix);
         if background {
             assert!(swift.contains("videoPolicy = true"), "{swift}");
         }
@@ -379,7 +402,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         assert_eq!(plist.contains("<key>UIBackgroundModes</key>"), background);
         assert_eq!(plist.contains("<string>audio</string>"), background);
     };
-    let audio = compile("audio \"clip.mp3\"").unwrap();
+    let audio = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="")"#).unwrap();
     check_playback(&check(&audio, &manifest, true), true, false);
     check_playback(&check(&audio, &mix, true), true, true);
     let both = compile(&format!(
@@ -409,11 +432,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         assert!(crate::admit_ios_plan(&plan, dir.path(), true).is_err());
         exact_core_link::admit_ios(&plan, false).unwrap();
         let links = exact_core_link::dynamic(StyleColumn::Web);
-        for host in [
-            AdmissionHost::AndroidCanvas,
-            AdmissionHost::AppKit,
-            AdmissionHost::Portable,
-        ] {
+        for host in [AdmissionHost::AppKit, AdmissionHost::Portable] {
             let result = links.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(
                 result.missing.contains_key(&format!("prop.{policy}")),

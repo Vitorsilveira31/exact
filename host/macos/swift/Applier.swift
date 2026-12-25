@@ -480,6 +480,7 @@ extension SessionView {
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
       if !fresh || macHasPointerTarget(snapshot, id) { applyMacPointerTarget(view, snapshot, id) }
+      syncMacLeafPad(view, snapshot, id, node)
       if prevZ != nextZ, let parent = view.superview { markDirtyParent(parent) }
     }
 
@@ -972,7 +973,7 @@ extension SessionView {
     if !(view is SceneTextView || type(of: view) == SceneBoxView.self
       || type(of: view) == AppSceneControl.self)
     {
-      if try configureMacGlyphTextView(view, id, snapshot, self, identifier)
+      if try configureMacGlyphTextView(view, id, snapshot, self, identifier, pointerNone)
         || configureMacImageView(view, id, node, snapshot, self, identifier)
         || configureMacVectorView(view, id, snapshot, self, identifier)
         || configureMacNativeView(view, self, node, disabled || inert || pointerNone)
@@ -1065,7 +1066,8 @@ extension SessionView {
       box.listensContextMenu = appContextTarget(snapshot, node)
       let button = node.kind == SceneKind.button.rawValue
       let dim = disabled && opacity == 1
-      var dimBox = dim && (pressable || button)
+      // The author's own disabled look replaces the fade.
+      var dimBox = dim && (pressable || button) && effect?.disabled_styled != 1
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }

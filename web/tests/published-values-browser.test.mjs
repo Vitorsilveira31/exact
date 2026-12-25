@@ -42,13 +42,62 @@ published('a component that a condition removes starts afresh when it returns',
         Counter()
 
 ${counter}`, '/',
-  async page => {
+  async (page, mode) => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('2');
     await press(page, 'Toggle');
     await page.getByTestId('count').waitFor({state: 'detached'});
     await press(page, 'Toggle');
     expect(await text(page, 'count')).toBe('0');
+    if (mode === 'release') {
+      expect(await page.evaluate(() => '_rows' in document.body)).toBe(false);
+    }
+  });
+
+published('a removed child restarts when a wrapper shows its count twice',
+  'fresh-repeated-children', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      Twice():
+        text \`\${count}\` testId="first"
+      Twice():
+        text \`\${count}\` testId="second"
+
+component Twice:
+  slot
+  view:
+    column:
+      children
+      children
+`, '/',
+  async page => {
+    const counts = async () => [
+      ...await page.getByTestId('first').allTextContents(),
+      ...await page.getByTestId('second').allTextContents(),
+    ];
+    await press(page, 'Add');
+    await press(page, 'Add');
+    expect(await counts()).toEqual(['2', '2', '2', '2']);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual([]);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual(['0', '0', '0', '0']);
   });
 
 published('a text in a grouped list with a changing role follows its state',
@@ -318,6 +367,115 @@ ${data ? '      for item in items key=item:\n        text item' : ''}
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));
 
+const singleItem = item => `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        ${item}
+      button "After"
+`;
+
+async function leaveMenu(page, selector) {
+  await press(page, 'Open');
+  await page.getByTestId('menu').locator(selector).focus();
+  expect(await opened(page, 'menu')).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+}
+
+published('Tab leaves a menu with only a tabindex', 'tab-index',
+  singleItem('view tabindex=0'), '/', page => leaveMenu(page, '[tabindex]'));
+published('Tab leaves a menu with only a Markdown link', 'tab-markdown',
+  singleItem('text "[Guide](https://example.com/)" markup="markdown"'), '/', page => leaveMenu(page, 'a'));
+published('Tab leaves a menu already open when a nested fragment starts', 'tab-fragment',
+  singleItem('button "Item"'), null, async (page, mode, html) => {
+    await page.setContent('<main data-exact-tabs><div id="mount"></div></main>');
+    const mount = page.locator('#mount');
+    // A host can insert the fragment and use its HTML before running its scripts.
+    await mount.evaluate((node, source) => { node.innerHTML = source; }, html);
+    await press(page, 'Open');
+    await mount.evaluate(node => {
+      for (const script of node.querySelectorAll('script'))
+        script.replaceWith(Object.assign(document.createElement('script'), {text:script.text}));
+    });
+    await page.getByRole('button', {name:'Item'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+  }, ['--fragment', 'mount']);
+
+published('Tab keeps only the menu that opened a manual popover', 'tab-manual', `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        button "Item" popovertarget="panel"
+      column id="panel" popover="manual" testId="panel":
+        button "Write"
+      button "After"
+`, '/', async page => {
+  for (const related of [true, false]) {
+    await press(page, 'Open');
+    const item = page.getByRole('button', {name:'Item'});
+    if (related) await item.click();
+    else await page.getByTestId('panel').evaluate(node => node.showPopover());
+    await item.focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('Write');
+    expect(await opened(page, 'panel')).toBe(true);
+    expect(await opened(page, 'menu')).toBe(related);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+    await page.getByTestId('panel').evaluate(node => node.hidePopover());
+  }
+});
+
+published('a static entry keeps the other route’s menu keys', 'entry-keys', `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state seen = ""
+  action remember(key: string):
+    seen = key
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        button "Menu" popovertarget="menu"
+        column id="menu" role="menu" popover="auto" testId="menu" keydown=remember:
+          button "Cut"
+          button "Copy"
+        button "After"
+        text seen testId="seen"
+      else:
+        link "Home" href="/"
+        row role="radiogroup" aria-label="Size":
+          button "Small" role="radio" aria-checked=true
+          button "Large" role="radio" aria-checked=false
+`, '/other', async (page, mode) => {
+  await page.evaluate(() => { window.entry = true; });
+  await page.getByRole('link', {name:'Home'}).click();
+  await page.getByRole('link', {name:'Other'}).click();
+  await page.getByRole('link', {name:'Home'}).waitFor();
+  await page.goBack();
+  if (mode === 'development') expect(await page.evaluate(() => window.entry)).toBe(true);
+  await press(page, 'Menu');
+  await page.getByRole('button', {name:'Cut'}).focus();
+  await page.keyboard.press('ArrowDown');
+  expect(await text(page, 'seen')).toBe('ArrowDown');
+  expect(await page.locator(':focus').textContent()).toBe('Cut');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('Copy');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+});
+
 for (const [kind, opener, action] of [
   ['popovertarget', 'popovertarget="more"', ''],
   ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
@@ -360,4 +518,201 @@ ${action}
       await page.keyboard.press('Shift+Tab');
       expect(await opened(page, 'menu')).toBe(false);
     });
+}
+
+for (const [what, name, view, value] of [
+  ['text', 'text', 'text fragment(top(nav)) testId="part"', ''],
+  ['a link', 'link', 'link "Same part" href=`/other/7#${fragment(top(nav))}` testId="part"', '/other/7#'],
+]) published(`${what} of a request page follows the fragment of its address`, `fragment-${name}`, `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+  other "/other/:id" render=request
+component App:
+  view:
+    column:
+      h1 top(nav).name
+      ${view}
+      link "Second" href="/item/7#second"
+`, '/item/7#first', async page => {
+  const shows = part => page.waitForFunction(value => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node.getAttribute('href') ?? node.textContent) === value;
+  }, value + part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+});
+
+published('a task starts on a page that opens with the fragment it waits for', 'fragment-task', `routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  state shown = false
+  action show:
+    shown = true
+  task reveal when !shown && fragment(top(nav)) == "show":
+    after(10, show)
+  view:
+    column:
+      text \`Shown \${shown}\`
+      link "About" href="/about"
+`, '/#show', page => page.getByText('Shown true', {exact: true}).waitFor());
+
+published('a page without other actions follows its fragment', 'fragment-move', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  action open:
+    nav = push(nav, "/about")
+  task leave when fragment(top(nav)) == "about":
+    after(10, open)
+  view:
+    h1 top(nav).name
+`, '/#about', page => heading(page, 'about'));
+
+published('a link of a small page opens a page with its fragment', 'fragment-opened', `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`Count \${count}\`
+      if top(nav).name == "home":
+        link "First" href="/item/7#first"
+      if top(nav).name == "item":
+        text fragment(top(nav)) testId="part"
+`, '/', async page => {
+  await press(page, 'Add');
+  await page.getByText('Count 1', {exact: true}).waitFor();
+  await page.getByRole('link', {name: 'First'}).click();
+  await page.getByText('first', {exact: true}).waitFor();
+  // The page opened the link itself. A new document would start the counter again.
+  await page.getByText('Count 1', {exact: true}).waitFor();
+});
+
+published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
+  home "/" render=request
+  article "/articles/:slug" render=build pages=["intro"]
+component App:
+  view:
+    column:
+      link "Home" href="/"
+      if top(nav).name == "home":
+        text fragment(top(nav)) testId="part"
+`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+
+for (const [what, name, routes] of [
+  ['', 'markdown-link', ''],
+  [', beside a guarded page', 'markdown-link-guard', `  account "/account" render=client
+    when "no" == "yes" else redirect home
+`],
+]) {
+  published(`a link opens a page whose Markdown the live page beside it cannot draw${what}`, name, `type Article = {
+  slug: string,
+  body: string,
+}
+data articles: Article[] = [
+  Article(slug="intro", body="Hello **world**"),
+  Article(slug="guide", body="Read *more*"),
+]
+routes nav:
+  home "/" render=build
+  article "/articles/:slug" render=build pages=["intro", "guide"]
+  counter "/counter" render=build
+  total "/total" render=build
+${routes}component App:
+  state count = 0
+  state draft = ""
+  action add:
+    count = count + 1
+  action edit(value: string):
+    draft = value
+  derive open = articles.find(a => a.slug == top(nav).params.slug)
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        match open:
+          some(a):
+            h1 a.slug
+            text a.body markup="markdown"
+          none:
+            h1 "Missing"
+      else:
+        h1 top(nav).name
+        text \`\${count}\` testId="count"
+        button "Add" press=add
+        textarea aria-label="Draft" value=draft markup="markdown" input=edit
+        link "Total" href="/total"
+        link "Home" href="/"
+        link "Guide" href="/articles/guide"
+`, '/counter', async page => {
+    for (const [link, to] of [['Home', 'home'], ['Guide', 'guide']]) {
+      await press(page, 'Add');
+      // The two pages with actions have one view, so the second one opens in place.
+      await page.getByRole('link', {name: 'Total'}).click();
+      await heading(page, 'total');
+      expect(await text(page, 'count')).toBe('1');
+      await page.getByRole('link', {name: link}).click();
+      await heading(page, to);
+      await page.goto(new URL('/counter', page.url()).href);
+    }
+  });
+}
+
+// The link opens the help page in the document of the first page.
+const home = 'home "/" render', help = 'help "/help" render';
+for (const [what, name, routes, parts, path = '/'] of [
+  ['request-rendered', 'reload-request', `${home}=request\n  ${help}=request`, ['state', 'follow']],
+  ['build-rendered', 'reload-build', `${home}=build\n  ${help}=build`, ['state', 'follow']],
+  ['nested, in an app without an action for links', 'reload-nested',
+    `${home}=request:\n    ${help}=request`, ['state']],
+  ['beside a page that only a query gives a script', 'reload-query',
+    `${home}=request\n  ${help}=request`, ['follow', 'query'], '/?q=x'],
+]) {
+  const has = (part, source) => parts.includes(part) ? source : '';
+  published(`Back after a reload leaves a page without a script: ${what}`, name, `routes nav:
+  ${routes}
+component App:
+${has('state', `  state count = 0
+  action add:
+    count = count + 1
+`)}${has('follow', `  action follow(url: string):
+    nav = go(nav, url)
+`)}  view:
+    column navigationKey=\`\${top(nav).id}\`${has('follow', ' navigate=follow')}:
+      h1 top(nav).name
+      if top(nav).name == "home":
+${has('state', `        button "Add" press=add
+        text \`Count \${count}\`
+`)}${has('query', `        text searchParam(top(nav), "q")
+`)}        link "Help" href="/help"
+      if top(nav).name == "help":
+        text "No script"
+`, path, async page => {
+    await page.evaluate(() => { window.same = true; });
+    await page.getByRole('link', {name: 'Help'}).click();
+    await heading(page, 'help');
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.reload();
+    // A part of the page that is open is no other page.
+    await page.evaluate(() => {
+      window.same = true;
+      location.hash = 'part';
+    });
+    await page.goBack();
+    expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/help');
+    await page.goForward();
+    await page.goBack();
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.goBack();
+    await heading(page, 'home');
+  });
 }

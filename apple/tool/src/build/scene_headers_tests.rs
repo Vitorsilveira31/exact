@@ -35,7 +35,8 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         )
         .unwrap();
         hooks.alerts = crate::selection::alerts(&plan);
-        let mut bridge = String::new();
+        // Swift chains the transport header before the host's bridging header.
+        let mut bridge = String::from("#include \"Carrier.h\"\n");
         hooks.link_popover_side(&mut bridge, &mut sources);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("PopoverSide.swift")),
@@ -50,8 +51,14 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
             &format!("_Static_assert(sizeof(ExactSceneDialog) == {bytes}, \"Dialog layout\");\n");
         std::fs::write(&source, bridge).unwrap();
         let mut cc = std::process::Command::new("cc");
-        cc.args(["-fsyntax-only", "-DVECTORS", "-I../include", "-I"])
-            .arg(dir.path());
+        cc.args([
+            "-fsyntax-only",
+            "-DVECTORS",
+            "-I../include",
+            "-I../transport",
+            "-I",
+        ])
+        .arg(dir.path());
         if images {
             cc.arg("-DIMAGES");
         }
@@ -255,13 +262,26 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
 }
 
 #[test]
-fn decorations_require_a_per_app_reader() {
+fn decorations_and_atom_faces_require_a_per_app_reader() {
+    requires_a_per_app_reader(
+        include_str!("../../tests/fields/decorations.contract"),
+        "decorations",
+        "decorations_unlinked",
+    );
+    requires_a_per_app_reader(
+        include_str!("../../tests/fields/atoms.contract"),
+        "atomFaces",
+        "atom_faces_unlinked",
+    );
+}
+
+/// Each UIKit product without a reader refuses the property by its name.
+fn requires_a_per_app_reader(source: &str, prop: &str, reason: &str) {
     use exact_apple_stamp::{
         classify::{classify, ClassifyRequest, DevelopmentHost, Target},
         host_manifest::HostPackManifest,
         SdkTarget,
     };
-    let source = include_str!("../../tests/fields/decorations.contract");
     let plan = contract::compile(source).unwrap();
     let canvas =
         contract::compile(&format!("{source}      canvas surface=rectangle(2)\n")).unwrap();
@@ -290,7 +310,7 @@ fn decorations_require_a_per_app_reader() {
         crate::admit_ios_plan(p, path, origin).is_err_and(|errors| {
             errors
                 .iter()
-                .any(|e| e.key.as_deref() == Some("prop.decorations"))
+                .any(|e| e.key.as_deref().and_then(|k| k.strip_prefix("prop.")) == Some(prop))
         })
     };
     let select = |mode| {
@@ -298,18 +318,15 @@ fn decorations_require_a_per_app_reader() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .map(|()| own.config)
     };
-    let shared = |mode| select(mode).is_err_and(|message| message.contains("decorations"));
+    let shared = |mode| select(mode).is_err_and(|message| message.contains(prop));
     let mut archive = select(Own::Core).unwrap();
     archive.catalogue = "rust-native".into();
     archive.piece = "session".into();
     let no_links = core_archive_recipe("out", &archive, None)
-        .is_err_and(|e| e.to_string().contains("field decorations"));
+        .is_err_and(|e| e.to_string().contains("per-app links"));
     let drawers = crate::root().join("apple/tool/tests/canvas/resident");
     let world = crate::root().join("apps/vector-swarm");
-    let unlinked = stamp
-        .native_reasons
-        .iter()
-        .any(|r| r.kind == "decorations_unlinked");
+    let unlinked = stamp.native_reasons.iter().any(|r| r.kind == reason);
     let refusals = [
         ("origin", refused(&plan, dir, true)),
         ("Canvas", refused(&canvas, &drawers, false)),
@@ -320,4 +337,45 @@ fn decorations_require_a_per_app_reader() {
         ("no links", no_links),
     ];
     assert!(refusals.iter().all(|(_, refused)| *refused), "{refusals:?}");
+}
+
+#[test]
+fn only_atom_faces_link_the_pill_and_the_image_loader() {
+    let source = include_str!("../../tests/fields/atoms.contract");
+    let plain = source
+        .replace(" atomFaces=faces", "")
+        .replace(" atomFaces=[]", "");
+    for (text, atoms) in [(plain.as_str(), false), (source, true)] {
+        let plan = contract::compile(text).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let mut sources = Vec::new();
+        crate::build::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        let copied = &mut SwiftHooks::default();
+        crate::build::swift_hooks::window_hooks::attach_effect_hosts(
+            copied,
+            &plan,
+            false,
+            false,
+            &mut sources,
+        );
+        for file in ["AtomText.swift", "AtomCopy.swift"] {
+            assert_eq!(sources.iter().any(|s| s.ends_with(file)), atoms, "{file}");
+        }
+        assert_eq!(own.image_readers(&plan, false, None).0, atoms);
+        own.config.catalogue = "rust-native".into();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(args.iter().any(|a| a.contains("exact_inline_atoms")), atoms);
+    }
+    // The glyph engine lays out a Tier-2 paragraph without the pill's room.
+    let plan = contract::compile(source).unwrap();
+    let tier2 = Selected::of(&BuildAction::LinkOwn(Own::Tier2)).select_app_providers(
+        &plan,
+        &serde_json::Value::Null,
+        true,
+    );
+    assert!(tier2.is_err_and(|message| message.contains("atomFaces")));
 }

@@ -2,7 +2,6 @@
 //! into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
 use std::{
     collections::BTreeMap,
-    ops::{Index, IndexMut},
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -142,28 +141,5 @@ impl<T: Into<Json>> From<Option<T>> for Json {
 impl<T: Into<Json>> From<Vec<T>> for Json {
     fn from(items: Vec<T>) -> Self {
         Json::List(items.into_iter().map(Into::into).collect())
-    }
-}
-
-impl Index<&str> for Json {
-    type Output = Json;
-
-    fn index(&self, name: &str) -> &Json {
-        match self {
-            Json::Object(fields) => fields.get(name).unwrap_or(&Json::Null),
-            _ => &Json::Null,
-        }
-    }
-}
-
-impl IndexMut<&str> for Json {
-    fn index_mut(&mut self, name: &str) -> &mut Json {
-        if !matches!(self, Json::Object(_)) {
-            *self = Json::Object(Fields::new());
-        }
-        match self {
-            Json::Object(fields) => fields.entry(name.to_owned()).or_insert(Json::Null),
-            _ => unreachable!(),
-        }
     }
 }

@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
 /// Note: `scroll` is excluded because `scroll_bounds::check` inspects the caller's enclosing
-/// layout (`parent_stacks`, `parent_bounded_column`), so a `scroll`-bearing component must stay
-/// inline to match inline expansion (`scroll-root-under-row`).
+/// layout (`parents`), so a `scroll`-bearing component must stay inline to match inline
+/// expansion (`scroll-root-under-row`).
 const FRAMED_BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
     "g", "path", "circle", "rect", "line", "polyline", "polygon",
@@ -40,6 +40,7 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "surface",
     "swipeLeading",
     "swipeTrailing",
@@ -67,7 +68,8 @@ fn framed_placed(a: &Attr) -> bool {
 }
 
 pub(crate) fn native_look(a: &Attr) -> bool {
-    a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
+    a.name == "-exact-return-presses"
+        || a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
 }
 
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the
@@ -78,7 +80,7 @@ fn framed_element(
     attrs: &[Attr],
     (in_svg, classes, keyed): (bool, Option<&BTreeSet<&str>>, bool),
 ) -> Result<(), &'static str> {
-    // Native buttons require the caller's popover or dialog context.
+    // Native buttons need the caller's header, popover or dialog context.
     let native = |a: &Attr| {
         native_look(a)
             || a.name == "class"
@@ -192,7 +194,23 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => {
                 return Err("conditional-svg");
             }
-            Node::Element { tag, attrs, .. } => {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                let holds = || Node::walk(children).any(|n| matches!(n, Node::Children { .. }));
+                // The merged label includes text that only the caller has.
+                let merges =
+                    |a: &Attr| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(false, _));
+                if attrs.iter().any(merges) && holds() {
+                    return Err("merged-children");
+                }
+                // A `scroll` among the children needs the values that the caller gives the box.
+                if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
+                    return Err("sized-children");
+                }
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 framed_element(tag, attrs, (in_svg, classes, keyed))?;
             }
@@ -535,7 +553,11 @@ pub(crate) fn split_action_arg(expr: &Expr) -> Option<(&str, &[Expr])> {
 
 /// Collect identifiers read by `c`'s states, derives, actions, and view (including action-prop
 /// references inside handler attributes) so `component_reads` retains every needed prop and derive.
-pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a str>) {
+pub(crate) fn extra_framed_reads<'a>(
+    c: &'a Component,
+    web_target: bool,
+    names: &mut BTreeSet<&'a str>,
+) {
     for s in &c.states {
         collect_expr_idents(&s.expr, names);
     }
@@ -556,8 +578,11 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     // as value-prop reads (`a_class_name_is_not_a_read_of_the_same_named_prop`).
     for n in Node::walk(&c.view) {
         match n {
-            Node::Element { attrs, .. } => {
+            Node::Element { tag, attrs, .. } => {
                 for a in attrs {
+                    if !web_target && crate::dataset::custom(tag, &a.name) {
+                        continue;
+                    }
                     for value in contract_syntax::inline::attribute_values(a) {
                         collect_expr_idents(value, names);
                     }
@@ -586,7 +611,7 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
 /// Whether an expression of `c` has the identifier `name`.
 pub(crate) fn mentions(c: &Component, name: &str) -> bool {
     let mut names = BTreeSet::new();
-    extra_framed_reads(c, &mut names);
+    extra_framed_reads(c, true, &mut names);
     let view = Node::walk(&c.view).flat_map(Node::exprs);
     (view.chain(c.derives.iter().map(|d| &d.expr)))
         .for_each(|e| collect_expr_idents(e, &mut names));

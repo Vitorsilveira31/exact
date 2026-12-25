@@ -263,10 +263,15 @@ pub(super) fn apply_window(
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         } if exact_apple_session::PAGE_LINKED => {
-            return match core.loaded.engine.set_window_page(focused, kept, restores) {
+            return match core
+                .loaded
+                .engine
+                .set_window_page(focused, hidden, kept, restores)
+            {
                 Verdict::Accepted => core.run(),
                 other => other,
             };
@@ -317,9 +322,9 @@ worker_ffi! {
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_host_appkit)]
-    unsafe fn exact_worker_window_page(&mut session, focused: bool, kept: bool, restores: u16) -> i32 {
+    unsafe fn exact_worker_window_page(&mut session, focused: bool, hidden: bool, kept: bool, restores: u16) -> i32 {
         session.post_window("window page", (0, -1), |worker| {
-            worker.set_window_page(focused, kept, restores)
+            worker.set_window_page(focused, hidden, kept, restores)
         })
     }
 }
@@ -330,7 +335,7 @@ pub(super) enum WindowUpdate {
     Host((u32, u32)),
     Decision(exact_scene::NativeDecision),
     Menu(u64),
-    Shortcut(u64),
+    Shortcut((u64, bool)),
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -342,7 +347,7 @@ pub(super) struct WindowRequests {
     aiming: Option<u64>,
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
-    projected_shortcut: Option<u64>,
+    projected_shortcut: Option<(u64, bool)>,
     pub(super) probe_press: bool,
     in_flight: bool,
     #[cfg(any(
@@ -408,6 +413,12 @@ impl WorkerCore {
         }
     }
 
+    fn take_shortcut(&mut self) -> Option<(u64, bool)> {
+        let request = self.requests.shortcut.take()?;
+        let prevented = self.loaded.engine.take_prevented_key() == Some(request);
+        Some((request, prevented))
+    }
+
     pub(super) fn acknowledge_window(&mut self, ack: Acknowledgement) -> Verdict {
         let commands = match self.loaded.engine.acknowledge_dialogs(ack) {
             Ok(commands) => commands,
@@ -415,11 +426,17 @@ impl WorkerCore {
         };
         self.requests.in_flight = false;
         let host = self.loaded.engine.take_acknowledged_host_commands(ack);
-        let shortcut = self.requests.projected_shortcut.take().filter(|&request| {
-            !commands.is_empty()
-                || !host.is_empty()
-                || self.meta.0.lock().unwrap().appkit.keys.finish(request)
-        });
+        let shortcut = self
+            .requests
+            .projected_shortcut
+            .take()
+            .filter(|&(request, prevented)| {
+                // Even if AppKit has yet to register a waiter, it must see the veto.
+                prevented
+                    || !commands.is_empty()
+                    || !host.is_empty()
+                    || self.meta.0.lock().unwrap().appkit.keys.finish(request)
+            });
         let dialogs = commands.into_iter().map(WindowUpdate::Dialog);
         let effects = host.into_iter().flat_map(host_command_wire);
         self.publish_updates(
@@ -435,7 +452,7 @@ impl WorkerCore {
     pub(super) fn finish_window_projection(&mut self, has_frame: bool) {
         if has_frame {
             // Acknowledge this shortcut with its own frame even if the next turn draws again.
-            if let Some(request) = self.requests.shortcut.take() {
+            if let Some(request) = self.take_shortcut() {
                 self.requests.projected_shortcut = Some(request);
             }
             self.requests.in_flight = true;
@@ -473,7 +490,7 @@ impl WorkerCore {
         let host = self.loaded.engine.take_host_commands();
         let effects = host.into_iter().flat_map(host_command_wire);
         let menu = self.requests.menu.take().map(WindowUpdate::Menu);
-        let key = self.requests.shortcut.take().map(WindowUpdate::Shortcut);
+        let key = self.take_shortcut().map(WindowUpdate::Shortcut);
         self.publish_updates(effects.map(WindowUpdate::Host).chain(menu).chain(key));
     }
 
@@ -600,7 +617,7 @@ worker_ffi! {
     /// A non-null, readable receipt selects just the instant reveals for that scene.
     /// Kind zero carries a dialog command (request zero) or a close decision.
     /// Kind 4 releases a context menu request. Host commands include text commands 61 to 73.
-    /// Kind 9 releases input following a keyboard shortcut.
+    /// Kind 9 releases ordered input. Its argument vetoes the editor action when set.
     #[cfg(all(exact_native, exact_host_appkit))]
     unsafe fn exact_worker_take_window_updates(
         &session,
@@ -620,7 +637,7 @@ worker_ffi! {
             match update {
                 WindowUpdate::Host((kind, arg)) => receive(ctx, kind, arg, 0, 0, 0, 0, 0),
                 WindowUpdate::Menu(request) => receive(ctx, 4, 0, 0, request, 0, 0, 0),
-                WindowUpdate::Shortcut(request) => receive(ctx, 9, 0, 0, request, 0, 0, 0),
+                WindowUpdate::Shortcut((request, prevented)) => receive(ctx, 9, u32::from(prevented), 0, request, 0, 0, 0),
                 WindowUpdate::Dialog(c) => {
                     let (action, generation, source, mount) = c.native_arguments();
                     receive(ctx, 0, c.target, action, 0, generation, source, mount)
@@ -1255,6 +1272,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                 let token = WorkerCapability {
                     ticket: info.ticket,
                     info,
+                    limit: 0,
                     app_call: Some(cap),
                     #[cfg(exact_mac_modules)]
                     module: None,

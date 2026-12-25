@@ -98,6 +98,22 @@ function exitCurrentPicture() {
 }
 /*}else{*//*}picture-command*/
 
+/*media.seek{*/
+// Moves a player each time an action asks. One without metadata moves when it has them.
+function mediaSeek([id, seconds], key) {
+  focusById(id, key, el => {
+    const st = mediaStates.get(el);
+    if (!st || !Number.isFinite(seconds)) return;
+    /*media.times{*/
+    // The person moved the player after the press that the log now replays.
+    if (el._load?.moves) return;
+    /*}else{*//*}media.times*/
+    st.seek = Math.max(0, seconds);
+    if (el.readyState) st.onMeta();
+  });
+}
+/*}else{*//*}media.seek*/
+
 function mediaInactive(el) {
   return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
 }
@@ -106,11 +122,25 @@ function mediaEmitError(el, code) {
   el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} });
 }
 
-// A turn found the value. Its error waits for the end of that turn, which would find it again,
-// and lapses when the element has another value by then.
+/*media.routes{*/
+// A route can paint both a proposed page and the restored page before history refuses it.
+let mediaBatch;
+/*}else{*//*}media.routes*/
 function mediaInvalid(el, name, value) {
+  /*media.routes{*/
+  if (mediaBatch !== undefined) {
+    (mediaBatch ??= []).push([el, name, value]);
+    return;
+  }
+  /*}else{*//*}media.routes*/
+  const st = mediaStates.get(el);
+  if (!st || st.retired) return;
+  // A later command can return to the same invalid value before this task ends.
+  const errors = st.errors ??= {};
+  const revision = errors[name] = (errors[name] ?? 0) + 1;
   queueMicrotask(() => {
-    if (el.isConnected && mediaSame(mediaStates.get(el)?.applied[name], value)) mediaEmitError(el, 'invalid-value');
+    if (errors[name] === revision && !st.retired && el.isConnected && mediaSame(st.applied[name], value))
+      mediaEmitError(el, 'invalid-value');
   });
 }
 
@@ -305,8 +335,9 @@ function mediaSync(el, props = {}) {
     // A replayed update can describe an old position. Only a new source or a later command
     // should move a player again.
     else /*media.times{*/if (srcChanged || !el._load?.moves && props.currentTime !== el._early) /*}else{*//*}media.times*/{
-      if (!el.readyState) st.seek = v;
-      else mediaSet(el, 'currentTime', v);
+      // `durationchange` can choose a time before `loadedmetadata` applies the one that waits.
+      st.seek = v;
+      if (el.readyState) st.onMeta();
     }
   }
   /*media.early{*/

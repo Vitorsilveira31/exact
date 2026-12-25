@@ -1,8 +1,8 @@
 //! Inline list callbacks retain the caller's operand stack. The instruction
 //! loop resumes at the innermost callback boundary.
-use super::{bounds, Frame, Step, Trap};
+use super::{bounds, Frame, Step, Trap, MAX_LISTS};
 use alloc::{collections::BTreeSet, vec::Vec};
-use exact_plan::{bytecode::MAX_LIST_STEPS, Opcode, TypeKind, Value};
+use exact_plan::{Opcode, TypeKind, Value};
 
 pub(crate) struct Callback {
     pub start: usize,
@@ -53,7 +53,7 @@ pub fn filter(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 
 fn step(steps: &mut usize, pc: usize) -> Result<(), Trap> {
     *steps += 1;
-    if *steps > MAX_LIST_STEPS as usize {
+    if *steps > MAX_LISTS {
         return Err(Trap::IterationLimit { pc });
     }
     Ok(())

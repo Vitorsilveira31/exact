@@ -40,6 +40,27 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
+fn only_apps_with_a_checkbox_or_a_switch_ship_their_drawing() {
+    for (control, required) in [
+        (r#"input type="checkbox" aria-label="Sync""#, true),
+        (r#"input type="checkbox" switch aria-label="Sync""#, true),
+        (r#"input type="radio" value="a" aria-label="A""#, false),
+        (r#"input aria-label="Name""#, false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        for (class, ships) in [
+            ("TogglesKt", required),
+            ("TextKt", !required),
+            ("TogglesStubKt", false),
+        ] {
+            let dex = [format!("exact.android.{class}")].into();
+            let verdict = verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
+        }
+    }
+}
+
+#[test]
 fn only_apps_with_a_date_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
@@ -165,6 +186,40 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_share_sheet_must_match_the_plan() {
+    for (command, shares) in [
+        (r#"openURL("app-settings:")"#, false),
+        (r#"share(text="Hi")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for sheet in [false, true] {
+            for exported in [false, true] {
+                let classes = ["OpenUrlNative", "ShareKt"][..1 + usize::from(sheet)]
+                    .iter()
+                    .map(|class| format!("exact.android.{class}"))
+                    .collect();
+                let kind = if exported { "T" } else { "U" };
+                let symbol = format!("00000100 {kind} Java_exact_android_OpenUrlNative_take");
+                assert_eq!(
+                    verify(&plan, false, &classes, &symbol).is_ok(),
+                    sheet == shares && exported,
+                    "{command} sheet={sheet} exported={exported}"
+                );
+            }
+        }
+        let mut classes = vec!["OpenUrlNative", "ShareStubKt"];
+        classes.extend(shares.then_some("ShareKt"));
+        let classes = classes.iter().map(|class| format!("exact.android.{class}"));
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        let left = verify(&plan, false, &classes.collect(), symbol);
+        assert!(left.is_err(), "{command} with a leftover stub");
     }
 }
 

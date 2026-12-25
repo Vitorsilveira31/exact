@@ -13,13 +13,18 @@ use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 mod pages;
 #[path = "sources_platform.rs"]
 mod platform_sources;
+#[path = "sources_requests.rs"]
+mod requests;
+use requests::request_helpers;
+pub(crate) use requests::{carried, graphql, limit, request, REQUEST_HELPERS};
 #[path = "viewport_topology.rs"]
 mod topology;
 #[cfg(test)]
 pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
-    omit_unread_viewport, platform, platforms, subscription_only, viewport_placeholder,
+    guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
+    renumber_guards, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -27,7 +32,7 @@ pub(crate) use topology::paint_guard;
 mod viewport_rows;
 use viewport_rows::platform_wire;
 pub(crate) use viewport_rows::{
-    platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
+    order_scroll, platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
 };
 
 /// A fixed view with no handlers or gates asks once and only renders on reply.
@@ -288,7 +293,8 @@ fn spent(
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
-    // A refused answer can leave a queued send ready. The ordinary turn scans it.
+    // A refused answer can leave a queued send ready, or end a sign-out that the other windows wait
+    // for. The ordinary turn sees both.
     let recovery = retry_turn(plan);
     let reuse = recovery_gates.is_some();
     let clock = pick(
@@ -321,8 +327,10 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let reschedule = pick(queued(plan), "scan(false);schedule();");
-    let on_refusal = format!("{restore}{reschedule}verdict=");
+    // A refused recovery changes nothing. Its handler and the next queued send wait for the
+    // next accepted turn, which schedules them.
+    let rescan = pick(queued(plan), "scan(false);");
+    let on_refusal = format!("{restore}{rescan}verdict=");
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {
@@ -569,6 +577,7 @@ fn retry_turn(plan: &Plan) -> bool {
     queued(plan)
         || !plan.mutation_failures.is_empty()
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 
@@ -710,6 +719,7 @@ pub(crate) fn wire(
         || request_helpers(plan)
         || keyed(plan)
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || read_only(plan) && retry_turn(plan);
     let gates = reuse.then_some(choose(routed_reads, "routeGates();", "gates();"));
     runtime = spent(plan, runtime, gates, instances, late)?;
@@ -754,7 +764,7 @@ pub(crate) fn wire(
         asked += &format!("{id}:()=>[{args}],");
     }
     if !asked.is_empty() {
-        let current = include_str!("current.js").replace("/*asked*/", &asked);
+        let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
@@ -853,208 +863,6 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
 #[path = "sources_tests.rs"]
 mod tests;
 
-/// Every request carrier has one admission row. The web session backend holds secrets.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Carrier {
-    Method,
-    ConstantHeader,
-    ArgumentHeader,
-    SecretHeader,
-    EmptyBody,
-    JsonBody,
-    GraphqlBody,
-    Pointer,
-}
-pub(crate) fn carrier(row: Carrier) -> Result<(), &'static str> {
-    match row {
-        Carrier::Method
-        | Carrier::ConstantHeader
-        | Carrier::ArgumentHeader
-        | Carrier::EmptyBody
-        | Carrier::JsonBody
-        | Carrier::GraphqlBody
-        | Carrier::Pointer => Ok(()),
-        Carrier::SecretHeader => Err(
-            "web refuses a source secret header. Configure auth.web as a cookie-session and send the request to a same-origin backend that adds the header",
-        ),
-    }
-}
-/// Sources that post a GraphQL operation, by name.
-pub(crate) fn graphql<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> + 'a {
-    plan.fetches
-        .iter()
-        .filter(|f| plan.str(f.body) == "graphql")
-        .map(|f| plan.str(plan.sources[f.source.0 as usize].name))
-}
-/// Established scalar string/bool requests keep their delivered closure.
-pub(crate) fn carried(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
-    plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
-        || !f.headers.is_empty()
-        || !plan.str(f.pointer).is_empty()
-        || !matches!(plan.str(f.body), "" | "json")
-        || (!plan.str(f.body).is_empty()
-            && (!plan.fetch_parts(f.params).map(|(name, _)| name).is_sorted()
-                || plan.sources[f.source.0 as usize].params.iter().any(|p| {
-                    !matches!(
-                        plan.type_(plan.source_params[p.0 as usize].ty).kind,
-                        TypeKind::String | TypeKind::Bool
-                    )
-                })))
-}
-fn request_helpers(plan: &Plan) -> bool {
-    plan.fetches
-        .iter()
-        .any(|f| carried(plan, f) || (!transactional(plan) && !plan.str(f.body).is_empty()))
-}
-fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
-    let mut rest = text;
-    let mut parts = vec![];
-    while let Some(at) = rest.find('{') {
-        parts.push(quote(&rest[..at]));
-        let end = rest[at..]
-            .find('}')
-            .ok_or("source template closing brace")?
-            + at;
-        let name = &rest[at + 1..end];
-        if name.starts_with("secret:") {
-            carrier(Carrier::SecretHeader)?;
-        }
-        let i = names
-            .iter()
-            .position(|n| *n == name)
-            .ok_or("source template parameter")?;
-        parts.push(format!(
-            "{}(args[{i}])",
-            if url { "$encode" } else { "String" }
-        ));
-        rest = &rest[end + 1..];
-    }
-    parts.push(quote(rest));
-    Ok(parts.join("+"))
-}
-
-/// Sort names for the wire and keep each value's declared index.
-/// Writing JSON text keeps integer-like keys in that order in JavaScript.
-/// `fields` pair each name with its position in `value`.
-fn encode_object<'a>(
-    plan: &Plan,
-    fields: impl Iterator<Item = (usize, (&'a str, TypesId))>,
-    value: &str,
-    depth: usize,
-) -> Checked<String> {
-    let mut fields: Vec<_> = fields.collect();
-    fields.sort_by_key(|(_, (name, _))| *name);
-    let mut members = Vec::with_capacity(fields.len());
-    for (index, (name, ty)) in fields {
-        let key = quote(&(serde_json::to_string(name).unwrap() + ":"));
-        let item = encode(plan, ty, &format!("{value}[{index}]"), depth)?;
-        members.push(format!("{key}+{item}"));
-    }
-    if members.is_empty() {
-        return Ok("'{}'".into());
-    }
-    Ok(format!("'{{'+{}+'}}'", members.join("+','+")))
-}
-
-/// Numbers use the runner's JavaScript spelling.
-fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
-    reject_if(depth > 64, "source argument shape nests deeper than 64")?;
-    let row = plan.type_(ty);
-    Ok(match form(row.kind) {
-        Form::Scalar("number") => format!("$jsonNumber({v})"),
-        Form::Scalar("string") => format!("JSON.stringify({v})"),
-        Form::Scalar(_) => format!("String({v})"),
-        Form::Option => {
-            let elem = row.elem.ok_or("option element")?;
-            if plan.type_(elem).kind == TypeKind::Option {
-                return Err("source nested option needs a tagged representation".into());
-            }
-            format!("({v}==null?'null':{})", encode(plan, elem, v, depth + 1)?)
-        }
-        Form::List => format!(
-            "'['+{v}.map(v=>{}).join(',')+']'",
-            encode(plan, row.elem.ok_or("list element")?, "v", depth + 1)?
-        ),
-        Form::Record => {
-            let fields = row.fields.iter().map(|id| {
-                let field = plan.field(id);
-                (plan.str(field.name), field.ty)
-            });
-            encode_object(plan, fields.enumerate(), v, depth + 1)?
-        }
-        Form::Refused(why) => return Err(why.into()),
-    })
-}
-pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
-
-pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String> {
-    carrier(Carrier::Method)?;
-    carrier(Carrier::Pointer)?;
-    let names: Vec<_> = plan.fetch_parts(f.params).map(|(n, _)| n).collect();
-    let body_kind = match plan.str(f.body) {
-        "" => Carrier::EmptyBody,
-        "json" => Carrier::JsonBody,
-        "graphql" => Carrier::GraphqlBody,
-        _ => return Err("source body kind is unknown; use json".into()),
-    };
-    carrier(body_kind)?;
-    let mut hs = vec![];
-    for (n, v) in plan.fetch_parts(f.headers) {
-        carrier(if v.contains("{secret:") {
-            Carrier::SecretHeader
-        } else if v.contains('{') {
-            Carrier::ArgumentHeader
-        } else {
-            Carrier::ConstantHeader
-        })?;
-        hs.push((n, template(v, &names, false)?));
-    }
-    let has_body = !plan.str(f.body).is_empty();
-    for header in ["Accept", "Content-Type"] {
-        if header == "Content-Type" && !has_body {
-            continue;
-        }
-        if !hs.iter().any(|(name, _)| name.eq_ignore_ascii_case(header)) {
-            hs.push((header, quote("application/json")));
-        }
-    }
-    let headers =
-        crate::resource::comma(hs.into_iter().map(|(n, v)| format!("[{},{}]", quote(n), v)));
-    let body = if !has_body {
-        "''".into()
-    } else {
-        let start = plan.sources[f.source.0 as usize].params.start as usize;
-        let fields = names
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| plan.fetch_body_carries(f, name))
-            .map(|(i, &name)| (i, (name, plan.source_params[start + i].ty)));
-        encode_object(plan, fields, "args", 0)?
-    };
-    let body = if matches!(body_kind, Carrier::GraphqlBody) {
-        let document = serde_json::to_string(plan.str(f.document)).unwrap();
-        let head = quote(&format!(r#"{{"query":{document},"variables":"#));
-        format!("{head}+{body}+'}}'")
-    } else {
-        body
-    };
-    let mut url = template(plan.str(f.url), &names, true)?;
-    if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
-        // Resolve against the document origin even when markup supplies a different base URL.
-        let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);
-        // A routed send can share the formatter defined in the early request script.
-        let cause = pick(
-            !plan.mutation_failures.is_empty() || queued(plan),
-            ",{cause:'refused'}",
-        );
-        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
-    }
-    Ok(format!(
-        "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
-        quote(plan.str(f.method)),
-    ))
-}
-
 pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     use exact_plan::Opcode::*;
     exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
@@ -1106,7 +914,12 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
                     || i.args[0] < index as u64
                     || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
             }
-            LoadResource => slot.owner.is_some() || slot.late,
+            LoadResource => {
+                slot.owner.is_some()
+                    || slot.late
+                    || plan.str(plan.resources[i.args[0] as usize].name)
+                        == exact_plan::page::KEYBOARD
+            }
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
             // A validated arithmetic body can read only the arguments checked here.
             CallFn => true,
@@ -1149,7 +962,7 @@ pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) 
         Ok(slot) => crate::list_maximum::admit(
             plan,
             slot.ty,
-            census.expression(plan, slot.init, &crate::expr::Scope::default(), &site),
+            census.expression(plan, slot.init, &crate::expr::Scope::initializer(), &site),
             plan.str(slot.name),
         ),
     }
@@ -1344,7 +1157,11 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            row.ty,
+            if plan.facts.replies.socket(row.name) {
+                plan.source(plan.fetches[source].source).ty
+            } else {
+                row.ty
+            },
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1472,13 +1289,5 @@ component App:
         ",
         helpers(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

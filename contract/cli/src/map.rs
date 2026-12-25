@@ -24,7 +24,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, resting_animations};
+pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses, uses_image_data};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -48,6 +48,7 @@ pub struct SourceMap {
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
+    declared_modals: Vec<String>,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -248,6 +249,15 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            declared_modals: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| {
+                    row.presentation_written && row.presentation.as_deref() == Some("modal")
+                })
+                .map(|row| row.name.clone())
+                .collect(),
             graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         };
@@ -265,6 +275,19 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
     }
 
     /// Literal SVG image sources relative to the app, including missing files.
@@ -365,6 +388,11 @@ impl SourceMap {
     /// over the app's files merged.
     pub fn wrote_notfound(&self) -> bool {
         self.wrote_notfound
+    }
+
+    /// Routes written with `modal`, before stack normalization infers it from a column.
+    pub fn declared_modals(&self) -> &[String] {
+        &self.declared_modals
     }
 
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
@@ -742,6 +770,23 @@ impl SourceMap {
     /// The shared definition holding the plan node, when its component was compiled once.
     pub fn node_component(&self, node: usize) -> Option<exact_plan::ComponentDefsId> {
         self.sites.nodes.get(node)?.component_def
+    }
+
+    /// The grouped layout or route header recorded for this development site.
+    pub fn presentation(&self, node: usize) -> Option<contract_lower::Presentation> {
+        self.sites.nodes.get(node)?.presentation
+    }
+
+    /// The compiler holds the public name and text even for a built-in component.
+    pub fn source_token(&self, span: Span) -> Option<(&str, &str)> {
+        let (_, text, _) = self.source_at(span)?;
+        let [a, b] = self
+            .source_range(span, span, &mut Default::default())
+            .ok()?;
+        Some((
+            self.public_name(span).ok()?,
+            text.get(a as usize..b as usize)?,
+        ))
     }
 
     /// The attribute that authored the plan node's base style row.

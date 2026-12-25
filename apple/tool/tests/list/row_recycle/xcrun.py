@@ -175,10 +175,12 @@ if seed == "scroll":
             "    scroll.panGestureRecognizer.isEnabled = false\n"
             "    if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }\n"
             "    resetAuthoredSwipe(self, scroll)\n"
+            "    resetListSelection(scroll)\n"
             "    scroll.setContentOffset(.zero, animated: false)\n"
             "    scroll.panGestureRecognizer.isEnabled = true",
             "    // Seeded: leave inner scroller motion and deceleration active.\n"
-            "    resetAuthoredSwipe(self, scroll)",
+            "    resetAuthoredSwipe(self, scroll)\n"
+            "    resetListSelection(scroll)",
         )
     )
     reports_edits.append(

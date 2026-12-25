@@ -349,7 +349,8 @@ fn unsigned_product_separates_app_and_extension_grants() {
     }
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
-    manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}}});
+    manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
+        "host":{"ios":{"keychainGroups":["org.example.signin"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
     app.enable_apple_sign_in();
@@ -422,8 +423,14 @@ fn unsigned_product_separates_app_and_extension_grants() {
         info["NSExtension"]["NSExtensionPointIdentifier"],
         "com.apple.share-services"
     );
-    let product =
-        publication::record_product(out, bundle, executable, id.into(), Some(app.clone())).unwrap();
+    let product = publication::record_product(
+        out,
+        bundle,
+        executable,
+        id.into(),
+        Some((app.clone(), &manifest)),
+    )
+    .unwrap();
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("product.json")).unwrap()).unwrap();
     let signing = &receipt["signing_inputs"];
@@ -437,13 +444,20 @@ fn unsigned_product_separates_app_and_extension_grants() {
     );
     let plain = expected.clone();
     expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    let groups = |suffix: &str| {
+        [&format!("{id}.{suffix}"), "org.example.signin"]
+            .map(|group| format!("$(AppIdentifierPrefix){group}"))
+            .to_vec()
+    };
+    expected.keychain_access_groups = groups("share");
     assert_eq!(signing["entitlements"], json!(app));
-    let widget = app.widget_extension();
+    let widget = app.widget_extension(&manifest);
     assert_eq!(
         widget.application_identifier,
         format!("{}.widgets", app.application_identifier)
     );
     assert!(widget.application_groups.is_empty());
+    assert_eq!(widget.keychain_access_groups, groups("widgets"));
     assert_eq!(
         signing["extensions"],
         json!({extension:expected, (widgets::EXTENSION):widget})
@@ -465,11 +479,165 @@ fn unsigned_product_separates_app_and_extension_grants() {
     }
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(publication::signing_inputs(&product.bundle, &plain)
-        .unwrap()
-        .is_empty());
+    assert!(
+        publication::signing_inputs(&product.bundle, &plain, &manifest)
+            .unwrap()
+            .is_empty()
+    );
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn simulator_extensions_link_the_declared_keychain_groups() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path();
+    let bundle = out.join("Sample.app");
+    let id = "org.example.receiver";
+    let mut manifest = contract::Manifest::default();
+    manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
+        "host":{"ios":{"keychainGroups":["org.example.signin"]}}});
+    let app = Entitlements::new(&manifest, id, SdkTarget::Simulator, true, false, false);
+    let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    let inputs = swift_link::SwiftLinkInputs {
+        share_bytecode: None,
+        shared_host: false,
+        app: "sample",
+        app_dir: out,
+        manifest: &manifest,
+        out,
+        bundle: &bundle,
+        executable: &bundle.join("Sample"),
+        names: &publication::ProductNames::for_build(&manifest, false).unwrap(),
+        identifier: id,
+        versions: None,
+        sdk_name: "iphonesimulator",
+        sdk: "sdk",
+        triple: "arm64-apple-ios18.0-simulator",
+        minimum_os: "18.0",
+        combined_simulator: false,
+        jobs: None,
+        swift_cache_root: out,
+        archive_root: out,
+        options: Options::development(true),
+        platform: "simulator",
+        flavor: "development",
+        compile_only: false,
+        unused: false,
+        observed: false,
+        launch_marks: false,
+        launch_link: false,
+        multiple_scenes: false,
+        resident: None,
+        canvas_product: None,
+        origin: None,
+        probe: None,
+        selected_inputs: None,
+        app_worlds: &BTreeMap::new(),
+        two_contacts: false,
+        delivery_json: None,
+        auth: None,
+        own: &Default::default(),
+        flags: Default::default(),
+        hooks: Default::default(),
+        keyboard_host: false,
+        session_archive: None,
+        catalogue: "",
+        piece: "",
+    };
+    for (link_arguments, extension, suffix) in [
+        (
+            share_target::link_arguments as fn(&_, &_, &_) -> _,
+            share_target::EXTENSION,
+            "share",
+        ),
+        (widgets::link_arguments, widgets::EXTENSION, "widgets"),
+    ] {
+        let (args, sections) = link_arguments(&inputs, &opts, &app).unwrap();
+        let args: Vec<_> = args.iter().filter(|arg| *arg != "-Xlinker").collect();
+        let section = |name: &str| {
+            let at = args.iter().position(|arg| *arg == name);
+            let at = at.unwrap_or_else(|| panic!("{suffix} links no {name}"));
+            assert_eq!(args[at - 2..at], ["-sectcreate", "__TEXT"]);
+            String::from_utf8_lossy(&fs::read(args[at + 1]).unwrap()).into_owned()
+        };
+        let own = format!("{id}.{suffix}");
+        let xml = section("__entitlements");
+        let (_, groups) = xml.split_once("<key>keychain-access-groups</key>").unwrap();
+        let (groups, _) = groups.split_once("</array>").unwrap();
+        let groups: Vec<_> = groups
+            .split("<string>")
+            .skip(1)
+            .map(|group| group.split_once("</string>").unwrap().0)
+            .collect();
+        assert_eq!(groups, [own.as_str(), "org.example.signin"]);
+        let der = section("__ents_der");
+        assert!(
+            der.contains(&own) && der.contains("org.example.signin"),
+            "{suffix}"
+        );
+        assert!(bundle.join(extension).join("Info.plist").is_file());
+        sections.remove().unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn interactive_ios_links_entitlements_for_an_app_with_its_own_swift() {
+    use resident::{InteractiveHost, Resident};
+
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| {
+        let path = app.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "modules/meter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    write(
+        "modules/meter/ios/Meter.swift",
+        "final class MeterModule {}\n",
+    );
+    let own = r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "Read" press=start
+"#;
+    let plain = "component App:\n  view:\n    text \"Ready\"\n";
+    for (field, value) in [
+        ("keychainGroups", "org.example.signin"),
+        ("associatedDomains", "applinks:example.org"),
+    ] {
+        let manifest = json!({"app":{"id":"org.example.meter","name":"Meter"},
+            "packages":["local/meter"],"host":{"ios":{(field):[value]}}});
+        write("app.json", &manifest.to_string());
+        write("app.contract", own);
+        let preview = Resident::preflight_interactive("dev", app.path()).unwrap();
+        assert!(matches!(preview.host, InteractiveHost::Modules), "{field}");
+        // The template takes neither the provider nor the entitlement.
+        let refusal = Resident::preflight("dev", app.path()).unwrap_err();
+        assert!(
+            matches!(refusal, Failure::ResidentSwift { .. }),
+            "{refusal}"
+        );
+
+        write("app.contract", plain);
+        let refusal = Resident::preflight_interactive("dev", app.path()).unwrap_err();
+        let refusal = refusal.to_string();
+        assert!(
+            refusal.contains(&format!("host.ios.{field}"))
+                && refusal.contains("`exact build ios --sdk simulator`"),
+            "{refusal}"
+        );
+    }
 }
 
 #[test]
@@ -951,4 +1119,25 @@ fn recording_control_packages_the_button_and_activity() -> Result<()> {
         assert_eq!(failures, json!([]), "{action}");
     }
     device.delete()
+}
+
+#[test]
+fn a_linked_app_starts_in_the_appearance_its_manifest_fixes() {
+    let plist = |style: serde_json::Value| {
+        let manifest = contract::Manifest {
+            json: json!({ "userInterfaceStyle": style }),
+            ..Default::default()
+        };
+        let opts =
+            publication::plist_options("org.example.dark", "Dark", false, false, vec![], &manifest)
+                .unwrap();
+        exact_apple_stamp::plist::render_info_plist(&opts)
+    };
+    for (style, value) in [("dark", "Dark"), ("light", "Light")] {
+        let entry = format!("<key>UIUserInterfaceStyle</key><string>{value}</string>");
+        assert!(plist(style.into()).contains(&entry), "{style}");
+    }
+    for style in ["automatic".into(), serde_json::Value::Null] {
+        assert!(!plist(style).contains("UIUserInterfaceStyle"));
+    }
 }

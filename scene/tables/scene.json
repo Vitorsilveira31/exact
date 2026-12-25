@@ -514,7 +514,14 @@
     },
     {
       "name": "option",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "button"
+        ],
+        "source": "A list option exposes a button with the selected trait while its key belongs to the selection."
+      },
       "appkit": "button",
       "name_from": "content",
       "control": true
@@ -945,6 +952,22 @@
       "word": "descending",
       "uikit": "",
       "source": "The AppKit workspace header indicates descending order (LLP 1115.002)."
+    },
+    {
+      "name": "boundList",
+      "uikit": "",
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+    },
+    {
+      "name": "selectionMode",
+      "uikit": "",
+      "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4)."
+    },
+    {
+      "name": "defaultFocus",
+      "prop": "accessibilityDefaultFocus",
+      "uikit": "",
+      "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
     }
   ],
   "relations": [
@@ -3062,7 +3085,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3152,7 +3175,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls"
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album"
       }
     },
     {

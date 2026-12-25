@@ -1,12 +1,8 @@
-//! @ref LLP 1153 D6 — `var(--name)` in a style row is the design's token
-//! `name`. Each one is written as the name before anything reads the row
-//! (scoping, the types, the design's retention): by the loader for a file,
-//! and by `contract::compile` for a source text. So it lowers exactly as the
-//! name does: folded, or on the web the token's `var(--x-name)` where it
-//! varies. A browser substitutes `var()` when it computes a value; a token is
-//! the build's, which every host draws, so a reference resolves only to a
-//! token the app declares.
+//! @ref LLP 1153 D6. Resolve design tokens while loading. An element
+//! declaration can shadow a token, so leave those calls for the expanded
+//! view where the compiler knows each reader's ancestors and bindings.
 //!
+//! For names with no element declaration,
 //! - A name the design declares is the token. A fallback is never used, and
 //!   the app is warned once (`forma-var-fallback`).
 //! - Any other `var()` in a style row is refused, fallback or not, so a typo
@@ -18,11 +14,14 @@
 //!   are left for the kernel, which reads them.
 //! - A component's argument, a `fn`'s result and a `derive`'s value that is
 //!   one `var()` naming a token is that token, as a row reads it once the
-//!   component is expanded or the call made. Any other argument is
+//!   component is expanded or the call made. A prop published as a CSS
+//!   custom property keeps the original text. Any other argument is
 //!   left as written, since it may be text; where it reaches a style row, a
 //!   `var()` in it naming no token is refused there ([`carried`]).
 
 mod bindings;
+mod scoped;
+pub(crate) use scoped::{placed, Properties};
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
@@ -32,6 +31,7 @@ use exact_forma as forma;
 /// The tokens an app declares, as a `var()` may name them.
 #[derive(Debug, Clone, Default)]
 pub struct Tokens {
+    properties: scoped::Declarations,
     /// Each token's name as written, with its kind when the design checks.
     names: Vec<(String, Option<forma::Kind>)>,
     /// Whether the app has a design (`app.forma`, a package's, an inline
@@ -68,6 +68,7 @@ impl Tokens {
                 names,
                 designed,
                 parsed: design_parsed,
+                ..Self::default()
             };
         }
         let own = if design_present {
@@ -80,6 +81,7 @@ impl Tokens {
                 names: Vec::new(),
                 designed,
                 parsed: design_parsed,
+                ..Self::default()
             };
         };
         let names: Vec<String> = merged.tokens.iter().map(|t| t.name.value.clone()).collect();
@@ -98,6 +100,7 @@ impl Tokens {
             names,
             designed,
             parsed: design_parsed,
+            ..Self::default()
         }
     }
 
@@ -141,10 +144,20 @@ pub struct Rewritten {
     pub fallbacks: Vec<(Span, String)>,
 }
 
-/// Write each `var()` of `file`'s style rows that names a token as its
-/// name, refuse and drop each row with another, and write a component
-/// argument that is one such `var()` as the name.
+/// Resolve token reads in a single source unit, keeping element reads for placement.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let mut all = tokens.clone();
+    all.declare_elements(file);
+    let tokens = &all;
+    let mut out = rewrite_rows(file, tokens);
+    let inputs = rewrite_inputs(file, tokens);
+    out.refused.extend(inputs.refused);
+    out.fallbacks.extend(inputs.fallbacks);
+    out
+}
+
+/// Resolve style rows before the loader scopes keyframe and motion names.
+pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     for s in file
         .styles
@@ -154,23 +167,39 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     {
         rows(&mut s.attrs, tokens, &mut out);
     }
-    for k in &mut file.keyframes {
-        for frame in &mut k.frames {
-            rows(&mut frame.attrs, tokens, &mut out);
+    if !file.keyframes.is_empty() {
+        let mut design = tokens.clone();
+        design.properties.clear();
+        for frame in file.keyframes.iter_mut().flat_map(|k| &mut k.frames) {
+            rows(&mut frame.attrs, &design, &mut out);
         }
     }
     bindings::rewrite(file, tokens, &mut out);
-    // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
-    // as a component's argument is: what reaches a row by a call (`background-color=typeColor(t)`) names it there.
-    let mut refused = None;
+    for c in file.components.iter_mut().chain(file.members.as_mut()) {
+        rewrite_element_attrs(&mut c.view, &mut |attrs| rows(attrs, tokens, &mut out));
+    }
+    out
+}
+
+/// Resolve whole token references after imports have their program names.
+/// A value forwarded to a custom property must reach the browser as CSS.
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let published = bindings::published_inputs(file);
+    let mut out = Rewritten::default();
+    bindings::check_scoped_inputs(file, tokens, &mut out);
+    let mut rewrite = |e: &mut Expr| {
+        if !published.contains(&e.span()) {
+            value(e, tokens, Mode::Whole, &mut out, &mut None);
+        }
+    };
     for f in &mut file.fns {
-        value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
+        rewrite(&mut f.body);
     }
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
         for d in &mut c.derives {
-            value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
+            rewrite(&mut d.expr);
         }
-        nodes(&mut c.view, tokens, &mut out);
+        arguments(&mut c.view, &mut rewrite);
     }
     out
 }
@@ -224,11 +253,13 @@ impl<'a> FileTokens<'a> {
 
     fn get(&self) -> &Tokens {
         self.tokens.get_or_init(|| {
-            Tokens::of(
+            let mut tokens = Tokens::of(
                 self.file.design.as_ref().map(|d| d.text.as_str()),
                 &self.file.package_designs,
                 self.file.theme.as_ref(),
-            )
+            );
+            tokens.declare_elements(self.file);
+            tokens
         })
     }
 
@@ -252,10 +283,10 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut [Attr])) {
+fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut Vec<Attr>)) {
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
-            write_attrs(attrs.as_mut_slice());
+            write_attrs(attrs);
         }
         for list in node.child_lists_mut() {
             rewrite_element_attrs(list, write_attrs);
@@ -284,6 +315,7 @@ fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
             value: l, body: r, ..
         } => mentions(l, at) || mentions(r, at),
         Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
+        Expr::EnumMatch { arms, .. } => arms.iter().any(|arm| mentions(&arm.body, at)),
         Expr::Typed(inner, ..) => mentions(inner, at),
         _ => false,
     }
@@ -435,27 +467,15 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
+fn arguments(list: &mut [Node], rewrite: &mut impl FnMut(&mut Expr)) {
     for node in list {
-        match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                rows(attrs, tokens, out);
-                nodes(children, tokens, out);
+        if let Node::Use { args, .. } = node {
+            for a in args {
+                rewrite(&mut a.value);
             }
-            Node::Use { args, children, .. } => {
-                for a in args.iter_mut() {
-                    let mut refused = None;
-                    value(&mut a.value, tokens, Mode::Whole, out, &mut refused);
-                }
-                nodes(children, tokens, out);
-            }
-            node => {
-                for list in node.child_lists_mut() {
-                    nodes(list, tokens, out);
-                }
-            }
+        }
+        for children in node.child_lists_mut() {
+            arguments(children, rewrite);
         }
     }
 }
@@ -563,6 +583,11 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
             value(yes, tokens, mode, out, refused);
             value(no, tokens, mode, out, refused);
         }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                value(&mut arm.body, tokens, mode, out, refused);
+            }
+        }
         Expr::Match { some, none, .. } => {
             value(some, tokens, mode, out, refused);
             value(none, tokens, mode, out, refused);
@@ -668,6 +693,10 @@ enum Found {
     Bad(Why),
 }
 
+fn adjacent(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+}
+
 /// `text` with each `var()` naming a token written as the name, and each
 /// call whose fallback it dropped; `None` when it has no `var()`. `hole`:
 /// a template's hole follows the text. `quote`: the quote a template's
@@ -693,7 +722,11 @@ fn text(
                 if host_property(&name) {
                     continue;
                 }
+                let scoped = tokens.properties.contains_key(&name);
                 if !tokens.declares(&name) {
+                    if scoped {
+                        continue;
+                    }
                     return Err(Why::Unknown(name, fallback.is_some()));
                 }
                 // A design that does not parse names no token: its refusal
@@ -701,8 +734,10 @@ fn text(
                 if fallback.is_some() && tokens.parsed {
                     fallbacks.push(text[range.clone()].to_string());
                 }
+                if scoped {
+                    continue;
+                }
                 // A CSS substitution cannot join two tokens into a new design name.
-                let adjacent = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
                 out.push_str(&text[at..range.start]);
                 if out.ends_with(adjacent) {
                     out.push(' ');
@@ -735,12 +770,6 @@ pub(crate) fn host_property(name: &str) -> bool {
         || edge(env::WINDOW_PREFIX)
         || edge(env::SCREEN_PREFIX)
         || env::Region::ALL.iter().any(|r| edge(r.prefix()))
-}
-
-pub(crate) fn reads_owner(text: &str) -> bool {
-    calls(text, false, &mut None)
-        .iter()
-        .any(|call| matches!(call, Found::Call { name, .. } if host_property(name)))
 }
 
 /// Each `var(` in `text` outside a quoted string, in order.
@@ -857,6 +886,14 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
             format!("{written}: a `var()` names its token whole; a token's name from data is the value itself (`{}=name`), which the runtime reads against the design", a.name),
         ),
         Why::Unknown(name, fallback) => {
+            let properties = tokens.properties.keys().map(String::as_str);
+            if let Some(n) = contract_syntax::suggestion(&name, properties) {
+                return LowerError {
+                    id: "forma-unknown-token",
+                    message: format!("In {written}, no element or design token declares `--{name}`. Did you mean `--{n}`?"),
+                    span,
+                };
+            }
             let kinds = kinds(a);
             let said = kinds
                 .iter()
@@ -950,6 +987,7 @@ mod tests {
             names: names.iter().map(|n| (n.to_string(), None)).collect(),
             designed: true,
             parsed: true,
+            ..Tokens::default()
         }
     }
 

@@ -493,6 +493,7 @@ fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
             completion: false,
             commands: true,
             autofocus: true,
+            next: false,
             prompt_return: false,
             image_queue_probe: false,
             secure: false,
@@ -939,22 +940,37 @@ fn account_sharing_and_copy_use_the_current_mount() {
 fn associated_domains_resident_refusal_names_a_supported_link() {
     let out = tempfile::tempdir().unwrap();
     let dir = out.path();
-    let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
-        "host":{"ios":{"associatedDomains":["applinks:example.org"]}}});
-    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    for (view, command) in [
-        (r#"text "Test""#, "exact build ios --sdk simulator"),
+    let link = "exact build ios --sdk simulator";
+    for (field, value, view, command) in [
         (
-            r#"image "symbol:sf/star.fill" aria-label="Favourite""#,
+            "keychainGroups",
+            "org.example.signin",
+            r#"text "Test""#,
+            link,
+        ),
+        (
+            "associatedDomains",
+            "applinks:example.org",
+            r#"text "Test""#,
+            link,
+        ),
+        (
+            "associatedDomains",
+            "applinks:example.org",
+            r#"video "assets/tour.mp4" aria-label="Tour""#,
             "exact-apple-tool build simulator --app ./app.contract development core",
         ),
     ] {
+        let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
+            "host":{"ios":{(field):[value]}}});
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             dir.join("app.contract"),
             format!("component Test:\n  view:\n    {view}\n"),
         )
         .unwrap();
         let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
         assert!(refusal.to_string().contains(command), "{view}: {refusal}");
     }
 }

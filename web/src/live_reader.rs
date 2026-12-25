@@ -106,7 +106,7 @@ pub extern "C" fn edit(start: u32, end: u32, split: usize, argument: usize) -> *
         } else if name.is_empty() {
             exact_markdown::wire::selection(source, range)
         } else {
-            exact_markdown::wire::edit(source, range, name, arg)
+            editor_command(source, range, name, arg)
         };
         OUTPUT.with_borrow_mut(|out| {
             *out = result.into_bytes();
@@ -168,9 +168,9 @@ pub extern "C" fn tables() -> *const u8 {
 
 #[cfg(moves)]
 #[no_mangle]
-pub extern "C" fn move_block(start: u32, end: u32, down: bool) -> *const u8 {
-    use exact_markdown::{BlockMove, Range};
-    let direction = if down { BlockMove::Down } else { BlockMove::Up };
+pub extern "C" fn move_block(start: u32, end: u32, target: u32) -> *const u8 {
+    use exact_markdown::Range;
+    let direction = decode_move(target);
     INPUT.with_borrow(|bytes| {
         let Some(edit) = std::str::from_utf8(bytes)
             .ok()
@@ -238,4 +238,27 @@ pub extern "C" fn tokens(split: usize, keys: usize, markdown: bool) -> *const u8
             out.as_ptr()
         })
     })
+}
+
+// Keep optional dispatch after the shared reader. Wasm embeds source locations
+// for slice checks, so shifting them also changes the compressed page.
+#[cfg(moves)]
+fn decode_move(target: u32) -> exact_markdown::BlockMove {
+    use exact_markdown::BlockMove;
+    match target {
+        0 => BlockMove::Up,
+        #[cfg(handles)]
+        n if n >= 2 => BlockMove::ToGap(n as usize - 2),
+        _ => BlockMove::Down,
+    }
+}
+
+#[cfg(editor)]
+#[inline]
+fn editor_command(source: &str, range: exact_markdown::Range, name: &str, arg: &str) -> String {
+    if cfg!(handles) && name == "blocks" {
+        exact_markdown::wire::blocks(source)
+    } else {
+        exact_markdown::wire::edit(source, range, name, arg)
+    }
 }

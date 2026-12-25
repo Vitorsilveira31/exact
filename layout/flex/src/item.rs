@@ -7,20 +7,25 @@ use crate::no_std_prelude::*;
 use cross_fit::CrossLimit;
 use exact_layout::*;
 
-/// The height of a table's captions, which its own height and flex basis leave out: what
-/// its first row is moved down by.
+/// The height of a table's captions, which its own height and flex basis leave out. A caption
+/// covers the spacing before the next row, so it adds its own height and margins.
 #[cold]
 fn captions_height(ctx: &StepContext<'_>, table: FragmentId, style: &BoxStyle) -> U {
     ctx.arena.with(table, |f| {
-        let row = f.children.iter().find(|child| {
-            let node = ctx.arena.with(child.fragment, |f| f.node);
-            ctx.tree.style(node).part != Some(BoxPart::TableCaption)
-        });
-        let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
-        let gap = gap.ok().flatten().unwrap_or_default();
-        row.map_or(ZERO, |row| {
-            row.offset.y - f.border.top - f.padding.top - gap
-        })
+        let width = logical_size(style.writing, f.size)[0];
+        let mut height = ZERO;
+        for child in f.children.iter() {
+            let (node, size) = ctx.arena.with(child.fragment, |f| (f.node, f.size));
+            let caption = ctx.tree.style(node);
+            if caption.part != Some(BoxPart::TableCaption) || !in_flow(caption) {
+                continue;
+            }
+            let margin = resolve_signed_edges(&caption.margin, Some(width), ctx.tree.calc_table());
+            let margin = margin.unwrap_or_default();
+            let [start, end] = style.writing.logical_sides(1);
+            height = height + logical_size(style.writing, size)[1] + margin[start] + margin[end];
+        }
+        height
     })
 }
 
@@ -623,7 +628,11 @@ impl Item {
         c.main == 1
             && self.axis == 1
             && (s.has_intrinsic_bounds(0)
-                || self.metrics.has_ratio() && s.size[0] == LengthValue::Auto)
+                || self.metrics.has_ratio() && self.has_automatic_width(s))
+    }
+    /// A percentage that nothing resolves behaves as `auto` (CSS Sizing 3 §5.2.1).
+    fn has_automatic_width(&self, s: &BoxStyle) -> bool {
+        self.metrics.size[0].is_none() && !matches!(s.size[0], LengthValue::Keyword(_))
     }
     // A column's intrinsic width precedes distribution. Measure the content
     // at the preferred height before fitting the item's width to its bounds.
@@ -644,7 +653,7 @@ impl Item {
         let intrinsic = c.inner[0].is_none();
         if intrinsic {
             if let Some(width) = self.preferred_ratio_width(s) {
-                let auto = s.size[0] == LengthValue::Auto && s.ratio_can_grow_to_content(0);
+                let auto = self.has_automatic_width(s) && s.ratio_can_grow_to_content(0);
                 let floor = if auto { sizes.min_content } else { ZERO };
                 sizes = MinMaxSizes::fixed(width.max(floor));
             }
@@ -965,7 +974,7 @@ impl Item {
                     .as_mut()
                     .filter(|_| a == 1 && s.display == Display::Table)
                 {
-                    *base = *base + captions_height(ctx, id, s);
+                    *base = (*base + captions_height(ctx, id, s)).max(ZERO);
                 }
                 if self.measures_main_limits(s) {
                     let m = &mut self.metrics;
@@ -1347,7 +1356,7 @@ fn natural_width_flex(
             || !matches!(cs.position, Position::Static | Position::Relative)
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
-            || cs.aspect_ratio.is_some()
+            || cs.uses_ratio()
             || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()

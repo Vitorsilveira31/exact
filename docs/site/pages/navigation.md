@@ -72,7 +72,7 @@ component Compose:
   action cancel:
     nav = back(nav)
   view:
-    column testId="compose" navigationPresentation="modal" position="absolute" inset=0:
+    column testId="compose" position="absolute" inset=0:
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
@@ -85,9 +85,9 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-The screens of a stack share the `outlet`. Give the outermost element of each one `position="absolute"` and `inset=0`, as here. On the web, the screen below keeps its place in the layout, so a screen without them starts beneath it, after a blank gap.
+The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
-This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
+This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage` and the route's `modal`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
@@ -243,14 +243,22 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 
 ## Sheets
 
-`compose "/compose" modal Compose` opens a sheet on iOS, macOS and Android. On the web, put `navigationPresentation="modal"` on the outer column of `Compose` as well. This gives the sheet a dialog role and lets Escape close it. With only `modal` on the route, use Cancel to go back.
+Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. Give the sheet a heading, as in `Compose` above. To choose the opening height on the web, iOS and Android, put it first in `detents`.
+
+```text
+settings "/settings" modal detents="medium,large" Settings
+```
+
+In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
+
+The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. Opening the address directly or reloading it shows a full page, so include a way back such as Cancel.
+
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 
 Two other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
-
-`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS and Android. It opens at the first one. On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 

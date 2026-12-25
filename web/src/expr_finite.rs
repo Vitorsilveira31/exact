@@ -94,6 +94,7 @@ impl Entry {
             O::Number
             | O::LoadIndex
             | O::CallFn
+            | O::CountScalars
             | O::Add
             | O::Sub
             | O::Mul
@@ -280,13 +281,19 @@ fn numeric_css(
     id: exact_kernel_style::StyleId,
     value: &Entry,
     length: bool,
+    gutter: bool,
     map: &mut impl FnMut(&Value) -> Checked<String>,
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
     let checked =
         |js: &str, signed| checked_in(plan, value, js, prop, if signed { "" } else { "||v<0" });
-    let mut css = format!("'{prop}:'");
+    let (mut css, end) = if gutter {
+        let (start, end) = crate::projection::styles::gutter_parts(prop);
+        (format!("'{start}'"), end)
+    } else {
+        (format!("'{prop}:'"), ";".into())
+    };
     let length_template = value
         .template
         .as_deref()
@@ -298,7 +305,7 @@ fn numeric_css(
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
         let percent = checked(&format!("{n}/({divisor})"), false);
-        return Ok(format!("({css}+{percent}+'%;')"));
+        return Ok(format!("({css}+{percent}+'%{end}')"));
     }
     let math = length_template.is_some_and(|t| {
         ["min(", "max(", "clamp(", "calc("]
@@ -379,7 +386,7 @@ fn numeric_css(
             css.push_str(&format!("+{}+{number}", crate::resource::quote(prefix)));
         }
         let tail = crate::resource::quote(parts.next().unwrap());
-        Ok(format!("({css}+{tail}+';')"))
+        Ok(format!("({css}+{tail}+'{end}')"))
     } else {
         use crate::bindings::styles::{inset, margin};
         let signed =
@@ -413,7 +420,7 @@ fn numeric_css(
             (Rotate, _) => (value.js.as_str(), "deg"),
             _ => (value.js.as_str(), "px"),
         };
-        Ok(format!("({css}+{}+'{unit};')", checked(number, signed)))
+        Ok(format!("({css}+{}+'{unit}{end}')", checked(number, signed)))
     }
 }
 
@@ -562,7 +569,7 @@ pub(super) fn finite_lower(
             ))
         } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
             *cx.traps = true;
-            numeric_css(cx.plan, id, value, dimension, map)
+            numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
         } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);

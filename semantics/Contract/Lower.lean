@@ -121,7 +121,7 @@ def globalScope (p : Program) (L : Layout) : Scope :=
   (p.mutations.filterMap fun m => (find? m.name L.mutations).map fun (s, k) =>
     (m.name, Ref.mutation s k, STy.option (STy.ofTy m.ty)))
 
-/-- The roster as the compiler knows it: each entry's name. -/
+/-- Names lowered to model calls, including the separate scalar count instruction. -/
 def roster : List String :=
   ["performanceNow", "formatTime", "length", "isEmpty", "toString", "floor", "max", "min", "open", "push",
    "replace", "back", "select", "go", "stack", "top", "depth", "params", "searchParam", "fragment",
@@ -130,16 +130,17 @@ def roster : List String :=
    "endsWith", "slice", "replaceAll", "toLowerCase", "concat", "indexOf", "split",
    "elementFromPoint", "parseNumber", "ceil", "round", "calendarDiff", "calendarAdd",
    "toFixed", "formatDecimal", "formatDay", "sin", "cos", "sqrt", "sum", "sortBy", "toUpperCase", "range",
-   "flat"]
+   "flat", "Array.from(...).length", "cbrt", "atan2", "exp", "log", "pow", "formatShortcut"]
 
 /-- A roster entry's result type. -/
 def rosterTy (f : String) (args : List STy) : STy :=
   if f = "performanceNow" ∨ f = "length" ∨ f = "floor" ∨ f = "ceil" ∨ f = "round" ∨ f = "max" ∨ f = "min"
-    ∨ f = "indexOf" ∨ f = "sin" ∨ f = "cos" ∨ f = "sqrt" ∨ f = "sum" then .number
+    ∨ f = "indexOf" ∨ f = "sin" ∨ f = "cos" ∨ f = "sqrt" ∨ f = "sum"
+    ∨ f = "Array.from(...).length" ∨ f = "cbrt" ∨ f = "atan2" ∨ f = "exp" ∨ f = "log" ∨ f = "pow" then .number
   else if f = "isEmpty" ∨ f = "includes" ∨ f = "startsWith" ∨ f = "endsWith" then .bool
   else if f = "toString" ∨ f = "trim" ∨ f = "encodeURIComponent" ∨ f = "join"
     ∨ f = "replaceAll" ∨ f = "toLowerCase" ∨ f = "toUpperCase" ∨ f = "formatTime" ∨ f = "formatDate" ∨ f = "formatNumber"
-    ∨ f = "t" ∨ f = "toFixed" ∨ f = "formatDecimal" ∨ f = "formatDay" then .string
+    ∨ f = "t" ∨ f = "toFixed" ∨ f = "formatDecimal" ∨ f = "formatDay" ∨ f = "formatShortcut" then .string
   -- Text's, or a list's own type (LLP 1088 §9.1).
   else if f = "slice" then
     match args with

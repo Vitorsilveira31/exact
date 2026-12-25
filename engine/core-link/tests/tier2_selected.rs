@@ -1055,15 +1055,62 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
         let path = dir.join(format!("case-{idx}.plan"));
         std::fs::write(&path, plan.encode()).unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
-            .args(["--has-video", "--has-video-controls"])
+            .args(["--has-video", "--has-video-controls", "--has-audio"])
             .arg(&path)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let expected = format!("{} {}\n", u8::from(*want_video), u8::from(*want_controls));
+        let sound = src.contains(" audio ");
+        let expected = [*want_video, *want_controls, sound].map(|on| if on { "1" } else { "0" });
+        let expected = expected.join(" ") + "\n";
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{src}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_a_continuing_video_selects_the_android_playback_service() {
+    use exact_core_link::android_background_playback;
+    let source = r#"
+component App:
+  state background = true
+  view:
+    video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(
+        android_background_playback(&plan, Some("playback")),
+        Ok(true)
+    );
+    for session in [None, Some("ambient"), Some("playback-mix")] {
+        let error = android_background_playback(&plan, session).unwrap_err();
+        assert!(
+            error.contains("audio_session")
+                && error.contains("audiovisualBackgroundPlaybackPolicy")
+        );
+    }
+    let foreground =
+        contract::compile(&source.replace("continuesIfPossible", "automatic")).unwrap();
+    assert_eq!(android_background_playback(&foreground, None), Ok(false));
+    assert_eq!(
+        android_background_playback(&foreground, Some("playback")),
+        Ok(false)
+    );
+}
+
+#[test]
+fn an_audio_takes_the_android_playback_service_from_the_playback_session() {
+    use exact_core_link::android_background_playback;
+    let audio = "component App:\n  view:\n    audio \"assets/chapter.mp3\"\n";
+    let plan = contract::compile(audio).unwrap();
+    for (session, linked) in [
+        (Some("playback"), true),
+        (Some("playback-mix"), false),
+        (Some("ambient"), false),
+        (None, false),
+    ] {
+        assert_eq!(android_background_playback(&plan, session), Ok(linked));
+    }
 }
 
 #[test]
@@ -1253,4 +1300,45 @@ fn android_selects_status_icons_and_shadows_independently() {
             "{style}"
         );
     }
+}
+
+/// A product measures a line only if a length asks for one. A line of a terminal is one row of
+/// 16 px, so its products link no calculation for it.
+#[test]
+fn only_a_length_in_lines_links_the_line_height() {
+    let plan = |style: &str| {
+        let source = format!("component App\n  view\n    text \"Hi\" {style}\n");
+        contract::compile(&source).unwrap()
+    };
+    for (style, lines) in [
+        ("min-height=\"2lh\"", true),
+        ("min-height=\"calc(50% + 1lh)\"", true),
+        ("min-height=\"calc(50% + 1rem)\"", false),
+        ("margin-top=\"calc(space.md + 1lh)\"", true),
+        ("border-radius=\"1lh\"", false),
+    ] {
+        let links = exact_core_link::emit(&plan(style)).unwrap();
+        assert_eq!(links.contains("with_lines"), lines, "{style}");
+    }
+    for (style, value) in [
+        ("min-height=\"2lh\"", "Set(Length(2048))"),
+        ("padding-top=\"calc(1lh + 2ch)\"", "Set(Length(2048))"),
+        ("margin-top=\"calc(space.md + 1lh)\"", "Set(Length(1536))"),
+        (
+            "margin-top=\"calc(space.md - 1.5lh)\"",
+            "Set(Length(-1024))",
+        ),
+        ("padding-top=\"calc(space.md - 0.6lh)\"", "Set(Length(0))"),
+    ] {
+        let links = exact_core_link::emit_terminal(&plan(style)).unwrap();
+        assert!(links.contains(value), "{style}: {links}");
+        assert!(!links.contains("MATH_TABLE"), "{style}: {links}");
+    }
+    // A live height keeps its calculation, and the driver reads the unit as the row.
+    let live = "component App\n  state n = 2\n  action grow\n    n = n + 1\n  view\n    button \"Hi\" press=grow height=`calc(2lh + ${n}px)`\n";
+    let links = exact_core_link::emit_terminal(&contract::compile(live).unwrap()).unwrap();
+    assert!(
+        links.contains("Op::Lh(") && !links.contains("with_lines"),
+        "{links}"
+    );
 }

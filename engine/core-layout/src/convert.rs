@@ -302,9 +302,11 @@ impl CoreLayoutDriver {
             ];
         }
         if style.gap != [StyleValue::Length(0); 2] {
+            let [row, column] = style.gap;
+            system_spacing! { let [row, column] = crate::spacing::gaps([row, column]); }
             out.gap = [
-                self.box_length(style.gap[1], false, LengthValue::Px(0.))?,
-                self.box_length(style.gap[0], false, LengthValue::Px(0.))?,
+                self.box_length(column, false, LengthValue::Px(0.))?,
+                self.box_length(row, false, LengthValue::Px(0.))?,
             ];
         }
         // A declared template with no linked resolver is refused, never laid out as none.
@@ -312,12 +314,15 @@ impl CoreLayoutDriver {
             out.grid_container.justify_items =
                 GridAlignment::Standard(pick(&SELF_ALIGNMENT, code)?);
         }
+        let resolve = |id| {
+            let tracks = self.tracks.as_ref().ok_or(CoreFault::MalformedStyle)?;
+            tracks(id, style.grid_rem()).ok_or(CoreFault::MalformedStyle)
+        };
         if let Some(id) = style.grid_columns() {
-            let columns = self.columns.as_ref().ok_or(CoreFault::MalformedStyle)?;
-            let (fixed, auto_repeat) =
-                columns(id, style.grid_rem()).ok_or(CoreFault::MalformedStyle)?;
-            out.grid.columns = fixed;
-            out.grid_container.auto_repeat[0] = auto_repeat;
+            (out.grid.columns, out.grid_container.auto_repeat[0]) = resolve(id)?;
+        }
+        if let Some(id) = style.grid_rows() {
+            (out.grid.rows, out.grid_container.auto_repeat[1]) = resolve(id)?;
         }
         // The block solver reads a positioned box's own alignment from the item's.
         out.grid_item.align_self = GridAlignment::Standard(out.align_self);

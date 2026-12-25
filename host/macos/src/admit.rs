@@ -198,7 +198,7 @@ pub(super) fn plan_refusals(
         .collect();
     if exact_core_link::plan_uses_vectors(plan) {
         let (_, issues) =
-            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Uikit);
+            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Appkit);
         for issue in issues {
             let node = exact_plan::NodesId(issue.site);
             let site = issue.binding.map_or(AdmissionSite::Node(node), |id| {
@@ -220,6 +220,14 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
+        let refusal = if !exact_core_link::plan_uses_video(plan) {
+            Some("Give fastSeek the id of a video.")
+        } else {
+            is_origin.then_some("fastSeek requires a standalone Mac app. Bind currentTime instead.")
+        };
+        out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {

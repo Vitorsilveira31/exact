@@ -225,6 +225,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ImageIO",
     "LinkPresentation",
     "MapKit",
+    "MediaPlayer",
     "Metal",
     "MetalKit",
     "ObjectiveC",
@@ -380,6 +381,7 @@ pub struct PlistOptions {
     pub status_bar_hidden: bool,
     pub orientations: Vec<String>,
     pub user_interface_style: Option<String>,
+    pub launch_colour: bool,
     pub app_accent: Option<[u32; 2]>,
     pub category: Option<String>,
     pub query_schemes: Vec<String>,
@@ -467,10 +469,15 @@ impl PlistOptions {
             .with_background_tasks(manifest)
     }
 
-    /// Read the app's status bar, orientation and spoken names.
+    /// Read the app's status bar, appearance, orientation and spoken names.
     pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
         let ios = &manifest.json["host"]["ios"];
         self.status_bar_hidden = ios["statusBarHidden"].as_bool().unwrap_or(false);
+        self.user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
+            Some("light") => Some("Light".into()),
+            Some("dark") => Some("Dark".into()),
+            _ => None,
+        };
         self.orientations = phone_orientations(manifest.json["orientation"].as_str())
             .iter()
             .map(|word| (*word).to_owned())
@@ -635,7 +642,14 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     for fam in &opts.device_family {
         let _ = write!(w.0, "<integer>{fam}</integer>");
     }
-    w.0.push_str("</array>\n<key>UILaunchScreen</key><dict/>");
+    w.0.push_str("</array>\n<key>UILaunchScreen</key>");
+    if opts.launch_colour {
+        w.0.push_str("<dict>");
+        w.str_entry("UIColorName", crate::icons::LAUNCH_COLOUR);
+        w.0.push_str("</dict>");
+    } else {
+        w.0.push_str("<dict/>");
+    }
     if opts.status_bar_hidden {
         w.bool_entry("UIStatusBarHidden", true);
         w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
@@ -796,8 +810,26 @@ pub struct Entitlements {
     pub application_groups: Vec<String>,
 }
 
-pub fn associated_domains(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
-    strings(&manifest.json["host"]["ios"]["associatedDomains"])
+const APP_PREFIX: &str = "$(AppIdentifierPrefix)";
+
+fn keychain_groups(
+    manifest: &contract::Manifest,
+    identifier: &str,
+    needs_private: bool,
+) -> Vec<String> {
+    let declared = &manifest.json["host"]["ios"]["keychainGroups"];
+    if !needs_private && entries(declared).is_empty() {
+        return Vec::new();
+    }
+    let prefix = if identifier.starts_with(APP_PREFIX) {
+        APP_PREFIX
+    } else {
+        ""
+    };
+    let shared = strings(declared).map(|name| format!("{prefix}{name}"));
+    std::iter::once(identifier.to_owned())
+        .chain(shared.filter(|group| group != identifier))
+        .collect()
 }
 
 pub fn share_group(identifier: &str) -> String {
@@ -814,14 +846,15 @@ impl Entitlements {
         account_origin: bool,
     ) -> Self {
         let device = sdk == SdkTarget::Device;
-        let application_identifier = if device {
-            format!("$(AppIdentifierPrefix){identifier}")
-        } else {
-            identifier.to_owned()
-        };
-        let group = (local_modules || account_origin).then(|| application_identifier.clone());
+        let prefix = if device { APP_PREFIX } else { "" };
+        let application_identifier = format!("{prefix}{identifier}");
+        let ios = &manifest.json["host"]["ios"];
         Self {
-            keychain_access_groups: group.into_iter().collect(),
+            keychain_access_groups: keychain_groups(
+                manifest,
+                &application_identifier,
+                local_modules || account_origin,
+            ),
             application_groups: if manifest.json.get("share_target").is_some() {
                 vec![share_group(identifier)]
             } else {
@@ -833,29 +866,38 @@ impl Entitlements {
             apple_sign_in: Vec::new(),
             healthkit: false,
             aps_environment: None,
-            associated_domains: associated_domains(manifest).map(str::to_owned).collect(),
+            associated_domains: strings(&ios["associatedDomains"])
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
-    /// The extension can deliver text but cannot use the app's account or push grants.
-    pub fn share_extension(&self) -> Self {
-        self.extension("share", self.application_groups.clone())
+    /// The share extension uses the app group for text delivery.
+    pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "share", self.application_groups.clone())
     }
 
-    pub fn widget_extension(&self) -> Self {
-        self.extension("widgets", Vec::new())
+    pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "widgets", Vec::new())
     }
 
-    fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
+    fn extension(
+        &self,
+        manifest: &contract::Manifest,
+        suffix: &str,
+        application_groups: Vec<String>,
+    ) -> Self {
+        let application_identifier = format!("{}.{suffix}", self.application_identifier);
         Self {
-            application_identifier: format!("{}.{suffix}", self.application_identifier),
+            // The app's own ID can also be an explicitly declared group.
+            keychain_access_groups: keychain_groups(manifest, &application_identifier, false),
+            application_identifier,
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
             healthkit: false,
-            keychain_access_groups: Vec::new(),
             aps_environment: None,
         }
     }
@@ -1066,11 +1108,6 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
-        Some("light") => Some("Light".into()),
-        Some("dark") => Some("Dark".into()),
-        _ => None,
-    };
     let category = strings(&manifest.json["categories"]).find_map(apple_category);
     let game_mode = ios["gameMode"]
         .as_bool()
@@ -1081,7 +1118,6 @@ pub(crate) fn options_from_manifest(
         short_version,
         build_version,
         minimum_os: minimum_os(manifest, host_minimum)?,
-        user_interface_style,
         category,
         high_refresh: game_mode,
         game_mode,

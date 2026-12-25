@@ -24,6 +24,17 @@ extension ExactMacAppDelegate {
     resize(1024)
     press("enter")
     press("inspect")
+    if !expectsWorker {
+      // This block runs after the scene that opens the split and before any later one.
+      var fits: Bool?
+      DispatchQueue.main.async {
+        let page = view("panel")
+        let pane = page?.superview as? AppRoutePane
+        fits = pane != nil && abs(page!.frame.width - pane!.bounds.width) < 1
+      }
+      until("missing the first split scene") { fits != nil }
+      precondition(fits == true, "the first split frame kept the document width")
+    }
     func attached() -> Bool {
       guard let id = find("panel"), let panel = host.views[id], let detail = view("detail"),
         let entry = host.snapshot?.entries.first(where: { $0.node == id })

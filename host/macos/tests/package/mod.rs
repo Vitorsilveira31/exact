@@ -242,6 +242,8 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[probe, "report", png], png);
     refuse(&[probe, png, "shot.png"], probe);
     refuse(&[png, "shot.png"], probe);
+    let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
+    refuse(&misspelled, "The nearest is --exact-snapshot-png.");
     let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
@@ -260,6 +262,9 @@ fn check_refusals(
     let script = &probe["script"];
     assert_eq!(script["missed"], serde_json::json!(steps), "{probe}");
     assert_eq!(script["steps"], 0, "{probe}");
+    let reasons = script["reasons"].as_array().unwrap();
+    let explained: Vec<_> = reasons.iter().map(|row| &row["step"]).collect();
+    assert_eq!(explained, steps.iter().collect::<Vec<_>>(), "{probe}");
     for metric in ["median_ms", "p95_ms", "max_ms"] {
         assert_eq!(script[metric].as_f64(), Some(0.0), "{probe}");
     }
@@ -276,25 +281,50 @@ pub(super) fn check_focus(probe: &serde_json::Value, focused: &str, steps: u64, 
     assert_eq!(probe["focused_test_id"], focused, "{probe}");
 }
 
-pub(super) fn control_replies<const N: usize>(
-    executable: &Path,
-    requests: [&str; N],
-) -> [serde_json::Value; N] {
-    use std::io::ErrorKind::{ConnectionRefused, NotFound};
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+/// A hidden development app and its control socket. The app ends with it.
+pub(super) struct Control {
+    child: Option<std::process::Child>,
+    executable: std::path::PathBuf,
+    dir: tempfile::TempDir,
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("control");
-    let mut child = Command::new(executable)
-        .args(["--exact-background", "--exact-control-socket"])
-        .arg(&socket)
-        .spawn()
-        .unwrap();
-    let call = |request: &str| -> std::io::Result<serde_json::Value> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+impl Control {
+    pub(super) fn start(executable: &Path, args: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Command::new(executable)
+            .args(["--exact-background", "--exact-control-socket"])
+            .arg(dir.path().join("control"))
+            .args(args)
+            .spawn()
+            .unwrap();
+        let control = Self {
+            child: Some(child),
+            executable: executable.to_owned(),
+            dir,
+        };
+        let ping = control.send(r#"{"op":"ping"}"#);
+        assert_eq!(
+            (&ping["ok"], &ping["host"]),
+            (&true.into(), &"macos".into())
+        );
+        control
+    }
+
+    pub(super) fn send(&self, request: &str) -> serde_json::Value {
+        self.call(request)
+            .unwrap_or_else(|e| panic!("control request {request} failed with {e}"))
+    }
+
+    fn call(&self, request: &str) -> std::io::Result<serde_json::Value> {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        // The first run of a new build is slow on a busy Mac.
+        let limit = Duration::from_secs(60);
+        let deadline = Instant::now() + limit;
         let mut stream = loop {
-            match UnixStream::connect(&socket) {
+            match UnixStream::connect(self.dir.path().join("control")) {
                 Ok(stream) => break stream,
                 Err(e)
                     if matches!(e.kind(), NotFound | ConnectionRefused)
@@ -305,26 +335,36 @@ pub(super) fn control_replies<const N: usize>(
                 Err(e) => return Err(e),
             }
         };
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(limit))?;
         writeln!(stream, "{request}")?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
-    };
-    let mut send = |request: &str| {
-        call(request).unwrap_or_else(|e| {
+    }
+
+    pub(super) fn close(mut self) {
+        assert_eq!(self.send(r#"{"op":"close"}"#)["ok"], true);
+        let child = self.child.take().unwrap();
+        assert!(wait_for_probe(&self.executable, child).success());
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("control request {request} failed with {e}")
-        })
-    };
-    let ping = send(r#"{"op":"ping"}"#);
-    let replies = requests.map(&mut send);
-    let closed = send(r#"{"op":"close"}"#);
-    assert!(wait_for_probe(executable, child).success());
-    assert_eq!(ping["ok"], true);
-    assert_eq!(ping["host"], "macos");
-    assert_eq!(closed["ok"], true);
+        }
+    }
+}
+
+pub(super) fn control_replies<const N: usize>(
+    executable: &Path,
+    requests: [&str; N],
+) -> [serde_json::Value; N] {
+    let control = Control::start(executable, &[]);
+    let replies = requests.map(|request| control.send(request));
+    control.close();
     replies
 }
 
@@ -602,6 +642,30 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
+
+    // The report says why it left out each step, and the later steps still run.
+    let reasons = [
+        ("wait-for:playtest:60001", "whole number from 1 to 60000"),
+        ("bench-press:playtest:5001", "whole number from 1 to 5000"),
+        ("shortcut:cmd+z", "aria-keyshortcuts"),
+        ("tap:playtest", "No step has this name"),
+        ("sleep:500", "No step has this name"),
+        ("press:absent", "No element with this testId"),
+        ("press:locked", "disabled"),
+        ("bench-press:locked:3", "0 of 3 presses"),
+        ("wait:soon", "wait:250"),
+        ("resize:big", "resize:<width>:<height>"),
+        ("hover:absent", "No element with this testId"),
+        ("scroll:playtest:far", "scroll:list:300"),
+        ("wait-for:absent:25", "in time"),
+    ];
+    let explained = check_refusals(run, &reasons.map(|(step, _)| step));
+    for (row, (step, reason)) in
+        (explained["script"]["reasons"].as_array().unwrap().iter()).zip(reasons)
+    {
+        let given = row["reason"].as_str().unwrap();
+        assert!(given.contains(reason), "{step}: {given}");
+    }
 
     // An already mounted target must not yield to the queued callback.
     let misses = [

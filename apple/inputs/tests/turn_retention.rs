@@ -739,13 +739,13 @@ fn a_refused_arm_reports_the_interval_and_keeps_the_live_deadline() {
     let source = r#"component App:
   state delay = 250
   action invalid:
-    delay = 1.5
+    delay = 4294967296
   action stop:
     delay = 0
   task retry when delay > 0 key=delay:
     after(delay, stop)
   view:
-    button "Fraction" press=invalid testId="press"
+    button "Overflow" press=invalid testId="press"
 "#;
     for captured in [true, false] {
         let (mut session, target) = mounted_press(source);
@@ -754,7 +754,7 @@ fn a_refused_arm_reports_the_interval_and_keeps_the_live_deadline() {
         let before = deadline(raw, clock.get()).unwrap().0;
         let error = refused_press(&mut session, target, captured);
         assert!(
-            error.contains("TaskInterval") && error.contains("whole"),
+            error.contains("TaskInterval") && error.contains("finite"),
             "{error}"
         );
 

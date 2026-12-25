@@ -320,7 +320,7 @@ test('publication checks callbacks and ships no unused reader',()=>{
   }finally{rmSync(app,{recursive:true,force:true});}
 },30000);
 
-test('a standalone state edit updates the selected preview without a stream',async()=>{
+for(const keyed of [false,true])test('a standalone state edit updates the selected preview without a stream, keyed='+keyed,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selected-preview-'));
   const out=join(app,'site');
   let browser;
@@ -332,7 +332,10 @@ test('a standalone state edit updates the selected preview without a stream',asy
     body = "*another*"
   view:
     column:
-      text body markup="markdown" testId="doc"
+${keyed?`      for page in [body.length, 42] key=page:
+        column:
+          if body!="":
+            text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
       button "Replace" press=changeText
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -343,11 +346,14 @@ test('a standalone state edit updates the selected preview without a stream',asy
     const page=await browser.newPage();
     await page.route('https://preview.example/',route=>route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('https://preview.example/');
-    const doc=page.getByTestId('doc');
+    const docs=page.getByTestId('doc');
+    const doc=docs.first();
     await until(async()=>await doc.textContent()==='first','strong text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['first','first'] : ['first']);
     expect(Number(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     await page.getByRole('button',{name:'Replace'}).click();
     await until(async()=>await doc.textContent()==='another','new text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['another','another'] : ['another']);
     expect(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontStyle)).toBe('italic');
   }finally{
     await browser?.close();
@@ -1373,3 +1379,104 @@ component App:
     rmSync(app, {recursive: true, force: true});
   }
 }, 30000);
+
+test('a stream ends in the same state in `exact test` and on the page',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-stream-ends-'));
+  const out=join(app,'site');
+  // [case, end callback refuses, events, [status, current, atEnd, seen]]
+  const cases=[
+    ['close first',false,[],['ready','placeholder','placeholder','']],
+    ['close',false,['a'],['ready','current','current','a']],
+    ['refused end',true,['a'],['failed','current','none','a']],
+    ['refused end first',true,[],['failed','placeholder','none','']],
+    ['refused event',false,['a','zero'],['failed','current','current','a']],
+    ['both refused',true,['a','zero'],['failed','current','none','a']],
+  ];
+  const ids=['status','current','atEnd','seen'];
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Ends',app:{id:'dev.exact.ends',name:'Ends'},
+      event_streams:{message:{on_event:'received',on_end:'ended'}}}));
+    // `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
+    writeFileSync(join(app,'app.contract'),`type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Chat:
+  state divisor = 1
+  state ratio = 1
+  state seen = ""
+  state atEnd = "none"
+  resource message = chat() as shape Message else empty()
+  derive share = 10 / ratio
+  action received:
+    seen = seen + message.text
+    ratio = message.text == "zero" ? 0 : 1
+  action ended:
+    atEnd = current(message) ? "current" : "placeholder"
+    ratio = divisor
+  action breakEnd:
+    divisor = 0
+  action again:
+    refresh message
+  view:
+    column:
+      text (failed(message) ? "failed" : pending(message) ? "waiting" : "ready") testId="status"
+      text (current(message) ? "current" : "placeholder") testId="current"
+      text atEnd testId="atEnd"
+      text seen testId="seen"
+      text share testId="share"
+      button "Break" press=breakEnd testId="break"
+      button "Again" press=again testId="again"
+`);
+    writeFileSync(join(app,'app.test.contract'),cases.map(([name,broken,events,want])=>[
+      `test "${name}":`,
+      `  answer events "message" with [${events.map(text=>`at 1 {"text":"${text}"}`).join(', ')}] close at 2`,
+      ...broken?['  tap "break"']:[],
+      '  clock +2',
+      ...ids.map((id,i)=>`  expect text "${id}" == "${want[i]}"`),
+    ].join('\n')+'\n').join(''));
+    const tested=Bun.spawnSync([cli,'test',app]);
+    expect(tested.stdout.toString()).toContain(`${cases.length} tests, 0 failed`);
+
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,700)).toBe(0);
+    browser=await suiteBrowser();
+    for(const [name,broken,events,want] of cases){
+      const page=await browser.newPage();
+      await page.route('https://ends.example/',route=>route.fulfill({path:join(out,'index.html')}));
+      await page.addInitScript(()=>{
+        globalThis.fetch=async()=>new Response(new ReadableStream({start(control){
+          globalThis.play=(texts,open)=>{
+            for(const text of texts)control.enqueue(new TextEncoder().encode('data: '+JSON.stringify({text})+'\n\n'));
+            if(!open)control.close();
+          };
+        }}),{headers:{'Content-Type':'text/event-stream'}});
+      });
+      await page.goto('https://ends.example/');
+      await until(()=>page.evaluate(()=>!!globalThis.play),'subscription');
+      if(broken)await page.getByTestId('break').click();
+      await page.evaluate(texts=>play(texts),events);
+      let shown;
+      await until(async()=>{
+        shown=await Promise.all(ids.map(id=>page.getByTestId(id).textContent()));
+        return shown.join()===want.join();
+      },name+' end').catch(()=>{});
+      expect(shown,name).toEqual(want);
+      if(name==='close first'){
+        // An event is current while its stream is open, and when the next one brings none.
+        for(const texts of [['a'],[]]){
+          await page.evaluate(()=>{delete globalThis.play;});
+          await page.getByTestId('again').click();
+          await until(()=>page.evaluate(()=>!!globalThis.play),'another subscription');
+          await page.evaluate(texts=>play(texts,texts.length),texts);
+          await until(async()=>await page.getByTestId('status').textContent()==='ready','another end');
+          expect(await page.getByTestId('current').textContent()).toBe('current');
+        }
+      }
+      await page.close();
+    }
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);

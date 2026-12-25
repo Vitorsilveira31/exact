@@ -352,7 +352,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -360,10 +360,21 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
+                if let Some(tokens) = &self.vars {
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
+                }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 let escaped = contract_lower::params::escaped(&file, &owned);
@@ -981,7 +992,7 @@ impl Loader<'_, '_> {
     /// syntax's refusals, and dropped.
     fn vars(&mut self, file: &mut File) {
         let Some(tokens) = &self.vars else { return };
-        let found = contract_lower::var_tokens::rewrite(file, tokens);
+        let found = contract_lower::var_tokens::rewrite_rows(file, tokens);
         let sources = &self.sources;
         let refused = found.refused.into_iter();
         (self.refused.errors).extend(refused.map(|e| sources.resolve(e.into())));
@@ -1132,6 +1143,14 @@ impl Loader<'_, '_> {
                 .collect();
             atoms.sort();
             unit.file.atom_scopes.insert(index as u32, atoms);
+            let mut calls: Vec<_> = scope
+                .names
+                .iter()
+                .filter(|((kind, local), target)| *kind == Kind::Call && local != *target)
+                .map(|((_, local), target)| (local.clone(), target.clone()))
+                .collect();
+            calls.sort();
+            unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
@@ -1288,6 +1307,10 @@ impl Loader<'_, '_> {
             atom_scopes: files
                 .iter_mut()
                 .flat_map(|file| std::mem::take(&mut file.atom_scopes))
+                .collect(),
+            call_scopes: files
+                .iter_mut()
+                .flat_map(|file| std::mem::take(&mut file.call_scopes))
                 .collect(),
             keyframes: all!(keyframes),
             timelines: all!(timelines),

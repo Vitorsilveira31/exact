@@ -19,16 +19,16 @@ import java.io.PrintWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/**
- * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
- * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
- */
-open class ExactActivity : HapticActivity() {
+// Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
+open class ExactActivity : AudioActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) window.setBackgroundDrawable(null)
+        if (!activityDestroyed) {
+            window.setBackgroundDrawable(null)
+            canvasView.becomeGround()
+        }
         releaseShown()
     }
 
@@ -201,8 +201,9 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
-                        drainOwner()
+                    if (h != 0L) {
+                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        if (changed || APP_SCHEME) drainOwner()
                     }
                 }
             }
@@ -388,8 +389,16 @@ open class ExactActivity : HapticActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        if (EXACT_AUDIO) bindAudio(videoHost.stories, preloadCache::rewriteOrigin)
+        scene.videoTailHook = { buf ->
+            videoHost.applyTail(buf)
+            if (EXACT_AUDIO) applyAudio(buf)
+        }
+        scene.videoClearHook = { hardReset ->
+            if (hardReset) videoHost.resetAll() else videoHost.clear()
+            if (EXACT_AUDIO && hardReset) clearAudio()
+            if (WEB_FRAMES) scene.frames?.clear(hardReset)
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
                 context = this,
@@ -462,8 +471,11 @@ open class ExactActivity : HapticActivity() {
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
-            canvasView.setVideoTransformListener { videoHost.sync() }
         }
+        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
+        }
+        if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
@@ -682,6 +694,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
         if (::dialogHost.isInitialized) dialogHost.onPausePredictiveBack()
+        if (WEB_FRAMES) scene.frames?.pause(true)
         if (::videoHost.isInitialized) videoHost.onPause()
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
@@ -700,6 +713,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
         }
+        if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
         if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
@@ -815,9 +829,8 @@ open class ExactActivity : HapticActivity() {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    if (Native.syncAuthFence(h)) {
-                        drainOwner()
-                    }
+                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
             }
@@ -971,12 +984,10 @@ open class ExactActivity : HapticActivity() {
         dispatchInvokedBack()
     }
 
-    // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
-    // the session sees the safe size and no insets (set on the owner thread, which reads it),
-    // and the root's padding places the canvas and native fields in the same rectangle.
-    // While the keyboard moves, the canvas continues behind it.
-    // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
-    // Only the owner thread reads the session. Each resize posts its matching padding.
+    // Without viewport-fit="cover", root padding positions the canvas and fields
+    // inside the system bars. The session sees that safe size with zero insets.
+    // The canvas extends behind the moving keyboard. Only the owner reads the
+    // session, rechecks viewport-fit after each delta and posts padding with each resize.
     private var inSafeArea = false
     private lateinit var sized: WindowSample
 
@@ -1090,7 +1101,7 @@ open class ExactActivity : HapticActivity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             httpCoordinator.tracker.noteInitialHttp()
-            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
+            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -1204,7 +1215,7 @@ open class ExactActivity : HapticActivity() {
                         commitPlacement = { if (LIST_PLACEMENT) scene.placements.commit(scene) },
                         applyAuthoredScroll = { canvasView.applyAuthoredScroll() },
                         syncImages = { syncSceneImages() },
-                        syncVideo = { if (::videoHost.isInitialized) videoHost.sync() },
+                        syncVideo = { syncMedia() },
                         syncGestures = { canvasView.syncGesturesFromScene() },
                         syncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                         syncFields = {
@@ -1339,32 +1350,27 @@ open class ExactActivity : HapticActivity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun dispatchHttp(
-        id: Long,
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ) {
+    private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
             owner.execute {
                 if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
             }
         }
-        val preloaded = preloadCache.take(method, url, headers, body)
-        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+        val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+        val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
             HTTP_PRIORITY_NORMAL
         } else {
             HTTP_PRIORITY_HIGH
         }
         httpCoordinator.dispatch(
-            id = id,
-            method = method,
-            url = preloadCache.rewriteOrigin(url),
-            headers = headers,
-            body = body,
+            id = r.id,
+            method = r.method,
+            url = preloadCache.rewriteOrigin(r.url),
+            headers = r.headers,
+            body = r.body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
+            limitMs = r.limitMs,
             scheduleOwner = scheduleOnOwner,
             preload = preloaded,
             onAfterReply = { drainOwner() },
@@ -1374,8 +1380,13 @@ open class ExactActivity : HapticActivity() {
     private fun syncOverlays() {
         syncNativeFields()
         syncSceneImages()
-        if (::videoHost.isInitialized) videoHost.sync()
+        syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
+    }
+
+    private fun syncMedia() {
+        if (EXACT_VIDEO_ENABLED && ::videoHost.isInitialized) videoHost.sync()
+        if (WEB_FRAMES) scene.frames?.sync()
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
@@ -1403,7 +1414,8 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (::videoHost.isInitialized) {
-            if (EXACT_VIDEO_ENABLED) canvasView.setVideoTransformListener(null)
+            if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
+            if (WEB_FRAMES) scene.frames?.clear(true)
             videoHost.onDestroy()
         }
         worldHost.onDestroy()

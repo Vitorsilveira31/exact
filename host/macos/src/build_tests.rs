@@ -493,8 +493,9 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
     let view = |body: &str| features(&format!("component App:\n  view:\n    {body}\n"), &config);
     let text = view(r#"text "Hello""#);
-    let tooltip = view(r#"text "Hello" title="Greeting""#);
+    let tooltip = view(r#"text "Hello" href="/hello" title="Greeting""#);
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
+    assert!(!has(&tooltip, "link_titles"));
     for setting in ["menu_titles", "hidden_title", "window_background"] {
         assert!(!has(&text, setting), "{setting}");
     }
@@ -529,6 +530,32 @@ fn delivery_records_the_host_features_a_plan_selects() {
     config.store = true;
     let stored = features("component App:\n  view:\n    text \"Hello\"\n", &config);
     assert!(has(&stored, "store"), "{stored:?}");
+}
+
+#[test]
+fn a_bundle_carries_the_icon_of_app_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    // One black pixel.
+    let png = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9bU\x00\x00\x00\x0aIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82";
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(app.join("assets/icon.png"), png).unwrap();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    fs::write(app.join("app.contract"), source).unwrap();
+    let config = super::MacosAppConfig::defaults_for("icon");
+    for (icons, listed) in [("[]", false), (r#"[{"src":"assets/icon.png"}]"#, true)] {
+        let json = format!(r#"{{"app":{{"id":"test.icon","name":"Icon"}},"icons":{icons}}}"#);
+        fs::write(app.join("app.json"), json).unwrap();
+        let contents = tempfile::tempdir().unwrap();
+        fs::create_dir(contents.path().join("Resources")).unwrap();
+        let compiled = super::compile_presented_app(app, None, false).unwrap();
+        compiled.stage(app, contents.path(), &config).unwrap();
+        let plist = fs::read_to_string(contents.path().join("Info.plist")).unwrap();
+        let key = "<key>CFBundleIconFile</key>\n  <string>ExactAppIcon.icns</string>";
+        assert_eq!(plist.contains(key), listed, "{plist}");
+        let icon = contents.path().join("Resources/ExactAppIcon.icns");
+        assert_eq!(icon.is_file(), listed);
+    }
 }
 
 /// Stage a plan with vectors and long text, and return its directory and encoded bytes.
@@ -911,9 +938,9 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
             );
             assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
-                assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
+                assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\")"));
                 assert!(!swift.contains("case 3: return MacSheetHeight("));
-                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\")"));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);

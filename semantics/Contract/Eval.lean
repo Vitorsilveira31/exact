@@ -12,6 +12,7 @@ import Contract.Value
 import Contract.Route
 import Contract.Format
 import Contract.Trig
+import Contract.Math
 import Contract.Sort
 
 namespace Contract
@@ -103,30 +104,35 @@ def inLocale (tables : Format.Tables) (loc : String)
   | .some s => .ok (.str s)
   | .none => .error (.unsupported s!"a format in `{loc}`, which no table's format data names")
 
-private def weekdayIndex (v : Value) (offset : F64) : Option Nat :=
+private def nameIndex (v : Value) (offset : F64) (month : Bool) : Option Nat :=
   let wall := match v with
     | .num e => Format.wallMs e offset
     | .str k => Format.dayKeyWall k offset
     | _ => .none
-  wall.map fun w => (Int.emod (Format.floorInt (w / 86400000) + 4) 7).toNat
+  wall.map fun w =>
+    let days := Format.floorInt (w / 86400000)
+    if month then (Format.civil days).2.1 - 1 else (Int.emod (days + 4) 7).toNat
 
-private def weekday (tables : Format.Tables) (v : Value) (offset : F64)
-    (narrow : Bool) (loc : String) : Result Value :=
-  let index := weekdayIndex v offset
+private def dateName (tables : Format.Tables) (v : Value) (offset : F64)
+    (loc : String) (field : Nat) (month : Bool) (width : Nat) : Result Value :=
+  let index := nameIndex v offset month
   if loc = "" then
-    let name := index.elim "" fun i => Format.weekdays.getD i ""
-    .ok (.str (if narrow then (name.take 1).toString else name))
+    let names := if month then Format.months else Format.weekdays
+    let name := index.elim "" fun i => names.getD i ""
+    .ok (.str (if width == 0 then name else (name.take width).toString))
   else
-    inLocale tables loc fun r _ =>
-      .some (index.elim "" (Format.itemOf r (if narrow then 38 else 16)))
+    inLocale tables loc fun r _ => .some (index.elim "" (Format.itemOf r field))
 
 /-- Keep the localized and fixed-digit fallback separate: generating a splitter
 for all 34 overlapping format arms exceeds Lean 4.31.0's default heartbeat budget. -/
 private def formattingOther (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
   -- LLP 1054.000.003 D6: in a table's locale.
-  | "formatDate", [v, .num o, .str "weekday", .str loc] => weekday tables v o false loc
-  | "formatDate", [v, .num o, .str "weekday-narrow", .str loc] => weekday tables v o true loc
+  | "formatDate", [v, .num o, .str "weekday", .str loc] => dateName tables v o loc 16 false 0
+  | "formatDate", [v, .num o, .str "weekday-narrow", .str loc] => dateName tables v o loc 38 false 1
+  | "formatDate", [v, .num o, .str "month", .str loc] => dateName tables v o loc 39 true 0
+  | "formatDate", [v, .num o, .str "month-short", .str loc] => dateName tables v o loc 40 true 3
+  | "formatDate", [v, .num o, .str "weekday-short", .str loc] => dateName tables v o loc 41 false 3
   | "formatTime", [.num e, .num o, .str "short", .str loc] =>
     inLocale tables loc fun r c => .some ((Format.wallMs e o).elim "" (Format.timeIn r · c))
   | "formatTime", [.num e, .num o, .str "2-digit", .str loc] =>
@@ -175,6 +181,7 @@ locale last (LLP 1054.000.003 D6): `""` is `en-US`, another a table's data.
 A style the compiler would have refused is refused as unsupported. -/
 def formatting (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
+  | "formatShortcut", [.str chord, .str host] => .ok (.str (Format.shortcut chord host))
   | "formatTime", [.num e, .num o, .str "short", .str ""] => .ok (.str (Format.formatTime e o))
   | "formatTime", [.num e, .num o, .str "2-digit", .str ""] => .ok (.str (Format.formatTime e o true))
   | "formatDate", [.num e, .num o, .str "month-day", .str ""] => .ok (.str (Format.formatMonthDay e o))
@@ -236,13 +243,13 @@ theorem inLocale_err {tables loc k e} (h : inLocale tables loc k = .error e) : �
 private theorem formattingOther_str {tables f args v}
     (h : formattingOther tables f args = .ok v) : ∃ s, v = .str s := by
   unfold formattingOther at h
-  split at h <;> (try unfold weekday at h) <;> (try split at h) <;> (try simp at h) <;>
+  split at h <;> (try unfold dateName at h) <;> (try split at h) <;> (try simp at h) <;>
     first | exact ⟨_, h.symm⟩ | exact inLocale_str h
 
 private theorem formattingOther_err {tables f args e}
     (h : formattingOther tables f args = .error e) : ∃ w, e = .unsupported w := by
   unfold formattingOther at h
-  split at h <;> (try unfold weekday at h) <;> (try split at h) <;> (try simp at h) <;>
+  split at h <;> (try unfold dateName at h) <;> (try split at h) <;> (try simp at h) <;>
     first | exact ⟨_, h.symm⟩ | exact inLocale_err h
 
 theorem formatting_str {tables f args v} (h : formatting tables f args = .ok v) : ∃ s, v = .str s := by
@@ -346,6 +353,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   -- Formatting and localized text (`Contract.Format`).
   | "formatTime", vs => formatting env.prog.strings "formatTime" vs
   | "formatDate", vs => formatting env.prog.strings "formatDate" vs
+  | "formatShortcut", vs => formatting env.prog.strings "formatShortcut" vs
   | "formatDay", vs => formatting env.prog.strings "formatDay" vs
   | "formatNumber", vs => formatting env.prog.strings "formatNumber" vs
   | "t", vs => text env.prog.strings vs
@@ -368,6 +376,11 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     else .error (.unsupported "`calendarAdd` of a unit it does not take")
   | "toFixed", vs => formatting env.prog.strings "toFixed" vs
   | "formatDecimal", vs => formatting env.prog.strings "formatDecimal" vs
+  | "cbrt", [.num x] => .ok (.num x.cbrt)
+  | "atan2", [.num y, .num x] => .ok (.num (y.atan2 x))
+  | "exp", [.num x] => .ok (.num x.exp)
+  | "log", [.num x] => .ok (.num x.log)
+  | "pow", [.num x, .num y] => .ok (.num (x.pow y))
   | "sqrt", [.num x] => .ok (.num x.sqrt)
   | "sin", [.num x] => .ok (.num x.sin)
   | "cos", [.num x] => .ok (.num x.cos)
@@ -392,9 +405,11 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     match Value.flat xss with
     | .some ys => .ok (.list ys)
     | .none => .error (.type "`flat` of an item that is not a list")
-  | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
+  | "Array.from(...).length", [.str s] => .ok (.num (F64.ofNat s.length))
+  | "Array.from(...).length", _ | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
+  | "cbrt", _ | "atan2", _ | "exp", _ | "log", _ | "pow", _
   | "sqrt", _ | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
   | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ | "calendarAdd", _ =>
     .error (.type s!"`{f}` of arguments it does not take")

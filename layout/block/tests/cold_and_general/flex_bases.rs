@@ -1,4 +1,5 @@
 //! Flex base sizes, against the browsers' boxes.
+use super::implicit_column::box_of;
 use super::*;
 
 /// A percentage minimum is no part of an item's flex base size. The first item is held at its
@@ -150,5 +151,165 @@ fn an_empty_box_supplies_the_width_of_its_columns() {
     assert_boxes(
         node(style(Display::Flex), vec![block]),
         &[[0., 0., 320., 0.], [0., 0., 109., 0.], [0., 0., 109., 0.]],
+    );
+}
+
+/// The lines of a wrapping column break by the heights of its items. While the column's width
+/// is found, an item with a percentage width is as wide as with `width: auto`: by its height
+/// and ratio, but at least its longest word (CSS Sizing 3 §5.2.1).
+#[test]
+fn a_ratio_with_a_percentage_width_keeps_its_line_in_a_wrapping_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut wrapping = column.clone();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    column.align_items = AlignItems::FlexStart;
+    let auto = LengthValue::Auto;
+    // With a height of its own, the column shrinks to the 70px around it.
+    for (around, height, max, high, item_high) in [
+        (auto, auto, px(100.), 54., 44.),
+        (px(70.), px(100.), auto, 70., 24.),
+    ] {
+        column.size[1] = around;
+        wrapping.size[1] = height;
+        wrapping.max_size[1] = max;
+        let mut item = style(Display::Block);
+        item.size = [LengthValue::Percent(0.5), px(24.)];
+        item.flex_basis = LengthValue::Percent(0.3);
+        item.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let items = vec![
+            box_of(44., 10.),
+            node(item, vec![text(style(Display::Block))]),
+        ];
+        assert_boxes(
+            node(column.clone(), vec![node(wrapping.clone(), items)]),
+            &[
+                [0., 0., 320., high],
+                [0., 0., 44., high],
+                [0., 0., 44., 10.],
+                [0., 10., 22., item_high],
+                [0., 0., 22., 80.],
+            ],
+        );
+    }
+}
+
+/// An item whose flex base size reaches its maximum has no automatic minimum to raise it. A
+/// percentage is such a maximum only where it resolves: not while an absolute box finds its
+/// width, nor in a column of automatic height. The boxes are Chromium's.
+#[test]
+fn a_maximum_that_the_base_reaches_leaves_the_minimum_out() {
+    let percent = LengthValue::Percent;
+    let flexed = |direction| BoxStyle {
+        flex_direction: direction,
+        ..style(Display::Flex)
+    };
+    let (row, column) = (FlexDirection::Row, FlexDirection::Column);
+    // The basis and the maximum of an item are the same share.
+    let item = |axis: usize, share: f32| {
+        let mut item = style(Display::Block);
+        item.flex_basis = percent(share);
+        item.max_size[axis] = percent(share);
+        item.flex_shrink = 0.;
+        item
+    };
+    let shares = || [item(0, 0.583333), item(0, 0.416667)];
+    let boxes = |container: BoxStyle, items: [BoxStyle; 2], boxes: [[f32; 4]; 3]| {
+        let [container_box, first, last] = boxes;
+        assert_boxes(
+            node(
+                style(Display::Block),
+                vec![node(container, items.map(text).into())],
+            ),
+            &[[0., 0., 320., container_box[3]], container_box, first, last],
+        );
+    };
+    let mut wrapping = flexed(row);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    boxes(
+        wrapping.clone(),
+        shares(),
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 186.65625, 32.],
+            [186.65625, 0., 133.328125, 32.],
+        ],
+    );
+    let padded = |mut item: BoxStyle| {
+        item.padding = [px(0.), px(5.), px(0.), px(5.)];
+        item
+    };
+    boxes(
+        wrapping.clone(),
+        shares().map(padded),
+        [
+            [0., 0., 320., 64.],
+            [0., 0., 196.65625, 32.],
+            [0., 32., 143.328125, 32.],
+        ],
+    );
+    let [mut wide, narrow] = shares();
+    wide.min_size[0] = px(200.);
+    boxes(
+        wrapping.clone(),
+        [wide, narrow],
+        [
+            [0., 0., 320., 48.],
+            [0., 0., 200., 16.],
+            [0., 16., 133.328125, 32.],
+        ],
+    );
+    let shrinking = |axis, share| BoxStyle {
+        flex_shrink: 1.,
+        ..item(axis, share)
+    };
+    boxes(
+        flexed(row),
+        [shrinking(0, 0.8), shrinking(0, 0.8)],
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 160., 32.],
+            [160., 0., 160., 32.],
+        ],
+    );
+    let halves = || [item(1, 0.5), shrinking(1, 0.5)];
+    let mut tall = flexed(column);
+    tall.size[1] = px(100.);
+    boxes(
+        tall,
+        halves(),
+        [
+            [0., 0., 320., 100.],
+            [0., 0., 320., 50.],
+            [0., 50., 320., 50.],
+        ],
+    );
+    boxes(
+        flexed(column),
+        halves(),
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 320., 16.],
+            [0., 16., 320., 16.],
+        ],
+    );
+    let mut around = style(Display::Block);
+    around.position = Position::Absolute;
+    let [first, last] = shares().map(text);
+    assert_boxes(
+        node(
+            BoxStyle {
+                position: Position::Relative,
+                ..style(Display::Block)
+            },
+            vec![node(around, vec![node(wrapping, vec![first, last])])],
+        ),
+        &[
+            [0., 0., 320., 0.],
+            [0., 0., 320., 32.],
+            [0., 0., 320., 32.],
+            [0., 0., 186.65625, 32.],
+            [186.65625, 0., 133.328125, 32.],
+        ],
     );
 }

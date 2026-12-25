@@ -75,6 +75,10 @@ pub(crate) fn viewport_admit(
                     }
                     (TypeKind::Number, "number or number?")
                 }
+                Some(Field::Segments) => {
+                    segment_order(plan, field.ty).map_err(|why| (row.name, why))?;
+                    continue;
+                }
                 None if name == "screenReader" => (TypeKind::String, "string"),
                 None if matches!(name, "accessibilityTextSize" | "arrangementAvailable") => {
                     (TypeKind::Bool, "bool")
@@ -137,6 +141,31 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
         || gated
 }
 
+/// A sampled frame's numbers in the order of the declared record's fields.
+fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<Vec<usize>> {
+    let list = plan.type_(ty);
+    let remedy = "Declare viewport.segments as a list of records with at least one number field named x, y, width or height.";
+    let record = list
+        .elem
+        .filter(|_| list.kind == TypeKind::List)
+        .map(|id| plan.type_(id))
+        .filter(|record| record.kind == TypeKind::Record && !record.fields.is_empty())
+        .ok_or(remedy)?;
+    record
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            let name = plan.str(field.name);
+            topology::FRAME
+                .iter()
+                .position(|&key| key == name)
+                .filter(|_| plan.type_(field.ty).kind == TypeKind::Number)
+                .ok_or_else(|| format!("Invalid viewport.segments field `{name}`. {remedy}"))
+        })
+        .collect()
+}
+
 fn constant_field(name: &str) -> bool {
     matches!(
         name,
@@ -190,6 +219,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
         let field = plan.field(id);
         let name = plan.str(field.name);
         let (sample, default) = match (name, plan.type_(field.ty).kind) {
+            (exact_plan::page::KEYBOARD, TypeKind::String) => (crate::shortcuts::KEYBOARD, "''"),
             ("platform", TypeKind::String) => ("'web'", "'web'"),
             ("visibilityState", TypeKind::String) => ("document.visibilityState", "'visible'"),
             ("navigationType", TypeKind::String) => (
@@ -283,6 +313,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         all
     };
     let baked = exact_plan_analysis::viewport::Viewport::default();
+    let mut segments = Vec::new();
     let optional_density = plan
         .type_(row.ty)
         .fields
@@ -295,12 +326,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let default = |name: &str| match name {
         // Browsers have no native accessibility text categories.
         "accessibilityTextSize" | "arrangementAvailable" => Ok("false".to_owned()),
+        "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
         _ => value(&baked.field(name).expect("admitted viewport fact")),
     };
     for f in plan.type_(row.ty).fields.iter() {
-        let name = plan.str(plan.field(f).name);
+        let field = plan.field(f);
+        let name = plan.str(field.name);
         names.push(name);
         if constant_field(name) {
             values.push(default(name)?);
@@ -309,7 +342,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let sample = viewport_sample(name).ok_or_else(|| {
             format!("viewport.{name} is not provided on the web yet; use width, height or pointer")
         })?;
-        let read = if projected && reads.reads(name) {
+        let mut read = if projected && reads.reads(name) {
             let index = sampled_fields(all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
@@ -319,6 +352,13 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         } else {
             sample
         };
+        if name == "segments" {
+            segments = segment_order(plan, field.ty)?;
+            if reads.reads(name) {
+                let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
+                read = format!("({read}).map(s=>[{fields}])");
+            }
+        }
         values.push(read);
     }
     let mut keys = Vec::new();
@@ -378,7 +418,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }
             _ => match Field::named(name) {
-                Some(field) => field.valid("n"),
+                Some(field) => field.valid("n", segments.iter().copied()),
                 None => continue,
             },
         };
@@ -394,6 +434,17 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     Ok(format!(
         "{{platform:{{read:{inputs}=>[{body}],key:v=>{key},valid:v=>{validation}}},value:{initial},enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}"
     ))
+}
+
+/// Resize can queue a frame before the outgoing panes report their scrolls.
+/// Requeue the same callback so a pending pageshow still refreshes the viewport.
+pub(crate) fn order_scroll(plan: &Plan, runtime: &mut String) -> Checked<&'static str> {
+    if sampled_fields(plan.viewport_reads()).next().is_none() {
+        return Ok("");
+    }
+    runtime.after("platformFrame=requestAnimationFrame(", "viewportUpdate=")?;
+    runtime.push_str("let viewportUpdate;function viewportAfterScroll(){if(platformFrame!==null){cancelAnimationFrame(platformFrame);platformFrame=requestAnimationFrame(viewportUpdate)}}");
+    Ok("viewportAfterScroll()")
 }
 
 pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String> {
@@ -451,7 +502,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         );
     }
     let pointer = crate::viewport_pointer::subscriber(plan, read_fields);
-    let resize = read_fields.reads("width") || read_fields.reads("height");
+    let resize =
+        read_fields.reads("width") || read_fields.reads("height") || read_fields.reads("segments");
     let scalar_resize = resize && !projected && !gated;
     runtime.push_str(&platform_helpers(
         PLATFORM_RUNTIME,
@@ -725,7 +777,7 @@ function platformRead(row){/*platform.sample*/return row.platform.read();}
 function platformReplay(){/*platform.turn-facts*/for(const i of platformRows){const row=resources[i];/*platform.replay*/row.platform.sequence=platformSequence;if(row.enabled)row.value=row.platform.observed;}}
 function platformGate(row,force){const enabled=row.gate();if(enabled&&(!row.enabled||force)){/*platform.gate-read*/if(row.platform.valid(value)){/*platform.gate*//*platform.gate-dirty*/row.platform.observed=value;}}if(enabled)row.value=row.platform.observed;row.enabled=enabled;row.pending=false;row.active=null;}
 
-const platformRows=resources.map((row,index)=>({row,index})).filter(({row})=>row.platform).map(({index})=>index)/*platform.indices*/,platformLatest=new Map(),platformAttempted=new Map();
+const platformRows=resources.flatMap((row,index)=>row.platform?index:[])/*platform.indices*/,platformLatest=new Map(),platformAttempted=new Map();
 for(const i of platformRows){const row=resources[i];row.platform.observed=row.value;row.platform.sequence=0;platformLatest.set(i,row.value);platformAttempted.set(i,row.platform.key(row.value));}
 const platformCapability=Object.freeze({session,generation,owner,ticket:++ticket,kind:'Subscription'}),platformEntry={platform:true,capability:platformCapability,status:'Subscribed',get sequence(){return resources[platformRows[0]].platform.sequence;}};book.set(platformCapability,platformEntry);/*platform.capability*/
 function platformDeliver(entry,reply){if(!r.isConnected)platformRetire();if(hidden||entry.status!=='Subscribed')return 'OwnerGone';if(!Number.isSafeInteger(reply.sequence)||reply.sequence<=entry.sequence)return 'StaleSequence';if(!Array.isArray(reply.values)||reply.values.some(v=>!Array.isArray(v)||v.length!==2||/*platform.index-invalid*/))return 'WrongResource';if(reply.values.some(([i,v])=>!resources[i].platform.valid(v)))return 'Shape';if(!reply.values.length&&!reply.first)return 'Accepted';platformSequence=Math.max(platformSequence,reply.sequence);for(const [i,value]of reply.values){platformLatest.set(i,value.slice());platformAttempted.set(i,resources[i].platform.key(value));}return turn(()=>{});}

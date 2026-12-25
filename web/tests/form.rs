@@ -247,6 +247,39 @@ fn a_cold_fieldset_records_submission_only_in_its_first_legend() {
 }
 
 #[test]
+fn conditional_input_types_are_checked_before_static_and_live_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, action, button) in [
+        ("static", "", ""),
+        (
+            "live",
+            "  action flip:\n    flag = !flag\n",
+            "      button \"Flip\" press=flip",
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state flag = false
+{action}  view:
+    column:
+      input type=(flag ? "email" : "number") aria-label="Entry"
+{button}
+"#
+        );
+        let app = derived_fixture(dir.path(), name, &source);
+        let result = build(&options(&app, &app.join("out"), false));
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.range.is_some() && d.message.contains("text or password")),
+            "{name}: {:?}",
+            result.findings
+        );
+    }
+}
+
+#[test]
 fn disabled_group_diagnostics_agree_before_projection() {
     let dir = tempfile::tempdir().unwrap();
     let check = |name: &str, body: &str, fix: &str| {
@@ -606,7 +639,7 @@ component App
     let template = std::fs::read_to_string(out.join(template.trim_start_matches('/'))).unwrap();
     assert!(template.contains(DESCRIPTION));
     let home = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(inline_script(&home).is_empty());
+    assert_eq!(inline_script(&home), include_str!("../src/back-reload.js"));
 
     let full_out = app.join("full");
     let full = build_with_cold_entries(&options(app, &full_out, false), ColdEntries::Full);
@@ -682,7 +715,7 @@ fn turns_name_every_refused_operation_on_the_same_node() {
   action change
     n = n + 1
   view
-    button press=change aria-label=formatDecimal(n, 0) aria-pressed=((calendarDiff(n.toString(), "2024-01-01", "years") ?? 0) > 0)
+    button press=change aria-label=formatDecimal(n, 0) aria-description=formatDecimal(n, 1)
       text "Change"
 "#,
     )
@@ -690,14 +723,13 @@ fn turns_name_every_refused_operation_on_the_same_node() {
     let out = app.join("web");
     let result = build(&options(app, &out, false));
     assert_eq!(result.exit_code, 1, "{:#?}", result.findings);
-    let reasons: Vec<_> = result.findings.iter().map(|d| d.message.as_str()).collect();
-    for name in ["FormatDecimal", "CalendarDiff"] {
-        assert!(
-            reasons
-                .iter()
-                .any(|reason| reason.contains(&format!("resource standard function:{name}"))),
-            "{reasons:?}"
-        );
+    let refused = "resource standard function:FormatDecimal";
+    let refusals = result.findings.iter().filter(|d| d.message == refused);
+    let owners: Vec<_> = refusals.filter_map(|d| d.actual.as_deref()).collect();
+    for name in ["aria-label", "aria-description"] {
+        let owner = format!("prop `{name}` ");
+        let found = owners.iter().any(|actual| actual.starts_with(&owner));
+        assert!(found, "{name}: {:#?}", result.findings);
     }
     assert!(!out.exists());
 }

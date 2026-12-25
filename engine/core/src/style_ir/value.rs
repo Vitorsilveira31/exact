@@ -87,7 +87,7 @@ pub enum StyleValue {
     /// A separator painted inside the box without taking space from its children.
     OverlayWidth(u32),
     /// A template in the session layout driver’s selected table.
-    GridColumns(u32),
+    GridTracks(u32),
     Integer(u32),
     Inset(InsetLength),
     Em(u32),
@@ -108,6 +108,9 @@ pub enum StyleValue {
 impl StyleValue {
     /// An implied declaration that wins the cascade without supplying an alignment.
     pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
+
+    /// `-exact-system` on a gap.
+    pub const SYSTEM_GAP: Self = Self::Keyword(1);
 
     pub fn math_input(self) -> Option<(u32, f64)> {
         match self {

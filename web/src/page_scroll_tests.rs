@@ -121,180 +121,77 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     let badges = "      Badge(label=\"A\")\n      Badge(label=\"B\")\n";
     let badge = "\ncomponent Badge(label: string):\n  view:\n    row:\n      text label\n";
     let tall = "        column height=\"50%\":\n          text \"Half\"\n";
-    for (root, before, words, inside, after, reason) in [
-        (
-            full,
-            "",
-            "document=(n == 0)",
-            "",
-            "",
-            "`document` is written",
-        ),
-        (
-            full,
-            "",
-            "document refresh=hear",
-            "",
-            "",
-            "reports no `refresh`",
-        ),
-        (
-            full,
-            "",
-            "document overflow-x=\"auto\"",
-            "",
-            "",
-            "up and down",
-        ),
-        ("height=300", "", "document", "", "", "fills the window"),
-        (
-            "height=\"100%\" padding=20",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" transform=\"translate(0px, 40px)\"",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" aspect-ratio=\"2 / 1\"",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" flex-direction=\"row\"",
-            header,
-            "document",
-            "",
-            "",
-            "write `column`",
-        ),
-        (
-            full,
-            "",
-            "document aspect-ratio=\"2 / 1\"",
-            "",
-            "",
-            "as tall as its content",
-        ),
-        (
-            full,
-            &header.replace("header", "header order=1"),
-            "document",
-            "",
-            "",
-            "leave out `order`",
-        ),
-        (
-            full,
-            "",
-            "document position=\"absolute\" inset=0",
-            "",
-            "",
-            "on a box around the page's scroller",
-        ),
-        (
-            full,
-            "",
-            "document position=\"relative\" inset-block-start=-48",
-            "",
-            "",
-            "on a box around the page's scroller",
-        ),
-        (full, bar, "document", "", "", "would scroll away"),
-        (
-            full,
-            &bar.replace("row", "row position=(n == 1 ? \"fixed\" : \"static\")"),
-            "document",
-            "",
-            "",
-            "would scroll away",
-        ),
-        (full, "", "document", "", bar, "would scroll away"),
-        (full, badges, "document", "", badge, "would scroll away"),
-        (
-            full,
-            header,
-            "document",
-            &badges.replace("      B", "        B"),
-            &badge.replace("row", "row position=\"sticky\" top=0"),
-            "hide under the page's `header`",
-        ),
-        (full, "", "document", tall, "", "height in percent"),
-        (
-            full,
-            "",
-            "document",
-            "        Badge(label=\"A\")\n        Badge(label=\"B\")\n",
-            &badge.replace(
-                "row",
-                "row min-height=(label == \"A\" ? \"50%\" : \"auto\")",
-            ),
-            "height in percent",
-        ),
-        (
-            full,
-            "",
-            "document overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
-            "",
-            "",
-            "up and down",
-        ),
-        (
-            full,
-            "",
-            "document scroll-restoration=\"manual\"",
-            "",
-            "",
-            "belongs to the browser's history",
-        ),
-        (
-            "height=\"100%\" margin-left=16",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            full,
-            "",
-            "document width=\"100%\" padding=16",
-            "",
-            "",
-            "wider than the window",
-        ),
-        (
-            full,
-            "",
-            "document min-width=600",
-            "",
-            "",
-            "wider than the window",
-        ),
-        (
-            "height=\"100%\" align-items=\"flex-start\"",
-            "",
-            "document min-width=\"100%\"",
-            "",
-            "",
-            "wider than the window",
-        ),
-    ] {
-        let source = page(root, before, words, inside, after);
+    let refused = |source: String, reason: &str| {
         let error = publish(&source, false).expect_err(&source);
         assert!(error.contains(reason), "{source}\n{error}");
         assert!(error.contains("web.static-required"), "{error}");
+    };
+    let scroll = |attrs: &str, reason| {
+        let words = format!("document{attrs}");
+        refused(page(full, "", &words, "", ""), reason);
+    };
+    scroll("=(n == 0)", "`document` is written");
+    scroll(" refresh=hear", "reports no `refresh`");
+    scroll(" overflow-x=\"auto\"", "up and down");
+    scroll(
+        " overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
+        "up and down",
+    );
+    scroll(" aspect-ratio=\"2 / 1\"", "as tall as its content");
+    scroll(
+        " scroll-restoration=\"manual\"",
+        "belongs to the browser's history",
+    );
+    for width in [" width=\"100%\" padding=16", " min-width=600"] {
+        scroll(width, "wider than the window");
+    }
+    for position in [
+        " position=\"absolute\" inset=0",
+        " position=\"relative\" inset-block-start=-48",
+    ] {
+        scroll(position, "on a box around the page's scroller");
+    }
+    let surrounding =
+        |root: &str, before: &str, after: &str| page(root, before, "document", "", after);
+    for style in [
+        "padding=20",
+        "transform=\"translate(0px, 40px)\"",
+        "aspect-ratio=\"2 / 1\"",
+        "margin-left=16",
+    ] {
+        let root = format!("{full} {style}");
+        refused(
+            surrounding(&root, "", ""),
+            "move the other styles into the scroller",
+        );
+    }
+    refused(surrounding("height=300", "", ""), "fills the window");
+    let row = format!("{full} flex-direction=\"row\"");
+    refused(surrounding(&row, header, ""), "write `column`");
+    let ordered = header.replace("header", "header order=1");
+    refused(surrounding(full, &ordered, ""), "leave out `order`");
+    let narrow_root = format!("{full} align-items=\"flex-start\"");
+    refused(
+        page(&narrow_root, "", "document min-width=\"100%\"", "", ""),
+        "wider than the window",
+    );
+
+    let moving = bar.replace("row", "row position=(n == 1 ? \"fixed\" : \"static\")");
+    for (before, after) in [(bar, ""), (&moving[..], ""), ("", bar), (badges, badge)] {
+        refused(surrounding(full, before, after), "would scroll away");
+    }
+    let inside = badges.replace("      B", "        B");
+    let sticky = badge.replace("row", "row position=\"sticky\" top=0");
+    refused(
+        page(full, header, "document", &inside, &sticky),
+        "hide under the page's `header`",
+    );
+    let percent = badge.replace(
+        "row",
+        "row min-height=(label == \"A\" ? \"50%\" : \"auto\")",
+    );
+    for (body, extra) in [(tall, ""), (inside.as_str(), percent.as_str())] {
+        refused(page(full, "", "document", body, extra), "height in percent");
     }
     let half = page(
         full,
@@ -380,7 +277,12 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
     let tabs = |style: &str| {
         format!("{shell}      row role=\"tablist\":\n        button \"Home\" role=\"tab\" aria-controls=\"panel-home\" aria-selected=(nav.tab == \"home\") press=pick(\"home\")\n        button \"Other\" role=\"tab\" aria-controls=\"panel-other\" aria-selected=(nav.tab == \"other\") press=pick(\"other\")\n      for t in nav.tabs key=t.name:\n        column role=\"tabpanel\" id=`panel-${{t.name}}`{style}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
     };
+    let declared = |root: &str| {
+        format!("routes nav:\n  home \"/\" split Home width=280 minWidth=600 empty=Nothing render=build:\n    far \"/far\" Far render=build\n  notfound Nothing render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  view:\n    main:\n      button \"Go\" press=go\n      outlet\ncomponent Home:\n  view:\n    column{root}:\n      text \"Home\"\ncomponent Far:\n  view:\n    column{root}:\n      text \"Far\"\ncomponent Nothing:\n  view:\n    column{root}:\n      text \"Nothing\"\n")
+    };
     for (source, flows) in [
+        (declared(""), true),
+        (declared(" position=\"absolute\""), false),
         (stack("column"), true),
         (stack("column position=\"relative\""), true),
         (
@@ -392,12 +294,22 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (table, false),
         (
             stack("column navigationSplit=(e.name == \"home\" ? \"280\" : \"none\")"),
-            false,
+            true,
         ),
         (literal(""), true),
         (literal(" position=\"absolute\""), false),
         (tabs(" position=\"absolute\""), false),
         (tabs(""), true),
+        (stack("column inert=(e.name == \"home\")"), true),
+        // Elements without styles of their own.
+        (declared("").replace("    column:", "    section:"), true),
+        (stack("section"), true),
+        (tabs("").replace("column role", "section role"), true),
+        (stack("column overflow=\"hidden\""), true),
+        // These can have a scroll bar.
+        (stack("scroll max-height=400"), true),
+        (declared(" overflow-y=\"auto\""), true),
+        (tabs(" overflow-y=\"auto\""), true),
     ] {
         for development in [false, true] {
             let (_dir, mut build) = crate::regressions_tests::fixture(&source);
@@ -408,11 +320,32 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
                     .values()
                     .any(|file| String::from_utf8_lossy(file).contains(text))
             };
-            for part in ["r._nav!==nav", "node.style.cssText+=node._box"] {
-                assert_eq!(found(part), flows, "{part}: {source}");
+            // A page that stays visible while it is covered may not hold a size of its own.
+            let below = ["navigationPresentation", "navigationSplit", " split "];
+            let below = below.iter().any(|name| source.contains(name));
+            // Only without these does `inert` mean that a page is covered.
+            let inert = source.contains(" inert=");
+            let scrolls = source.contains("  scroll ") || source.contains("overflow-y");
+            for (part, expected) in [
+                ("n._box=';", flows),
+                ("if(!n.inert)", flows && !below && !inert),
+                ("style:row._attrs.style+node._box", flows),
+                ("--exact-page-w", flows && below),
+                ("?';scrollbar-width:none':''", scrolls && !below),
+                ("?';--exact-page-bars:0':''", scrolls && below),
+                ("{scrollbar-width:none!important}", scrolls && below),
+            ] {
+                assert_eq!(found(part), expected, "{part}: {source}");
             }
-            let modal = source.contains("navigationPresentation");
-            assert_eq!(found("--exact-page-w"), modal, "{source}");
+            // A row without a style would keep the held size after its page returns.
+            for file in site.files.values().filter(|_| flows) {
+                for row in String::from_utf8_lossy(file).split("{tag:").skip(1) {
+                    let attrs = &row[..row.find('}').unwrap()];
+                    let page = ["'data-route-pane':", "'data-route-top':"];
+                    let page = page.iter().any(|mark| attrs.contains(mark));
+                    assert!(!page || attrs.contains("style:"), "{attrs}: {source}");
+                }
+            }
         }
     }
 }

@@ -99,8 +99,7 @@ pub fn compile_assert_plan(
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
-        parent_bounded_column: false,
-        parent_stacks: true,
+        parents: crate::scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
         sizing_titles: None,
@@ -123,7 +122,7 @@ pub fn compile_assert_plan(
         locale: None,
         sets_locale: false,
         format: None,
-        narrow_weekdays: false,
+        date_fields: Default::default(),
         texts_used: Default::default(),
         profile: Profile::Web,
         control_parts: Vec::new(),
@@ -168,7 +167,7 @@ pub fn compile_assert_plan(
         return Err(errors);
     }
 
-    if l.locale.is_some() || matches!(l.format, Some(Some(_))) {
+    if l.locale.is_some() || l.format.is_some() {
         l.bake_texts().map_err(|e| vec![e])?;
     }
 
@@ -283,8 +282,7 @@ pub fn compile_route_pages_plan(
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
-        parent_bounded_column: false,
-        parent_stacks: true,
+        parents: crate::scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
         sizing_titles: None,
@@ -307,7 +305,7 @@ pub fn compile_route_pages_plan(
         locale: None,
         sets_locale: false,
         format: None,
-        narrow_weekdays: false,
+        date_fields: Default::default(),
         texts_used: Default::default(),
         profile: Profile::Web,
         control_parts: Vec::new(),
@@ -340,7 +338,7 @@ pub fn compile_route_pages_plan(
         return Err(errors);
     }
 
-    if l.locale.is_some() || matches!(l.format, Some(Some(_))) {
+    if l.locale.is_some() || l.format.is_some() {
         l.bake_texts().map_err(|e| vec![e])?;
     }
 

@@ -22,7 +22,7 @@ fn compare([fast, full]: &mut [Session; 2]) {
     state.force_whole = true;
 }
 
-fn compare_scene([fast, full]: [&mut Session; 2]) {
+pub(super) fn compare_scene([fast, full]: [&mut Session; 2]) {
     let (a, b) = (fast.reader(), full.reader());
     assert_eq!(a.len(), b.len());
     assert_eq!(a.epoch(), b.epoch());

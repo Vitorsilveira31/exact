@@ -30,6 +30,10 @@ pub(crate) const SHARE_TARGET: Id = warning(
     "web.share-target-get",
     "The web share target accepts text fields over GET",
 );
+pub(crate) const REPEATED_SHEET: Id = warning(
+    "web.repeated-sheet",
+    "The route already declares this sheet",
+);
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
 pub(crate) const REPEATED: Id = error(

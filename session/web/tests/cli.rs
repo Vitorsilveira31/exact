@@ -771,3 +771,41 @@ fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint()
     assert_eq!(engine["geometry"]["status"], "unsupported");
     assert!(engine["geometry"].get("nodes").is_none());
 }
+
+#[test]
+fn inspect_web_keeps_the_header_in_the_page_and_reports_the_row_layout() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"List","app":{"id":"org.exact.list","name":"List"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    main navigationBack="back":
+      column navigationKey="0" navigationBar="auto":
+        header testId="title":
+          h1 "Home"
+        list listStyle="inset-grouped":
+          section:
+            row testId="meaning":
+              text "Meaning"
+              text "Cat"
+"#,
+    )
+    .unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    let opened = exact(app, &["open", "web", "/"]).unwrap();
+    assert_eq!(opened["verdict"], "pass", "{opened}");
+    for (id, layout) in [("meaning", "value-row"), ("title", "custom")] {
+        let reply = exact(app, &["inspect", "web", id]).unwrap();
+        let p = &reply["result"]["presentation"];
+        assert_eq!(p["layout"], layout, "{reply}");
+        assert_eq!(p["presenter"], "DOM");
+    }
+}

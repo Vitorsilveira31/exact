@@ -165,9 +165,9 @@ fn holds_mark(plan: &Plan) -> bool {
         .any(|s| marks.iter().any(|mark| s.contains(mark)))
 }
 
-/// Whether the split's weight is all that keeps an unsplit app off it. The split opens a route
-/// without a parent as a tab, and the router opens it on the first root, so an app with such a
-/// route gets no waiver. Neither does one whose visit the split cannot see.
+/// Whether the split's weight is all that keeps an unsplit app off it. An app with a route that has
+/// neither a parent nor `tab` gets no waiver: how the split opens such a route is tried only in
+/// apps above the weight. Neither does an app whose visit the split cannot see.
 pub(crate) fn only_weight(plan: &Plan) -> bool {
     !(holds_mark(plan) || routes::loose_root(plan) || relays_move(plan))
         && blockers(plan) == [WEIGHT]
@@ -499,6 +499,7 @@ fn split_tx(
             )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
+            outcome.file_mask |= rows.file_mask;
             if rows.has_artwork() {
                 artwork.insert(name.clone());
             }
@@ -507,7 +508,11 @@ fn split_tx(
             if facts.expr_finite.get() && !common_bound.contains("finite") {
                 crate::expr::Helper::Finite.require(&selected_plan);
             }
-            helpers.push_str(&facts.expr_helpers.get().definitions(false, false)?);
+            helpers.push_str(&facts.expr_helpers.get().definitions(
+                &selected_plan,
+                false,
+                false,
+            )?);
             let derives: String = facts
                 .derive_functions
                 .borrow()
@@ -515,6 +520,10 @@ fn split_tx(
                 .map(String::as_str)
                 .collect();
             let view_code = shapes.runtime(reached_len, true) + &local.view_functions.take();
+            let fns = crate::expr::fns::definitions(
+                &selected_plan,
+                &[&helpers, &derives, &mut_install, &view_code, &view_expr],
+            );
             let row_tables = crate::markup::row::tables(&mut local);
             let tables = local.member_tables.as_deref().unwrap_or_default();
             let css_pairs = local
@@ -533,7 +542,7 @@ fn split_tx(
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));

@@ -9,6 +9,11 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("local-action-calls-an-action-prop", super::STEPPER),
     ("uses-read-an-inject", injects::BADGES),
     ("injected-action-through-wrappers", injects::CHOICES),
+    ("uses-omit-a-callback", super::OPTIONAL),
+    (
+        "merged-button-names-its-children",
+        super::repeated_children::MERGED,
+    ),
     (
         "uses-set-aria-state-from-a-bool-prop",
         r#"component App:

@@ -15,7 +15,12 @@ const PAGES: usize = 3;
 
 impl Window {
     fn open(source: &str, scale: u32) -> Self {
+        Self::launch(source, scale, None)
+    }
+
+    fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
         let plan = contract::compile(source).unwrap();
+        let settings = settings::open(&plan, || data.map(Into::into).ok_or("no home".into()));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();
         let waker = Arc::new(Signal(wake)).into();
@@ -32,6 +37,7 @@ impl Window {
             scale: 1,
             whole: true,
             drain_on_close: false,
+            settings,
             system: Default::default(),
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
@@ -172,7 +178,11 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
 
 #[test]
 fn seeded_a_click_repaints_its_button_alone() {
-    let mut window = Window::open(CARDS, ONE);
+    let source = CARDS.replace(
+        "action like\n    liked = !liked",
+        "action like(e: MouseEvent)\n    liked = e.offsetX == 22 && e.offsetY == 12 && e.detail == 1",
+    );
+    let mut window = Window::open(&source, ONE);
     assert_eq!(window.pixel(12, 20), 0xdddddd);
     window.host.press(30., 20., true);
     window.host.press(30., 20., false);
@@ -325,4 +335,84 @@ fn seeded_input_belongs_to_the_page_on_display() {
     assert!(!liked(&window.host));
     window.host.turn().unwrap();
     assert!(liked(&window.host));
+}
+
+#[test]
+fn seeded_click_count_belongs_to_a_completed_target() {
+    let source = FORM
+        .replace("action first", "action first(e: MouseEvent)")
+        .replace("action second", "action second(e: MouseEvent)");
+    let mut window = Window::open(&source, ONE);
+    let (tx, rx) = mpsc::channel();
+    let host = &mut window.host;
+    let worker = std::mem::replace(&mut host.input, tx);
+    for (down, up) in [
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (61., 61.),
+        (61., 58.),
+        (61., 61.),
+    ] {
+        host.press(down, 40., true);
+        host.press(up, 40., false);
+    }
+    host.input = worker;
+    let counts: Vec<_> = rx
+        .try_iter()
+        .filter_map(|a| match a {
+            Action::Click(_, release) => Some(release.detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2, 3, 4, 1, 1]);
+}
+
+#[test]
+fn seeded_click_in_a_scrolled_page() {
+    let source = FORM.replace(
+        "action note\n    noted = true",
+        "action note(e: MouseEvent)\n    noted = e.offsetY == 15 && e.clientY == 205",
+    );
+    let mut window = Window::open(&source, ONE);
+    window.host.scroll_by(10., 100., Amount::Pixels(2000.));
+    window.paint();
+    window.click(10., 205.);
+    assert!(window
+        .host
+        .frame
+        .controls
+        .iter()
+        .any(|c| c.title == "Noted just now"));
+}
+
+#[test]
+fn seeded_a_read_only_window_announces_that_settings_will_not_be_saved() {
+    let source = CARDS.replace("liked = false", "liked = false persist");
+    let data = tempfile::tempdir().unwrap();
+    let first = Window::launch(&source, ONE, Some(data.path()));
+    assert_eq!(first.host.title(), "Test");
+    assert_eq!(first.host.accessible_window().label(), Some("Test"));
+    let warning = "Settings won’t be saved in this window";
+    for dir in [Some(data.path()), None] {
+        let other = Window::launch(&source, ONE, dir);
+        assert_eq!(other.host.title(), warning);
+        assert_eq!(other.host.accessible_window().label(), Some(warning));
+    }
+}
+
+#[test]
+fn seeded_a_relaunched_window_paints_the_saved_state_first() {
+    let source = CARDS.replace("liked = false", "liked = false persist");
+    assert_ne!(source, CARDS);
+    let data = tempfile::tempdir().unwrap();
+    let mut window = Window::launch(&source, ONE, Some(data.path()));
+    let plain = window.pixel(38, 10);
+    window.click(38., 20.);
+    let liked = window.pixel(38, 10);
+    assert_ne!(plain, liked);
+    drop(window);
+    let window = Window::launch(&source, ONE, Some(data.path()));
+    assert_eq!(window.pixel(38, 10), liked);
 }

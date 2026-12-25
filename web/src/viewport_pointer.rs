@@ -139,7 +139,10 @@ fn declaration(
         crate::preview::grid_display(text)
     } else {
         let tag = crate::projection::props::direct(plan, site as usize, PropId::SemanticTag);
-        styles::implied_margin(tag.unwrap_or(""), style, text)
+        // Media rules are emitted before the editor sites have been collected.
+        let gutter = styles::gutter_side(style)
+            && crate::expr::dataset::block_handles(plan, site as usize).ok()?;
+        styles::element_spacing(tag.unwrap_or(""), style, text, gutter)
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;

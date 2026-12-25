@@ -826,7 +826,7 @@ impl Active {
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
-            + &helpers.definitions(census.development, false)?
+            + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
 }
@@ -938,6 +938,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
 }
 
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
+}
+
 // A prop can name a visit from outside a route-name guard. Resolve each
 // item in the arm that declares its expression, including in a derive.
 pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
@@ -997,6 +1004,8 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 
 #[derive(Default)]
 pub(crate) struct Reached {
+    /// Every code body that the page can evaluate.
+    pub(crate) codes: Vec<Code>,
     pub(crate) slots: Vec<u32>,
     pub(crate) top: bool,
     pub(crate) alias_top: bool,
@@ -1181,6 +1190,10 @@ fn reach(plan: &Plan) -> Reached {
         }
         pending.extend_from_slice(inputs);
     });
+    let bodies = plan.facts.bodies.take();
+    let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
+    result.codes = walked.map(|(code, _)| *code).collect();
+    plan.facts.bodies.set(bodies);
     result.stack |= result.alias_top;
     result.slots = slots
         .into_iter()
@@ -1229,9 +1242,8 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        if !plan.mutation_failures.is_empty() {
-            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
+        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
+        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }
@@ -1297,34 +1309,72 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
 }
 
-fn can_hold_focus(plan: &Plan) -> bool {
+pub(crate) fn takes_focus(plan: &Plan) -> bool {
+    any_focusable(plan, |_| true)
+}
+
+pub(crate) fn focusable(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
     use NodeType::*;
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+    ) || crate::plan::bindings(plan, node).any(|b| {
+        b.kind == BindingKind::Prop
+            && match PropId::from_wire(b.id) {
+                Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                _ => false,
+            }
+    }) || crate::projection::props::dialog(plan, node)
+        || crate::press_keys::can_stop(plan, site)
+}
+
+/// Whether an element that can hold focus also passes `test`.
+fn any_focusable(plan: &Plan, test: impl Fn(&exact_plan::NodesRow) -> bool) -> bool {
+    plan.nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| crate::regions::emitted_node(plan, n))
+        .any(|(site, node)| focusable(plan, site, &node) && test(&node))
+}
+
+/// Whether an update can move an element that can hold focus. Placement compares siblings from
+/// the first, so an element keeps its place while it and its ancestors come before every row.
+/// A fragment has its style sheet before the root, so the first update moves the root.
+fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
+    let moves = |node: &exact_plan::NodesRow| {
+        node.arm.is_some() || plan.rows_before(node.parent, node.order)
+    };
     // Navigation can give a pane, heading or fragment target a tab index.
     plan.router.is_some()
-        || plan
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| crate::regions::emitted_node(plan, n))
-            .any(|(site, node)| {
-                matches!(
-                    NodeType::from_wire(node.node_type),
-                    Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
-                ) || crate::plan::bindings(plan, &node).any(|b| {
-                    b.kind == BindingKind::Prop
-                        && match PropId::from_wire(b.id) {
-                            Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
-                            Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
-                            _ => false,
-                        }
-                }) || crate::projection::props::dialog(plan, &node)
-            })
+        || any_focusable(plan, |node| {
+            embedded
+                || moves(node)
+                || exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                    .into_iter()
+                    .any(|id| moves(&plan.node(id)))
+        })
         || crate::route_scroll::scrolls(plan)
 }
 
+/// Gives the patcher of a page whose lists change the walk that leaves a focused row in place.
+pub(crate) fn keep_focused_row(
+    plan: &Plan,
+    embedded: bool,
+    patch: &mut String,
+) -> Result<(), String> {
+    use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
+    if focus_placement(plan, embedded) {
+        patch.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
+        patch.after("let node=old.get(row.key);", "const fresh=!node;")?;
+        patch.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
+    }
+    Ok(())
+}
+
 /// A new key can replace a row even when the list itself is constant.
-pub(crate) fn focus_placement(plan: &Plan) -> bool {
-    if plan.regions.is_empty() || !can_hold_focus(plan) {
+pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
+    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
         return false;
     }
     let mut changes = false;

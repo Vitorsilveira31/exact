@@ -5,7 +5,7 @@ use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -99,8 +99,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Multiple => Attribute("multiple", Printer::Presence, Target::Input),
         P::TabIndex => Attribute("tabindex", Printer::Number, Target::Any),
         P::AccessibilityHeadingLevel => Attribute("aria-level", Printer::Number, Target::Any),
-        P::AccessibilityPosInSet => Attribute("aria-posinset", Printer::Number, Target::Any),
-        P::AccessibilitySetSize => Attribute("aria-setsize", Printer::Number, Target::Any),
+        P::AccessibilityMultiSelectable | P::AccessibilityReadOnly =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Boolean, Target::Any),
+        P::AccessibilityRoleDescription => Attribute(id.widget_aria().unwrap().name, Printer::String, Target::Any),
+        P::AccessibilityPosInSet | P::AccessibilitySetSize | P::AccessibilityRowCount |
+        P::AccessibilityColCount | P::AccessibilityRowIndex | P::AccessibilityColIndex =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Number, Target::Any),
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
@@ -207,7 +211,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TabBarMinimize => Inert("the browser draws the authored tabs without a native tab bar"),
         P::NavigationBar => Inert("the browser presents the author's header, not a platform navigation bar"),
         P::NavigationScroll => Inert("the browser scrolls the author's document; no platform bar follows this scroller"),
-        P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
+        P::DisabledStyled => Elsewhere("a plain button without this mark takes a dimming rule while it is disabled"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
         P::Scope => Attribute("scope", Printer::String, Target::Html(&["th"])),
         P::ColSpan => Attribute("colspan", Printer::Number, cell),
@@ -282,6 +286,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser owns native scroll and indicator adjustment"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
@@ -292,11 +297,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
+        P::AccessibilityDefaultFocus |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -321,6 +327,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
                 || binding.id == PropId::GlassGroup as u16
+                || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
@@ -371,13 +378,14 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
-    use exact_kernel_style::NodeType;
     paint_parts::is_material(binding)
         || binding.kind == exact_plan::BindingKind::Prop
-            && matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::SvgFilter | NodeType::SvgFe)
-            )
+            && (PropId::from_wire(binding.id)
+                .is_some_and(|id| id == PropId::AccessibilityRole || id.widget_aria().is_some())
+                || matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::SvgFilter | NodeType::SvgFe)
+                ))
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -396,7 +404,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
+            node.node_type == NodeType::Image as u8
                 && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
                     .any(|code| crate::active::depends(plan, code))
                 || crate::plan::bindings(plan, &node).any(|b| {
@@ -472,32 +480,7 @@ pub(crate) fn attribute(
         return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
-        let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
-            value
-                .as_str()
-                .ok_or("dataset needs a record of text values")?,
-        )
-        .map_err(|_| "dataset needs a record of text values")?;
-        let mut out = String::new();
-        for (word, value) in data {
-            if contract_lower::part_colors::property(&word).is_some() {
-                continue;
-            }
-            let name = if word == "exact-gesture" {
-                "data-exact-gesture".into()
-            } else {
-                data_name(&word)?
-            };
-            if let Some(plan) = plan {
-                part_rule(plan, &name, &value)?;
-            }
-            if value.contains('\0') {
-                return Err(format!("{name} needs text without NUL"));
-            }
-            let escaped = super::escape(&value).replace('\r', "&#13;");
-            out.push_str(&format!(" {name}=\"{escaped}\""));
-        }
-        return Ok(out);
+        return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
     if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());
@@ -639,6 +622,17 @@ fn expression(
             "false" => no.into(),
             _ => format!("({value}?{yes}:{no})"),
         }
+    } else if let Some(attr) = id.widget_aria() {
+        match (super::nodes::widget_literal(plan, code), attr.min) {
+            (false, Some(min)) => format!(
+                "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
+                i32::MAX
+            ),
+            (false, None) if printer == Printer::String => {
+                format!("(v=>v?.trim()?v:null)({value})")
+            }
+            _ => value.into(),
+        }
     } else {
         printer.live_text(plan, value, namespace)?
     };
@@ -723,6 +717,29 @@ pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
     crate::bindings::constant_value(plan, code)?
         .as_str()
         .map(str::to_owned)
+}
+
+/// A visible password still belongs to the login form.
+pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
+    let Some(binding) = binding(plan, site, PropId::Type) else {
+        return Ok(false);
+    };
+    if let Some(value) = literal(plan, site, PropId::Type) {
+        return Ok(value.eq_ignore_ascii_case("password"));
+    }
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
+    scope.finite_items = true;
+    let mut password = false;
+    crate::expr::finite(&probe, binding.expr, &scope, &mut |value| {
+        match value.as_str() {
+            Some("password") => password = true,
+            Some("text") => {}
+            _ => return Err("a changing input type needs text or password in every arm".into()),
+        }
+        Ok(String::new())
+    })?;
+    Ok(password)
 }
 
 /// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
@@ -816,18 +833,6 @@ pub(crate) fn expression_scoped(
             };
         }
     }
-    if id == PropId::Type
-        && plan.router.is_some()
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::TextInput as u8
-        && literal(plan, site, id).is_none()
-    {
-        let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
-        crate::expr::finite(plan, typ.expr, scope, &mut |value| match value.as_str() {
-            Some("text" | "password") => Ok(String::new()),
-            _ => Err("a changing input type needs text or password in every arm".into()),
-        })?;
-    }
     if id == PropId::ImageSource && artwork::dynamic(plan, code) {
         plan.facts.live_rows.borrow_mut().symbols = true;
         return artwork::live_source(plan, site, code, scope, retained()?);
@@ -909,8 +914,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::AccessibilityLabel
         && tag == "svg"
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::Image as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::Image as u8
         && artwork::hide_when_empty(plan, site)
     {
         match serde_json::from_str::<String>(value) {
@@ -1100,32 +1104,6 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
     Ok(content)
 }
 
-impl MountedIds {
-    // A reference can precede its target, including in another root.
-    pub(super) fn check(
-        &self,
-        runner: &exact_core_engine::DevStyleSnapshot,
-        census: &mut crate::census::Census,
-    ) {
-        for (name, &(count, site, id)) in &self.names {
-            if count > 1 {
-                census.refuse(
-                    super::property_owner(runner, site, id),
-                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
-                );
-            }
-        }
-        for (name, site, id) in &self.references {
-            if !self.names.contains_key(name) {
-                census.refuse(
-                    super::property_owner(runner, *site, *id),
-                    idref::nonconstant(),
-                );
-            }
-        }
-    }
-}
-
 pub(crate) fn attribute_at(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
@@ -1280,7 +1258,7 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> Strin
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );

@@ -339,6 +339,15 @@ book! {
         self.host_facts.as_ref().map(|h| &h.sample)
     }
 
+    /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
+    #[cfg(not(exact_core_product))]
+    fn confirm_event(&mut self, index: usize, cap: Capability) {
+        let held = &mut self.resources[index].held;
+        if held.active == Some(cap) {
+            held.answered = held.asked.clone();
+        }
+    }
+
     #[cfg(any(not(exact_core_product), exact_localized))]
     fn replace_resolved_locale(&mut self, tag: String) -> Option<String> {
         let sample = &mut self.host_facts.as_mut()?.sample;
@@ -401,7 +410,11 @@ book! {
         let feed = self.feeds.due();
         #[cfg(not(exact_live_reads))]
         let feed = None;
-        [mutation, poll, feed]
+        #[cfg(exact_timeouts)]
+        let limit = self.limits.due(|ticket| self.live.contains_key(&ticket));
+        #[cfg(not(exact_timeouts))]
+        let limit = None;
+        [mutation, poll, feed, limit]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
@@ -440,6 +453,7 @@ book! {
         &mut self,
         index: usize,
         work: Work,
+        now: f64,
         turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
     ) -> Result<(), CoreVerdict> {
         let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
@@ -458,7 +472,7 @@ book! {
         self.next = next;
         self.resources[index].held.active = Some(cap);
         self.live.insert(cap.ticket, (cap, Target::Resource(index)));
-        self.push_work(cap, work);
+        self.push_work(cap, work, now);
         self.feeds.asked(index);
         Ok(())
     }
@@ -486,6 +500,15 @@ book! {
     fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
         let rows = &self.resources;
         self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
+    }
+
+    /// The request `ticket` has reached its limit. It is the host's to stop when it ends here.
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, now: f64, running: bool) -> Option<Capability> {
+        let (cap, _) = *self.live.get(&ticket)?;
+        let ends = self.limits.ends(ticket, now, running);
+        ends.then(|| self.cancelled.push(ticket));
+        ends.then_some(cap)
     }
 
     fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
@@ -994,6 +1017,8 @@ book! {
                 Due::LiveTime => (5, 0),
                 #[cfg(exact_live_reads)]
                 Due::Feed(i) => (7, i as u64),
+                #[cfg(exact_timeouts)]
+                Due::Timeout(ticket) => (8, ticket),
             };
             out.push(tag);
             out.extend_from_slice(&idx.to_le_bytes());

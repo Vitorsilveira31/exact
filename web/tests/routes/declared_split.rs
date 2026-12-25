@@ -182,6 +182,9 @@ fn declared_split_regression_publication() {
             .replacen("            button press=second testId=\"more\":", "            button press=growList testId=\"grow-list\":\n              text \"Grow list\"\n            button press=second testId=\"more\":", 1)
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
+        "fixed-tab" => EMPTY_TABS
+            .replace("split Two width=240 minWidth=600 minPane=200 maxPane=400", "split Two width=220 minWidth=480")
+            .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
         "split-reader" => READER.to_owned(),
         "split-embed" => {
@@ -602,17 +605,61 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
         r#"extra "/extra" modal sizing="form" width=640 render=build
     sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
     );
-    app_at(temp.path(), &source);
-    for dev in [false, true] {
-        let html = fs::read_to_string(publish(temp.path(), dev).join("sheet/index.html")).unwrap();
-        let sheet = pane(&html, "sheet");
-        assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
-        assert!(
-            sheet.contains(r#"navigationdetent="fit-content""#),
-            "{sheet}"
-        );
-        assert!(!pane(&html, "list").contains("data-sheet-width"));
-        assert_eq!(html.matches("--sheet-width:640px").count(), 1);
+    // A split that the route declares also takes panes keyed by address.
+    let mut by_url = source.clone();
+    for (from, to) in [
+        ("home \"/\"", "home \"/\" split width=280 minWidth=600"),
+        (" navigationSplit=280", ""),
+        ("`${top(nav).id}`", "top(nav).url"),
+        ("navigationKey=`${visit.id}`", "navigationKey=visit.url"),
+    ] {
+        assert!(by_url.contains(from), "{from}");
+        by_url = by_url.replace(from, to);
+    }
+    for (key, source) in [("id", &source), ("url", &by_url)] {
+        let app = temp.path().join(key);
+        app_at(&app, source);
+        for dev in [false, true] {
+            let html = fs::read_to_string(publish(&app, dev).join("sheet/index.html")).unwrap();
+            let sheet = pane(&html, "sheet");
+            assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
+            assert!(
+                sheet.contains(r#"navigationdetent="fit-content""#),
+                "{sheet}"
+            );
+            assert!(!pane(&html, "list").contains("data-sheet-width"));
+            assert_eq!(html.matches("--sheet-width:640px").count(), 1);
+        }
+    }
+}
+
+#[test]
+fn only_the_sheet_route_can_replace_its_column_attributes() {
+    let temp = tempfile::tempdir().unwrap();
+    let column = CONTRACT.replace(
+        r#"testId="sheet""#,
+        r#"testId="sheet" navigationDetent="medium large""#,
+    );
+    app_at(temp.path(), &column);
+    let entry = temp.path().join("app.contract");
+    let source = column.replace(
+        r#"sheet "/sheet""#,
+        r#"sheet "/sheet" modal detents="medium,large""#,
+    );
+    let notes = exact_static_web::check_source(&entry, &source);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].id, "web.repeated-sheet");
+    assert_eq!(notes[0].range.as_ref().unwrap().file, "app.contract");
+    for name in ["navigationPresentation", "navigationDetent", "sheet"] {
+        assert!(notes[0].message.contains(name), "{notes:?}");
+    }
+    assert!(exact_static_web::check_source(&entry, &column).is_empty());
+    let plain = CONTRACT.replace(r#" navigationPresentation="modal""#, "");
+    for (name, source) in [("column", column), ("plain", plain)] {
+        let app = temp.path().join(name);
+        app_at(&app, &source);
+        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+        assert!(!page.contains("routeSheet") && !page.contains("data-sheet-resize"));
     }
 }
 

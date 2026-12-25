@@ -92,6 +92,30 @@ impl crate::spans::VisitSpans for SourceWord {
     }
 }
 
+impl super::SourceDecl {
+    /// A message names the source of the connection, independent of its URL.
+    pub fn socket_target(&self) -> Option<&str> {
+        let line = self
+            .lines
+            .iter()
+            .find(|line| line.key == SourceForm::Socket.word())?;
+        match line.words.as_slice() {
+            [SourceWord::Bare(name)] => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether a WebSocket supplies the answers (LLP 1016.000).
+    pub fn is_socket(&self) -> bool {
+        self.lines.iter().any(|line| {
+            line.key == "url"
+                && matches!(line.words.as_slice(), [SourceWord::Quoted(url)]
+                if url.split_once("://").is_some_and(|(scheme, _)|
+                    scheme.eq_ignore_ascii_case("ws") || scheme.eq_ignore_ascii_case("wss")))
+        })
+    }
+}
+
 impl super::SourceLine {
     /// Check API defaults before merging so an override cannot hide a bad declaration.
     pub fn refusal_field(&self, api: bool) -> Result<Option<&str>, &'static str> {
@@ -110,24 +134,51 @@ impl super::SourceLine {
     }
 }
 
-/// Optional forms of a declared HTTP source.
+/// The largest delay a browser timer takes, about 24.8 days.
+const MAX_TIMEOUT_MS: u64 = i32::MAX as u64;
+
+impl super::SourceLine {
+    /// The limit a `timeout` line sets, in milliseconds; none for `timeout none`.
+    pub fn timeout_ms(&self, api: bool) -> Result<Option<u32>, &'static str> {
+        let ms = match self.words.as_slice() {
+            [SourceWord::Bare(word)] if !api && word == "none" => return Ok(None),
+            [SourceWord::Bare(word)] if word == "none" => {
+                return Err("Remove `timeout none` from the `api`. Without a `timeout` line its sources have no limit of their own.")
+            }
+            [SourceWord::Number(n)] => n.replace('_', "").parse::<u64>().ok(),
+            _ => None,
+        };
+        match ms {
+            Some(ms @ 100..) => Ok(Some(ms.min(MAX_TIMEOUT_MS) as u32)),
+            _ => Err("`timeout` takes a whole number of milliseconds, at least 100, such as `timeout 20000` for 20 seconds."),
+        }
+    }
+}
+
+/// Optional forms of a declared source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceForm {
+    /// `socket` names the connection that accepts a JSON message.
+    Socket,
     /// `next` selects a cursor pointer or a Link header.
     Paged,
     /// The fallback member of an HTTP error body.
     Refusal,
     /// `live` keeps the answer on screen up to date (LLP 1016.004).
     Live,
+    /// `timeout` limits one whole request (LLP 1162.002).
+    Timeout,
 }
 
 impl SourceForm {
     /// The word the source's admission reads.
     pub const fn word(self) -> &'static str {
         match self {
+            Self::Socket => "socket",
             Self::Paged => "next",
             Self::Refusal => "refusal",
             Self::Live => "live",
+            Self::Timeout => "timeout",
         }
     }
 
@@ -137,7 +188,13 @@ impl SourceForm {
             Self::Refusal => {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
             }
+            Self::Socket => {
+                "source subscribe(topic: string) -> bool:\n  socket book\n  body json\n"
+            }
             Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
+            Self::Timeout => {
+                "source get() -> string:\n  url \"https://example.com/item\"\n  timeout 20000\n"
+            }
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
             }

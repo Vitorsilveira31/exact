@@ -11,6 +11,9 @@ mod android_updates;
 #[cfg(unix)]
 #[path = "process/app_folder.rs"]
 mod app_folder;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "process/linux.rs"]
+mod linux;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/windows.rs"]

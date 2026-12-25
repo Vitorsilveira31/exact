@@ -42,8 +42,7 @@ pub(crate) struct Window {
 impl Window {
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
-        let visible = (self.port.unwrap_or(960.0) / self.pitch).ceil() as usize;
-        list.rows.len().min(visible.saturating_add(1))
+        list.rows.len().min(cold_rows(self.port, self.pitch))
     }
 
     pub fn complete(self, list: Option<&SsrCollection>) -> bool {
@@ -117,6 +116,11 @@ pub(crate) fn single_row(
         && plan.uses_at(None, Some(arm)).next().is_none()
         && plan.slots_at(None, Some(arm)).next().is_none())
     .then_some((arm, root, row))
+}
+
+/// The rows that the HTML holds before the page knows the height of the list.
+fn cold_rows(port: Option<f64>, pitch: f64) -> usize {
+    ((port.unwrap_or(960.0) / pitch).ceil() as usize).saturating_add(1)
 }
 
 fn positive(value: Value) -> Option<f64> {
@@ -271,6 +275,16 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             }
         }
     };
+    // The HTML already holds every row of a short list that is written out in the source.
+    if bounded
+        && !flex_port
+        && port.is_none()
+        && estimate.is_none()
+        && crate::list_hint::literal_list_count(plan, region.subject)
+            .is_some_and(|count| count <= cold_rows(port, pitch))
+    {
+        return None;
+    }
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);
@@ -505,16 +519,6 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
-// The continuation looks up an enclosing list by its full path. A reachstart
-// queue also compares the first two keys across the handoff.
-pub(crate) fn needs_cold_keys(plan: &Plan) -> bool {
-    windows(plan).iter().any(|(&site, w)| {
-        let node = plan.node(NodesId(site as u32));
-        (w.start || plan.repeated(node.arm))
-            && crate::regions::included(plan, node.parent, node.arm)
-    })
-}
-
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
@@ -726,6 +730,30 @@ impl Selection {
     }
 }
 
+pub(crate) fn recycle_styles(
+    windows: &mut String,
+    plan: &Plan,
+    census: &crate::census::Census,
+) -> Result<(), String> {
+    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+        return Ok(());
+    }
+    // A recycled node changes owners even when both rows have a style attribute.
+    windows.after(
+        "function windowReuse(node,row){",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+    )?;
+    let mut step = crate::bindings::custom_step(plan).to_owned();
+    if census.sdui_document {
+        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
+        if !census.development {
+            let write = crate::sdui::publish::ROW_STYLE;
+            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
+        }
+    }
+    windows.after("const value=attrs[name];", &step)
+}
+
 #[derive(Default)]
 pub(crate) struct Adoption<'a> {
     pub publication: Option<&'a crate::viewport_list::Adoption>,
@@ -743,6 +771,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
+    after_scroll: &str,
     adoption: Adoption,
     retained: bool,
     intersection: bool,
@@ -993,7 +1022,10 @@ pub(crate) fn runtime(
                 &if scroll.is_empty() && scroll_report.is_empty() {
                     "onScroll".to_owned()
                 } else {
-                    format!("event=>{{{scroll}{scroll_report}onScroll(event);}}")
+                    let order = optional(selection.scroll && !after_scroll.is_empty(), || {
+                        format!("if(state.scrollPending){after_scroll};")
+                    });
+                    format!("event=>{{{scroll}{scroll_report}onScroll(event);{order}}}")
                 },
             ),
             ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),
@@ -1014,7 +1046,9 @@ pub(crate) fn runtime(
             ("observe-approach", &if selection.measured_end {
                 let frame = if selection.fragments { "!placing&&landing===undefined" } else { "!placing" };
                 let count = counter("windowWork.endObservations=(windowWork.endObservations??0)+1;");
-                format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
+                // Back can restore a position without a scroll event. Until the
+                // first event, the band's position is where the next gesture starts.
+                format!("state.scrolling??(state.y=port.scrollTop);if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
             ("empty-edges", measured(concat!(

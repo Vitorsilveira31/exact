@@ -978,6 +978,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 #[path = "native_views/browser.rs"]
 mod browser;
 #[cfg(target_os = "macos")]
+#[path = "native_views/context.rs"]
+mod context;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1091,6 +1094,18 @@ fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "reads selected App Entities after their rows recycle on an owned simulator"]
+fn selected_entities_outlive_their_rows() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "library-entities",
+        "list/entities/app.contract",
+        "testSelectedEntities",
+        include_str!("list/entities/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "opens registered URLs in an installed iOS app and reopens its preferences"]
 fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -1117,7 +1132,7 @@ fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
 #[path = "native_views/simulator.rs"]
 mod simulator;
 #[cfg(target_os = "macos")]
-use simulator::check_native_fixture;
+use simulator::{check_fixture_on, check_native_fixture};
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1132,30 +1147,7 @@ fn manifest_id_reaches_the_bundle_and_both_keychain_sections() -> exact_apple_to
     assert!(plist.contains(&format!(
         "<key>CFBundleIdentifier</key><string>{id}</string>"
     )));
-    let bytes = fs::read(&product.executable).unwrap();
-    let commands = exact_apple_tool::sdk_tool(
-        "xcrun",
-        &exact_apple_tool::strings(&["otool", "-l", product.executable.to_str().unwrap()]),
-    )?;
-    let fields: Vec<_> = commands.split_whitespace().collect();
-    for name in ["__entitlements", "__ents_der"] {
-        let section = fields
-            .windows(10)
-            .find(|entry| entry[..4] == ["sectname", name, "segname", "__TEXT"])
-            .unwrap_or_else(|| panic!("missing Simulator section {name}"));
-        assert_eq!((section[6], section[8]), ("size", "offset"));
-        let size = usize::from_str_radix(section[7].trim_start_matches("0x"), 16).unwrap();
-        let offset = section[9].parse::<usize>().unwrap();
-        let data = &bytes[offset..offset + size];
-        assert_eq!(
-            data.windows(id.len())
-                .filter(|s| *s == id.as_bytes())
-                .count(),
-            2,
-            "{name}"
-        );
-    }
-    Ok(())
+    simulator::check_keychain_sections(&product.executable, &[(id, 2)])
 }
 
 #[cfg(target_os = "macos")]

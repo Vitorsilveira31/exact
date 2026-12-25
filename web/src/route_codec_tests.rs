@@ -112,14 +112,7 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(cases).unwrap(),
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("json output from bun")
+    serde_json::from_slice(&crate::tests::run_js(&script)).expect("json output from bun")
 }
 
 #[test]
@@ -242,12 +235,7 @@ s0 = true;
 if (routeAdmit(page) !== page) throw Error('admit');
 "#
         );
-        let result = crate::tests::bun::run(&script);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 }
 
@@ -372,14 +360,8 @@ console.log(JSON.stringify({{
 }}));
 "#
     );
-    let output = crate::tests::bun::run(&guard_script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let res: serde_json::Value =
+        serde_json::from_slice(&crate::tests::run_js(&guard_script)).unwrap();
     assert_eq!(res["pureWhenSignedOut"]["route"], "note");
     assert_eq!(res["pureWhenSignedOut"]["url"], "/notes/42");
     assert_eq!(res["blocked"]["route"], "login");
@@ -444,7 +426,9 @@ if(pathname==='/notes/1'){{
   return;
 }}
 if(routeTop()[1]!=='notes')throw Error('a guarded detail prevented opening the root');
-if(routeMove('open',nav,'/notes/1').stack.at(-1)[1]!=='login')throw Error('signed-out visit admitted');
+const allowed=nav;nav=routeMove('open',nav,'/notes/1');routeGuardEnforce();
+if(routeTop()[1]!=='login')throw Error('signed-out visit admitted');
+nav=allowed;
 s{signed_in_var} = true;
 let st = routeMove('open', nav, '/notes/1?edit=false&rev=a#h1');
 const v1 = st.stack.at(-1)[0];
@@ -472,14 +456,8 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
     );
     let session_script =
         format!("const openSession = {session_script}; openSession('/notes/1'); openSession('/');");
-    let out2 = crate::tests::bun::run(&session_script);
-    assert!(
-        out2.status.success(),
-        "bun session failed: {}{}",
-        String::from_utf8_lossy(&out2.stdout),
-        String::from_utf8_lossy(&out2.stderr)
-    );
-    let sres: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
+    let sres: serde_json::Value =
+        serde_json::from_slice(&crate::tests::run_js(&session_script)).unwrap();
     assert_eq!(sres["frag1"], "h1");
     assert_eq!(
         sres["v1Same"], sres["v1"],
@@ -600,14 +578,8 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(&cases).unwrap()
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun difftest failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let js_results: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let js_results: Vec<serde_json::Value> =
+        serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     for (raw, js_res) in cases.iter().zip(&js_results) {
         let rust_res = crate::routes::address(&plan, raw);
         match (rust_res, js_res.get("ok").and_then(|v| v.as_str())) {
@@ -753,12 +725,7 @@ const edits = [];
 "#
         ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -848,14 +815,7 @@ console.log(JSON.stringify({{
 }}));
 }})();"#,
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun fallback test failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: serde_json::Value = serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     assert_eq!(res["bootUrl"], "/login");
     assert_eq!(res["genBefore"], "0");
     assert_eq!(res["staged"], serde_json::json!(["0", false]));
@@ -921,12 +881,7 @@ try{routePathname(item,{id:'new'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -1035,13 +990,7 @@ console.log(JSON.stringify({
 }));
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Json = serde_json::from_slice(&output.stdout).unwrap();
+    let parsed: Json = serde_json::from_slice(&crate::tests::run_js(&js)).unwrap();
     let to_pairs = |key: &str| -> Vec<(String, String)> {
         parsed[key]
             .as_array()
@@ -1098,12 +1047,7 @@ try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -1337,12 +1281,7 @@ async function check(patterns,rows,open,construct,cases){
             json!(cases)
         ));
     }
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
     println!(
         "{accepted} accepted and {refused} refused tables, {} paths each",
         urls.len()

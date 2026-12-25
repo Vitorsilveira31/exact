@@ -83,12 +83,18 @@ component App:
     assert_eq!(next.len(), 1);
     assert!(next[0].url.ends_with("/all/last"));
 
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert_eq!(engine.take_cancelled(), [next[0].capability.ticket()]);
     let restored = engine.take_work();
     assert_eq!(restored.len(), 1);
     assert!(restored[0].url.ends_with("/restored/first"));
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
 }
@@ -264,11 +270,17 @@ component App:
         let Some(Value::Record(page)) = engine.resource_by_name("page") else {
             panic!("missing page facts");
         };
-        let available = cfg!(any(exact_host_appkit, target_os = "ios"));
+        let available = cfg!(any(
+            exact_host_appkit,
+            exact_android_share,
+            target_os = "ios"
+        ));
         assert_eq!(page[0], Value::Bool(available));
         assert_eq!(page[1], Value::Bool(false));
         assert_eq!(page[2], Value::Bool(focused));
-        assert_eq!(page[3], Value::Bool(available));
+        // Android shares no picture.
+        let pictures = available && !cfg!(exact_android_share);
+        assert_eq!(page[3], Value::Bool(pictures));
     }
 }
 

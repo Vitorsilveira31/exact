@@ -70,6 +70,14 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         channels.entry.url(),
         |_: &mut exact_core_engine::CoreEngine| {},
     );
+    let (id, url, attach) = start;
+    let start = (id, url, |engine: &mut exact_core_engine::CoreEngine| {
+        // Attach after installing the store so the engine can share it across windows.
+        if let Some(store) = &channels.settings {
+            engine.set_root_settings(store.clone());
+        }
+        attach(engine);
+    });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
     #[cfg(feature = "facts")]

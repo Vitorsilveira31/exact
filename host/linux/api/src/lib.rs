@@ -275,8 +275,8 @@ fn describe_inner(
         payload,
         dev,
     };
-    if app.provider(plan).submits() && declared.is_none() {
-        return Err("set app.id for a Linux submission history".into());
+    if declared.is_none() && (app.provider(plan).submits() || plan.root_settings_required()) {
+        return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
     if let Some(profile) = app.regions {
         profile.validate(&app, plan)?;
@@ -567,6 +567,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         || app.name.contains(['\\', '\n', '\r', '\0'])
     {
         return Err("use a lowercase dotted app id and a single-line app name".into());
+    }
+    // The .json suffix must fit in the same 255-byte file name.
+    for slot in p.slots.iter().filter(|s| s.persist) {
+        let name = p.str(slot.name);
+        if name.len() > 250 || name.contains(['/', '\0']) {
+            return Err(
+                "Use a Linux persist state name of at most 250 bytes without a slash or NUL."
+                    .into(),
+            );
+        }
     }
     app.images.check(p)?;
     #[cfg(feature = "transfers")]
@@ -963,6 +973,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | RowGap
                         | ColumnGap
                         | GridTemplateColumns
+                        | GridTemplateRows
                         | AspectRatio
                         | Display
                         | SafeArea
@@ -1173,6 +1184,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListItemKey
                         | ReachMargin
                 ) {
+                    if let Some(attr) = prop.widget_aria() {
+                        return Err(format!(
+                            "Linux does not support `{}`. Remove it for Linux.",
+                            attr.name
+                        ));
+                    }
                     return Err(format!("unsupported Linux property {prop:?}"));
                 }
                 if matches!(prop, Href | Command | SemanticTag) {
@@ -1277,6 +1294,8 @@ struct Header<A = App> {
     protocol: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     field_groups: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    settings: bool,
     app: A,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<(String, usize)>,
@@ -1286,12 +1305,23 @@ struct Header<A = App> {
 }
 
 pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
+    package(app, plan, plan.root_settings_required())
+}
+
+/// A signed update runs without a settings store. Leave out the marker, which
+/// a runner installed before it existed would refuse.
+pub fn encode_update(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
+    package(app, plan, false)
+}
+
+fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     let mut body = vec![0; 32];
     serde_json::to_writer(
         &mut body,
         &Header {
             protocol: package_protocol(app, plan),
             field_groups: field_groups(plan),
+            settings,
             schema: app
                 .regions
                 .map(|p| p.digest().to_string())
@@ -1405,6 +1435,7 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
 ) -> Result<App, String> {
     if header.protocol != package_protocol(&header.app, p)
         || header.field_groups != field_groups(p)
+        || (header.settings && !p.root_settings_required())
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {
         return Err("incompatible Linux application".into());

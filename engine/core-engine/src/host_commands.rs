@@ -35,6 +35,8 @@ pub enum ReplacementSelection {
 pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
     Focus(Id),
+    #[cfg(all(exact_native, exact_android_frames))]
+    ReloadFrame(Id),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
     TextRange(Id, Box<TextRange>),
@@ -57,9 +59,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     Share(Option<Box<ShareRequest<Id>>>),
     /// Named scroll view and signed x/y distances as finite float bits.
     ScrollBy(Id, [u32; 2]),
-    /// The `id` of an audio and the bits of a finite second.
+    /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports))]
-    SeekAudio(Id, u64),
+    SeekMedia(Id, u64),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
     #[cfg(exact_mac_text_export)]
@@ -129,6 +131,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
     let (id, args) = args.split_first()?;
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("reload", [Value::Option(None)]) => Some(ReloadFrame(id)),
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -149,7 +153,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
-            Some(SeekAudio(id, second.to_bits()))
+            Some(SeekMedia(id, second.to_bits()))
         }
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
             let delta = [*x as f32, *y as f32];
@@ -320,9 +324,17 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 Value::Option(None) => options(block, inline, behavior),
                 _ => return None,
             };
+            let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
             let block = block.as_str().unwrap_or("start");
             let row = session
-                .reveal_row(name.as_str()?, key, block, outer)
+                .reveal_row(
+                    name.as_str()?,
+                    key,
+                    block,
+                    outer,
+                    offset.as_number(),
+                    smooth,
+                )
                 .ok()??;
             (RevealTarget::Row(row), position)
         }
@@ -336,19 +348,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Deliver reveals and focus in action order with the frame. URLs still
+    /// Deliver reveals, focus and reloads in action order. URLs still
     /// wait for acknowledgement and the account check.
-    #[cfg(any(exact_list_reveals, exact_field_commands))]
+    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) => true,
                     _ => false,
                 }));
             }
+        }
+    }
+
+    /// A sign-out in a `cancel` handler retires the launches before it.
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    pub(super) fn collect_before_cancel(&mut self, event: exact_plan::EventKind) {
+        if exact_core_plan::ANDROID_URL_BRIDGE && event == exact_plan::EventKind::Cancel {
+            self.collect_host_commands(None);
         }
     }
 
@@ -369,6 +391,8 @@ where
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]
             exact_core_plan::BLUR_BEFORE_MODAL => true,
+            #[cfg(all(exact_native, exact_android_frames))]
+            "reload" => n == 2,
             "setScheme" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -379,13 +403,15 @@ where
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            "fastSeek" => apple && !appkit && !authored && n == 2,
+            "fastSeek" => apple && !authored && n == 2,
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            // Keep its place among the commands that show the window.
+            "hideWindow" if cfg!(feature = "kept-window") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -427,7 +453,7 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if appkit => FocusWindow,
+                ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {
@@ -554,6 +580,8 @@ where
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
+                #[cfg(all(exact_native, exact_android_frames))]
+                ReloadFrame(id) => node(&id).map(ReloadFrame),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
@@ -567,7 +595,7 @@ where
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports))]
-                SeekAudio(id, second) => node(&id).map(|n| SeekAudio(n, second)),
+                SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
                 }

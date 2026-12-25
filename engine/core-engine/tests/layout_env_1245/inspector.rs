@@ -1103,7 +1103,7 @@ fn search_over_selection_keeps_the_source_live_only_while_it_owns_the_results() 
     );
 }
 
-fn press(engine: &mut CoreEngine, scene: &mut Snapshot, id: &str) {
+pub(super) fn press(engine: &mut CoreEngine, scene: &mut Snapshot, id: &str) {
     let node = node_id(engine, id);
     assert_eq!(
         engine.post(exact_engine_api::Event::Press { node }),

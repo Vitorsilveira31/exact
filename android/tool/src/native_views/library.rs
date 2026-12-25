@@ -91,8 +91,10 @@ impl Library {
         let module = app.join("modules").join(local::slug(&schema.package_id)?);
         let inputs = rust::inputs(&module)?;
         Ok(Some(Self {
-            provider: Provider::new(module.join("rust"), inputs),
-            api: codegen::generate_rust_provider(schema)?,
+            provider: Provider::new(module.join("rust"), inputs)?,
+            api: codegen::generate_rust_provider(schema).map_err(|error| {
+                format!("{error}. To keep the declaration, add a Kotlin provider in android/")
+            })?,
         }))
     }
 
@@ -131,6 +133,7 @@ internal suspend fun invokeExact(
         let (cache, _lease) = exact_native_cache::workspace(cache, key, 4)
             .map_err(|e| format!("{}: {e}", cache.display()))?;
         let slug = self.provider.package();
+        let name = format!("libexact_module_{}", identifier(&slug));
         let tools = [
             "ANDROID_NDK_ROOT",
             "AR_aarch64_linux_android",
@@ -152,7 +155,8 @@ internal suspend fun invokeExact(
         let link = ["-z,max-page-size=16384", "--build-id=sha1"];
         let link = link.map(|argument| format!("-Clink-arg=-Wl,{argument}"));
         let library = self.provider.build(&build::Library {
-            stage: &cache.join(&*slug),
+            // Not the slug alone, because Cargo's folder beside this one is `target`.
+            stage: &cache.join(&name),
             target,
             kind: "cdylib",
             entry: &ENTRY.replace("ModuleClass", &native_class(&slug)),
@@ -164,9 +168,9 @@ internal suspend fun invokeExact(
             variables: &variables,
             arguments: if target == TARGET { &link } else { &[] },
         })?;
-        let extension = library.extension().unwrap_or_default().to_string_lossy();
-        let name = format!("libexact_module_{}.{extension}", identifier(&slug));
-        fs::copy(&library, out.join(name)).map_err(|e| format!("{}: {e}", library.display()))?;
+        let extension = library.extension().unwrap_or_default();
+        let copy = out.join(name).with_extension(extension);
+        fs::copy(&library, copy).map_err(|e| format!("{}: {e}", library.display()))?;
         Ok(())
     }
 }

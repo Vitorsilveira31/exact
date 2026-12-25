@@ -241,7 +241,13 @@ fn process(
         Some(carrier)
     } else {
         let tell = begun.tell.clone();
-        let worker = build.worker(&app, compiled.plan(), &map, begun.test_faults.as_ref())?;
+        let worker = build.worker(
+            &app,
+            compiled.plan(),
+            &map,
+            begun.test_faults.as_ref(),
+            mode,
+        )?;
         Some(match worker {
             Some(worker) => carried::inline_carrier(worker, tell),
             None => carry((carriers.process)(&app), tell),
@@ -288,12 +294,28 @@ impl<'a> SuitePlan<'a> {
         }
     }
 
+    pub fn has_streams(&self) -> Result<bool, String> {
+        let Source::Shared(plan, map) = &self.source else {
+            return Err("missing suite plan".into());
+        };
+        let streams = map.event_streams()?;
+        for (name, spec) in streams {
+            spec.resolve(plan, name)?;
+        }
+        Ok(!streams.is_empty()
+            || plan
+                .resources
+                .iter()
+                .any(|r| crate::test_faults::local_stream(plan, plan.str(r.source))))
+    }
+
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());
         };
         map.admit_hostless_calls()?;
-        self.build.worker(app, plan, map, None)
+        self.build
+            .worker(app, plan, map, None, CompileMode::Verification)
     }
 
     pub(super) fn new(

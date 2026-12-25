@@ -7,7 +7,9 @@ See the [website guide](AUTHORING.md) to build an app with the installed `exact`
 The static web build compiles Contract, boots each literal build route in the
 runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
-routes ship no script except for the focus helper on applicable tab lists.
+routes ship no script, with two exceptions: the focus helper on applicable tab
+lists, and a short listener on a page that another page of the app can open in
+place. After a reload it loads the page that Back or Forward leads to.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
@@ -161,6 +163,23 @@ Keep each hash available while any document that references it can still be
 served, including from a cache. An older document otherwise points to a file
 it can no longer load.
 
+Compress HTML, scripts and styles, with `Content-Encoding: br` or `gzip`
+([RFC 9110, section 8.4](https://www.rfc-editor.org/rfc/rfc9110#section-8.4)).
+Many hosts do this by themselves; a server of your own may need a setting.
+To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
+and look for `content-encoding`. A page answers no input until its script has
+arrived, so on a slow connection the difference can be ten seconds.
+
+A web build prints its largest HTML file:
+
+```
+Largest page: index.html, 718.3 kB, 125.1 kB compressed
+```
+
+The compressed size is that of Brotli at quality 5, as a server sends it that
+compresses each reply. With `--json`, the numbers are bytes in
+`result.largest_page`. Files that the page loads are not in them.
+
 ### Results and provenance
 
 With `--json`, the build lists each file's raw and Brotli sizes in
@@ -237,8 +256,8 @@ no entries. If no modules qualify, the table is empty.
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. A page behind a route guard carries the view of every route, because the guard can open another page. An app with a guard on one route therefore cannot list another. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
-| `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
+| `web.motion-ignored` (warning) | The browser applies layout changes immediately and skips an exit when it cannot copy the element faithfully. The warning identifies the exit declaration or counts the layout transitions in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
@@ -651,9 +670,9 @@ the attribute on the same button.
 
 A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. It takes no room beside the entry on
-top, and keeps its size, state and scroll positions. In a split, it still keeps
-its place in the flow. Only documents with entries carry the patch's `inert`
-assignment.
+top, and keeps its size, state and scroll positions. In a wide split, the list
+keeps its place beside the detail. Only documents with entries carry the
+patch's `inert` assignment.
 
 The reset stylesheet supplies zero block margins to promoted headings and
 content-box sizing to pressable buttons that need those defaults. Each rule
@@ -827,7 +846,8 @@ If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
 followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
-reports the error.
+reports the error. A published page prints the error only if the app computes a
+task's delay, and only once while the same error repeats.
 
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the
@@ -858,11 +878,15 @@ and updates when the preference changes. The snapshot and browsers without
 support use `"no-preference"`. Under `"custom"`, Badge uses the system
 highlight and text colours for role tints and keeps literal fills.
 
-The baked posture and segment counts are `continuous`, 1 and 1. Browsers
+The baked posture and segment counts are `continuous`, 1 and 1, and the baked
+`segments` list is empty. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
 Segment counts follow the columns and rows in `window.viewport.segments` or the
-corresponding viewport segment media features. A document selects readers from
+corresponding viewport segment media features. `segments` lists the frames in
+`window.viewport.segments` once there are at least two. Declare each frame
+as a record with one or more number fields chosen from `x`, `y`, `width` and
+`height`. A document selects readers from
 the union of its viewport reads. A component mounted in several places shares
 its declaration's answer across those copies. Each declaration keeps its shape.
 A coalesced frame samples the union once. When the sample changes, the carrier

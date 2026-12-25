@@ -37,38 +37,62 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_press_reader() {
     let out = tempfile::tempdir().unwrap();
-    for press_detail in [false, true] {
-        let hooks = swift_hooks::SwiftHooks {
+    for (press_detail, context_events) in [(false, false), (true, false), (false, true)] {
+        let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
+            context_events,
             ..Default::default()
         };
         let mut swift = String::new();
         hooks.emit(&mut swift);
-        let selected = crate::selection::OriginArchive {
+        let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
-            paged_code: false,
+            list_selection: false,
+            code: Default::default(),
             localized: false,
-            field_defaults: false,
-            live_reads: false,
-            rereads: false,
+            system_spacing: false,
         };
-        let catalogue = if press_detail { "rust-native" } else { "rust" };
-        let (_, args) = origin_product::command(
-            out.path(),
-            catalogue::target(true),
-            (catalogue, "shown"),
-            (false, selected, &hooks),
-        )
-        .unwrap();
-        let reads = swift.contains("tapCount");
-        assert_eq!(reads, press_detail);
-        for flag in [
-            "exact_press_detail",
-            "exact_native",
-            "exact_typography",
-            "-press-detail",
+        let native = press_detail || context_events;
+        let catalogue = if native { "rust-native" } else { "rust" };
+        let mut command = |list_selection, images| {
+            selected.list_selection = list_selection;
+            hooks.images = images;
+            let (_, args) = origin_product::command(
+                out.path(),
+                catalogue::target(true),
+                (catalogue, "shown"),
+                (false, selected, &hooks),
+            )
+            .unwrap();
+            args
+        };
+        let args = command(false, false);
+        assert_eq!(args, command(false, true));
+        if native {
+            let mut directory = |images| {
+                let args = command(true, images);
+                assert_eq!(
+                    args.iter().any(|arg| arg.contains("exact_canvas_images")),
+                    images
+                );
+                args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
+            };
+            assert_ne!(directory(false), directory(true));
+        }
+        assert_eq!(swift.contains("tapCount"), press_detail);
+        for (flag, selected) in [
+            ("exact_press_detail", press_detail),
+            ("-press-detail", press_detail),
+            ("exact_context_events", context_events),
+            ("-context", context_events),
+            ("exact_native", native),
+            ("exact_typography", native),
         ] {
-            assert_eq!(args.iter().any(|arg| arg.contains(flag)), reads, "{args:?}");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{args:?}"
+            );
         }
     }
 }
@@ -1052,7 +1076,7 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
 }
 
 #[test]
-fn list_selection_requires_an_appkit_binding() {
+fn list_selection_follows_the_binding_on_both_apple_hosts() {
     for appkit_host in [false, true] {
         for list_selection in [false, true] {
             let flags = origin_product::target_flags(&CoreArchivePlan {
@@ -1061,10 +1085,7 @@ fn list_selection_requires_an_appkit_binding() {
                 catalogue: "rust-native".into(),
                 ..Default::default()
             });
-            assert_eq!(
-                flags.contains(&"exact_list_selection"),
-                appkit_host && list_selection
-            );
+            assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
         }
     }
 }

@@ -1199,7 +1199,7 @@ impl SimpleTree {
         SubtreeHints {
             unproven_natural_height: u32::from(!natural_ok),
             intrinsic_depends_on_block: u32::from(
-                s.aspect_ratio.is_some()
+                s.uses_ratio()
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
                     || s.leaf_sizing.is_replaced()
@@ -1209,7 +1209,9 @@ impl SimpleTree {
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()
-                        && s.flex_wrap != FlexWrap::Nowrap),
+                        && s.flex_wrap != FlexWrap::Nowrap)
+                    // The height counts the repeats, and so places the items in the columns.
+                    || s.grid_container.auto_repeat[1].is_some(),
             ),
             node_flags: 0,
         }

@@ -313,6 +313,17 @@ pub(super) fn inline_compiled_use(
         .collect();
     if let Some(&i) = ctx.component_index.get(name) {
         let c = &ctx.file.components[i];
+        for p in &c.props {
+            if !args.iter().any(|a| a.name == p.name) {
+                let noop = super::use_node::omitted_noop(c, p, ctx.file, subst);
+                args.extend(noop.map(|value| Attr {
+                    name: p.name.clone(),
+                    value,
+                    span: p.span,
+                    written: false,
+                }));
+            }
+        }
         super::use_node::bind_injects(c, span, ctx, true, |name, value| {
             args.push(Attr {
                 name,
@@ -322,7 +333,8 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let children = if children.is_empty() {
+    // A body that draws no `children` needs no fill, as in the inlined form.
+    let children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();

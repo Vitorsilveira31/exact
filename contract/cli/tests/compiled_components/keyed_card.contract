@@ -21,6 +21,6 @@ component Card(id: string, title: string):
   task hint mount:
     after(3000, reveal)
   task check when id == "invalid":
-    after(id == "invalid" ? 0 : 1000, reveal)
+    after(id == "invalid" ? 4294967296 : 1000, reveal)
   view:
     text `${title} ${revealed ? id : "Hidden"}` testId="hint"

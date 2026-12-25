@@ -320,13 +320,10 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     });
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
-        let details: Vec<String> = envelope.findings.iter().map(exact_diag::render).collect();
-        let message = if details.is_empty() {
-            envelope.text
-        } else {
-            details.join("\n")
-        };
-        return Outcome::refused(vec![refused(message, None)]);
+        if envelope.findings.is_empty() {
+            return Outcome::refused(vec![refused(envelope.text, None)]);
+        }
+        return Outcome::refused(envelope.findings);
     }
 
     let text = "exact dev --once: web build passed\n";
@@ -710,7 +707,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         .chain(["--plan", "--json"])
         .map(String::from)
         .collect();
-    // An app can select the same provider and lose its link by adding an image.
+    // An app can select the same provider and lose its link by adding a video.
     let plan = crate::parse::parse(&crate::grammar(), &inspect[1..], app)
         .ok()
         .filter(|(_, request)| request.flag("plan"))

@@ -7,6 +7,8 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
+//! A failed load refuses the presses held for it, keeps the drafts and is tried again
+//! (`data_split::RETRY`).
 use crate::{
     control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc, regions,
     routes::external_guard,
@@ -27,9 +29,6 @@ pub(crate) struct DeferredBoot {
 /// a network wake round-trip; handler-free content routes stay dormant at any size.
 const MIN_WAKE_BOOT_BYTES: usize = 16_000;
 
-const EARLY_RECORDER_HEAD: &str =
-    "<script>{const s=document.currentScript,r=s.parentNode;const q=r._log=[];";
-const EARLY_RECORDER_TAIL: &str = "s.replaceWith('');}</script>";
 pub(crate) fn inline_loader() -> &'static str {
     static LOADER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     LOADER.get_or_init(|| {
@@ -101,8 +100,12 @@ return verifiedRegion(path,i);}};"
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
     let prefix = &patched[..script_start];
     let (before, after) = prefix
-        .split_once(EARLY_RECORDER_HEAD)
-        .and_then(|(a, b)| Some((a, b.split_once(EARLY_RECORDER_TAIL)?.1)))
+        .split_once(crate::control::RECORDER)
+        .filter(|(_, body)| {
+            body.trim_start_matches("const q=")
+                .starts_with("r._log=[];")
+        })
+        .and_then(|(a, b)| Some((a, b.split_once("</script>")?.1)))
         .unwrap_or((prefix, ""));
     let kept = crate::route_scroll::path_sites(plan);
     push_stripped_cold_data_k(before, &kept, &mut out);
@@ -166,7 +169,7 @@ pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.
 const REPLAY: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}\
-for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
+for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))continue;\
 /*deliver*/}";
 
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
@@ -189,27 +192,27 @@ async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw E
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
 const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascript'}));\
-try{return await import(u);}finally{URL.revokeObjectURL(u);}}\
-let mp,api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
+try{return await import(u);}finally{URL.revokeObjectURL(u)}}\
+let mp,api,aw=0,t,w=500;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
+hold=(e,k,t)=>{e.preventDefault();e.stopPropagation();q.push([k,t,e]);go()},\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
-go=()=>{wake().catch(()=>{});};\
-const load=()=>mp??=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
+go=e=>{if(e)w=500;wake().catch(()=>{if(!aw){q.length=0;/*retry*/addEventListener('online',go,{once:1})}})},\
+load=()=>mp||=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
-if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e;});\
-const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
+if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e}),\
+wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
 /*held*/\
 api=fn(r,verifiedRegion,iu);\
 /*replay*/\
-return api;});\
-on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
-on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
-const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go();}};\
+return api;}),nv=globalThis.navigation;\
+on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{})});\
+on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{})});\
+const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go()}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);go();});\
-on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);go();});\
-const nv=globalThis.navigation;\
+on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;/*point*/hold(e,0,t)});\
+on(r,'submit',e=>{if(e.target)hold(e,1,e.target)});\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
@@ -220,6 +223,7 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 })();";
     let script = script
         .replace("/*held*/", HELD_EDITS)
+        .replace("/*retry*/", regions::data_split::RETRY)
         .replace(
             "/*point*/",
             &crate::active::events::hold_point(plan.uses_mouse_offsets()),

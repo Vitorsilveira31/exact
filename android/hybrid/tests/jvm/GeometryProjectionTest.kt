@@ -277,6 +277,41 @@ internal fun testLabelInsets() {
     check(label.fieldHints == null)
 }
 
+/** The window keeps the pixels of the last frame wherever nothing paints. */
+internal fun testShrunkContentLeavesNoPixels() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val photo = 0xff2040c0.toInt()
+    val ground = 0xfff8fafc.toInt()
+    val page = SceneNode(1).apply { width = 40f }
+    val image = SceneNode(2).apply {
+        bgColor = photo
+        width = 40f
+    }
+    val window = Bitmap.createBitmap(40, 100, Bitmap.Config.ARGB_8888)
+    fun frame(content: Float) {
+        page.height = content
+        image.height = content
+        val canvas = Canvas(window)
+        primitives.drawBelowPage(canvas, scene, page, 40, 100, false, ground)
+        primitives.tryDrawSimpleLeaf(canvas, scene, image, 0f, 0f, 40f, content)
+    }
+    for ((name, color) in listOf("without a background" to 0, "shorter than the window" to -1)) {
+        page.bgColor = color
+        frame(80f)
+        requireHybridEquals(photo, window.getPixel(20, 70), "the large photo on a page $name")
+        frame(30f)
+        requireHybridEquals(photo, window.getPixel(20, 20), "the small photo on a page $name")
+        requireHybridEquals(ground, window.getPixel(20, 70), "below the small photo on a page $name")
+    }
+    // A page that filled the window keeps its own color below it.
+    frame(100f)
+    frame(30f)
+    requireHybridEquals(-1, window.getPixel(20, 70), "below a page that was full")
+}
+
 /** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
 internal fun testNowrapInk() {
     val scene = SceneState()
@@ -728,6 +763,26 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         "translucent alpha-245 overlay must not hide native view",
     )
     cover.bgColor = 0xFF000000.toInt()
+    val frame = occScene.nodes.getValue(2)
+    frame.kind = KIND_FRAME
+    var sizes = 0
+    fun project() = occScene.projectFrame(frame, 0, 300f, { null }) { w, h ->
+        check(w == 100f && h == 100f)
+        sizes++
+    }
+    check(project() == null && sizes == 1)
+    fun target(x: Float) = hitTestScene(occScene, 0, { null }, x, 50f).nativeViewId
+    cover.width = 50f
+    check(project() != null && target(25f) == 0 && target(75f) == frame.id)
+    cover.width = 100f
+    cover.opacity = 0.5f
+    check(project() != null && target(25f) == 0)
+    cover.opacity = 1f
+    cover.radiusTL = 12f
+    check(project() != null && sizes == 4 && target(25f) == 0)
+    check(hitTestScene(occScene, 0, { null }, 1f, 1f, nativeViewsEnabled = false).nativeViewId == frame.id)
+    cover.radiusTL = 0f
+    frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f
     requireHybridEquals(
         false,

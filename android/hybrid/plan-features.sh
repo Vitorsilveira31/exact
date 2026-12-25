@@ -4,7 +4,9 @@
 plan_answers \
     --has-accent-color \
     --has-app-sources \
+    --has-audio \
     --has-backdrop-blur \
+    "--has-background-playback=$app_dir/app.json" \
     --has-box-shadows \
     --has-bundle-version \
     --has-caret-color \
@@ -20,6 +22,7 @@ plan_answers \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frames \
     --has-gradients \
     --has-haptic-commands \
     --has-hit-slop \
@@ -49,14 +52,17 @@ plan_answers \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
+    --has-share \
     --has-sizing-titles \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
+    --has-toggles \
     --has-transforms \
     --has-vectors \
     --has-video \
     --has-video-controls \
+    --has-video-policy \
     --has-wakelock \
     --has-wall-clock \
     --material-sp \
@@ -65,7 +71,9 @@ plan_answers \
 read -r \
     has_accent_color \
     has_ibc \
+    has_audio \
     has_backdrop_blur \
+    has_background_playback \
     has_shadows \
     has_bundle_version \
     has_caret_color \
@@ -81,6 +89,7 @@ read -r \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frames \
     has_gradients \
     has_haptics \
     has_hit_slop \
@@ -110,14 +119,17 @@ read -r \
     has_scroll_snap \
     has_select \
     has_set_scheme \
+    has_share \
     has_sizing_titles \
     has_status_bar \
     has_text_box \
     has_text_decoration \
+    has_toggles \
     has_transforms \
     has_vectors \
     has_video \
     has_video_controls \
+    has_video_policy \
     has_wakelock \
     has_wall_clock \
     material_sp \

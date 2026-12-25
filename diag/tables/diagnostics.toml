@@ -351,6 +351,8 @@ rule = """
 A row declares each named argument's type: a string, a path (a file that
 exists, read from the current directory) or an integer. A value of another
 type is refused before anything runs. `exact help <verb>` lists the types.
+A target that is a missing file, a folder or not UTF-8 text is refused the
+same way.
 """
 
 [[diagnostic]]
@@ -574,7 +576,7 @@ id = "analyze-read-after-assign"
 layer = "analyze"
 class = "finding"
 severity = "error"
-title = "A read follows an assignment to its snapshot dependency"
+title = "An action reads a state after it assigns that state"
 rule = """
 An action reads the state before it. A read after an effective assignment to
 that name is refused, directly or through transitive derives and called
@@ -584,6 +586,7 @@ exclusive by an unchanged discriminator are exempt.
 Bind the intended value before assigning and read the binding: for the new
 value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old
 value, ``let was = count; count = count + 1; label = `n=${was}` ``.
+When a called action reads the state, pass the binding to it as an argument.
 Intent is ambiguous, so no edit is machine-applicable. Related locations name
 the write and each call; the message names the derive dependency path.
 Snapshot execution, the Lean semantics and proofs retain their meaning.
@@ -723,11 +726,11 @@ severity = "warning"
 title = "An evaluation may exceed the list-step limit"
 rule = """
 An action, derive or render evaluation with work that may exceed 65,536 list
-steps gets a warning. The warning identifies the site and
-the inputs whose sizes have no established bound, the upper bound computed
-from the plan, or the analysis limit that prevented a bound. Apply the named
-caps together when an evaluation combines several kinds of work. The plan is
-still emitted.
+steps gets a warning. A check gives one warning for each input whose size has
+no established bound, with the places it reaches. Other warnings name the site
+and the upper bound computed from the plan, or the analysis limit that
+prevented a bound. Apply the named caps together when an evaluation combines
+several kinds of work. The plan is still emitted.
 """
 
 [[diagnostic]]
@@ -746,7 +749,7 @@ id = "dev.refused"
 layer = "cli"
 class = "environment"
 severity = "error"
-title = "The development launcher could not start or reach its target"
+title = "`exact dev` could not build or launch the app"
 rule = """
 `exact dev` could not bind its local port, build the app, resolve an eligible
 simulator, or launch the requested host. Read the message and fix, then retry.

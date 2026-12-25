@@ -259,13 +259,8 @@ pub(crate) enum Outcome {
 /// Every case through one build of one fixture; a refused case is set aside
 /// and the rest built again, so one run reports every refusal.
 pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-styles-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path();
     let hello = repository().join("apps/hello/app.json");
     std::fs::copy(hello, temp.join("app.json")).unwrap();
     let mut outcomes: Vec<Option<Outcome>> = cases.iter().map(|_| None).collect();
@@ -362,12 +357,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             }
             continue;
         }
-        let result = crate::build(&crate::Build {
-            app: temp.clone(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(temp, &out));
         if result.exit_code == 0 {
             break std::fs::read_to_string(out.join("index.html")).unwrap();
         }
@@ -385,7 +375,6 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             });
         }
     };
-    let _ = std::fs::remove_dir_all(&temp);
     let outcomes = outcomes
         .into_iter()
         .enumerate()
@@ -515,6 +504,29 @@ fn four_edge_shorthands_keep_css_wide_keywords_separate_from_lengths() {
         normalize(&margins.replace("8px", "revert-layer")),
         "margin:revert-layer;"
     );
+}
+
+#[test]
+fn a_selection_choice_reaches_safari_before_27_3() {
+    let page = |style: &str| {
+        let source = format!(
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column{style}\n      text \"Hold\"\n      button \"Flip\" press=flip\n"
+        );
+        let (_fixture, request) = crate::regressions_tests::fixture(&source);
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        std::fs::read_to_string(request.out.join("index.html")).unwrap()
+    };
+    let constant = page(" user-select=\"none\"");
+    assert!(constant.contains("user-select:none;-webkit-user-select:none"));
+    let bound = page(" user-select=(on ? \"text\" : \"none\")");
+    for choice in ["none", "text"] {
+        assert!(
+            bound.contains(&format!("-webkit-user-select:{choice}")),
+            "{choice}: {bound}"
+        );
+    }
+    assert!(!page("").contains("user-select"));
 }
 
 #[test]
@@ -830,12 +842,7 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
         let source = blocks.next().unwrap().split_once("```").unwrap().0;
         fs::write(app.path().join("app.contract"), source).unwrap();
         let out = app.path().join(name);
-        let result = crate::build(&crate::Build {
-            app: app.path().into(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(app.path(), &out));
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         fs::read_to_string(out.join("index.html")).unwrap()
     };

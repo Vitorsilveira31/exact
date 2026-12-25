@@ -405,7 +405,18 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn audio_mixes_before_replacement_and_retires_pending_starts() {
-    let source = local::install::files("audio")
+    run_installed("audio", include_str!("../../../tests/AudioTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn midi_notes_keep_the_time_of_their_virtual_source() {
+    run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+fn run_installed(module: &str, fixture: &str) {
+    let source = local::install::files(module)
         .unwrap()
         .into_iter()
         .find(|(name, _)| name == "ios/Provider.swift")
@@ -414,7 +425,7 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "");
-    run_provider(include_str!("../../../tests/AudioTest.swift"), &provider);
+    run_provider(fixture, &provider);
 }
 
 #[cfg(target_os = "macos")]
@@ -482,6 +493,79 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
         .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(program).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_video_reads_fragmented_jpegs() {
+    let frames = root().join("apps/live-video/modules/live-video/macos/Frames.swift");
+    run_provider(
+        include_str!("../../../tests/LiveVideoReader.swift"),
+        &fs::read_to_string(frames).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_video_plays_generated_frames() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let viewer = root().join("apps/live-video");
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let reason = local::load(&viewer, "local/live-video", target).unwrap_err();
+        let path = format!("modules/live-video/{}/", target.as_str());
+        assert!(reason.contains(&path), "{reason}");
+    }
+    let entry = viewer.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let selected = macos(&plan, &viewer).unwrap();
+    assert!(selected.views && !selected.calls && selected.purposes.is_empty());
+    let provider = &selected.providers[0];
+    fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
+    let swift = || {
+        let mut cmd = Command::new("xcrun");
+        cmd.current_dir(app).args([
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-parse-as-library",
+            "-I",
+            ".",
+        ]);
+        cmd
+    };
+    for name in ["ExactModules", "ExactAppModules"] {
+        let mut build = swift();
+        build
+            .args([
+                "-emit-module",
+                "-emit-object",
+                "-whole-module-optimization",
+                "-module-name",
+                name,
+            ])
+            .arg(root().join(format!("modules/apple-runtime/{name}.swift")));
+        if name == "ExactAppModules" {
+            build.arg(root().join("modules/apple-runtime/ExactSDK.swift"));
+        }
+        assert!(build.status().unwrap().success());
+    }
+    let program = app.join("viewer");
+    assert!(swift()
+        .args(["Bindings.swift", "ExactModules.o", "ExactAppModules.o"])
+        .args(&provider.sources)
+        .arg(root().join("apple/tool/tests/LiveVideo.swift"))
         .arg("-o")
         .arg(&program)
         .status()

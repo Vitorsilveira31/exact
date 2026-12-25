@@ -242,6 +242,49 @@ fn background_calls_selects_only_eligible_local_operations() {
 }
 
 #[test]
+fn reading_desk_builds_linked_providers_first_and_keeps_sibling_order() {
+    let entry = root().join("modules/packages/webview/tests/panel/app.contract");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected a browser panel")
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let browser = local::webview::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.reader"},
+        "packages": [browser, "local/zine", "local/notes"]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    for (extension, slug) in [("first", "zine"), ("next", "notes")] {
+        let directory = app.join("modules").join(slug);
+        fs::create_dir_all(directory.join("macos")).unwrap();
+        fs::write(directory.join("macos/Provider.swift"), "").unwrap();
+        fs::write(
+            directory.join("module.contract"),
+            "module:\n  view page-card:\n    prop title: string\n",
+        )
+        .unwrap();
+        let id = format!("local/{slug}");
+        plan.add_view(
+            &local::view_tag(&id, "page-card"),
+            (extension, &id),
+            false,
+            &[],
+            "",
+        );
+    }
+    let packages = macos(&plan, app).unwrap();
+    let order: Vec<_> = packages
+        .providers
+        .iter()
+        .map(|p| p.package.as_str())
+        .collect();
+    assert_eq!(order, [browser, "local/zine", "local/notes"]);
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -399,7 +442,7 @@ module:
     let mut sources = vec![];
     let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
     let links = packages
-        .attach(
+        .attach_swift(
             &Build {
                 out: app,
                 cache: app,
@@ -410,6 +453,8 @@ module:
                 has_exact_modules: false,
             },
             &mut sources,
+            None,
+            true,
         )
         .unwrap();
     assert!(app.join("ExactModules.json").is_file());
@@ -645,6 +690,10 @@ typealias SceneNativeEvent = ExactNativeAction
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
     run_swift(&command, app).unwrap();
+    let library = swift_archive(app, "LocalOne");
+    let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
+    let lines = crate::run("xcrun", &args).unwrap();
+    assert!(lines.contains("Provider.swift"));
     crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 

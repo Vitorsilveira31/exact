@@ -17,11 +17,15 @@ use std::rc::Rc;
 
 mod authored_scroll;
 mod focus;
+mod headers;
 mod menus;
 mod named;
 mod offline_images;
+mod streams;
+pub use streams::TestStream;
 mod unlaid;
 mod viewport;
+mod views;
 
 type Mount = (SlotId, u32);
 
@@ -99,6 +103,8 @@ type Declarations = BTreeMap<(Declaration, String), Place>;
 struct Locations {
     table: DevelopmentTable,
     uses: Option<ComponentLocations>,
+    // A precompiled table has no layout index, so every read needs its revision.
+    presentations: Option<BTreeSet<u32>>,
 }
 
 impl Locations {
@@ -112,7 +118,18 @@ impl Locations {
             (map.verification_table(bytes)?, None)
         };
         let table = SourceMap::read_development_table(&table_bytes, bytes)?;
-        Ok(Self { table, uses })
+        let presentations = table.contract_revision().map(|_| {
+            table
+                .node_locations()
+                .filter(|&(id, _)| map.presentation(id as usize).is_some())
+                .map(|(id, _)| id as u32)
+                .collect()
+        });
+        Ok(Self {
+            table,
+            uses,
+            presentations,
+        })
     }
 }
 
@@ -126,6 +143,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
+    view_map: Option<Box<SourceMap>>,
 }
 
 impl Compiled {
@@ -211,8 +229,10 @@ impl Compiled {
         dev.directory = directory.into();
         dev.declarations = declarations.into();
         let manifest = map.compiled_app_root().join("app.json");
+        let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
+            view_map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -224,6 +244,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
+    views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
@@ -247,6 +268,7 @@ impl DevState {
     fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
             authored: false,
+            views: None,
             focused: None,
             autofocus: None,
             tracks_context: false,
@@ -548,6 +570,12 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            if let Some(map) = &app.view_map {
+                let views = views::load(map, plan)?;
+                if !views.is_empty() {
+                    dev.views = Some(Rc::new(views));
+                }
+            }
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
@@ -578,7 +606,14 @@ where
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
-        let dev = DevState::new(Locations { table, uses: None }, self.current_viewport());
+        let dev = DevState::new(
+            Locations {
+                table,
+                uses: None,
+                presentations: None,
+            },
+            self.current_viewport(),
+        );
         self.inspect.dev = Some(Box::new(dev));
         Ok(())
     }
@@ -617,6 +652,7 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
+        let header = self.inspect_header(id);
         let use_id = session.component_use_chain(id).last().copied();
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
@@ -638,10 +674,22 @@ where
                 source: intern_location(path, range, &mut dev.files),
             })
         });
-        let contract_revision = instance
-            .as_ref()
-            .and_then(|_| dev.locations.table.contract_revision().map(str::to_owned));
+        let contract_revision = dev
+            .locations
+            .table
+            .contract_revision()
+            .filter(|_| {
+                instance.is_some()
+                    || dev
+                        .locations
+                        .presentations
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&declaration))
+            })
+            .map(str::to_owned);
         Some(Site {
+            header,
+            presenter: None,
             declaration: Some(declaration),
             source,
             tokens,
@@ -763,9 +811,15 @@ where
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let handler = session
-            .handler(id, kind)
-            .map(|action| self.plan.str(self.plan.action(action).name).to_string());
+        let binding = match event {
+            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+            _ => None,
+        };
+        let handler = match binding {
+            Some(binding) => self.view_handler(id, &binding.event),
+            None => session.handler(id, kind),
+        }
+        .map(|action| self.plan.str(self.plan.action(action).name).to_string());
         Some((
             Detail {
                 target,

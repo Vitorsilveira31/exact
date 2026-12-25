@@ -47,6 +47,7 @@ pub(crate) struct Out {
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
+    pub(crate) mask_retries: BTreeSet<String>,
     pub(crate) route_records: Vec<native_route::RouteRecord>,
     pub(crate) readonly_sites: BTreeSet<usize>,
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
@@ -84,8 +85,6 @@ pub(crate) use worker_inputs;
 pub(crate) struct Sheets {
     pub(crate) root_css: String,
     layout_css: String,
-    /// The rules that no development edit can replace.
-    fixed_css: String,
     scheme: Option<&'static str>,
 }
 
@@ -114,15 +113,15 @@ pub(crate) fn sheets(
     }
     let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
     let mode_css = census.mode_css.values().cloned().collect::<String>();
-    // A page takes an edited accent with its sheet. A fragment has no sheet to edit.
-    let fixed_css = format!(
-        "{mode_css}{}",
-        pick(census.fragment.is_some(), accent.css.as_str())
-    );
-    if let Some(file) = file.filter(|_| census.edit_scripts.is_some() && !fixed_css.is_empty()) {
-        census
-            .edit_mode_css
-            .insert(file.to_owned(), fixed_css.clone());
+    if let Some(file) = file.filter(|_| census.edit_scripts.is_some()) {
+        // A fragment keeps its accent when a development edit replaces the page's sheet.
+        let mut fixed = mode_css.clone();
+        if census.fragment.is_some() {
+            fixed.push_str(&accent.css);
+        }
+        if !fixed.is_empty() {
+            census.edit_mode_css.insert(file.to_owned(), fixed);
+        }
     }
     use projection::styles::{html_css, local_insets, HtmlCss};
     let (pointer, _) = census.pointer.sheets();
@@ -137,7 +136,11 @@ pub(crate) fn sheets(
     );
     plan.facts.replies.style(&mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
-    for rule in census.control_paint.values() {
+    // A script can show any other control later: in another arm, or on the next route.
+    let scripted = !page.activation.is_empty();
+    let shown = |site: &usize| scripted || page.control_sites.contains(site);
+    let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
+    for (_, rule) in rules {
         layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
     }
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
@@ -184,7 +187,6 @@ pub(crate) fn sheets(
     Ok(Sheets {
         root_css,
         layout_css,
-        fixed_css,
         scheme,
     })
 }
@@ -261,6 +263,7 @@ pub(crate) fn project(
         );
         let projecting = timed();
         let mut share_url_reader = false;
+        let mut undrawn = BTreeSet::new();
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
@@ -287,14 +290,13 @@ pub(crate) fn project(
                     && shared.routed
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && (!options.development || all_tabs.script.is_some())
+                    && !options.development
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
-                let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
-                census.native = native && !options.development;
+                census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
@@ -312,13 +314,15 @@ pub(crate) fn project(
                 let grouped = grouped::selected(document_plan);
                 let can_change_route = (all_tabs.script.is_some() || grouped)
                     && plan.router.is_some()
-                    && !native
+                    && !census.native
                     && publishes_runtime
                     && base_live
-                    && (routes::input(plan) || shared.request_regions)
-                    && (!shared.request_regions
-                        || pattern_shell
-                        || regions::continues(plan, &runner).map_err(projection::unsupported)?);
+                    && (regions::guarded_page(plan, &runner)
+                        || (routes::input(plan) || shared.request_regions)
+                            && (!shared.request_regions
+                                || pattern_shell
+                                || regions::continues(plan, &runner)
+                                    .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
@@ -358,18 +362,22 @@ pub(crate) fn project(
                         .then(|| regions::own_selection(plan, &runner))
                         .flatten()
                         .or_else(|| {
-                            static_pages::live_route_arms(
+                            let (arms, others) = static_pages::live_route_arms(
                                 plan,
                                 &runner,
                                 live_page,
                                 options.development,
-                            )
+                                shared.routes,
+                            )?;
+                            undrawn = others;
+                            Some(arms)
                         })
                 };
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {
@@ -436,6 +444,12 @@ pub(crate) fn project(
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
+                if !census.native
+                    && options.fragment.is_none()
+                    && regions::guarded_page(plan, &runner)
+                {
+                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,
@@ -522,7 +536,6 @@ pub(crate) fn project(
         let Sheets {
             root_css,
             layout_css,
-            fixed_css,
             scheme,
         } = sheets(
             plan,
@@ -545,6 +558,9 @@ pub(crate) fn project(
                 || json!({"route":url}),
             );
             continue;
+        }
+        if census.embed.is_none() && page.retry_masks() {
+            out.mask_retries.insert(file.clone());
         }
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
@@ -583,7 +599,7 @@ pub(crate) fn project(
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
-            embed_build::fragment_document(root, scheme, &fixed_css, &layout_css, &page.html)
+            embed_build::fragment_document(root, scheme, &layout_css, &page.html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
@@ -602,7 +618,7 @@ pub(crate) fn project(
         };
 
         if !options.development && options.fragment.is_none() && snapshot.is_none() {
-            out.route_records.push(native_route::RouteRecord::new(
+            let mut record = native_route::RouteRecord::new(
                 url.clone(),
                 file.clone(),
                 route_proof,
@@ -610,7 +626,9 @@ pub(crate) fn project(
                 window_mode::enabled(plan),
                 &page,
                 !viewport.is_empty(),
-            ));
+            );
+            record.undrawn = undrawn;
+            out.route_records.push(record);
         }
         if page
             .control_hooks
@@ -893,6 +911,7 @@ impl Out {
         self.statuses.extend(part.statuses);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
+        self.mask_retries.extend(part.mask_retries);
         self.route_records.extend(part.route_records);
         self.readonly_sites.extend(part.readonly_sites);
         self.control_needs.extend(part.control_needs);

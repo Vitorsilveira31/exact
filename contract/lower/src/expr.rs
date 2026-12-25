@@ -169,7 +169,7 @@ fn prepare_value(
     e: &Expr,
     scope: &Scope,
 ) -> Result<Option<Ty>, LowerError> {
-    if l.fn_budget.depth > 0 {
+    if !l.fn_budget.chain.is_empty() {
         l.fn_budget.charge(1, e.span())?;
     }
     if !scope.in_action() {
@@ -187,14 +187,17 @@ fn prepare_value(
 /// chain of such `fn`s grows exponentially in its length.
 #[derive(Default)]
 pub(crate) struct FnBudget {
-    depth: u32,
+    /// The `fn`s being expanded, from the call in the view to the innermost.
+    chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// What each `fn` expanded for that call: its own steps, and its calls.
+    spent: std::collections::BTreeMap<String, (u32, u32)>,
     shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: u32 = 32;
+const MAX_FN_DEPTH: usize = 32;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 
@@ -215,7 +218,7 @@ fn emit(
 ) -> Result<Ty, LowerError> {
     // A shared helper may also supply plain text. Substitute at the literal
     // of this expansion only, without copying or walking the whole function.
-    let timed = if motion && l.fn_budget.depth > 0 {
+    let timed = if motion && !l.fn_budget.chain.is_empty() {
         crate::motion::helper_literal(e, crate::theme::motion_tokens(&l.cx))
     } else {
         None
@@ -459,7 +462,7 @@ fn compile_name(
             };
             asm.load_derive(id)
         }
-        Ref::Action(_) => return err("lower-action-as-value", format!("`{name}` is an action, not a value"), span),
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{}` is an action, not a value", contract_syntax::inline::calls::shown(name)), span),
     };
     Ok(ty.clone())
 }
@@ -568,6 +571,11 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
     if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
         if compile(l, asm, key, scope, locals)? != Ty::String {
             asm.call(Stdlib::ToString);
@@ -764,13 +772,6 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
-        if l.fn_budget.depth > MAX_FN_DEPTH {
-            return err(
-                "lower-fn-depth",
-                format!("`{name}` expands too deeply"),
-                span,
-            );
-        }
         let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
@@ -784,30 +785,30 @@ fn compile_call(
                 params.push((param.name.clone(), local, want));
             }
         }
-        if l.fn_budget.depth == 0 {
-            l.fn_budget.expansions = 0;
-            l.fn_budget.steps = 0;
-        }
-        if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: move shared work into a `derive`"
-                ),
-                span,
-            );
-        }
-        l.fn_budget.expansions += 1;
-        l.fn_budget.depth += 1;
+        l.fn_budget.enter(name, span)?;
         let body = if share {
             functions::call(l, asm, f, span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
+            let note = exact_plan::asm::Expansion {
+                start: asm.position(),
+                end: 0,
+                locals: *locals,
+                params: params
+                    .iter()
+                    .map(|(_, at, ty)| functions::read_at(at, ty))
+                    .collect(),
+                result: functions::kind(&l.types.shapes.fns[name].1),
+            };
             let mut inner = Scope::default();
             inner.push(params);
-            compile_value(l, asm, shared, &inner, locals, motion)
+            let body = compile_value(l, asm, shared, &inner, locals, motion);
+            let end = asm.position();
+            asm.expansions
+                .push(exact_plan::asm::Expansion { end, ..note });
+            body
         };
-        l.fn_budget.depth -= 1;
+        l.fn_budget.chain.pop();
         body?;
         while *locals > base {
             *locals -= 1;
@@ -848,6 +849,14 @@ fn compile_call(
         asm.call(f);
         return Ok(Ty::Number);
     }
+    if let (Stdlib::FormatShortcut, [Expr::Str(chord, _)], Some(host)) = (
+        f,
+        args,
+        l.cx.shortcut_platform.filter(|host| *host != "web"),
+    ) {
+        asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
+        return Ok(Ty::String);
+    }
     let mut given = Vec::with_capacity(args.len());
     for a in args {
         given.push(compile(l, asm, a, scope, locals)?);
@@ -868,9 +877,20 @@ fn compile_call(
     if f == Stdlib::UtcOffsetAt {
         crate::formats::time_zones(&mut l.b, &args[1]);
     }
+    if f.platform() {
+        match l.cx.shortcut_platform {
+            Some("web") => {
+                asm.load_resource(l.keyboard()?).field(0);
+            }
+            host => {
+                asm.str(l.b.str(host.unwrap_or(exact_plan::page::HOST_PLATFORM)));
+            }
+        }
+    }
     if f.localized() {
-        l.narrow_weekdays |= f == Stdlib::FormatDate
-            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
+        if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
+            l.date_fields.select(style);
+        }
         l.push_format_locale(asm)?;
     }
     asm.call(f);

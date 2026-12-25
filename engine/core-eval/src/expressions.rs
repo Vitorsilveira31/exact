@@ -31,16 +31,22 @@ fn scope_depth(f: &Frame<'_>, s: &Step) -> Result<u16, Trap> {
 
 pub fn index(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let depth = scope_depth(f, s)?;
+    #[cfg(exact_shared_derives)]
+    f.fuel.record(shared::Input::Index(depth));
     f.stack.push(f.scope.index(depth, s.pc)?);
     Ok(())
 }
 pub fn item(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let depth = scope_depth(f, s)?;
+    #[cfg(exact_shared_derives)]
+    f.fuel.record(shared::Input::Item(depth));
     f.stack.push(f.scope.item(depth, s.pc)?);
     Ok(())
 }
 pub fn bound(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let depth = scope_depth(f, s)?;
+    #[cfg(exact_shared_derives)]
+    f.fuel.record(shared::Input::Bound(depth));
     f.stack.push(f.scope.bound(depth, s.pc)?);
     Ok(())
 }

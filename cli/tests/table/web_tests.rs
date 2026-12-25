@@ -224,12 +224,15 @@ expect sent save times == 0
 expect state x == state y
 size 500x700
 stored draft "old"
+stored secret "auth.token" "fixture-canary"
+expect stored secret "auth.token" none
 epoch 1
 time-zone "UTC"
 locale "fr-FR"
 prefer prefers-color-scheme light
 before data
 answer fetch "/a" with 200 {}
+answer events "message" with [at 99 {}]
 fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
@@ -318,6 +321,10 @@ tap "id" mediasession "play"
     assert_eq!(out.findings.len(), tests.len());
     for (case, finding) in tests.iter().zip(out.findings) {
         assert_eq!(finding.id, "verify.incomplete");
+        if let Some((word, _)) = case.steps[0].secret_step() {
+            assert!(finding.message.contains(word));
+            assert!(!finding.message.contains("fixture-canary"));
+        }
         if matches!(
             case.steps[0],
             Step::DeferSend { .. } | Step::ReleaseSend { .. }
@@ -353,6 +360,10 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
 "#;
     let dir = Scratch::new(&[
         ("app.contract", app),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep auth.token";"#,
+        ),
         ("app.test.contract", suite.as_bytes()),
     ]);
     // A request example must never reach the developer's test server.
@@ -452,6 +463,58 @@ test "read":
     }
     let web = source.replace("\"read\":", "\"read\" on web:");
     assert_eq!(check("exact check ios", &web).exit_code, 0);
+}
+
+#[test]
+fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
+    let check = |host: &str, app: &[u8]| {
+        let manifest = br#"{"app":{"id":"org.example.widgets","name":"Widgets"}}"#;
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app), ("app.json", manifest)],
+        )
+        .0
+    };
+    let app = br#"component App:
+  view:
+    column:
+      row role="tablist" aria-multiselectable=true aria-label="Views"
+      table aria-rowcount=80 aria-colcount=5:
+        tr aria-rowindex=2:
+          td aria-colindex=2:
+            text "Record"
+      button "On" role="checkbox" aria-readonly=true
+      button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
+"#;
+    for host in ["web", "ios", "macos", "android"] {
+        let out = check(host, app);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (role, name, value) in [
+        ("listbox", "multiselectable", "false"),
+        ("checkbox", "readonly", "true"),
+        ("radio", "posinset", "3"),
+        ("radio", "setsize", "-1"),
+        ("table", "rowcount", "0"),
+        ("table", "colcount", "1"),
+        ("row", "rowindex", "2"),
+        ("row", "colindex", "1"),
+        ("group", "roledescription", r#""carousel""#),
+    ] {
+        let attr = format!("aria-{name}");
+        let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
+        for host in ["linux", "windows"] {
+            let out = check(host, source.as_bytes());
+            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }
 
 #[test]
@@ -569,4 +632,39 @@ component Badge:
         .findings
         .iter()
         .all(|f| !f.message.contains("layout.position.fixed")));
+}
+
+#[test]
+fn stored_secrets_check_names_and_require_the_hostless_driver() {
+    let source = br#"test "workspace":
+  stored secret "app.session" "fixture-canary"
+  open "/"
+  expect stored secret "app.session" none
+"#;
+    let files: super::Files = &[
+        ("app.test.contract", source),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep app.session";"#,
+        ),
+    ];
+    let (checked, _) = run("exact check app.test.contract", files);
+    assert_eq!(checked.result["ok"], true, "{checked:?}");
+    let (unknown, _) = run("exact check app.test.contract", &files[..1]);
+    let undeclared = unknown.findings.iter();
+    let undeclared = undeclared.filter(|f| f.message.contains("secret.keep app.session"));
+    assert_eq!(undeclared.count(), 2, "{unknown:?}");
+    for host in ["ios", "android", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        for word in ["stored secret", "expect stored secret"] {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&format!("`{word}`"))
+                        && f.message.contains("exact test")),
+                "{out:?}"
+            );
+        }
+        assert!(!format!("{out:?}").contains("fixture-canary"));
+    }
 }

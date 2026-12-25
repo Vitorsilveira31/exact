@@ -211,6 +211,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "layout_child_again",
             "solve_childless_absolute",
             "place_absolute",
+            "try_widths",
+            "take_enough",
         ],
     ),
     (
@@ -276,6 +278,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_insets",
             "set_env",
             "set_covered",
+            "set_aside",
             "constrain_root",
         ],
     ),
