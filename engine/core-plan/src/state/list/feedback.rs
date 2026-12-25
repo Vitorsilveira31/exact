@@ -490,16 +490,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Whether an edit resized a mounted row, or a picture that loaded resized
-    /// one above the reader. An AppKit host keeps the rows on screen only if the
-    /// scene that moves them carries their displacement. Compare frames, because
-    /// the index can hold estimates after an edit.
+    /// one above the reader. A host keeps the rows on screen only if the scene
+    /// that moves them carries their displacement. Compare frames, because the
+    /// index can hold estimates after an edit.
     fn rows_resized(&self, list: &List, index: &SizeIndex) -> bool {
         let above = |i| index.prefix(i).is_some_and(|top| top < list.offset);
         list.mounted.iter().any(|m| match (m.child, m.slot) {
             (Child::Row(i), Some(id)) => {
                 self.core
                     .pending_height_change(id, || index.stale_height(i))
-                    && (list.remeasure || cfg!(exact_host_appkit) && above(i))
+                    && (list.remeasure || PLACES && above(i))
             }
             _ => false,
         })
@@ -514,7 +514,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // Android has no separate measurement callback. UIKit can keep its
         // offset unchanged when a shorter row exposes more rows.
         let remeasure = if cfg!(exact_android_canvas) {
-            list.remeasure && PLACES
+            PLACES && (list.remeasure || self.rows_resized(list, &index))
         } else {
             (cfg!(exact_host_appkit) && PLACES || self.state.as_ref()?.region.as_ref()?.uikit)
                 && self.rows_resized(list, &index)
@@ -816,9 +816,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // Measure movement between row windows. The host can be farther
         // along than the last full window while resting in a trailing inset.
         let origin = next.quiet_origin.take().unwrap_or(old.offset);
-        let resized = !report
-            && (old.remeasure
-                || cfg!(exact_host_appkit) && self.rows_resized(old, &geometry.borrow()));
+        let resized =
+            !report && (old.remeasure || PLACES && self.rows_resized(old, &geometry.borrow()));
         let step = if !report && offset == old.offset + before.0 {
             0.
         } else {

@@ -2,7 +2,13 @@ package exact.android
 
 import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
+import android.os.SystemClock
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import exact.android.CanvasAccessibility.Companion.SCOPED_LIVE_ID_BASE
+import exact.android.CanvasAccessibility.Companion.liveRegionModeOf
+import exact.android.CanvasAccessibility.Companion.scopedLiveVirtualId
+import exact.android.CanvasAccessibility.Companion.validateScopedLiveSnapshot
 
 internal data class LiveText(val text: String, val trailingNewline: Boolean)
 
@@ -489,5 +495,203 @@ internal class LiveRegionTracker(
             node: SceneNode,
             transformFor: ((Int) -> GestureController.TransformState?)? = null,
         ): String = collectLiveRegionTextWithBoundary(scene, node, transformFor).text
+    }
+}
+
+internal fun CanvasAccessibility.cancelLiveFlush() {
+    if (liveFlushPosted) {
+        liveFlushPosted = false
+        view.removeCallbacks(liveFlushRunnable)
+    }
+}
+
+private fun CanvasAccessibility.scheduleLiveFlush(delayMs: Long) {
+    view.removeCallbacks(liveFlushRunnable)
+    liveFlushPosted = true
+    view.postDelayed(liveFlushRunnable, delayMs.coerceAtLeast(1L))
+}
+
+internal fun CanvasAccessibility.canAnnounceSurface(): Boolean {
+    if (!enabled || !isRestoreSurfaceReady()) return false
+    val onlyRoot = view.renderRootOverride
+    return if (onlyRoot != 0) scene.nodes.containsKey(onlyRoot) else scene.roots.isNotEmpty()
+}
+
+internal fun CanvasAccessibility.collectAffectedLiveRegions(): Set<Int>? {
+    if (!liveBaselineInitialized || !lastSurfaceActive || stale || scene.axTopologyChanged) return null
+    if (scene.liveRegionIds.isEmpty()) return if (liveTracker != null) null else emptySet()
+    var affected: HashSet<Int>? = null
+    val maxSteps = scene.nodes.size
+    for (id in scene.axTouchedIds) {
+        var cur = id
+        var depth = 0
+        while (cur != 0 && depth < maxSteps) {
+            if (scene.liveRegionIds.contains(cur)) {
+                (affected ?: HashSet<Int>(4).also { affected = it }).add(cur)
+            }
+            val pid = scene.nodes[cur]?.parentId ?: break
+            if (pid == cur) break
+            cur = pid
+            depth++
+        }
+    }
+    return affected ?: emptySet()
+}
+
+internal fun CanvasAccessibility.pruneScopedLiveSnapshots(affectedIds: Set<Int>? = null) {
+    val snaps = scopedLiveSnapshots ?: return
+    if (snaps.isEmpty()) return
+    if (affectedIds != null) {
+        for (origId in affectedIds) {
+            val sid = scopedLiveVirtualId(origId)
+            val snap = snaps[sid] ?: continue
+            if (!absRects.containsKey(origId) ||
+                !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
+            ) {
+                snaps.remove(sid)
+            }
+        }
+        return
+    }
+    val it = snaps.entries.iterator()
+    while (it.hasNext()) {
+        val (sid, snap) = it.next()
+        val origId = SCOPED_LIVE_ID_BASE - sid
+        if (!absRects.containsKey(origId) ||
+            !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
+        ) {
+            it.remove()
+        }
+    }
+}
+
+private fun CanvasAccessibility.rescheduleLiveFlush(earliestDueMs: Long, nowMs: Long) {
+    if (earliestDueMs < Long.MAX_VALUE) {
+        scheduleLiveFlush(earliestDueMs - nowMs)
+    } else {
+        cancelLiveFlush()
+    }
+}
+
+internal fun CanvasAccessibility.reconcileLiveRegions(force: Boolean, precomputedAffected: Set<Int>? = null) {
+    if (!enabled) {
+        if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true ||
+            liveBaselineInitialized != immediateInitialAnnouncements
+        ) {
+            resetLiveTracking()
+        }
+        return
+    }
+    if (!canAnnounceSurface()) {
+        lastSurfaceActive = false
+        cancelQueuedAnnouncements()
+        liveTracker?.pruneInactiveLiveRegions(scene)
+        return
+    }
+    if (scene.liveRegionIds.isEmpty()) {
+        if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true) {
+            cancelLiveFlush()
+            liveTracker = null
+            scopedLiveSnapshots?.clear()
+        }
+        liveBaselineInitialized = true
+        immediateInitialAnnouncements = false
+        lastSurfaceActive = true
+        return
+    }
+    val affected = when {
+        force -> null
+        precomputedAffected != null -> precomputedAffected
+        else -> collectAffectedLiveRegions()
+    }
+    if (affected != null && affected.isEmpty()) {
+        return
+    }
+    val wasInitialized = liveBaselineInitialized
+    // Ensure absRects reflects the current scene without triggering nested baseline seeding.
+    liveBaselineInitialized = true
+    refresh()
+    lastSurfaceActive = true
+    val tracker = liveTracker ?: LiveRegionTracker(baselineInitialized = wasInitialized).also {
+        liveTracker = it
+    }
+    val nowMs = SystemClock.uptimeMillis()
+    val earliestDue = tracker.reconcile(
+        scene = scene,
+        exposedOrder = exposedLiveIds ?: emptyList(),
+        exposedSet = absRects.keys,
+        nowMs = nowMs,
+        renderRootOverride = view.renderRootOverride,
+        affectedIds = affected,
+        readingRank = liveReadingRank,
+        transformFor = gestures::transformFor,
+        emit = this::emitLiveRegionEvent,
+    )
+    liveBaselineInitialized = tracker.baselineInitialized
+    if (liveBaselineInitialized) immediateInitialAnnouncements = false
+    rescheduleLiveFlush(earliestDue, nowMs)
+}
+
+internal fun CanvasAccessibility.flushPendingLiveRegions() {
+    liveFlushPosted = false
+    if (!enabled) {
+        resetLiveTracking()
+        return
+    }
+    if (!canAnnounceSurface()) {
+        lastSurfaceActive = false
+        return
+    }
+    val tracker = liveTracker ?: return
+    refresh()
+    val nowMs = SystemClock.uptimeMillis()
+    val earliestDue = tracker.flush(
+        scene,
+        exposedLiveIds ?: emptyList(),
+        absRects.keys,
+        nowMs,
+        readingRank = liveReadingRank,
+        transformFor = gestures::transformFor,
+        emit = this::emitLiveRegionEvent,
+    )
+    if (scene.liveRegionIds.isEmpty() && !tracker.hasPending()) {
+        liveTracker = null
+        scopedLiveSnapshots?.clear()
+    }
+    rescheduleLiveFlush(earliestDue, nowMs)
+}
+
+private fun CanvasAccessibility.emitLiveRegionEvent(id: Int, text: String): Boolean {
+    val node = scene.nodes[id] ?: return false
+    if (LiveRegionTracker.hasNestedLiveBoundary(scene, node, gestures::transformFor)) {
+        if (!absRects.containsKey(id)) return false
+        val mode = liveRegionModeOf(node)
+        if (mode == View.ACCESSIBILITY_LIVE_REGION_NONE) return false
+        val scopedId = scopedLiveVirtualId(id)
+        val snaps = scopedLiveSnapshots ?: HashMap<Int, CanvasAccessibility.ScopedLiveSnapshot>(4).also {
+            scopedLiveSnapshots = it
+        }
+        val prevSnap = snaps[scopedId]
+        snaps[scopedId] = CanvasAccessibility.ScopedLiveSnapshot(node.generation, text)
+        val sent = sendVirtual(scopedId, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
+            event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+            event.text.add(text)
+        }
+        if (!sent) {
+            if (prevSnap != null) {
+                snaps[scopedId] = prevSnap
+            } else {
+                snaps.remove(scopedId)
+            }
+        }
+        return sent
+    }
+    return sendVirtual(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
+        event.contentChangeTypes = if (node.kind == KIND_TEXT || childIds[id].isNullOrEmpty()) {
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+        } else {
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+        }
+        event.text.add(text)
     }
 }

@@ -921,6 +921,35 @@ component App:
     }
 
     #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
+    }
+
+    #[test]
     fn only_the_route_with_paired_media_colors_selects_both_schemes() {
         let source = r#"routes nav:
   home "/" render=build

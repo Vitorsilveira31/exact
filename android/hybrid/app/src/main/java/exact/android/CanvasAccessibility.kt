@@ -28,9 +28,9 @@ internal interface VideoControlsOverlay
  * reach only such a node, and each sends its event from that virtual node.
  */
 internal class CanvasAccessibility(
-    private val view: ExactCanvasView,
-    private val scene: SceneState,
-    private val gestures: GestureController,
+    internal val view: ExactCanvasView,
+    internal val scene: SceneState,
+    internal val gestures: GestureController,
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollAction: (SceneNode, ExactCanvasView.ScrollStepResult) -> Unit,
 ) : AccessibilityNodeProvider() {
@@ -41,18 +41,18 @@ internal class CanvasAccessibility(
     internal val screenLoc = IntArray(2)
     private val tmpScreenLoc = IntArray(2)
     internal val absRects = HashMap<Int, VisibleRect>(256)
-    private var exposedLiveIds: ArrayList<Int>? = null
-    private var liveReadingRank: HashMap<Int, Int>? = null
+    internal var exposedLiveIds: ArrayList<Int>? = null
+    internal var liveReadingRank: HashMap<Int, Int>? = null
     internal val childIds = HashMap<Int, ArrayList<Int>>(256)
     private val reorderTargets = HashMap<Int, ArrayList<Pair<Long, String>>>(16)
-    private class ScopedLiveSnapshot(val generation: Int, val text: String)
-    private var scopedLiveSnapshots: HashMap<Int, ScopedLiveSnapshot>? = null
-    private var liveTracker: LiveRegionTracker? = null
-    private var liveBaselineInitialized = false
-    private var immediateInitialAnnouncements = false
-    private var lastSurfaceActive = false
+    internal class ScopedLiveSnapshot(val generation: Int, val text: String)
+    internal var scopedLiveSnapshots: HashMap<Int, ScopedLiveSnapshot>? = null
+    internal var liveTracker: LiveRegionTracker? = null
+    internal var liveBaselineInitialized = false
+    internal var immediateInitialAnnouncements = false
+    internal var lastSurfaceActive = false
     private var hasVisibleIndex = false
-    private var liveFlushPosted = false
+    internal var liveFlushPosted = false
     private var lastAxRevision = -1L
     private var lastStateEventSeq = -1L
     private var axFocusedId: Int = HOST_VIEW_ID
@@ -61,13 +61,13 @@ internal class CanvasAccessibility(
     private var hoveredVirtualId: Int = HOST_VIEW_ID
     private val savedAxFocusByVisit = HashMap<Long, Long>(4)
 
-    private val liveFlushRunnable = Runnable { flushPendingLiveRegions() }
+    internal val liveFlushRunnable = Runnable { flushPendingLiveRegions() }
 
     // Set whenever geometry, scroll, gesture, or accessibility topology changes:
     // the next accessibility query rebuilds the tree from what is on screen.
     var stale = true
 
-    private val enabled: Boolean get() = axManager?.isEnabled == true
+    internal val enabled: Boolean get() = axManager?.isEnabled == true
 
     private fun isSurfaceExposed(): Boolean = view.isAnnouncementSurfaceActive()
 
@@ -173,7 +173,7 @@ internal class CanvasAccessibility(
         return active
     }
 
-    private fun resetLiveTracking() {
+    internal fun resetLiveTracking() {
         cancelLiveFlush()
         liveTracker = null
         scopedLiveSnapshots?.clear()
@@ -197,7 +197,7 @@ internal class CanvasAccessibility(
         stale = true
     }
 
-    private fun cancelQueuedAnnouncements() {
+    internal fun cancelQueuedAnnouncements() {
         contentChange.cancel()
         scrollChange.cancel()
         geometryReconcile.cancel()
@@ -258,7 +258,7 @@ internal class CanvasAccessibility(
         contentChange.request()
     }
 
-    private fun isRestoreSurfaceReady(): Boolean =
+    internal fun isRestoreSurfaceReady(): Boolean =
         view.isAttachedToWindow && view.windowVisibility == View.VISIBLE &&
             view.width > 0 && view.height > 0 && isSurfaceExposed()
 
@@ -342,204 +342,6 @@ internal class CanvasAccessibility(
         pendingRestoreAxTarget = 0L
         hasVisibleIndex = false
         lastStateEventSeq = -1L
-    }
-
-    private fun cancelLiveFlush() {
-        if (liveFlushPosted) {
-            liveFlushPosted = false
-            view.removeCallbacks(liveFlushRunnable)
-        }
-    }
-
-    private fun scheduleLiveFlush(delayMs: Long) {
-        view.removeCallbacks(liveFlushRunnable)
-        liveFlushPosted = true
-        view.postDelayed(liveFlushRunnable, delayMs.coerceAtLeast(1L))
-    }
-
-    private fun canAnnounceSurface(): Boolean {
-        if (!enabled || !isRestoreSurfaceReady()) return false
-        val onlyRoot = view.renderRootOverride
-        return if (onlyRoot != 0) scene.nodes.containsKey(onlyRoot) else scene.roots.isNotEmpty()
-    }
-
-    private fun collectAffectedLiveRegions(): Set<Int>? {
-        if (!liveBaselineInitialized || !lastSurfaceActive || stale || scene.axTopologyChanged) return null
-        if (scene.liveRegionIds.isEmpty()) return if (liveTracker != null) null else emptySet()
-        var affected: HashSet<Int>? = null
-        val maxSteps = scene.nodes.size
-        for (id in scene.axTouchedIds) {
-            var cur = id
-            var depth = 0
-            while (cur != 0 && depth < maxSteps) {
-                if (scene.liveRegionIds.contains(cur)) {
-                    (affected ?: HashSet<Int>(4).also { affected = it }).add(cur)
-                }
-                val pid = scene.nodes[cur]?.parentId ?: break
-                if (pid == cur) break
-                cur = pid
-                depth++
-            }
-        }
-        return affected ?: emptySet()
-    }
-
-    private fun pruneScopedLiveSnapshots(affectedIds: Set<Int>? = null) {
-        val snaps = scopedLiveSnapshots ?: return
-        if (snaps.isEmpty()) return
-        if (affectedIds != null) {
-            for (origId in affectedIds) {
-                val sid = scopedLiveVirtualId(origId)
-                val snap = snaps[sid] ?: continue
-                if (!absRects.containsKey(origId) ||
-                    !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
-                ) {
-                    snaps.remove(sid)
-                }
-            }
-            return
-        }
-        val it = snaps.entries.iterator()
-        while (it.hasNext()) {
-            val (sid, snap) = it.next()
-            val origId = SCOPED_LIVE_ID_BASE - sid
-            if (!absRects.containsKey(origId) ||
-                !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
-            ) {
-                it.remove()
-            }
-        }
-    }
-
-    private fun rescheduleLiveFlush(earliestDueMs: Long, nowMs: Long) {
-        if (earliestDueMs < Long.MAX_VALUE) {
-            scheduleLiveFlush(earliestDueMs - nowMs)
-        } else {
-            cancelLiveFlush()
-        }
-    }
-
-    private fun reconcileLiveRegions(force: Boolean, precomputedAffected: Set<Int>? = null) {
-        if (!enabled) {
-            if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true ||
-                liveBaselineInitialized != immediateInitialAnnouncements
-            ) {
-                resetLiveTracking()
-            }
-            return
-        }
-        if (!canAnnounceSurface()) {
-            lastSurfaceActive = false
-            cancelQueuedAnnouncements()
-            liveTracker?.pruneInactiveLiveRegions(scene)
-            return
-        }
-        if (scene.liveRegionIds.isEmpty()) {
-            if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true) {
-                cancelLiveFlush()
-                liveTracker = null
-                scopedLiveSnapshots?.clear()
-            }
-            liveBaselineInitialized = true
-            immediateInitialAnnouncements = false
-            lastSurfaceActive = true
-            return
-        }
-        val affected = when {
-            force -> null
-            precomputedAffected != null -> precomputedAffected
-            else -> collectAffectedLiveRegions()
-        }
-        if (affected != null && affected.isEmpty()) {
-            return
-        }
-        val wasInitialized = liveBaselineInitialized
-        // Ensure absRects reflects the current scene without triggering nested baseline seeding.
-        liveBaselineInitialized = true
-        refresh()
-        lastSurfaceActive = true
-        val tracker = liveTracker ?: LiveRegionTracker(baselineInitialized = wasInitialized).also {
-            liveTracker = it
-        }
-        val nowMs = SystemClock.uptimeMillis()
-        val earliestDue = tracker.reconcile(
-            scene = scene,
-            exposedOrder = exposedLiveIds ?: emptyList(),
-            exposedSet = absRects.keys,
-            nowMs = nowMs,
-            renderRootOverride = view.renderRootOverride,
-            affectedIds = affected,
-            readingRank = liveReadingRank,
-            transformFor = gestures::transformFor,
-            emit = ::emitLiveRegionEvent,
-        )
-        liveBaselineInitialized = tracker.baselineInitialized
-        if (liveBaselineInitialized) immediateInitialAnnouncements = false
-        rescheduleLiveFlush(earliestDue, nowMs)
-    }
-
-    private fun flushPendingLiveRegions() {
-        liveFlushPosted = false
-        if (!enabled) {
-            resetLiveTracking()
-            return
-        }
-        if (!canAnnounceSurface()) {
-            lastSurfaceActive = false
-            return
-        }
-        val tracker = liveTracker ?: return
-        refresh()
-        val nowMs = SystemClock.uptimeMillis()
-        val earliestDue = tracker.flush(
-            scene,
-            exposedLiveIds ?: emptyList(),
-            absRects.keys,
-            nowMs,
-            readingRank = liveReadingRank,
-            transformFor = gestures::transformFor,
-            emit = ::emitLiveRegionEvent,
-        )
-        if (scene.liveRegionIds.isEmpty() && !tracker.hasPending()) {
-            liveTracker = null
-            scopedLiveSnapshots?.clear()
-        }
-        rescheduleLiveFlush(earliestDue, nowMs)
-    }
-
-    private fun emitLiveRegionEvent(id: Int, text: String): Boolean {
-        val node = scene.nodes[id] ?: return false
-        if (LiveRegionTracker.hasNestedLiveBoundary(scene, node, gestures::transformFor)) {
-            if (!absRects.containsKey(id)) return false
-            val mode = liveRegionModeOf(node)
-            if (mode == View.ACCESSIBILITY_LIVE_REGION_NONE) return false
-            val scopedId = scopedLiveVirtualId(id)
-            val snaps = scopedLiveSnapshots ?: HashMap<Int, ScopedLiveSnapshot>(4).also {
-                scopedLiveSnapshots = it
-            }
-            val prevSnap = snaps[scopedId]
-            snaps[scopedId] = ScopedLiveSnapshot(node.generation, text)
-            val sent = sendVirtual(scopedId, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
-                event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-                event.text.add(text)
-            }
-            if (!sent) {
-                if (prevSnap != null) {
-                    snaps[scopedId] = prevSnap
-                } else {
-                    snaps.remove(scopedId)
-                }
-            }
-            return sent
-        }
-        return sendVirtual(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
-            event.contentChangeTypes = if (node.kind == KIND_TEXT || childIds[id].isNullOrEmpty()) {
-                AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-            } else {
-                AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
-            }
-            event.text.add(text)
-        }
     }
 
     private fun emitStateChangeEvents() {
@@ -733,7 +535,7 @@ internal class CanvasAccessibility(
     private fun packTarget(nodeId: Int, generation: Int): Long =
         (nodeId.toLong() shl 32) or (generation.toLong() and 0xFFFFFFFFL)
 
-    private fun refresh() {
+    internal fun refresh() {
         if (!stale && lastAxRevision == scene.revision) {
             view.getLocationOnScreen(tmpScreenLoc)
             if (tmpScreenLoc[0] == screenLoc[0] && tmpScreenLoc[1] == screenLoc[1]) return
@@ -1096,7 +898,7 @@ internal class CanvasAccessibility(
     private fun actionable(virtualViewId: Int): SceneNode? =
         exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }
 
-    private fun sendVirtual(id: Int, type: Int, fill: (AccessibilityEvent) -> Unit = {}): Boolean {
+    internal fun sendVirtual(id: Int, type: Int, fill: (AccessibilityEvent) -> Unit = {}): Boolean {
         if (!enabled) return false
         val parent = view.parent ?: return false
         val isScopedLive = id <= SCOPED_LIVE_ID_BASE
@@ -1208,9 +1010,9 @@ internal class CanvasAccessibility(
         const val AX_REORDER_UP = 0x1001
         const val AX_REORDER_DOWN = 0x1002
         const val AX_REORDER_LIST_BASE = 0x1100
-        private const val SCOPED_LIVE_ID_BASE = -1_000_000
+        internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
-        private fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId
+        internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId
 
         internal fun newAccessibilityEvent(type: Int): AccessibilityEvent = if (Build.VERSION.SDK_INT >= 30) {
             AccessibilityEvent(type)

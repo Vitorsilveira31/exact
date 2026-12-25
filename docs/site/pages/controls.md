@@ -161,6 +161,29 @@ component App:
 
 On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
+### Choose one entity by its ID
+
+Give a `select` an `Id<T>` value to have the compiler hold every option and the change action to that entity. The host still receives strings.
+
+```contract
+type Deck = { id: Id<Deck>, name: string }
+
+component App:
+  state deck = parseId<Deck>("inbox")
+  state inbox = Deck(id=parseId<Deck>("inbox"), name="Inbox")
+  state travel = Deck(id=parseId<Deck>("travel"), name="Travel")
+  action choose(value: Id<Deck>):
+    deck = value
+  view:
+    column gap=8 padding=16:
+      select value=deck change=choose aria-label="Deck":
+        option inbox.name value=inbox.id
+        option travel.name value=travel.id
+      text `Deck: ${formatId(deck)}`
+```
+
+To omit the action, write `select bind=deck aria-label="Deck":`. An option with a card's ID is refused at that option (`type-id-mismatch`), as is one with a plain string or no `value` (`type-id-raw`). An action that takes another type is refused at `change` (`type-handler-payload`). The `value` of the action's optional `InputEvent` stays a string.
+
 ### Limit a time to an overnight range
 
 On `input type="time"`, a `min` later than `max` sets a range that runs past midnight. This app keeps a time from 23:00 through 02:00:

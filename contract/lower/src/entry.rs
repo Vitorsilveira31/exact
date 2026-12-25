@@ -341,7 +341,10 @@ fn lower_for_port_tier(
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
-    let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
+    let none = Default::default();
+    let full = lower_expanded(
+        checked, assets, args, warned, origin, options, captured, &none,
+    )?;
     let Some(mut next) = full.pruned else {
         return Ok(full.output);
     };
@@ -352,7 +355,8 @@ fn lower_for_port_tier(
         let captured = Some(&mut own);
         let options = next.options;
         let checked = &next.checked;
-        let Ok(lowered) = lower_expanded(checked, assets, args, None, None, options, captured)
+        let Ok(lowered) =
+            lower_expanded(checked, assets, args, None, None, options, captured, &none)
         else {
             return Ok(full.output);
         };
@@ -385,6 +389,8 @@ struct Pruned<'a> {
     options: LowerOptions,
 }
 
+/// Lower with every component in `apart` expanded.
+#[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
     checked_ref: &Checked<'a>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
@@ -393,6 +399,7 @@ fn lower_expanded<'a>(
     origin: Option<&mut Origin>,
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
+    apart: &std::collections::BTreeSet<String>,
 ) -> Result<Lowered<'a>, Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
@@ -419,7 +426,7 @@ fn lower_expanded<'a>(
     let admit = |checked: &Checked<'_>,
                  expanded: &contract_syntax::Expanded,
                  census: Option<&mut crate::FramingCensus>,
-                 apart: &mut bool| {
+                 apart: &mut std::collections::BTreeSet<String>| {
         crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
@@ -432,9 +439,9 @@ fn lower_expanded<'a>(
             &mut crate::components::AdmissionWork::default(),
         )
     };
-    let mut apart = false;
+    let mut expands = apart.clone();
     let mut selective = if compile_components && origin.is_none() {
-        admit(checked, full_ex, census.as_mut(), &mut apart)
+        admit(checked, full_ex, census.as_mut(), &mut expands)
     } else {
         if let Some(c) = &mut census {
             c.reject_all_unset(if !compile_components {
@@ -469,8 +476,8 @@ fn lower_expanded<'a>(
         (checked, full_ex)
     };
     // This page has every component expanded, so its admission is that of any other page.
-    if apart {
-        selective = admit(checked, full_ex, census.as_mut(), &mut apart);
+    if expands.len() > apart.len() {
+        selective = admit(checked, full_ex, census.as_mut(), &mut expands);
     }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
@@ -491,6 +498,11 @@ fn lower_expanded<'a>(
     let ordinary = origin.is_none();
     let excluded = full_ex.folded_arms || full_ex.decided_arms && full_ex.unexpanded.is_empty();
     let retry = (ordinary && excluded).then(|| options.clone());
+    let undecided =
+        |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
+    let again = (selective.as_ref())
+        .filter(|p| p.called.iter().skip(1).any(undecided))
+        .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
@@ -525,6 +537,21 @@ fn lower_expanded<'a>(
         #[cfg(test)]
         None,
     );
+    if let Some(options) = again.filter(|_| !cx.apart.is_empty()) {
+        cx.apart.extend(apart.iter().cloned());
+        let args = (capture, profile, tier);
+        let assets = (asset_root, manifest);
+        return lower_expanded(
+            checked_ref,
+            assets,
+            args,
+            warned,
+            None,
+            options,
+            capture_out,
+            &cx.apart,
+        );
+    }
     if let Some(c) = &mut census {
         if let Ok((ref plan, _)) = result {
             c.finalize(plan, full_ex, selective.as_ref(), used_fallback);
@@ -559,9 +586,9 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(&warn_ref.expanded.root.view, checked.file)
+        warnings::refusals_view(checked.file, &warn_ref.expanded)
     } else {
-        warnings::refusals_view(&full_ex.root.view, checked.file)
+        warnings::refusals_view(checked.file, full_ex)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {

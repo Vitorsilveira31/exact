@@ -338,6 +338,7 @@ component App:
     assert!(!selected.field);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("as? LinkSource"));
+    assert!(!links.contains("struct PickedFiles"));
     assert!(links.contains("registerForDraggedTypes"));
 }
 
@@ -901,6 +902,20 @@ fn only_an_app_with_controls_links_the_first_click() {
 }
 
 #[test]
+fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
+    let config = MacosAppConfig::defaults_for("Middle");
+    for (cut, middle) in [("ellipsis", false), ("-exact-middle", true)] {
+        let source = format!(
+            "component App:\n  view:\n    text \"01.pdf\" white-space=\"nowrap\" text-overflow=\"{cut}\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let says = format!("macosHasMiddleEllipsis: Bool = {middle}");
+        assert!(links.contains(&says), "{cut}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();
@@ -1276,5 +1291,50 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = contract::compile(&source).unwrap();
         let product = select_for_plan(&plan, &config, true);
         assert_eq!(product.archive_plan.sizing_titles, selected);
+    }
+}
+
+#[test]
+fn finder_drop_registers_a_destination_without_a_drag_source() {
+    let config = MacosAppConfig::defaults_for("files");
+    let plan = contract::compile(
+        r#"
+component App:
+  state names = ""
+  action receive(e: DragEvent):
+    names = e.files.join(",")
+  view:
+    column dropAccept="x-exact/file" drop=receive:
+      text names
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &config, true);
+    assert!(!selected.field && !selected.drag_links);
+    let (_, links) = emit_links(&selected);
+    assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
+    assert!(links.contains("struct PickedFiles") && selected.native_events);
+    assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
+
+    // The engine reads the list of files only for an app with a file target.
+    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+        let source = format!(
+            r#"
+component App:
+  state types = ""
+  action receive(e: DragEvent):
+    types = e.types.join(",")
+  view:
+    column dropAccept="{accepted}" drop=receive:
+      text types
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert_eq!(
+            args.join(" ").contains("exact_mac_file_drops"),
+            linked,
+            "{accepted}"
+        );
     }
 }

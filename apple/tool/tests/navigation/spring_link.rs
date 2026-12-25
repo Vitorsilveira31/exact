@@ -5,6 +5,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     let root = repo_root();
     let source = root.join("apple/swift/SpringLinks.swift");
     let hit = root.join("apple/swift/LinkHit.swift");
+    let transfer = root.join("apple/motion/LocalTransfer.swift");
     let offer = root.join("apple/swift/LinkOffer.swift");
     let preview = root.join("apple/swift/LinkPreview.swift");
     let lift = root.join("apple/swift/DragLinks.swift");
@@ -14,7 +15,9 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     let path = root.join("apple/motion/LocalDrop.swift");
     let drop = root.join("apple/motion/DropLinks.swift");
     compile_swift(
-        &[&source, &hit, &offer, &preview, &lift, &path, &drop, &probe],
+        &[
+            &source, &hit, &transfer, &offer, &preview, &lift, &path, &drop, &probe,
+        ],
         &["REPORTS"],
         &bin,
     );

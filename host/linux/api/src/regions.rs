@@ -111,7 +111,7 @@ impl Profile {
     pub fn digest(self) -> &'static str {
         match self {
             Self::Assistant => "e57513df4930ef287e38beedae994dd81817661ae61b373603c821c81fb09c98",
-            Self::Showcase => "f2be910290cb9f82c01d2aa0baffb3348628d8e88183f3f8333325783765c103",
+            Self::Showcase => "8dc90e8309e43f7b6d92601230d1fa9407037eb446f1a813d9295ad58eb3b66f",
         }
     }
 

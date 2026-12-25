@@ -427,10 +427,7 @@ fn specialize(
                     unreachable!("style metric units are CSS text")
                 }
             }
-        } else if matches!(
-            op.op,
-            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
-        ) {
+        } else if crate::expr::fns::target(op.op) {
             asm.op(
                 op.op,
                 &[exact_plan::asm::Arg::U32(moved(op.args[0] as usize))],

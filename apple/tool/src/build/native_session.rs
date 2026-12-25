@@ -323,6 +323,7 @@ impl Host {
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         hooks.field_length = selection::field_length(plan);
+        hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;

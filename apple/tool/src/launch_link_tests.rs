@@ -369,6 +369,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let extension = "PlugIns/ExactShare.appex";
     fs::create_dir_all(bundle.join(extension)).unwrap();
     fs::create_dir_all(bundle.join(widgets::EXTENSION)).unwrap();
+    fs::create_dir_all(bundle.join("Watch/Sample.app")).unwrap();
     for file in [
         &executable,
         &bundle.join("Info.plist"),
@@ -487,15 +488,22 @@ fn unsigned_product_separates_app_and_extension_grants() {
     );
     assert!(widget.application_groups.is_empty());
     assert_eq!(widget.keychain_access_groups, groups("widgets"));
+    let watch = app.watch_app(&manifest);
+    assert_eq!(
+        watch.application_identifier,
+        format!("$(AppIdentifierPrefix){id}.watchkitapp")
+    );
+    assert!(watch.keychain_access_groups.is_empty() && watch.application_groups.is_empty());
     assert_eq!(
         signing["extensions"],
-        json!({extension:expected, (widgets::EXTENSION):widget})
+        json!({extension:expected, (widgets::EXTENSION):widget, "Watch/Sample.app":watch})
     );
     let artifacts = publication::outcome(&product).unwrap().artifacts;
     for (file, grants) in [
         ("entitlements.plist", app),
         ("share-entitlements.plist", expected),
         ("widgets-entitlements.plist", widget),
+        ("watch-entitlements.plist", watch),
     ] {
         assert_eq!(
             fs::read_to_string(out.join(file)).unwrap(),
@@ -527,6 +535,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     );
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
+    assert!(!out.join("watch-entitlements.plist").exists());
 }
 
 #[cfg(target_os = "macos")]

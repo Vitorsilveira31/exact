@@ -423,6 +423,10 @@ pub(super) fn inline_derive(
     }
     *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
+    // A settled derive is an evaluation of its own.
+    if Helper::ListSteps.needed(plan) && !d.unsettled {
+        value.js = format!("$derive('',false,()=>{})", value.js);
+    }
     Ok(value)
 }
 
@@ -559,17 +563,6 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
     Ok(value)
 }
 
-/// The compiler supplies an empty string for the default locale.
-pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
-    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
-        return Ok(());
-    }
-    if f.localized() && text(f.arity() - 1) != Some("") {
-        return Err(format!("Live {} needs the default en-US locale", f.name()));
-    }
-    Ok(())
-}
-
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
 /// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
@@ -597,7 +590,14 @@ pub(super) fn call(
     if let Some(folded) = folded.and_then(known) {
         return Ok(folded);
     }
-    if ordered && f == Stdlib::Join {
+    // The spelling of `range` selects how rows are drawn, so its own steps stay uncounted.
+    let counted = plan.facts.development && stdlib_list_stepped(f) && f != Stdlib::Range;
+    let mut steps = None;
+    if counted {
+        Helper::ListSteps.require(plan);
+        steps = Some(counted_list_call(plan, f, &args, false)?.js);
+    }
+    if ordered && f == Stdlib::Join && !counted {
         Helper::CheckedJoin.require(plan);
         *traps = true;
         return Ok(entry(
@@ -624,7 +624,6 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    check_format(f, text)?;
     use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
     let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
@@ -712,6 +711,7 @@ pub(super) fn call(
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
+    value.js = steps.unwrap_or(value.js);
     value.style_type = style_type;
     value.empty = empty;
     // The escape helper checks expansion before allocating its output on every path.

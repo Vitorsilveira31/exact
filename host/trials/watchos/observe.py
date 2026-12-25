@@ -10,8 +10,8 @@ import subprocess
 import sys
 import time
 
-PHONE_APP = "target/watch-trial/Phone.app"
-WATCH_APP = PHONE_APP + "/Watch/WatchTrial.app"
+PHONE_APP = "target/watch-trial/Workout.app"
+WATCH_APP = PHONE_APP + "/Watch/Workout.app"
 PHONE_ID = "dev.exact.workout"
 WATCH_ID = PHONE_ID + ".watchkitapp"
 WATCHES = ("Apple Watch SE 3 (40mm)", "Apple Watch Ultra 4 (49mm)")

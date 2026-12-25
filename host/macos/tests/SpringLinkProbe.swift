@@ -68,6 +68,7 @@ func postAppNativeEvent(
   return true
 }
 final class SessionView: NSView {
+  func exitLocalDrag(_ sender: NSDraggingInfo?) {}
   var pointerRoot: NSView { self }
   var session: SessionView? { self }
   var refuseStart = false

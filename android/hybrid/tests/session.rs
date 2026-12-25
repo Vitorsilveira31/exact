@@ -172,6 +172,35 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
 
 #[cfg(exact_typography)]
 #[test]
+fn a_line_cut_in_its_middle_reaches_the_canvas() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      text "lesson-01.pdf" testId="middle" text-align="center" letter-spacing=2 white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "lesson-01.pdf" testId="end" text-align="center" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (id, middle, spacing) in [("middle", true, 2.), ("end", false, 0.)] {
+        let node = &mirror.nodes[&mirror.by_test_id(id).unwrap()];
+        assert_eq!(node.cuts_middle, middle, "{id}");
+        assert_eq!((node.text_align, node.max_lines), (1, 1), "{id}");
+        assert_eq!(node.text_flags & 0xc0, 0xc0, "{id} ends in an ellipsis");
+        assert_eq!(node.letter_spacing, spacing, "{id}");
+    }
+}
+
+#[cfg(exact_typography)]
+#[test]
 fn line_limits_set_the_frame_and_keep_the_full_label() {
     let source = r#"component App:
   view:

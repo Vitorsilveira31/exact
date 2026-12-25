@@ -12,7 +12,11 @@ fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 fn world_keys_name_modifiers_and_the_keypad() {
     let input = include_str!("../swift/Input.swift");
     let world = include_str!("../swift/WorldView.swift");
-    let table = between(input, "private let macKeyCodeTable", "\nextension NSWindow");
+    let table = between(
+        input,
+        "private let macKeyCodeTable",
+        "\n@MainActor private func selectionTabOrigin",
+    );
     let keys = between(world, "  static func worldKey", "\n  func drainOutputs");
     // Keep each table and lookup private to its file so all variants compile together.
     let table = table.replace("func macKeyCodeToW3C", "private func macKeyCodeToW3C");

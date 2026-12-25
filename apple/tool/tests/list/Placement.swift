@@ -80,6 +80,7 @@ final class Snapshot {
   var row: ExactSceneScrollPlacement?
   var size = CGSize(width: 200, height: 600)
   func node(_ id: UInt32) -> Node? { id == 7 ? mounted : wrappers[id] }
+  func parent(_ id: UInt32) -> Int64 { wrappers[id] == nil ? -1 : 7 }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
 @MainActor final class SessionView {
@@ -91,13 +92,19 @@ final class Snapshot {
   struct Report { var interactive = false }
   struct Reports {
     var pending = [UInt32: Report]()
+    var skipped = Set<UInt32>()
     var applying = false
   }
   var reports = Reports()
   var holding = false
   var removeAtTake = false
   var recycleOnFlush = false
-  func flushReports(finishedOnly: Bool) {
+  var sent = [CGFloat]()
+  func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool) {
+    sent.append(scroll.contentOffset.y)
+    reports.pending[7] = Report(interactive: interactive)
+  }
+  func flushReports(finishedOnly: Bool = false) {
     if finishedOnly && reports.pending[7]?.interactive == true { return }
     guard reports.pending.removeValue(forKey: 7) != nil else { return }
     if recycleOnFlush {
@@ -147,7 +154,24 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
   }
 }
 
+@MainActor func loadPicture() {
+  for (offset, above) in [(CGFloat(30), false), (60, true)] {
+    let view = SessionView()
+    let scroll = view.views[7] as! UIScrollView
+    view.snapshot!.wrappers = [20: Snapshot.Node(y: 40, height: 40)]
+    scroll.isDragging = true
+    beginListGestureHook(view, scroll)
+    scroll.contentOffset.y = offset
+    view.reports.skipped = [7]
+    reportListsHook(view, above: [20])
+    check(
+      view.sent == (above ? [offset] : []),
+      "a picture at 40 loaded for a reader at \(offset), who sent \(view.sent)")
+  }
+}
+
 @MainActor func exercise() {
+  loadPicture()
   let view = SessionView()
   let scroll = view.views[7] as! UIScrollView
   let snapshot = view.snapshot!

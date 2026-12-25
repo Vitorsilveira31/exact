@@ -390,7 +390,12 @@ let titles: @convention(c) (
             (r#""data:image/svg+xml;base64,AA==""#, false),
             (r#""data:image/png;base64,AA==""#, true),
             (r#"" DATA:IMAGE/GIF;BASE64,AA== ""#, true),
+            ("body", true),
+            (r#"body == "" ? "assets/photo.jpg" : body"#, true),
             (r#"`https://cdn.example/${body}`"#, false),
+            (r#"`assets/${body}.png`"#, false),
+            (r#"`da${body}`"#, true),
+            (r#"`data:${body}`"#, true),
             (r#"`data:image/webp;base64,${body}`"#, true),
             (
                 r#"body == "" ? "assets/photo.jpg" : "data:image/jpeg;base64,AA==""#,
@@ -400,9 +405,11 @@ let titles: @convention(c) (
             let source = format!(
                 r#"component App:
   state body = ""
+  action edit(v: string):
+    body = v
   view:
     column:
-      text body
+      input value=body input=edit aria-label="Image URL"
       image ({expression})
 "#
             );

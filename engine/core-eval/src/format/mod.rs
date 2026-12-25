@@ -481,7 +481,7 @@ fn compact(n: f64) -> Value {
 /// `Intl.NumberFormat("en-US", { style: "currency", currency })` (ICU 78.1)
 /// prints them. A symbol that ends in a letter is set apart from the number
 /// by a no-break space (`CHF 5.00`), as ICU's currency spacing does.
-const CURRENCIES: [(&str, &str, u32); 24] = [
+pub const CURRENCIES: [(&str, &str, u32); 24] = [
     ("USD", "$", 2),
     ("EUR", "€", 2),
     ("GBP", "£", 2),

@@ -989,6 +989,13 @@ pub fn typography(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a text can keep both ends of a line that is too long for its box.
+pub fn middle_ellipsis(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::cuts_middle(plan, &b))
+}
+
 pub use exact_core_plan::needs_dialogs as alerts;
 
 pub fn dialog_sheet(plan: &Plan) -> bool {

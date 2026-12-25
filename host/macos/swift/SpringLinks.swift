@@ -145,7 +145,7 @@ final class AppSceneControl: MacLinkControl, NSSpringLoadingDestination {
   }
 
   override func draggingEnded(_ sender: NSDraggingInfo) {
+    enclosingSessionView()?.exitLocalDrag(sender)
     springLoadingExited(sender)
-    super.draggingEnded(sender)
   }
 }

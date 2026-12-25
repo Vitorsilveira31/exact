@@ -77,6 +77,11 @@ impl Scope {
     }
 }
 
+/// The type of what `step` loads in an expression of `arm`, for [`StackTypes::trace`].
+pub fn loaded_input(plan: &Plan, arm: Option<ArmsId>, step: Instruction) -> Option<Input> {
+    Scope::Arm(arm).read(plan, 0, step, exact_plan::MAX_SITE_DEPTH)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Literal(StrId),

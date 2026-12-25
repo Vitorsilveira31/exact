@@ -182,6 +182,8 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+A component's `derive` that a callback reads is charged again for each item.
+Pass its value as an argument of a `fn` to charge it once.
 
 To count the selected rows on a page, keep the selected IDs in list state and
 write `derive count = visible.filter(id => selected.includes(id)).length`.
@@ -276,10 +278,30 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` or in a
-view `match` arm for an enum, a string or the outcome of a resource or
-mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
-and `none`), tab panels, route screens and components with `key=`.
+A child component can own a mutation in any of these places:
+
+- at a fixed use, under an `if` or in any view `match` arm, including `some`
+  and `none`;
+- in a keyed `for` row, such as `Editor(id=id)` under
+  `for id in ["one", "two"] key=id:`;
+- on a component with `key=`, such as `Editor(id=selected) key=selected`;
+- on a route screen that `outlet` draws.
+
+Each row, key, option arm or route visit has its own pending state, reply and
+failure.
+
+A child that also owns a data resource or a task has fewer places:
+
+- With a data resource, do not use a component `key=` or a `some` or `none`
+  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+  `match` or second `for` around the loop or around the child in its row.
+- With a task, use the child only at a fixed place, under an `if` or in a
+  `match` arm other than `some` and `none`.
+
+A component in a `for` loop over `stack(nav)` cannot own a mutation. Neither can
+a component in a tab panel outside the `outlet` screens when the root element
+has `navigationKey` or a route names its component. Declare the mutation in the
+root and pass the action that sends it as a prop.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
@@ -344,10 +366,9 @@ Exact 3 runtimes do not yet execute all of them:
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other date styles, date ranges,
-  times, day labels and numbers require the default `en-US` format locale,
-  including for constant arguments when a strings table formats differently.
+  fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
+  table. Times keep the hour cycle of the language, because a browser does not tell a
+  page about the person's 24-hour setting.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.

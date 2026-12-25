@@ -96,6 +96,30 @@ pub(crate) fn control_args(
 // follow contract/types/src/selection.rs, including absent media metrics.
 #[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
 fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
+    picked_values(wire, multiple, |path, name, mime, size| {
+        Value::record(vec![
+            Value::str(path),
+            Value::str(name),
+            Value::str(mime),
+            Value::Number(size as f64),
+            Value::Option(None),
+            Value::Option(None),
+            Value::Option(None),
+        ])
+    })
+}
+
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, exact_mac_file_drops)
+))]
+pub(crate) fn picked_values(
+    wire: &str,
+    multiple: bool,
+    project: impl Fn(&str, &str, &str, u64) -> Value,
+) -> Option<Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
     while let Some(path) = fields.next() {
@@ -111,15 +135,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         {
             return None;
         }
-        files.push(Value::record(vec![
-            Value::str(path),
-            Value::str(name),
-            Value::str(mime),
-            Value::Number(size as f64),
-            Value::Option(None),
-            Value::Option(None),
-            Value::Option(None),
-        ]));
+        files.push(project(path, name, mime, size));
     }
     Some(Value::list(files))
 }
@@ -128,7 +144,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, exact_mac_paste)
+    all(exact_native, any(exact_mac_paste, exact_mac_file_drops))
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")

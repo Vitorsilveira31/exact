@@ -94,6 +94,7 @@ mod headings;
 mod height_binding;
 mod icon_forms;
 mod icon_path_readers;
+mod image_data;
 mod inference_order;
 mod insets;
 mod keyframes;

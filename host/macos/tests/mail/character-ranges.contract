@@ -19,6 +19,8 @@ component App:
         text "生の👨‍👩‍👧é" user-select="text" contextmenu=inspect testId="reader"
       row:
         text "🍵生の声を生かす" user-select="text" contextmenu=inspect testId="sentence"
+      text "https://example.org/courses/lesson-01.pdf" width=200 text-align="right" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle" contextmenu=inspect testId="middle"
+      text "https://example.org/courses/lesson-01.pdf" width=200 text-align="right" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle" user-select="text" contextmenu=inspect testId="address"
       text "gypsy" font-size=14 testId="small"
       text record testId="record"
       text clicks testId="clicks"

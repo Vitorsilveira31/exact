@@ -130,6 +130,7 @@ pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census
     census.css_sheet.enabled
         && !crate::output::holds_size(plan, site)
         && census.inline_ground != Some(site)
+        && !crate::mode::boundary(plan, site)
         && !(census.split_regions && plan.node(site).arm.is_some())
 }
 

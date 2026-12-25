@@ -688,10 +688,6 @@ component App:
         } else {
             assert_eq!(lookup("style.cursor"), Some(Lower::Metadata));
         }
-        if host == AdmissionHost::Gtk {
-            assert!(expected.remove("style.fit"));
-            assert!(lookup("style.fit").is_none());
-        }
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {

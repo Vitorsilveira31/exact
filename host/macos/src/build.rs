@@ -512,6 +512,7 @@ impl PresentedApp {
         let views = self.packages.local_views();
         let mut selected =
             select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
+        selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers = self.packages.has_protocol_handlers();
         selected
     }

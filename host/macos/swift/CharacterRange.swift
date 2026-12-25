@@ -38,13 +38,15 @@ extension SceneTextView {
       }
       // The drawn last line goes on to the ellipsis, where the frame's own line wraps.
       let start = CTLineGetStringRange(lines[i]).location
-      let end = macTruncationEnd(lines, from: i, width: rect.width, text: text)
+      let end =
+        label.cutsMiddle
+        ? text.length : macTruncationEnd(lines, from: i, width: rect.width, text: text)
       let tail = source.attributedSubstring(from: NSRange(location: start, length: end - start))
       let token = NSAttributedString(
         string: "\u{2026}", attributes: source.attributes(at: start, effectiveRange: nil))
       guard
         let line = CTLineCreateTruncatedLine(
-          CTLineCreateWithAttributedString(tail), rect.width, .end,
+          CTLineCreateWithAttributedString(tail), rect.width, label.cutsMiddle ? .middle : .end,
           CTLineCreateWithAttributedString(token))
       else { return nil }
       let room = rect.width - metrics.width + CTLineGetTrailingWhitespaceWidth(lines[i])
@@ -55,6 +57,21 @@ extension SceneTextView {
     }
     return nil
   }
+}
+
+/// The cluster that TextKit draws at `x` in a line it cuts in its middle. The first one under the
+/// ellipsis has the width of the ellipsis, and the others have none.
+@MainActor private func cluster(drawnIn line: NSTextLineFragment, at x: CGFloat) -> NSRange? {
+  let text = line.attributedString.string as NSString
+  let index = line.characterIndex(for: CGPoint(x: x, y: 0))
+  guard x >= 0, x < line.typographicBounds.width, index < text.length else { return nil }
+  let found = text.rangeOfComposedCharacterSequence(at: index)
+  let next = NSMaxRange(found)
+  guard next < text.length else { return found }
+  let after = NSMaxRange(text.rangeOfComposedCharacterSequence(at: next))
+  let hidden =
+    line.locationForCharacter(at: next).x == line.locationForCharacter(at: after).x
+  return hidden ? nil : found
 }
 
 extension NSTextView {
@@ -68,6 +85,9 @@ extension NSTextView {
     for line in fragment.textLineFragments {
       let box = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
       guard at.y >= box.minY, at.y < box.maxY else { continue }
+      if macosHasMiddleEllipsis, textContainer?.lineBreakMode == .byTruncatingMiddle {
+        return cluster(drawnIn: line, at: at.x - box.minX)
+      }
       let source = line.attributedString
       var range = line.characterRange
       let end = NSMaxRange(range)

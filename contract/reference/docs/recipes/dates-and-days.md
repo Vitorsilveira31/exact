@@ -96,12 +96,10 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - Show a streak with `formatDateRange(first, last, "medium")`. It prints
   `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
   `Dec 29, 2026 – Jan 4, 2027`.
-- The web, iOS, macOS and Windows print standalone month and weekday names in
-  the selected language. If the app has a strings table that formats differently
-  from `en-US`, such as `de`, the web refuses every other `formatDate` style
-  (including `"iso"`), as well as `formatDateRange`, `formatDay`, `formatTime`
-  and `formatNumber`.
-- With such a table, Android and Linux refuse every `formatDate`,
+- The web, iOS, macOS and Windows print dates, times and numbers in the
+  selected language.
+- If the app has a strings table that formats differently from `en-US`, such as
+  `de`, Android and Linux refuse every `formatDate`,
   `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` call,
   including `"iso"`. To translate the names there, remove those calls, put the
   names in the strings tables and read them with `t`, as in

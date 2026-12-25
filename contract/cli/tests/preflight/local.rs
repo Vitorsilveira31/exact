@@ -475,6 +475,34 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 }
 
 #[test]
+fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    app.write(
+        "modules/reader/apple/Reader.swift",
+        "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/module.contract",
+        "module:\n  requires fs.read\n  async read(path: string) -> string\n",
+    );
+    app.write(
+        "app.contract",
+        "use read from \"local/reader\"\ncomponent App:\n  mutation result as shape string\n  action sample:\n    send result = read(path=\"app:/tmp/a\")\n  view:\n    button \"Read\" press=sample\n",
+    );
+    for (scope, allowed) in [("fs.read app:/tmp", true), ("fs.read", false)] {
+        app.manifest(&json!({
+            "app":{"id":"example.reader","name":"Reader"},
+            "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
+        }));
+        for target in [None, Some("ios"), Some("macos")] {
+            let checked = contract::preflight(&app.0, target);
+            assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
+        }
+    }
+}
+
+#[test]
 fn local_type_only_ts_imports_do_not_select_a_provider() {
     let app = meters();
     app.write(

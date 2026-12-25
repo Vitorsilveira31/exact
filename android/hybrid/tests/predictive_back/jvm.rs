@@ -990,7 +990,7 @@ for f in "$java_dir"/*.kt; do
     esac
     dialog_only_sources+=("$f")
 done
-dialog_only_sources+=("$java_dir/dialogs/ExactDialogHost.kt" "$java_dir/dialogs/SheetDetentState.kt" "$java_dir/dialogs/SheetPredictiveBackState.kt")
+dialog_only_sources+=("$java_dir/dialogs/ExactDialogHost.kt" "$java_dir/dialogs/Alerts.kt" "$java_dir/dialogs/SheetDetentState.kt" "$java_dir/dialogs/SheetPredictiveBackState.kt")
 run_kotlinc "$stage/dialog-only-classes" "${dialog_only_sources[@]}"
 
 # The core Notes build routes Back without a dialog host.
@@ -1032,6 +1032,7 @@ full_sources+=(
     "$java_dir/video/ExactVideoHost.kt"
     "$java_dir/video/ExactVideoControls.kt"
     "$java_dir/dialogs/ExactDialogHost.kt"
+    "$java_dir/dialogs/Alerts.kt"
     "$java_dir/dialogs/SheetDetentState.kt"
     "$java_dir/dialogs/SheetPredictiveBackState.kt"
     "$java_dir/fonts/ExactFontRegistry.kt"

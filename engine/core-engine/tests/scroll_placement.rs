@@ -552,22 +552,34 @@ fn a_measured_row_above_the_reader_publishes_its_growth() {
     assert_eq!(lab.row().map(|r| (r.kind, r.total)), Some((1, 20.)));
 }
 
-/// The vote of an AppKit host sees only the rows that one scene moves. A picture in
-/// the visible row 12 leaves the rows above it in place.
-#[cfg(exact_host_appkit)]
+/// A host's vote sees only the rows that one scene moves. A picture in the visible
+/// row 12 leaves the rows above it in place, and a followed end stays the end.
 #[test]
 fn a_picture_that_loads_above_the_reader_moves_the_list_in_the_same_scene() {
-    let source = r#"component App
+    let feed = |follow| {
+        format!(
+            r#"component App
   view
-    list virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200
+    list virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200 scrollFollowEnd={follow}
       for i in range(200) key=i
         row width="100%" min-height=40
-          if i == 8 || i == 12
-            image "https://door.example/first.png" testId=`picture-${i}`
-"#;
-    for (row, placement) in [(8, Some((1, 60.))), (12, None)] {
-        let mut lab = Lab::from_source(source, Some(0.));
-        lab.drag_to(400., 7800.);
+          if i == 8 || i == 12 || i == 194
+            image "https://door.example/first.png" testId=`picture-${{i}}`
+"#
+        )
+    };
+    for (at, row, live, placement) in [
+        (400., 8, false, Some((1, 60.))),
+        (400., 8, true, Some((1, 60.))),
+        (400., 12, false, None),
+        (7800., 194, false, Some((0, 0.))),
+    ] {
+        let mut lab = Lab::from_source(&feed(at == 7800.), Some(0.));
+        lab.drag_to(at, 7800.);
+        if live {
+            lab.engine.set_scroll_interactive(true);
+            lab.scroll(at, 7800.);
+        }
         let node = lab.find(&format!("picture-{row}"));
         let size = exact_image_api::ImageSize {
             session: lab.snapshot.header.session,
@@ -580,9 +592,10 @@ fn a_picture_that_loads_above_the_reader_moves_the_list_in_the_same_scene() {
         };
         assert_eq!(lab.engine.image_sizes(&[size]), Verdict::Accepted);
         lab.take();
-        assert_eq!(lab.row().map(|r| (r.kind, r.total)), placement, "row {row}");
+        let placed = lab.row().map(|r| (r.kind, r.total));
+        assert_eq!(placed, placement, "row {row} at {at}, live {live}");
         if placement.is_none() {
-            lab.scroll(400., 7860.);
+            lab.scroll(at, 7860.);
             assert!(lab.row().is_none(), "the report moved the list");
         }
     }

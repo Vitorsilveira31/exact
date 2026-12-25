@@ -98,3 +98,24 @@ extension SceneScrollView {
     host?.armMacScrollFlush()
   }
 }
+
+extension SessionView {
+  /// Core keeps a list's rows in place if a picture loads above the position it knows.
+  /// Report one that a gesture held back if the picture is above the screen. False if
+  /// the position waits for room in the worker's queue.
+  func reportLists(above pictures: some Sequence<UInt32>) -> Bool {
+    guard !retired, let snapshot else { return true }
+    let reports = scrollReports
+    for (id, due) in reports.due where due == .quiet {
+      guard let scroll = views[id] as? SceneScrollView, scroll.isLiveScrolling,
+        scroll.placement != nil
+      else { continue }
+      let top = Float(scroll.contentView.scrollPosition.y)
+      if pictures.contains(where: { rowStartsAbove(snapshot, $0, in: id, top: top) }) {
+        enqueueMacScroll(scroll, allowQuiet: false, interactive: true)
+      }
+    }
+    if !reports.pending.isEmpty { flushMacScrollReports() }
+    return reports.pending.isEmpty
+  }
+}

@@ -113,7 +113,9 @@ See [State-bound attributes on the web](controls.md#state-bound-attributes-on-th
 
 ### Describe a partial list or grid
 
-When only part of a set is on screen, give each item its position in the full set. This web listbox shows the third of 200 options.
+On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
+
+Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This web listbox shows the third of 200 options.
 
 ```contract
 column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
@@ -182,7 +184,9 @@ The hosts move the screen reader themselves when a screen changes:
 
 `tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both attributes.
 
-On macOS, buttons and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. An explicit `tabindex=-1` still skips a control.
+On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
+
+A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 

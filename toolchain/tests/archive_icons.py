@@ -1,4 +1,4 @@
-"""Icon inputs for the iOS worker and its Xcode target. mobile_products.py runs these tests."""
+"""Icon inputs and the watch app of the iOS worker and its Xcode target. mobile_products.py runs these tests."""
 from pathlib import Path
 import plistlib
 from types import SimpleNamespace
@@ -61,3 +61,14 @@ class ArchiveIcons:
         with self.assertRaisesRegex(ValueError, "prelinked"):
             worker.package_device(copied, self.root, self.root / "work", self.root / "dest",
                                   meta, self.root / "icon.png", privacy)
+
+    def test_watch_app_takes_the_store_identity(self):
+        path = self.root / "Watch/Shop.app/Info.plist"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "built", "WKApplication": True}))
+        worker.identify_watch(self.root, dict(name="Shop", id="dev.exact.shop", version="1.2", build="3"))
+        self.assertEqual(plistlib.loads(path.read_bytes()), {
+            "CFBundleIdentifier": "dev.exact.shop.watchkitapp",
+            "WKCompanionAppBundleIdentifier": "dev.exact.shop", "WKApplication": True,
+            "CFBundleName": "Shop", "CFBundleDisplayName": "Shop",
+            "CFBundleShortVersionString": "1.2", "CFBundleVersion": "3"})

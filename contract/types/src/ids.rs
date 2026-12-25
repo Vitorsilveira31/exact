@@ -7,8 +7,8 @@
 //! cross-entity mixing, ordering, arithmetic, and string operations are refused
 //! with structured fixes.
 
-use crate::{err, infer, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, IdCarrier, Span};
+use crate::{err, infer, Ref, Scope, Shapes, Sink, Ty, TypeError};
+use contract_syntax::{Attr, Expr, IdCarrier, Node, Span};
 
 /// Display a [`Ty`] in diagnostics.
 pub(crate) fn fmt_ty(ty: &Ty, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -310,6 +310,88 @@ pub(crate) fn mismatch_hint(want: &Ty, have: &Ty) -> String {
             "; format an opaque `Id<T>` explicitly with `formatId(...)`".into()
         }
         _ => String::new(),
+    }
+}
+
+/// The name an enclosing `select`'s choice type has in scope. No source can spell it.
+const CHOICE: &str = "@select";
+
+fn value(attrs: &[Attr]) -> Option<&Expr> {
+    attrs.iter().find(|a| a.name == "value").map(|a| &a.value)
+}
+
+/// What a `select` carries to its handler and expects of its options: `Id<T>` when its value is
+/// one, else a string. A host's choice is a string, so a number-carried ID is printed there.
+/// A value refused where it stands gives `?`, which refuses no option.
+pub(crate) fn choice_ty(attrs: &[Attr], scope: &Scope, shapes: &Shapes) -> Ty {
+    match value(attrs).map(|v| infer(v, scope, shapes)) {
+        Some(Ok(Ty::Id(entity, _))) => Ty::Id(entity, IdCarrier::String),
+        Some(Ok(Ty::Unknown) | Err(_)) => Ty::Unknown,
+        _ => Ty::String,
+    }
+}
+
+/// Check a `select`'s children with its choice type in scope, so an `option` inside `for`, `if`
+/// or `match` finds it.
+#[inline(never)]
+pub(crate) fn check_select(
+    attrs: &[Attr],
+    children: &[Node],
+    scope: &Scope,
+    shapes: &Shapes,
+    sink: &mut Sink,
+) {
+    let ty = choice_ty(attrs, scope, shapes);
+    let mut inner = scope.clone();
+    inner.push(vec![(CHOICE.into(), Ref::Local(0), ty)]);
+    crate::checks::check_view(children, &inner, shapes, sink);
+}
+
+/// Hold an `option` to the choice type of its `select`.
+#[inline(never)]
+pub(crate) fn check_option(
+    attrs: &[Attr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    let Some((_, want)) = scope.lookup(CHOICE) else {
+        return Ok(());
+    };
+    let Some(value) = value(attrs) else {
+        return match want {
+            Ty::Id(..) => err(
+                "type-id-raw",
+                format!("give this `option` a `value` of type `{want}`, as its `select` has: without one, its value is its text"),
+                span,
+            ),
+            _ => Ok(()),
+        };
+    };
+    let Ok(have) = infer(value, scope, shapes) else {
+        return Ok(());
+    };
+    match (want, &have) {
+        (Ty::Id(..), _) if !crate::checks::can_unify(want, &have) => err(
+            if matches!(have, Ty::Id(..)) {
+                "type-id-mismatch"
+            } else {
+                "type-id-raw"
+            },
+            format!(
+                "this `option`'s `value` is `{have}`, but its `select` chooses `{want}`{}",
+                mismatch_hint(want, &have)
+            ),
+            value.span(),
+        ),
+        (Ty::String, Ty::Id(entity, _)) => err(
+            "type-id-raw",
+            format!(
+                "this `option`'s `value` is `{have}`, but its `select` has no `Id<{entity}>` value: give the `select` one, or write `formatId(...)` here"
+            ),
+            value.span(),
+        ),
+        _ => Ok(()),
     }
 }
 

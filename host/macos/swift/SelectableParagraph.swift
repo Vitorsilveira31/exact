@@ -74,7 +74,8 @@ import AppKit
       let clamp = label.clamp
       let mode: NSLineBreakMode =
         label.ellipsis && clamp > 0
-        ? .byTruncatingTail : (label.clips ? .byClipping : .byWordWrapping)
+        ? (label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail)
+        : (label.clips ? .byClipping : .byWordWrapping)
       if container.maximumNumberOfLines != clamp { container.maximumNumberOfLines = clamp }
       if container.lineBreakMode != mode { container.lineBreakMode = mode }
     }

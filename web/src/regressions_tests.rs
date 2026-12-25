@@ -1025,7 +1025,10 @@ fn an_interactive_day_label_publishes_in_the_scalar_page() {
 
     add_format_locales(&request);
     request.out = request.out.with_file_name("localized");
-    refused(&request, "Live formatDay needs the default en-US locale");
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("function $localDay("));
 }
 
 /// The exceptions of LLP 1172.011 E1 do not reach a page that no other page opens in place.

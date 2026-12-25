@@ -591,12 +591,15 @@ struct MacLabel: Hashable {
   let lineHeight: CGFloat?
   let clamp: Int
   let clips, ellipsis: Bool
+  fileprivate let keepsEnd: Bool
   let inset: CGPoint
   let insetSize: CGSize
   let font: NSFont
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
   var text: String { source.value }
+  /// Whether the ellipsis goes in the middle of the line.
+  var cutsMiddle: Bool { macosHasMiddleEllipsis && keepsEnd }
 
   func contentRect(_ bounds: CGRect) -> CGRect {
     CGRect(
@@ -658,7 +661,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint? = nil,
+    clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, whitespace: UInt32,
+    paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets()
   ) {
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
@@ -667,7 +671,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
       clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
-      ellipsis: ellipsis, inset: CGPoint(x: insets.left, y: insets.top),
+      ellipsis: ellipsis, keepsEnd: keepsEnd, inset: CGPoint(x: insets.left, y: insets.top),
       insetSize: CGSize(width: insets.left + insets.right, height: insets.top + insets.bottom),
       font: font, source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
@@ -905,8 +909,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
           let start = CTLineGetStringRange(line).location
-          let end = macTruncationEnd(
-            lines, from: i, width: rect.width, text: attr.string as NSString)
+          let end =
+            label.cutsMiddle
+            ? attr.length
+            : macTruncationEnd(lines, from: i, width: rect.width, text: attr.string as NSString)
           drawTruncatedTail(
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
@@ -970,7 +976,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
     let paragraph = NSMutableParagraphStyle()
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
-      (label.alignment, .byTruncatingTail, label.spacing == 0)
+      (
+        label.alignment, label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail,
+        label.spacing == 0
+      )
     let font = label.font
     var attrs = text.attributes(at: start, effectiveRange: nil)
     (attrs[.paragraphStyle], attrs[.foregroundColor]) = (paragraph, NSColor(cgColor: ink))

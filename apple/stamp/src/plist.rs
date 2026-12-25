@@ -240,6 +240,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WatchConnectivity",
+    "WatchKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",
@@ -882,6 +884,14 @@ impl Entitlements {
 
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
         self.extension(manifest, "widgets", Vec::new())
+    }
+
+    /// The watch app keeps its state in its own container.
+    pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "watchkitapp", Vec::new())
+        }
     }
 
     fn extension(

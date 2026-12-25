@@ -5,51 +5,18 @@ use crate::regions::Edit;
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{Code, LocalesRow, Opcode, Stdlib, StrId};
-use std::collections::{BTreeMap, BTreeSet};
+use exact_plan::{Code, LocalesRow, Opcode};
+use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-pub(crate) fn date_field(style: &str) -> Option<&'static str> {
-    exact_plan::DATE_STYLES
-        .into_iter()
-        .filter(|&s| s != "full")
-        .chain(["weekday", "weekday-narrow"])
-        .find(|&s| s == style)
-}
-
-// Lowering puts the style literal and format slot immediately before the call.
-fn date_fields<'a>(plan: &'a Plan) -> &'a BTreeSet<&'static str> {
-    plan.facts.date_fields.get_or_init(|| {
-        let mut fields = BTreeSet::new();
-        let bytes = plan.code_bytes();
-        let mut ops = exact_plan::bytecode::instructions(&bytes)
-            .flatten()
-            .peekable();
-        let mut style = None;
-        while let Some(op) = ops.next() {
-            if op.op == Opcode::LoadSlot
-                && ops.peek().is_some_and(|next| {
-                    next.op == Opcode::Call && next.args[0] == Stdlib::FormatDate as u64
-                })
-            {
-                if let Some(id) = style {
-                    fields.extend(date_field(plan.str(id)));
-                }
-            }
-            style = (op.op == Opcode::Str).then_some(StrId(op.args[0] as u32));
-        }
-        fields
-    })
-}
-
-// A language change updates standalone names and translations together.
+// A language change updates formats and translations together.
 // A single format locale never needs a language change.
 pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
     let locale = plan.locale.filter(|_| !plan.texts.is_empty());
     let format = plan
         .format
-        .filter(|_| plan.locales.len() > 1 && !date_fields(plan).is_empty());
+        .filter(|_| plan.locales.len() > 1 && !crate::formats::used(plan).is_empty());
     locale.into_iter().chain(format).map(|id| id.0)
 }
 
@@ -101,28 +68,6 @@ pub(crate) fn redraws(plan: &Plan, url: &str, page: &DevStyleSnapshot) -> bool {
 
 fn slot(plan: &Plan) -> Option<usize> {
     slots(plan).next()
-}
-
-/// The browser and the initial document share the compiler's standalone names.
-pub(crate) fn date_names(plan: &Plan) -> String {
-    let styles = date_fields(plan);
-    let mut locales = BTreeMap::new();
-    for row in &plan.locales {
-        let data = plan.str(row.format);
-        let mut names = BTreeMap::new();
-        for &style in styles {
-            if let Some(list) =
-                exact_core_eval::format::date_names(data, style).filter(|s| !s.is_empty())
-            {
-                names.insert(style, list.split('\u{1f}').collect::<Vec<_>>());
-            }
-        }
-        locales.insert(plan.str(row.name), names);
-    }
-    format!(
-        "const $names=JSON.parse({});",
-        quote(&serde_json::to_string(&locales).unwrap())
-    )
 }
 
 fn reads_locale(plan: &Plan) -> bool {

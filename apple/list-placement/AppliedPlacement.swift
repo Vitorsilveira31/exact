@@ -97,3 +97,13 @@ struct ShownRows {
     return Double(votes.first { $0.value > count / 2 }?.key ?? first ?? 0)
   }
 }
+
+/// Whether the row of `list` that holds a picture starts above the offset `top`.
+func rowStartsAbove(_ snapshot: Snapshot, _ picture: UInt32, in list: UInt32, top: Float) -> Bool {
+  var id = picture
+  while let node = snapshot.node(id), let parent = UInt32(exactly: snapshot.parent(id)) {
+    if parent == list { return node.y < top }
+    id = parent
+  }
+  return false
+}

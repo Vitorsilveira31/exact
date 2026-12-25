@@ -199,6 +199,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
 fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     run_appkit(&[
         include_str!("../swift/WindowHit.swift"),
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
         include_str!("../swift/SpringLinks.swift"),
@@ -944,4 +945,26 @@ component App
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("let readsAuxiliary = true"), area);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_drop_copies_regular_files_for_the_live_receiver() {
+    let copy = include_str!("../../../apple/scene/PickedFiles.swift").replace(
+        "try manager.copyItem(at: url, to: destination)",
+        "try copyForTest(url, destination)",
+    );
+    let drops = include_str!("../swift/FinderDrop.swift").replace(
+        "try? FileManager.default.removeItem(at: directory)",
+        "removals.remove(directory)",
+    );
+    run_appkit(&[
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
+        &drops,
+        include_str!("../../../apple/motion/LocalDrop.swift"),
+        &copy,
+        include_str!("../swift/DropLinks.swift"),
+        include_str!("FileDrag.swift"),
+        include_str!("FinderDrop.swift"),
+    ]);
 }

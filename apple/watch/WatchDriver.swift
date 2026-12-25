@@ -230,7 +230,7 @@ private final class Session {
     for id in UnsafeBufferPointer(start: all, count: count) {
       let node = exact_snapshot_node(snapshot, id).pointee
       guard exact_snapshot_node_table_mask(snapshot, id) & ~supported == 0 else {
-        throw WatchRefusal("Use unstyled text and buttons in the watch trial (node \(id)).")
+        throw WatchRefusal("Use unstyled text and buttons on the watch (node \(id)).")
       }
       let parent = UInt32(exactly: exact_snapshot_parent(snapshot, id))
       let origin = parent.flatMap { origins[$0] } ?? .zero

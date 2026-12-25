@@ -27,7 +27,7 @@ struct PickedFileTest {
     let manager = FileManager.default
     let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? manager.removeItem(at: root) }
-    let tmp = root.appendingPathComponent("tmp")
+    let tmp = root.appendingPathComponent("org.example.reader")
     try manager.createDirectory(at: tmp, withIntermediateDirectories: true)
     let source = tmp.appendingPathComponent("reader.zip")
     // One stored entry named x with 300 MiB of zeros, written as a sparse file.

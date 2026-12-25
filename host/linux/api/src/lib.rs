@@ -882,6 +882,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | LineHeight
                         | LetterSpacing
                         | LineClamp
+                        | Fit
                         | TextOverflow
                         | TextDecorationLine
                         | Direction

@@ -1141,6 +1141,7 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
+pub use lengths::loaded_input;
 use lengths::{open_results, Source};
 
 #[derive(Default)]

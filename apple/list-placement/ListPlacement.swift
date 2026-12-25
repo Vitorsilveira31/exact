@@ -215,6 +215,23 @@ extension SessionView {
     return state.gesture && state.generation == generation
   }
 
+  /// Core keeps a list's rows in place if a picture loads above the position it
+  /// knows. Report one that a drag held back if the picture is above the screen.
+  func reportLists(above pictures: some Sequence<UInt32>) {
+    for id in reports.skipped {
+      guard let snapshot, let scroll = views[id] as? UIScrollView,
+        let state = ListPlacementHost.existing(on: snapshot)?.existingState(id), state.gesture,
+        state.generation == snapshot.node(id)?.generation
+      else { continue }
+      let inset = scroll.adjustedContentInset.top
+      let top = Float(scroll.contentOffset.y + inset + state.translation)
+      if pictures.contains(where: { rowStartsAbove(snapshot, $0, in: id, top: top) }) {
+        enqueueScroll(scroll, allowQuiet: false, interactive: true)
+      }
+    }
+    if !reports.pending.isEmpty { flushReports() }
+  }
+
   // Velocity projections use the full quiet interval. A slow sample may
   // request one earlier refill even if it produces no scene revision.
   func refillCoastingList(

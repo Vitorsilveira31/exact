@@ -828,6 +828,10 @@ impl CoreLayoutDriver {
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
         let typo = meta.style.typography();
+        // The host cuts a line in its middle, and needs the whole text for that.
+        if typo.overflow == 2 {
+            return None;
+        }
         let clamp_limit = typo.clamp as usize;
         let single_line_ellipsis = clamp_limit == 0
             && typo.whitespace == 2

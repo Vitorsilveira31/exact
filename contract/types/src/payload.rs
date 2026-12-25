@@ -452,6 +452,11 @@ pub(crate) fn payload_type_message(
     (ty, declared): (&Ty, &Ty),
 ) -> String {
     let name = shown(&action.name);
+    if crate::component::is_bind_setter(&action.name) {
+        return format!(
+            "`{event}=` passes a `{ty}`, but the setter that `bind=` supplies takes a `{declared}`. Bind this state only to controls and components of its own type"
+        );
+    }
     if !action.is_authored() {
         return format!(
             "`{event}=` passes a `{ty}` to `{name}`, which declares a `{declared}` there. Correct the type of `{name}`"

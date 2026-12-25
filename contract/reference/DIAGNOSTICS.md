@@ -2800,7 +2800,7 @@ component Region:
 ```
 
 ```text
-5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
+5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the option's `value`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
 ```
 
 ### `type-handler-payload`
@@ -2855,8 +2855,19 @@ component App:
 
 ### `type-id-mismatch`
 
+```contract
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+```
+
 ```text
-cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different entities
+8:29 [type-id-mismatch] this `option`'s `value` is `Id<Card, string>`, but its `select` chooses `Id<Deck, string>`; `Id<Card>` and `Id<Deck>` identify different entities
 ```
 
 ### `type-id-op`
@@ -2874,8 +2885,17 @@ cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different enti
 
 ### `type-id-raw`
 
+```contract
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"
+```
+
 ```text
-cannot compare `…` with `…`: wrap the raw `…` with `parseId<…, …>(...)` or format the id with `formatId(...)`
+6:7 [type-id-raw] give this `option` a `value` of type `Id<Deck, string>`, as its `select` has: without one, its value is its text
 ```
 
 ### `type-inferred-shape`
@@ -11467,6 +11487,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 
@@ -11558,7 +11579,15 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-tag`
 
 ```text
-`…` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller
+`…` has no watch drawing; …
+```
+
+### `watch-undrawn`
+
+```text
+the watch app does not draw `…`; …
+the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
+the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words
 ```
 
 ## Previews, assertions and tools

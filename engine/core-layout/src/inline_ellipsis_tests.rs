@@ -93,6 +93,18 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
 }
 
 #[test]
+fn a_line_cut_in_its_middle_is_left_to_the_host() {
+    let (mut session, root) = label_session();
+    let mut lines = |cut| {
+        let rules = [ONE_LINE[0], ONE_LINE[1], (StylePropId::TEXT_OVERFLOW, cut)];
+        let slot = label(&mut session, root, "abcdefghijklmnop", rules);
+        session.glyph_lines(slot)
+    };
+    assert!(lines(StyleValue::Keyword(1)).is_some());
+    assert!(lines(StyleValue::Keyword(2)).is_none());
+}
+
+#[test]
 fn an_ellipsis_ends_within_the_box_after_spaced_and_larger_glyphs() {
     use exact_core::style_ir::{StylePropId as P, StyleValue as V};
     struct Square(DeterministicShaper);

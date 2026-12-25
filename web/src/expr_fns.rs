@@ -48,7 +48,8 @@ pub(crate) struct Function {
     refuses: bool,
 }
 
-fn target(op: Opcode) -> bool {
+/// Whether the operand of `op` is a place in the code.
+pub(crate) fn target(op: Opcode) -> bool {
     use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map};
     matches!(op, Jump | JumpIfFalse | JumpIfNone | Map | Filter)
 }

@@ -19,6 +19,9 @@ struct InjectCache<'a> {
     /// their `slot` fills are checked directly in the caller's scope without exponential
     /// re-traversal of multi-yield `slot` wrappers.
     unexpanded: &'a std::collections::BTreeSet<String>,
+    /// With an unexpanded component, those that draw their children. Children passed to
+    /// another are drawn nowhere and need no provider.
+    drawing: std::collections::BTreeSet<&'a str>,
 }
 
 /// Incremental provider scope: O(1) lookup by name and O(1) signature hash,
@@ -101,6 +104,10 @@ impl<'a> InjectCache<'a> {
             scopes: HashMap::new(),
             checked: HashMap::new(),
             unexpanded,
+            drawing: match unexpanded.is_empty() {
+                true => Default::default(),
+                false => file.child_renderers(),
+            },
         }
     }
 
@@ -425,7 +432,7 @@ fn check_inject_use<'a>(
     // directly in the caller's environment without exponentially re-walking
     // multi-yield `slot` wrappers (`LLP 1243.002` D4 / Wave 4).
     if cache.unexpanded.contains(name) {
-        if !children.is_empty() {
+        if !children.is_empty() && cache.drawing.contains(name) {
             check_inject_nodes(
                 children,
                 scope,

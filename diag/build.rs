@@ -173,6 +173,10 @@ fn files(dir: &Path) -> Vec<PathBuf> {
         };
         for entry in read {
             let path = entry.unwrap().path();
+            if path.ends_with(".exact") {
+                // A command that is run on an example leaves this folder beside it.
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else {

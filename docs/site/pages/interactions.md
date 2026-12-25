@@ -195,7 +195,9 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
+For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+
+Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
 
 You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
@@ -238,6 +240,32 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
+### Title and group an iOS menu
+
+On iOS, the `aria-label` of a menu is the title above its rows. A `column role="group"` inside the menu is a section with its own title:
+
+```contract
+component Library:
+  state by = "title"
+  action sort(v: string):
+    by = v
+  view:
+    column gap=8:
+      button "Sort" popovertarget="sort-books" menuOrder="fixed"
+      column id="sort-books" popover="auto" role="menu" aria-label="Sort books":
+        column role="group" aria-labelledby="sort-library":
+          text "Library" id="sort-library"
+          button "Title" press=sort("title") popovertarget="sort-books" popovertargetaction="hide"
+          button "Date" press=sort("date") popovertarget="sort-books" popovertargetaction="hide"
+      text `Sorted by ${by}`
+```
+
+- Name a section with `aria-labelledby` and a `text` inside it, as here. iOS shows that text as the section title. The web, macOS and Android draw it above the rows, except in a macOS context menu. With `aria-label` on the group instead of the `text`, iOS still shows the title but those hosts do not.
+- Put only items, `hr` separators and the naming text in a section. iOS refuses any other text there, and a group inside another group.
+- Set `menuOrder` on the button or link that opens the menu. `"fixed"` keeps the rows as written and `"priority"` puts the first row nearest the finger. `"automatic"`, the default, lets iOS choose.
+
+The web, macOS and Android ignore `menuOrder` and keep the written order. Linux refuses `menuOrder` and `aria-labelledby`. For that host, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there. Windows refuses this menu because it opens only status menus.
+
 ### A menu on selectable text
 
 On macOS and the web, let the reader select one character and save the whole sentence. Pass the sentence ID to `contextmenu` and name the menu in `contextPopover`.
@@ -265,6 +293,18 @@ If a paragraph has a `contextmenu` action and a surrounding row provides the men
 Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
+
+### External links on macOS
+
+On macOS, a link to a website or a `mailto:` address has the usual Mac link actions without a menu of your own:
+
+- A middle click opens a website link. It does nothing on a `mailto:` link.
+- Dragging the link into another app drops its full URL, including `mailto:` for an email link.
+- A right-click or Control-click offers **Copy Link**, or **Copy Email Address** for a `mailto:` link. The copied email address leaves out the subject and other headers.
+
+A link with `draggable=true` and a `dataTransfer` [drags that data](#drag-and-drop) instead of its URL. A link that handles `pan`, `pointerdown`, `pointermove` or `pointerup` keeps that gesture and does not start a URL drag.
+
+If the link or an element around it handles `contextmenu`, that handler replaces the copy command. In a sheet, a link still shows the copy command and the handler does not run.
 
 ### Popovers
 
@@ -350,6 +390,29 @@ component Chapters:
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+### Keep a gesture inside a nested scroll
+
+On the web and macOS, a vertical wheel or trackpad gesture that starts at the top or bottom edge of a nested `scroll` can move the view around it. To keep the gesture in the inner view, set `overscroll-behavior-y="contain"` on it:
+
+```contract
+component Notes:
+  view:
+    scroll height=200:
+      column gap=8:
+        text "Page" height=120
+        scroll height=120 overscroll-behavior-y="contain":
+          column:
+            for n in range(20) key=n:
+              text `Note ${n}`
+        text "End of page" height=120
+```
+
+- `"contain"` keeps vertical gestures in the inner view. On macOS it does so even when that view has nothing to scroll. Horizontal gestures can still move the view around it.
+- `"none"` does the same and turns off the inner view's vertical bounce.
+- `"auto"` is the default and lets the gesture move the view around it.
+
+You can also set it on a `list`. The web and macOS accept `overscroll-behavior-y`. iOS, Android, Linux and Windows refuse it, so leave it out for those hosts. macOS refuses `overscroll-behavior-x` and the `overscroll-behavior` shorthand, so write the `-y` property there. The web accepts all three.
 
 ### Rest on a card or a page
 

@@ -693,11 +693,17 @@ An evaluation may exceed the list-step limit. finding, warning; emitted by lower
 
 ```text
 An action, derive or render evaluation with work that may exceed 65,536 list
-steps gets a warning. A check gives one warning for each input whose size has
-no established bound, with the places it reaches. Other warnings name the site
-and the upper bound computed from the plan, or the analysis limit that
-prevented a bound. Apply the named caps together when an evaluation combines
-several kinds of work. The plan is still emitted.
+steps gets a warning. Past that limit iOS, macOS, Android, Linux and Windows
+refuse the update, and the page keeps what it showed. A published web page
+usually only gets slow. A development page on the web stops at the same limit.
+A check gives one warning for each input whose size has no established bound,
+with the places it reaches and, where the plan shows it, about how many rows
+it takes. Where every list has a maximum, one warning gives the worst place
+and how many times over the limit it is, then the other places. It names a
+derive that is charged again for each item of a list: pass its value as an
+argument of a `fn`, so that it is charged once. Other warnings name the
+analysis limit that prevented a bound. Apply the named caps together when an
+evaluation combines several kinds of work. The plan is still emitted.
 
 Failing input:
   --- app.contract
@@ -721,8 +727,8 @@ Failing input:
 
 Its record:
   warning[lower-termination-bound] finding: An evaluation may exceed the list-step limit
-    The reply to `size` can change the list-step work in action `compute`. The compiler cannot establish that it stays within 65,536 steps. Apply these caps together. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 1)`.
-    at        app.contract:10:3 (bytes 192..198)
+    On iOS, macOS, Android, Linux and Windows an action can stop and undo its changes at about 180 rows of `size`; a published web page only gets slow. The reply to `size`: nothing limits the resulting rows or list steps at app.contract:11:3 action `compute`. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 100)`.
+    at        app.contract:11:3 (bytes 194..200)
     expected  At most 65,536 list steps in one evaluation.
     actual    The number of steps depends on the length of the reply to size.
     lost      The compiler cannot establish a bound on this evaluation.
@@ -1326,7 +1332,7 @@ Failing input:
 Its record:
   error[verify.incomplete] finding: Verification coverage is incomplete
     verification coverage is incomplete (1 unknown)
-    actual    termination: main entry `app`: Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
+    actual    termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating once a list is long enough; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
     lost      The app is not verified until all open obligations are decided.
     fix       Read the rule for verify.incomplete: exact explain verify.incomplete [a step to complete]
     doc       diag/REFERENCE.md#verify.incomplete

@@ -290,6 +290,13 @@ pub(crate) fn read(
     })
 }
 
+/// Whether a site starts another mode or scheme. Its first paint can have an inline colour that
+/// its live row lacks, and only a `style` of that row replaces the one in the document.
+pub(crate) fn boundary(plan: &Plan, site: NodesId) -> bool {
+    let scheme = || style(plan, &plan.node(site), StyleId::ColorScheme).is_some();
+    !plan.theme.is_empty() && (has_pin(plan, site) || scheme())
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Ink {
     pub reads: bool,

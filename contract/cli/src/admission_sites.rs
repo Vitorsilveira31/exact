@@ -89,34 +89,6 @@ pub fn binding_declarations(
 #[path = "press_detail.rs"]
 mod press_detail;
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &Plan) -> bool {
-    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
-    use exact_core_plan::BindingKey;
-
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
-    };
-    let mut open = exact_core_plan::atom_faces(plan);
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        if found {
-            return true;
-        }
-    }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
-}
-
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
     cache_only_images(plan).next()
@@ -137,6 +109,41 @@ fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
             });
         cached.then_some(index)
     })
+}
+
+/// A cut in the middle needs one plain line, and a host that draws it.
+fn middle_ellipsis_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
+    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
+        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+            continue;
+        }
+        let message = if draws {
+            "`text-overflow=\"-exact-middle\"` shortens one line of plain text. Put it on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Write `text-overflow=\"ellipsis\"` for any other text and for the title of a `button`.".into()
+        } else {
+            crate::terminal::no_middle_ellipsis(target)
+        };
+        let source = map.and_then(|m| {
+            m.binding_source(index, BindingKind::Style, StyleId::TextOverflow as u16)
+        });
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        errors.push(
+            contract_lower::LowerError {
+                id: "lower-attr-value",
+                span,
+                message,
+            }
+            .into(),
+        );
+    }
+    errors
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -220,6 +227,7 @@ pub(crate) fn check_saved_host_support(
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(send_key_refusal(plan, target, None));
+    errors.extend(middle_ellipsis_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -319,6 +327,7 @@ impl SourceMap {
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
+        errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

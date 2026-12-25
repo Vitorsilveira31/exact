@@ -5,9 +5,11 @@ import android.graphics.ImageDecoder
 import android.util.LruCache
 import android.util.Size
 import exact.android.KIND_IMAGE
+import exact.android.LIST_PLACEMENT
 import exact.android.Native
 import exact.android.OwnerGate
 import exact.android.SceneState
+import exact.android.reportLists
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -149,7 +151,7 @@ internal class ImageSizes(
         ) old else key
     }
 
-    fun flush() {
+    fun flush(retry: Boolean = false) {
         if (posting) return
         val batch = ArrayList<ImageMeasurement>()
         for ((id, key) in waiting) {
@@ -166,6 +168,8 @@ internal class ImageSizes(
         if (batch.isEmpty()) return
         posting = true
         val captured = generation
+        // Another report before a retry could keep the owner busy for a whole fling.
+        if (LIST_PLACEMENT && !retry) scene.reportLists(above = batch.map { it.id })
         post(scene.revision, batch) { retry ->
             if (!retry && captured == generation) for (m in batch) {
                 if (scene.nodes[m.id]?.generation != m.generation) continue
@@ -173,7 +177,7 @@ internal class ImageSizes(
             }
             if (!retry) retireDelivered()
             posting = false
-            flush()
+            flush(retry)
         }
     }
 }

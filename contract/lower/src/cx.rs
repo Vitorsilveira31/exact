@@ -203,6 +203,9 @@ pub(crate) struct LowerCx {
     pub framing_census: Option<crate::FramingCensus>,
     /// [`LowerCapture::delays`].
     pub delays: Vec<contract_syntax::Task>,
+    /// Components to expand, since a call changes the look of a button in them. Lowering
+    /// stops when it finds one.
+    pub apart: std::collections::BTreeSet<String>,
 }
 
 impl LowerCx {

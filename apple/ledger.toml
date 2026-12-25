@@ -30,6 +30,34 @@ bundle_bytes = 786432
 "swift" = 77824
 "system-imports" = 5120
 
+[hello-store]
+# The store recipe links the same literal session (LLP 1047.001.002 D1).
+# Measured 764,600 bytes for the executable and 766,117 bytes for the bundle.
+executable_bytes = 770048
+bundle_bytes = 770048
+"headers-alignment-and-linkedit" = 61440
+"linker-synthesized" = 12288
+"resource:Info.plist" = 2048
+"resource:hello.plan" = 1024
+"rust-unnamed-data" = 98304
+"rust:___rust" = 1024
+"rust:alloc" = 73728
+"rust:arcstr" = 1024
+"rust:core" = 114688
+"rust:exact_apple_session" = 3072
+"rust:exact_core" = 155648
+"rust:exact_core_engine" = 32768
+"rust:exact_core_layout" = 7168
+"rust:exact_core_plan" = 69632
+"rust:exact_loader" = 3072
+"rust:exact_location" = 2048
+"rust:exact_model" = 1024
+"rust:exact_plan" = 49152
+"rust:exact_scene" = 20480
+"rust:triomphe" = 1024
+"swift" = 73728
+"system-imports" = 5120
+
 [reference]
 # The reference session carries the window members every scene calls (LLP 1047.001.002 D1);
 # measured 95,311 B bundle.

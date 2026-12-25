@@ -130,7 +130,18 @@ final class MacWindowImages {
     if caption && !flushingCaptions {
       captionPending = true
     } else if schedule {
-      DispatchQueue.main.async { [weak self, weak host] in self?.flushSizes(host) }
+      DispatchQueue.main.async { [weak self, weak host] in self?.flushImages(host) }
+    }
+  }
+
+  private func flushImages(_ host: SessionView?) {
+    if let host, !reportAppLists(host, above: pendingSizes.keys) { return retry(host) }
+    flushSizes(host)
+  }
+
+  private func retry(_ host: SessionView?) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self, weak host] in
+      self?.flushImages(host)
     }
   }
 
@@ -158,12 +169,7 @@ final class MacWindowImages {
     let result = records.withUnsafeBufferPointer { rows in
       arena.withUnsafeBufferPointer { postMacImageSizes(session, rows, $0) }
     }
-    if result < 0 {
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self, weak host] in
-        self?.flushSizes(host)
-      }
-      return
-    }
+    if result < 0 { return retry(host) }
     pendingSizes.removeAll(keepingCapacity: true)
     if result == 0 {
       host.presentRefusal(host.sessionError())

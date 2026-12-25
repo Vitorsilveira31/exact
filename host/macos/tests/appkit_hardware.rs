@@ -559,7 +559,9 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
-        compile.arg(ws.join("apple/selection/GlyphLayout.swift"));
+        for file in ["GlyphLayout", "GlyphCharacter"] {
+            compile.arg(ws.join(format!("apple/selection/{file}.swift")));
+        }
         compile.arg(work.join("ExglWire.swift"));
     }
     if selected.transport {
@@ -589,14 +591,18 @@ fn build_window_fixture(
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
             .arg(app.join("modules/apple/Presenter.swift"));
     }
-    if name == "ProcessIdentity" {
+    if let Some(provider) = match name {
+        "ProcessIdentity" => Some("-lLocalDiagnostics"),
+        "ListFileDrop" => Some("-lLocalReader"),
+        _ => None,
+    } {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeCalls.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalDiagnostics", "-lExactAppModules", "-lExactModules"]);
+            .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
     if name == "Library" {
         for file in [

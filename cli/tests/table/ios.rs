@@ -39,7 +39,7 @@ fn native_targets_shrink_one_line_of_plain_text() {
     let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
     let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
     let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
-    for host in ["ios", "android", "macos"] {
+    for host in ["ios", "android", "macos", "linux", "windows"] {
         let check = |source: &str| {
             run(
                 &format!("exact check {host}"),
@@ -50,12 +50,66 @@ fn native_targets_shrink_one_line_of_plain_text() {
         let out = check(&line);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let out = check(&title);
-        let error = finding(&out, "value.style.fit").unwrap();
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
         let range = error.range.as_ref().unwrap();
         assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
-        let repair = error.expected.as_deref().unwrap();
-        assert!(repair.contains("title of a `button`"), "{host}: {repair}");
+        let repair = error.expected.as_deref().unwrap_or(&error.message);
+        assert!(repair.contains("text-overflow"), "{host}: {repair}");
     }
+}
+
+#[test]
+fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
+    let source = |view: &str| {
+        format!("component App:\n  view:\n    {view} overflow=\"hidden\" text-overflow=\"-exact-middle\"\n")
+    };
+    let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
+    let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
+    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let nowrap = r#"`white-space="nowrap"`"#;
+    let other = "a `text` of its own";
+    for (host, line_repair, repair) in [
+        ("ios", None, nowrap),
+        ("macos", None, nowrap),
+        ("android", None, nowrap),
+        ("linux", None, nowrap),
+        ("windows", Some(other), other),
+        ("web", Some(other), other),
+    ] {
+        for (source, repair) in [
+            (&line, line_repair),
+            (&paragraph, Some(repair)),
+            (&title, Some(repair)),
+        ] {
+            let command = format!("exact check {host}");
+            let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+            let Some(repair) = repair else {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            };
+            let [error] = &out.findings[..] else {
+                panic!("{host}: {:?}", out.findings)
+            };
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "text-overflow", "{host}");
+            assert!(error.message.contains(repair), "{host}: {}", error.message);
+        }
+    }
+    // A value that is only known at run time can become this one.
+    let open = r#"component App:
+  state cut = "-exact-middle"
+  action typed(value: string):
+    cut = value
+  view:
+    column:
+      input value=cut input=typed aria-label="Cut"
+      text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow=cut
+"#;
+    let out = run("exact check windows", &[("app.contract", open.as_bytes())]).0;
+    let refused = out.findings.iter().any(|f| f.message.contains(other));
+    assert!(refused, "{:?}", out.findings);
 }
 
 #[test]

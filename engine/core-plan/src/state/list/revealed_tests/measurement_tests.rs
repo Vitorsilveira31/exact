@@ -543,6 +543,52 @@ fn uikit_skips_measurement_when_repainting_appended_rows_with_estimates() {
 
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
 #[test]
+fn a_loaded_picture_is_measured_before_publication_only_above_the_reader() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=200 width=120 estimated-item-height=40 testId="window":
+      for i in range(80) key=i:
+        column min-height=40 align-items="flex-start":
+          image `https://door.example/${i}.png` testId=`picture-${i}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut links = crate::DYNAMIC.in_column(crate::StyleColumn::Ios);
+    links.property_mask |= crate::IMAGES;
+    // Rows 10 to 14 are visible at 400 points.
+    for (at, row, height, measures) in [
+        (400., 8, 100., true),
+        (400., 9, 100., true),
+        (400., 8, 30., false),
+        (400., 10, 100., false),
+        (400., 12, 100., false),
+        (400., 16, 100., false),
+        (0., 0, 100., false),
+        (0., 2, 100., false),
+    ] {
+        let mut s = crate::boot_selected(
+            &plan,
+            1,
+            Constraints::new(120 * 64, 200 * 64),
+            "/",
+            0.,
+            links,
+        )
+        .unwrap();
+        let id = s.target("window").unwrap();
+        settle(&mut s, id, at);
+        let picture = s.target(&format!("picture-{row}")).unwrap();
+        s.set_intrinsic_sizes([(picture, Some((60., height)))].into_iter())
+            .unwrap();
+        assert_eq!(
+            s.window_preparation(id).is_some(),
+            measures,
+            "a picture of {height} points in row {row} at {at}"
+        );
+    }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
 fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
     let source = r#"component App:
   state page = 0

@@ -402,22 +402,31 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
 pub(super) type DeviceSigning<'a> = (Entitlements, &'a contract::Manifest, bool);
 
 type Extension = (
-    &'static str,
+    PathBuf,
     &'static str,
     fn(&Entitlements, &contract::Manifest) -> Entitlements,
 );
-const EXTENSIONS: [Extension; 2] = [
-    (
-        share_target::EXTENSION,
-        "share-entitlements.plist",
-        Entitlements::share_extension,
-    ),
-    (
-        widgets::EXTENSION,
-        "widgets-entitlements.plist",
-        Entitlements::widget_extension,
-    ),
-];
+
+/// The nested bundles that need a profile and entitlements of their own.
+fn extensions(bundle: &Path) -> [Extension; 3] {
+    [
+        (
+            share_target::EXTENSION.into(),
+            "share-entitlements.plist",
+            Entitlements::share_extension,
+        ),
+        (
+            widgets::EXTENSION.into(),
+            "widgets-entitlements.plist",
+            Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle),
+            "watch-entitlements.plist",
+            Entitlements::watch_app,
+        ),
+    ]
+}
 
 pub(super) fn signing_inputs(
     bundle: &Path,
@@ -425,28 +434,28 @@ pub(super) fn signing_inputs(
     manifest: &contract::Manifest,
     share_reads_secrets: bool,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
-    let mut extensions = BTreeMap::new();
-    for (path, name, derive) in EXTENSIONS {
+    let mut inputs = BTreeMap::new();
+    for (path, name, derive) in extensions(bundle) {
         let file = bundle.with_file_name(name);
-        if bundle.join(path).is_dir() {
+        if bundle.join(&path).is_dir() {
             let mut extension = derive(app, manifest);
-            if share_reads_secrets && path == share_target::EXTENSION {
+            if share_reads_secrets && path == Path::new(share_target::EXTENSION) {
                 extension.read_keychain_of(app);
             }
             fs::write(file, extension.plist(false))?;
-            extensions.insert(path.into(), extension);
+            inputs.insert(path, extension);
         } else if file.try_exists()? {
             fs::remove_file(file)?;
         }
     }
-    Ok(extensions)
+    Ok(inputs)
 }
 
 pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Result<()> {
     let app = product.bundle.with_file_name("entitlements.plist");
     if app.exists() {
         outcome.artifacts.push(artifact(&app)?);
-        for (path, name, _) in EXTENSIONS {
+        for (path, name, _) in extensions(&product.bundle) {
             if product.bundle.join(path).is_dir() {
                 outcome.artifacts.push(artifact(&app.with_file_name(name))?);
             }
@@ -700,6 +709,7 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     if bundle.join("ExactModules.json").is_file()
         || bundle.join("PlugIns").is_dir()
         || bundle.join("Frameworks").is_dir()
+        || bundle.join("Watch").is_dir()
         || bundle.join("Assets.car").is_file()
         || bundle.join("default.metallib").is_file()
     {

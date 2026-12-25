@@ -155,7 +155,11 @@ Open a database with a stable app-specific name and create an object store with 
 
 Use the declarative `outlet` when a screen owns the request. A fixed child of a route can declare a resource with arguments supplied by that route or by its own state, such as the text of a search field. An edit asks again for that visit only. In [the visits example](tests/routes/visits.contract) two copies of the section own different reads. Back restores the surviving visit's values. A conditional section, a hand-written loop or a child-local state key needs a different owner. Put that read on a stable ancestor and pass its result down.
 
-Keep drafts in the editor. For a save that can outlive Back, pass in an action from the root. The [settings example](tests/routes/settings.contract) has four independent edits, one operation in flight and an explicit reload. It sends the loaded revision with each edit. Reload updates the saved snapshot and leaves drafts alone. A forced refresh covers the whole lifted resource family, so this example opens one editor at a time.
+Keep drafts in the editor. An editor screen that `outlet` draws can also own the `mutation`, so each visit has its own pending state, reply and failure. While the page stays open, an accepted write still finishes after Back, but the closed screen gets no reply and runs neither `then` nor `on failed`.
+
+To act on the reply after Back, or to refresh a root resource, declare the mutation in the root. `provide` the action that sends it, and `inject` that action in the editor.
+
+The [settings example](tests/routes/settings.contract) has four independent edits, one operation in flight and an explicit reload. It sends the loaded revision with each edit. Reload updates the saved snapshot and leaves drafts alone. A forced refresh covers the whole lifted resource family, so this example opens one editor at a time.
 
 Losing a response leaves the write outcome unknown. Prefer retrying with the same operation key and payload if the endpoint supports idempotency. The example exercises a non-idempotent append instead. Its service scopes operation numbers to a single session and can atomically reject a still unseen request. Only use Resolve with that guarantee. A new tab or a page reload needs a new namespace. A durable outbox requires persistence before dispatch.
 

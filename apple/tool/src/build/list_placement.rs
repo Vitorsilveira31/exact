@@ -14,6 +14,7 @@ pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func listGestureHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32) -> Bool { view.hasListGesture(id, generation) }
 @MainActor @inline(__always) func listCoastHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ offset: Double, _ lead: Double) -> Bool { view.refillCoastingList(id, generation, offset, lead) { exact_session_list_coast($0, $1, &$2, &$3) } }
 @MainActor @inline(__always) func listMovementHook(_ view: SessionView, _ scroll: UIScrollView, _ active: Bool, _ ending: Bool) -> Bool { view.listMovement(scroll, active, ending) }
+@MainActor @inline(__always) func reportListsHook(_ view: SessionView, above pictures: some Sequence<UInt32>) { view.reportLists(above: pictures) }
 @MainActor @inline(__always) func revealListStartHook(_ view: SessionView, _ scroll: UIScrollView) -> Bool { view.revealListStart(scroll) }
 @MainActor @inline(__always) func boundListDragHook(_ view: SessionView, _ scroll: UIScrollView) { view.boundListDrag(scroll) }
 @MainActor @inline(__always) func beginListGestureHook(_ view: SessionView, _ scroll: UIScrollView) { view.beginListGesture(scroll) }

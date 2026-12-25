@@ -107,37 +107,40 @@ fn a_line_follows_its_words_in_a_box_that_stays() {
 
 #[test]
 fn a_host_that_rounds_widths_up_still_gets_the_largest_size() {
-    let measured = Rc::new(Cell::new(0));
-    let count = measured.clone();
-    let measure = move |r: &TextRequest<'_>| {
-        count.set(count.get() + 1);
-        [r.size.ceil(), r.size, r.size]
-    };
-    let mut session = SessionInputs {
-        measure: Some(Rc::new(measure)),
-        ..1.into()
+    // A box 1/64 px under 19 px has no room for a line of 19 px.
+    for (width, size) in [(19 * 64, 19 * 64), (19 * 64 - 1, 18 * 64)] {
+        let measured = Rc::new(Cell::new(0));
+        let count = measured.clone();
+        let measure = move |r: &TextRequest<'_>| {
+            count.set(count.get() + 1);
+            [r.size.ceil(), r.size, r.size]
+        };
+        let mut session = SessionInputs {
+            measure: Some(Rc::new(measure)),
+            ..1.into()
+        }
+        .session();
+        let driver = with_text_fit(crate::driver_block_without_inline()).unwrap();
+        session.set_layout_driver(Some(driver));
+        let label = session
+            .turn(|turn| {
+                let label = turn.layout_node(
+                    "W",
+                    None,
+                    LayoutKind::Text,
+                    Constraints::new(width, 20 * 64),
+                    Default::default(),
+                )?;
+                for (property, value) in [
+                    (P::FONT_SIZE, StyleValue::Length(20 * 64 + 32)),
+                    (P::TEXT_FIT, StyleValue::Factor(80_f32.to_bits())),
+                ] {
+                    turn.set_style_value(label, property, Some(StyleOperand::Value(value)))?;
+                }
+                Ok(label)
+            })
+            .unwrap();
+        assert_eq!(session.layout_output(label).unwrap().font_size, size);
+        assert!(measured.get() < 20, "{} measurements", measured.get());
     }
-    .session();
-    let driver = with_text_fit(crate::driver_block_without_inline()).unwrap();
-    session.set_layout_driver(Some(driver));
-    let label = session
-        .turn(|turn| {
-            let label = turn.layout_node(
-                "W",
-                None,
-                LayoutKind::Text,
-                Constraints::new(19 * 64, 20 * 64),
-                Default::default(),
-            )?;
-            for (property, value) in [
-                (P::FONT_SIZE, StyleValue::Length(20 * 64 + 32)),
-                (P::TEXT_FIT, StyleValue::Factor(90_f32.to_bits())),
-            ] {
-                turn.set_style_value(label, property, Some(StyleOperand::Value(value)))?;
-            }
-            Ok(label)
-        })
-        .unwrap();
-    assert_eq!(session.layout_output(label).unwrap().font_size, 19 * 64);
-    assert!(measured.get() < 20, "{} measurements", measured.get());
 }

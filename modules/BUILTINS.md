@@ -65,6 +65,10 @@ component App:
   In a view, `if page.platform == "web":` keeps its content out of the
   other hosts' builds.
 
+  Write only that comparison, with `==` or `!=`. A longer condition such as
+  `page.platform == "web" && wide` keeps the content in every build. Put
+  `if wide:` inside the platform `if` instead.
+
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
 The tables name the hosts that measure each field. The web refuses a field

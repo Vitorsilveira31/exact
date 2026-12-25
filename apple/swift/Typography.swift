@@ -394,16 +394,16 @@ func markdownText(
 private func inlineParagraph(
   _: some UIView, _: UInt32, _: UILabel?, _: CGFloat?, _: NSWritingDirection, _: Bool, _: UInt32
 ) -> NSAttributedString? { nil }
+/// A plan that cuts a line in its middle links the function that takes this one's place.
+private func cutsMiddle(_: some BinaryInteger) -> Bool { false }
 func paragraphSettings(_ clamp: UInt32, _ overflow: UInt32, _ whitespace: UInt32) -> (
   Int, NSLineBreakMode
 ) {
   let white = SceneKernelWhiteSpace(rawValue: whitespace)!
   let lines = white == .nowrap ? 1 : Int(clamp)
   let wrap: NSLineBreakMode = white == .nowrap || white == .pre ? .byClipping : .byWordWrapping
-  return (
-    lines,
-    lines > 0 && overflow == SceneKernelTextOverflow.ellipsis.rawValue ? .byTruncatingTail : wrap
-  )
+  guard lines > 0 && overflow != SceneKernelTextOverflow.clip.rawValue else { return (lines, wrap) }
+  return (lines, cutsMiddle(overflow) ? .byTruncatingMiddle : .byTruncatingTail)
 }
 func isCleanParagraph(_ text: String, _ white: SceneKernelWhiteSpace) -> Bool {
   let utf16 = text.utf16

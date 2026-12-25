@@ -2,10 +2,11 @@
 use super::*;
 use gtk4::{gio, glib, prelude::*};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fs, path::PathBuf};
 
 const MAX_REMINDERS: usize = 128;
+const TICKET_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 pub(crate) const PATH: &str = "/org/freedesktop/portal/desktop";
 pub(crate) const INTERFACE: &str = "org.freedesktop.portal.Notification";
@@ -101,13 +102,59 @@ pub(crate) fn tickets(dir: &Path) -> PathBuf {
         .join("reminders")
 }
 
+// A portable window can share the app id with an installed copy. Its live
+// actions must not displace destinations kept for desktop activation.
+fn ticket_path(folder: &Path, token: &str, installed: bool) -> PathBuf {
+    let mut path = folder.join(token);
+    if !installed {
+        path.set_extension("live");
+    }
+    path
+}
+
+fn expired(posted: SystemTime) -> bool {
+    posted.elapsed().is_ok_and(|age| age >= TICKET_LIFETIME)
+}
+
+/// Only an installed app limits the count. A portable window with the same app id
+/// must not evict destinations the installed copy still shows.
+pub(crate) fn prune(folder: &Path, installed: bool) {
+    let Ok(files) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut kept = std::collections::BTreeSet::new();
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let token = name.strip_suffix(".live").unwrap_or(name);
+        if !glib::uuid_string_is_valid(token) {
+            continue;
+        }
+        let Ok(posted) = file.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        if expired(posted) {
+            discard(Some(file.path()));
+        } else if installed && token == name {
+            kept.insert((posted, file.path()));
+            if kept.len() > MAX_REMINDERS {
+                discard(kept.pop_first().map(|(_, path)| path));
+            }
+        }
+    }
+}
+
 // Only a ticket minted for this application can name a destination. Unlink
 // before delivery so two receivers racing on the same token have one winner.
 pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option<String> {
     if token.contains('\0') || !glib::uuid_string_is_valid(token) {
         return None;
     }
-    let path = tickets(dir).join(token);
+    let path = ticket_path(&tickets(dir), token, expected.is_none());
+    if expired(fs::metadata(&path).ok()?.modified().ok()?) {
+        discard(Some(path));
+        return None;
+    }
     let (id, url): (String, String) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
     if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::local_path(&url) {
         return None;
@@ -213,7 +260,7 @@ impl Service for Reminders {
         if let Some(url) = args.get("tapUrl").and_then(Json::as_str) {
             let folder = tickets(ctx.data_dir()?);
             let token = glib::uuid_string_random().to_string();
-            let file = folder.join(&token);
+            let file = ticket_path(&folder, &token, self.installed);
             let payload = serde_json::to_vec(&(&id, url)).map_err(|e| e.to_string())?;
             fs::create_dir_all(folder)
                 .and_then(|_| fs::write(&file, payload))
@@ -255,6 +302,11 @@ impl Service for Reminders {
 impl Drop for Reminders {
     fn drop(&mut self) {
         let result = self.bus.as_ref().map_or(Ok(()), |bus| {
+            if self.installed {
+                if let Some(ticket) = self.posted.values().flatten().next() {
+                    prune(ticket.parent().unwrap(), true);
+                }
+            }
             let removals = std::mem::take(&mut self.posted)
                 .into_iter()
                 .filter_map(|(id, ticket)| {

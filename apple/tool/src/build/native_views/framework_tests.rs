@@ -176,6 +176,10 @@ fn sdk_rejects_an_unloadable_framework_and_embeds_only_the_requested_slice() {
     assert!(!verify());
     super::super::publication::prepare_bundle(&bundle).unwrap();
     assert!(!embedded.exists());
+    let watch = bundle.join("Watch/Example.app");
+    fs::create_dir_all(&watch).unwrap();
+    super::super::publication::prepare_bundle(&bundle).unwrap();
+    assert!(!watch.exists());
 }
 
 #[cfg(target_os = "macos")]

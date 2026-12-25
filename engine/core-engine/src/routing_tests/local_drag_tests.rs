@@ -180,3 +180,68 @@ component App:
         );
     }
 }
+
+#[cfg(all(exact_native, exact_mac_file_drops))]
+#[test]
+fn finder_drop_only_releases_the_ordered_files_on_drop() {
+    use exact_scene::NativeEvent::{LocalDrop, LocalOver};
+    let plan = contract::compile(
+        r#"
+component App:
+  state value = "unset"
+  action show(e: DragEvent):
+    value = `${e.types.join(",")}/${e.items.length}/${e.files.join(",")}`
+  view:
+    column:
+      view dropAccept="x-exact/file" dragover=show drop=show testId="area":
+        text "Import"
+      text value testId="result"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    let id = h.node("area");
+    let base = "app:/tmp/picked/E014B666-0855-4023-9630-B8FA385F08D2";
+    let paths = format!("{base}/0\0a\nb\0text/plain\x001\0{base}/1\0b\0text/plain\x002");
+    for (kind, data, expected) in [
+        (LocalOver, "", "Files/0/"),
+        (LocalDrop, "/outside\0file\0text/plain\x001", "Files/0/"),
+        (
+            LocalDrop,
+            "app:/tmp/picked/../0\0file\0text/plain\x001",
+            "Files/0/",
+        ),
+        (
+            LocalDrop,
+            &format!("{base}/0\0file\0text/plain\x009007199254740992"),
+            "Files/0/",
+        ),
+        (
+            LocalDrop,
+            paths.as_str(),
+            &format!("Files/0/{base}/0,{base}/1"),
+        ),
+    ] {
+        let revision = h.scene.header.revision;
+        let generation = h.scene.item(id).unwrap().node.generation;
+        let event = Event::Shown {
+            revision,
+            generation,
+            input: Box::new(Event::Native {
+                target: exact_scene::Target::new(revision, id, generation),
+                kind,
+                request: 0,
+                value: format!("Files\n20\n40\n1\n2\n{data}"),
+            }),
+        };
+        let event = h.engine.admit_shown_input(event, true).unwrap();
+        assert_eq!(h.engine.post(event), Verdict::Queued);
+        h.engine.run();
+        h.apply(&Op::Present);
+        let result = h.node("result");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(result).unwrap().1,
+            expected
+        );
+    }
+}

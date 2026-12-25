@@ -55,6 +55,39 @@ component App
 }
 
 #[test]
+#[ignore = "loads pictures above the clip of an AppKit list during a gesture"]
+fn list_placement_of_loaded_pictures() {
+    // The host reports the sizes itself. This address accepts a request and never answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let contract = r#"
+component App
+  state step = 0
+  action advance
+    step = step + 1
+  view
+    column width="100%" height="100%"
+      list virtualized=true listStyle="none" width=320 height=400 flex-shrink=0 estimated-item-height=40 testId="list"
+        for i in range(200) key=i
+          row width="100%" min-height=40
+            if i == 8 || i == 10
+              image `http://ADDRESS/${i}.png` testId=`picture-${i}`
+            else
+              text `Row ${i}` testId=`row-${i}`
+      button "Advance" press=advance testId="advance"
+      text `Step ${step}` testId="step"
+"#
+    .replace("ADDRESS", &silent.local_addr().unwrap().to_string());
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Picture",
+            &contract,
+            include_str!("PictureWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares gradient and child paint ranks in an offscreen AppKit window"]
 fn gradient_behind_negative_children_on_appkit() {
     exercise_list_fixture(

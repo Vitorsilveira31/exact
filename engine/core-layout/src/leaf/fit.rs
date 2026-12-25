@@ -85,33 +85,34 @@ impl FittingLeaf {
         if !self.own.base.measurer.borrow().point_geometry() {
             return Ok(None);
         }
-        let offer = line_offer(width);
         // An authored size between two steps of the grid is too large, and the step below may fit.
         let own = grid_size(self.own.base.font.points().into());
         let mut over = (own, self.own.line_width()?);
-        if over.1 <= offer || self.least >= over.0 {
+        if over.1 <= line_offer(width) || self.least >= over.0 {
             return Ok(None);
         }
+        // The extra unit of `line_offer` is for a line at its own size. A smaller one stays inside
+        // the box, so a host that draws in whole pixels never cuts it off.
         let mut best = self.resized(self.least);
         let mut line = best.line_width()?;
         for turn in 0.. {
             let size = best.units();
             let steps = i64::from(over.0) - i64::from(size);
-            if line > offer || steps < 2 {
+            if line > width || steps < 2 {
                 break;
             }
             let step = if turn < GUESSES {
-                let room = i64::from(offer) - i64::from(line);
+                let room = i64::from(width) - i64::from(line);
                 (room * steps / (i64::from(over.1) - i64::from(line))).clamp(1, steps - 1)
             } else {
                 steps / 2
             };
             let guess = self.resized(size + step as i32);
-            let width = guess.line_width()?;
-            if width <= offer {
-                (best, line) = (guess, width);
+            let guessed = guess.line_width()?;
+            if guessed <= width {
+                (best, line) = (guess, guessed);
             } else {
-                over = (guess.units(), width);
+                over = (guess.units(), guessed);
             }
         }
         *self.shrunk.borrow_mut() = Some((width, best.clone()));

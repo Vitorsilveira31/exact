@@ -858,21 +858,8 @@ pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     use exact_plan::Opcode::*;
     exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
         i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Bool | Number
-                    | Str
-                    | None
-                    | Some
-                    | List
-                    | Record
-                    | Unit
-                    | Return
-                    | BindLocal
-                    | LoadLocal
-                    | DropLocal
-                    | Field
-            )
+            crate::derive::literal_op(i.op)
+                || matches!(i.op, Unit | BindLocal | LoadLocal | DropLocal | Field)
         })
     })
 }

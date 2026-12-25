@@ -134,6 +134,7 @@ pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
 mod swift_link;
+mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
@@ -225,7 +226,10 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
-    own.select_watch_state(&action, &manifest)?;
+    own.select_watch(&action, &manifest)?;
+    if own.watch.is_some() {
+        watch::require_target(options.simulator)?;
+    }
     let versions = manifest_id
         .as_ref()
         .map(|_| exact_apple_stamp::plist::BundleOverrides::default().versions(&manifest))
@@ -695,7 +699,10 @@ fn build_at(
             }
         } else if request_catalogue {
             "transport"
-        } else if !dedicated && session_archive.is_none() && catalogue == "rust" {
+        } else if session_archive.is_none()
+            && catalogue == "rust"
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+        {
             own.base_session(&plan)
         } else {
             "session"

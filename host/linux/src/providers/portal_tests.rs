@@ -55,11 +55,24 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
             r#"<node><interface name="org.freedesktop.portal.Notification">
             <method name="AddNotification"><arg type="s"/><arg type="a{sv}"/></method>
             <method name="RemoveNotification"><arg type="s"/></method>
+            </interface>
+            <interface name="org.freedesktop.host.portal.Registry">
+            <method name="Register"><arg type="s"/><arg type="a{sv}"/></method>
             </interface></node>"#,
         )
         .unwrap();
         let info = node
             .lookup_interface("org.freedesktop.portal.Notification")
+            .unwrap();
+        let _registry = bus
+            .register_object(
+                notifications::PATH,
+                &node
+                    .lookup_interface("org.freedesktop.host.portal.Registry")
+                    .unwrap(),
+            )
+            .method_call(|_, _, _, _, _, _, reply| reply.return_value(None))
+            .build()
             .unwrap();
         let (send, calls) = mpsc::channel();
         let delayed = std::cell::RefCell::new(None);
@@ -156,7 +169,8 @@ fn call(
 
 fn exercise(bus: gio::DBusConnection, calls: mpsc::Receiver<(String, Variant)>) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &dir.path().join("org.example.notes");
+    fs::create_dir(root).unwrap();
     let entry = root.join("app.contract");
     let package = exact_pkg_notifications::PACKAGE_ID;
     let manifest = serde_json::json!({
@@ -412,6 +426,68 @@ component App:
     .unwrap();
     assert!(removed().ends_with(".slow"));
     assert!(calls.try_recv().is_err());
+
+    retained_tickets(root, || {
+        Package::with_reminders(&bytes, |package| {
+            let mut session = services(package);
+            let posted = submit(&mut session, 1, "one", "Review", None, Some("/notes/42"));
+            session.flush_reminders();
+            posted()
+        })
+        .unwrap();
+        next("AddNotification")
+    });
+}
+
+fn retained_tickets(root: &Path, post: impl FnOnce() -> Variant) {
+    let applications = glib::user_data_dir().join("applications");
+    fs::create_dir_all(&applications).unwrap();
+    fs::write(
+        applications.join("org.example.notes.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Notes\nExec={}\nDBusActivatable=true\n",
+            std::env::current_exe().unwrap().display()
+        ),
+    )
+    .unwrap();
+    let folder = notifications::tickets(root);
+    let seed = |age| {
+        let file = folder.join(glib::uuid_string_random().as_str());
+        fs::write(&file, br#"["old","/notes/1"]"#).unwrap();
+        fs::File::open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
+            .unwrap();
+        file
+    };
+    let expired = seed(8 * 86400);
+    let live = seed(7200);
+    let portable = live.with_extension("live");
+    fs::rename(&live, &portable).unwrap();
+    notifications::prune(&folder, true);
+    assert!(!expired.exists());
+    let oldest = seed(3600);
+    for _ in 1..128 {
+        seed(60);
+    }
+    let (_, fields) = post().get::<(String, BTreeMap<String, Variant>)>().unwrap();
+    assert_eq!(fields["default-action"].str(), Some("app.open-reminder"));
+    let token = fields["default-action-target"].str().unwrap();
+    let active = live.file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        notifications::consume(root, active, Some("old")).as_deref(),
+        Some("/notes/1")
+    );
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 128);
+    assert!(!oldest.exists());
+    assert_eq!(
+        notifications::consume(root, token, None).as_deref(),
+        Some("/notes/42")
+    );
+    let stale = seed(8 * 86400);
+    let token = stale.file_name().unwrap().to_str().unwrap();
+    assert_eq!(notifications::consume(root, token, None), None);
+    assert!(!stale.exists());
 }
 
 #[test]

@@ -243,7 +243,7 @@ extension SessionView: UIScrollViewDelegate {
     reports.settleWork[id] = item
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)
   }
-  private func enqueueScroll(
+  func enqueueScroll(
     _ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool, ending: Bool = false
   ) {
     let id = UInt32(clamping: scroll.tag)

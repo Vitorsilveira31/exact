@@ -164,3 +164,56 @@ fn spread_resolves_a_browser_name_across_package_boundaries() {
         assert!(esm.contains("...frames"), "{esm}");
     }
 }
+
+#[test]
+fn browser_exports_replace_only_an_unbundled_default() {
+    use std::fs;
+    if resolve_tools_or_skip("package conditions").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let pkg = app.path().join("node_modules/choice");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("package.json"),
+        r#"{"exports":{"browser":"./browser.ts","default":"./default.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import {value} from 'choice'; export function run(): string {return value}",
+    )
+    .unwrap();
+    let build = |browser: &str, default: &str, stateless| {
+        fs::write(pkg.join("browser.ts"), browser).unwrap();
+        fs::write(pkg.join("default.ts"), default).unwrap();
+        run_driver(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): string }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+    };
+    let portable = "export const value = 'portable'";
+    let node = "// @ts-ignore\nimport {sep} from 'node:path'; export const value: string = sep";
+    let dom = "export const value: string = (globalThis as any).window.name";
+
+    // A default that bundles keeps its implementation.
+    assert!(build(dom, portable, true).unwrap()[0].contains("portable"));
+
+    assert!(build(portable, node, true).unwrap()[0].contains("portable"));
+    assert_eq!(
+        build(portable, node, false).unwrap_err()["code"],
+        "contract-ts-bundle"
+    );
+
+    // The checker reads the browser types. A refused retry reports the
+    // default's error.
+    for browser in ["export const value = 42", dom] {
+        let err = build(browser, node, true).unwrap_err();
+        assert_eq!(err["code"], "contract-ts-bundle", "{err}");
+        assert!(
+            err["message"].as_str().unwrap().contains("node:path"),
+            "{err}"
+        );
+    }
+}
