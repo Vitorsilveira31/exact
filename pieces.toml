@@ -656,6 +656,7 @@ grow = [
   [107, "Pages with buttons or changing texts in a loop over fixed values and with changing symbols publish and work, and the symbols in a virtualized list stay when it scrolls."],
   [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
   [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
+  [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
 ]
 
 [[piece]]
