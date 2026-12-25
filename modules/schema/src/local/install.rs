@@ -14,6 +14,20 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ]
         };
     }
+    macro_rules! windows {
+        ($name:literal) => {
+            vec![
+                (
+                    "module.contract".into(),
+                    include_str!(concat!("install/", $name, "/module.contract")).into(),
+                ),
+                (
+                    "windows/lib.rs".into(),
+                    include_str!(concat!("install/", $name, "/lib.rs")).into(),
+                ),
+            ]
+        };
+    }
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
@@ -40,16 +54,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             files
         }
         "contacts" => apple!("contacts"),
-        "global-shortcuts" => vec![
-            (
-                "module.contract".into(),
-                include_str!("install/global-shortcuts/module.contract").into(),
-            ),
-            (
-                "windows/lib.rs".into(),
-                include_str!("install/global-shortcuts/lib.rs").into(),
-            ),
-        ],
+        "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (
                 "module.contract".into(),
@@ -66,6 +71,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
+        "screen-capture" => windows!("screen-capture"),
         "speech" => apple!("speech"),
         "speech-synthesis" => {
             let mut files = apple!("speech-synthesis");
@@ -95,7 +101,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         _ => {
             return Err(
-                "Choose audio, camera, contacts, global-shortcuts, maps, midi, reminders, scanner, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, global-shortcuts, maps, midi, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
                     .into(),
             )
         }

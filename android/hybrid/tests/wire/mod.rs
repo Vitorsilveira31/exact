@@ -83,6 +83,8 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     /// A select's chosen index, then the title, value and state of each option.
     pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// A slider's value, minimum, maximum and step.
+    pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -405,6 +407,7 @@ impl Mirror {
                 }
                 node.picker = None;
                 node.choices = None;
+                node.range = None;
                 node.field_dark = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
@@ -426,6 +429,10 @@ impl Mirror {
                             .map(|_| (r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
+                        None
+                    }
+                    10 => {
+                        node.range = Some(std::array::from_fn(|_| r.f32()));
                         None
                     }
                     7 => {

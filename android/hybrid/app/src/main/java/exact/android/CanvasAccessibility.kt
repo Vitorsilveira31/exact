@@ -809,6 +809,7 @@ internal class CanvasAccessibility(
         info.isScrollable = node.canScrollX || node.canScrollY
         applyAccessibilityNodeRoleAndRange(info, node)
         if (TOGGLES && node.isToggle && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
+        if (SLIDERS && node.kind == KIND_RANGE) scene.describeSlider(info, node)
         applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation
         info.isAccessibilityFocused = focused
@@ -966,6 +967,7 @@ internal class CanvasAccessibility(
             }
         }
         if (actionable(virtualViewId) == null) return false
+        if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false

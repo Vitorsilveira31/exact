@@ -184,9 +184,10 @@ extension ExactMacAppDelegate {
       guard host.performAccessiblePress(find("refuse")!) else { fatalError("no reply") }
       until("the reply") { shown("user") == "New" && shown("pass").isEmpty }
       mode("")
-      precondition(enter("user").string == "New" && enter("pass").string.isEmpty)
-      window.undoManager?.undo()
-      precondition(shown("pass").isEmpty && shown("user") == "New", "undo brought an edit back")
+      for (name, answer) in [("user", "New"), ("pass", "")] {
+        let edit = enter(name)
+        precondition(edit.string == answer && edit.undoManager?.canUndo == false, "undo of \(name)")
+      }
       // Its value also wins over a composition that the interruption confirmed.
       let edit = enter("user")
       edit.selectAll(nil)

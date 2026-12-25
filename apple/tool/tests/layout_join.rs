@@ -149,6 +149,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let owner_report_path = tmp.path().join("OwnerReport.swift");
     fs::write(&owner_report_path, owner_report).unwrap();
     let nav_path = root.join("apple/swift/Navigation.swift");
+    let back_path = root.join("apple/swift/BackStack.swift");
     let modal_path = root.join("apple/swift/ModalPresent.swift");
     let anim_path = tmp.path().join("ApplierHelpers.swift");
     fs::write(
@@ -170,6 +171,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
         &triple,
         &[
             &nav_path,
+            &back_path,
             &modal_path,
             &anim_path,
             &split_path,
@@ -357,6 +359,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             join_path.as_path(),
             clock.as_path(),
             container_probe.as_path(),
+            back_path.as_path(),
         ];
         files[target_idx] = mutant_src.as_path();
         let out = tmp.path().join(name);

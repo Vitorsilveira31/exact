@@ -1,3 +1,7 @@
+private let scaleAxes: [String: CAValueFunctionName] = [
+  "transform.scale.x": .scaleX, "transform.scale.y": .scaleY,
+]
+
 /// Keep animation time on the layer. A retained row can move or receive
 /// different exit instructions without restarting its entrance.
 @MainActor final class MacFades: AppleKeyframeTracks {
@@ -21,8 +25,10 @@
   }
 
   struct Basis: Equatable {
-    let reduced: Bool, opacity, w, h, angle, x, y: Float
-    var scale: Float
+    let reduced: Bool, opacity, w, h: Float
+    var angle, x, y, scale: Float
+    /// The height's factor where it differs from the width's.
+    var scaleY: Float? = nil
 
     /// An exit starts at the scale on screen. A negative scale and a half
     /// turn share a matrix, so take the sign from the placement.
@@ -56,17 +62,62 @@
 
   // An implicit stop takes the new placement's scale at the same local time.
   func scale(_ id: UInt32, at time: Double? = nil, resting: CGFloat) -> CGFloat? {
-    guard let state = states[id], let i = state.channels.scale, let layer = state.layer else {
-      return nil
-    }
+    guard let state = states[id], let i = state.channels.scale, let layer = state.layer,
+      !(macScalePairs && state.enter[i].scalesAxes)
+    else { return nil }
     let now = time ?? layer.convertTime(CACurrentMediaTime(), from: nil)
-    let spec = state.enter[i]
+    return sample(state, i, now, Double(resting)) { $0.scale.map { Double($0.x) } }
+      .map { CGFloat($0) }
+  }
+
+  private func sample(
+    _ state: State, _ i: Int, _ now: Double, _ resting: Double,
+    _ value: (MotionStopSpec) -> Double?
+  ) -> Double? {
     let clock = state.clocks[i]
-    guard let p = Self.directedProgress(spec, atLocalTime: clock.pause ?? (now - clock.start))
+    let time = clock.pause ?? (now - clock.start)
+    guard let p = Self.directedProgress(state.enter[i], atLocalTime: time)
     else { return nil }
     return sampleTrack(
-      spec: spec, progress: p, resting: resting, extract: { $0.scale.map { CGFloat($0) } },
+      spec: state.enter[i], progress: p, resting: resting, extract: value,
       lerp: { $0 + ($1 - $0) * $2 })
+  }
+
+  /// The pose the window shows while an entry scales each axis. In-process presentation
+  /// composes additive matrices in the opposite order, so sample the tracks instead.
+  private func shown(_ state: State, _ layer: CALayer) -> (Basis, CGAffineTransform)? {
+    guard let i = state.channels.scale, state.enter[i].scalesAxes, state.basis.scale != 0 else {
+      return nil
+    }
+    let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    let b = state.basis
+    var pose = b
+    func take(_ i: Int?, _ resting: Float, _ value: (MotionStopSpec) -> Float?) -> Float {
+      let shown = i.flatMap {
+        sample(state, $0, now, Double(resting)) { value($0).map(Double.init) }
+      }
+      return shown.map { Float($0) } ?? resting
+    }
+    pose.scale = take(i, b.scale) { $0.scale?.x }
+    pose.scaleY = take(i, b.scale) { $0.scale?.y }
+    pose.angle = take(state.channels.rotate, b.angle) { $0.rotate }
+    pose.x = take(state.channels.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
+    pose.y = take(state.channels.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
+    let placed = layer.affineTransform()
+    let half = CGPoint(x: layer.bounds.width / 2, y: layer.bounds.height / 2)
+    let centre = half.applying(placed)
+    let turn = CGFloat(pose.angle - b.angle) * .pi / 180
+    let matrix = CGAffineTransform(translationX: -half.x, y: -half.y)
+      .concatenating(
+        .init(scaleX: CGFloat(pose.scale / b.scale), y: CGFloat(pose.scaleY! / b.scale))
+      )
+      .concatenating(.init(translationX: half.x, y: half.y)).concatenating(placed)
+      .concatenating(.init(translationX: -centre.x, y: -centre.y))
+      .concatenating(.init(rotationAngle: turn))
+      .concatenating(
+        .init(
+          translationX: centre.x + CGFloat(pose.x - b.x), y: centre.y + CGFloat(pose.y - b.y)))
+    return (pose, matrix)
   }
 
   func compact(floor: Int) { compactMacDict(&states, floor: floor) }
@@ -91,7 +142,10 @@
       while let item = parent, !retiring.contains(ObjectIdentifier(item)) {
         parent = item.superview
       }
-      if parent == nil { depart(layer, old.exit, old.basis, scale: host.textScale) }
+      if parent == nil {
+        let pose = macScalePairs ? shown(old, layer) : nil
+        depart(layer, old.exit, old.basis, pose, scale: host.textScale)
+      }
     }
   }
 
@@ -163,9 +217,21 @@
       play(specs[i], layer, key, elapsed, b.reduced, clocks == nil, now, track)
     }
     install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
+    let axes =
+      macScalePairs && (b.scaleY != nil || writers.scale.map { specs[$0].scalesAxes } == true)
+    if axes {
+      // Steps added first act first. CSS Transforms 2 scales a box before it turns.
+      let y = b.scaleY ?? b.scale
+      if b.scale != 0 {
+        install(writers.scale, ("transform.scale.x", { $0.scale.map { Double($0.x / b.scale) } }))
+      }
+      if y != 0 {
+        install(writers.scale, ("transform.scale.y", { $0.scale.map { Double($0.y / y) } }))
+      }
+    }
     install(writers.rotate, ("transform", { $0.rotate.map { Double($0 - b.angle) * .pi / 180 } }))
-    if macScaleKeyframes && b.scale != 0 {
-      install(writers.scale, ("transform.scale", { $0.scale.map { Double($0 / b.scale) } }))
+    if macScaleKeyframes && !axes && b.scale != 0 {
+      install(writers.scale, ("transform.scale", { $0.scale.map { Double($0.x / b.scale) } }))
     }
     install(
       writers.translate,
@@ -180,8 +246,9 @@
     _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track
   ) {
     let scaling = track.path == "transform.scale"
-    let path = scaling ? "transform" : track.path
-    let resting = path == "opacity" ? Double(layer.opacity) : (scaling ? 1 : 0)
+    let axis = macScalePairs ? scaleAxes[track.path] : nil
+    let path = scaling || axis != nil ? "transform" : track.path
+    let resting = path == "opacity" ? Double(layer.opacity) : (scaling || axis != nil ? 1 : 0)
     // AppKit anchors the layer at its origin. Measure the centre through the
     // transform it holds: its placement, and on exit the entry it interrupted.
     func add(_ anim: CAKeyframeAnimation) {
@@ -205,10 +272,21 @@
         return
       }
       // The window server applies each additive matrix after the last.
-      anim.valueFunction = CAValueFunction(name: .rotateZ)
+      anim.valueFunction = CAValueFunction(name: axis ?? .rotateZ)
+      // A factor acts along the box's own axes. Undo the turn it rests at and restore it.
+      let placed = layer.affineTransform()
+      let flat = placed.a == 0 && placed.b == 0
+      let turn =
+        axis == nil ? 0 : flat ? atan2(-placed.c, placed.d) : atan2(placed.b, placed.a)
       for sign: CGFloat in [-1, 0, 1] {
         let pin = sign == 0 ? anim : anim.copy() as! CAKeyframeAnimation
-        let move = NSValue(caTransform3D: CATransform3DMakeTranslation(sign * c.x, sign * c.y, 0))
+        var step = CATransform3DMakeTranslation(sign * c.x, sign * c.y, 0)
+        if turn != 0 {
+          let turned = CATransform3DMakeRotation(sign * turn, 0, 0, 1)
+          step =
+            sign < 0 ? CATransform3DConcat(step, turned) : CATransform3DConcat(turned, step)
+        }
+        let move = NSValue(caTransform3D: step)
         if sign != 0 { (pin.valueFunction, pin.values) = (nil, anim.values?.map { _ in move }) }
         layer.add(pin, forKey: sign == 0 ? key : "\(key).\(sign)")
       }
@@ -258,7 +336,10 @@
 
   // Only the image outlives the view. An exiting card neither receives
   // events nor remains in AppKit's accessibility tree.
-  private func depart(_ source: CALayer, _ specs: [MotionAnimSpec], _ b: Basis, scale: CGFloat) {
+  private func depart(
+    _ source: CALayer, _ specs: [MotionAnimSpec], _ b: Basis,
+    _ pose: (basis: Basis, matrix: CGAffineTransform)?, scale: CGFloat
+  ) {
     let visible = specs.contains {
       Double($0.durationMs) * Double($0.iterations) + Double($0.delayMs) > 0
     }
@@ -275,7 +356,7 @@
     ghost.position = live.position
     ghost.anchorPoint = live.anchorPoint
     ghost.bounds = live.bounds
-    ghost.transform = live.transform
+    ghost.transform = pose.map { CATransform3DMakeAffineTransform($0.matrix) } ?? live.transform
     ghost.zPosition = live.zPosition
     ghost.opacity = live.opacity
     ghost.contentsScale = factor
@@ -295,7 +376,7 @@
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
     let now = parent.convertTime(CACurrentMediaTime(), from: nil)
-    play(specs, ghost, b.shown(live.affineTransform()), now)
+    play(specs, ghost, pose?.basis ?? b.shown(live.affineTransform()), now)
     CATransaction.commit()
   }
 }

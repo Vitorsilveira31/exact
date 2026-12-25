@@ -30,7 +30,9 @@ component Notes:
   state retryId = ""
   derive isOpen = top(nav).name == "note" && top(nav).params.id != ""
   derive openId = parseId<Note, string>(top(nav).params.id)
-  derive title = match draft { case Clean => detail.title, case Editing(noteId, text) => noteId == openId ? text : detail.title }
+  // `detail` still holds the last note while another one loads.
+  derive loadedTitle = detail.id == openId ? detail.title : ""
+  derive title = match draft { case Clean => loadedTitle, case Editing(noteId, text) => noteId == openId ? text : loadedTitle }
   resource list = allNotes() as shape Note[] else empty() keep
   resource detail = oneNote(openId) when isOpen as shape Note else empty() keep
   mutation saved as shape Note refreshes list

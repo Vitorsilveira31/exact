@@ -372,6 +372,64 @@ fn a_box_moved_with_its_dialog_stays_after_an_edit() {
     assert_eq!(s.layout_output(inside).unwrap().rect.height, 1920);
 }
 
+/// A turn makes a box a dialog and reads its layout. It is then refused and another turn does the
+/// same in steps, or it makes the dialog a block again. The item in it, as wide as its content,
+/// follows an edit after either.
+///
+/// `Turn::dialog_block`, which an app's `dialog` tag calls (`core-plan/src/field.rs`), gives the
+/// box a new root. `CoreSession::turn` lays that out in one call (`LayoutDriver::flush_sync`) and
+/// records nothing below it (LLP 1186.006 D2). `CoreSession::turn_async` lays out in steps
+/// (`LayoutDriver::flush`) and records.
+#[test]
+fn an_item_of_a_dialog_opened_for_a_part_of_a_turn_follows_an_edit() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    use exact_core::{CoreFault, CoreSession};
+    use std::future::Future;
+    let bounds = |width| Constraints::new(width * 64, 480 * 64);
+    let wide = |width: i32| generated::site(&[(P::WIDTH, V::Length(width * 64))]);
+    let grid = || generated::site(&[(P::DISPLAY, V::Display(Display::Grid))]);
+    for refused in [true, false] {
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let [page, dialog, item, leaf] = s
+            .turn(|t| {
+                let mut node =
+                    |parent, style| t.layout_node("", parent, Container, bounds(600), style);
+                let page = node(None, Default::default())?;
+                let dialog = node(Some(page), Default::default())?;
+                let item = node(Some(dialog), generated::site(&[(P::MARGIN_LEFT, V::Auto)]))?;
+                let inner = node(Some(item), Default::default())?;
+                Ok([page, dialog, item, node(Some(inner), wide(100))?])
+            })
+            .unwrap();
+        let opened = s.turn(|t| {
+            t.set_layout_style(dialog, grid())?;
+            t.dialog_block(dialog, true)?;
+            t.layout_rect(item)?;
+            if refused {
+                return Err(CoreFault::StepBudgetExceeded);
+            }
+            t.dialog_block(dialog, false)?;
+            t.constrain_root(page, bounds(400))
+        });
+        assert_eq!(opened.is_err(), refused);
+        if refused {
+            let mut turn = core::pin::pin!(s.turn_async(async |t| {
+                t.set_layout_style(dialog, grid())?;
+                t.dialog_block(dialog, true)?;
+                t.constrain_root(page, bounds(400))
+            }));
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            while turn.as_mut().poll(&mut cx).is_pending() {}
+        }
+        let width = |s: &CoreSession| s.layout_output(item).unwrap().rect.width / 64;
+        assert_eq!(width(&s), 100);
+        s.turn(|t| t.set_layout_style(leaf, wide(50))).unwrap();
+        assert_eq!(width(&s), 50, "refused={refused}");
+    }
+}
+
 /// The positioned box above the absolute one places it past a static box, and the root places the
 /// fixed box past them all. The boxes are Chromium's and Firefox's.
 #[test]
@@ -399,4 +457,65 @@ fn a_fixed_box_in_an_absolute_one_is_placed_from_its_parent() {
         .unwrap();
     let tops = boxes.map(|slot| s.layout_output(slot).unwrap().rect.y);
     assert_eq!(tops, [192, 0, 0]);
+}
+
+/// A changed box that is not laid out alone has the box that asked it laid out again. A turn
+/// that made a dialog of a box, or removed the one around it, gave it another to ask it. For a
+/// positioned box that is its containing block, which may be further up than its parent.
+#[test]
+fn a_box_with_a_new_root_follows_an_edit_after_a_read() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    use exact_core::{CoreFault, CoreSession, Turn};
+    use std::future::Future;
+    fn turn(
+        s: &mut CoreSession,
+        polled: bool,
+        edit: impl FnOnce(&mut Turn) -> Result<(), CoreFault>,
+    ) {
+        if !polled {
+            return s.turn(edit).unwrap();
+        }
+        let mut turn = core::pin::pin!(s.turn_async(async |t| edit(t)));
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        while turn.as_mut().poll(&mut cx).is_pending() {}
+    }
+    let bounds = Constraints::new(600 * 64, 480 * 64);
+    let style = |positioned: bool, height: i32| {
+        let position = V::Keyword(if positioned { 2 } else { 0 });
+        generated::site(&[(P::POSITION, position), (P::HEIGHT, V::Length(height * 64))])
+    };
+    let mut missed = Vec::new();
+    for case in 0..16 {
+        let [polled, removed, outer, inner] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let mut boxes = Vec::new();
+        turn(&mut s, polled, |t| {
+            for positioned in [false, false, outer, inner] {
+                let parent = boxes.last().copied();
+                let style = style(positioned, 20);
+                boxes.push(t.layout_node("", parent, Container, bounds, style)?);
+            }
+            Ok(())
+        });
+        let [page, body, dialog, item] = boxes[..] else {
+            unreachable!()
+        };
+        turn(&mut s, polled, |t| {
+            if removed {
+                t.remove(page)?;
+                t.remove(body)?;
+            } else {
+                t.dialog_block(dialog, true)?;
+            }
+            t.layout_rect(item)?;
+            t.set_layout_style(item, style(inner, 40))
+        });
+        let height = s.layout_output(item).unwrap().rect.height / 64;
+        if height != 40 {
+            missed.push((height, polled, removed, outer, inner));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
 }

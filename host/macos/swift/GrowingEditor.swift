@@ -75,7 +75,7 @@ class MacGrowingArea: MacGrowingBase {
       if let storage = textStorage { apply(key, value, to: storage) }
       if typingAttributes[key] as? NSObject != value { typingAttributes[key] = value }
     }
-    if let prompt = placeholderField, prompt.superview != nil, !prompt.isHidden {
+    if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
       for (key, value) in attributes { apply(key, value, to: label) }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }

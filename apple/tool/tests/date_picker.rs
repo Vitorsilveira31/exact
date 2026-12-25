@@ -188,6 +188,7 @@ fn empty_day_is_unselected_until_chosen() {
     );
     assert_ne!(time, dismissed);
     let selected = date.replace("value.valid ? components : nil", "components");
+    let sheet = date.replace("{ .none }", "{ .automatic }");
     let stale_date = date.replace(
         "input.target.revision = snapshot.header.revision",
         "_ = snapshot",
@@ -205,6 +206,7 @@ fn empty_day_is_unselected_until_chosen() {
         "flags & 32 != 0 ||",
     );
     assert_ne!(date, selected);
+    assert_ne!(date, sheet);
     assert_ne!(date, stale_date);
     assert_ne!(file, recounted);
     assert_ne!(file, retained);
@@ -216,6 +218,7 @@ fn empty_day_is_unselected_until_chosen() {
     for (calendar, documents, clock, expected) in [
         (&date, &file, &dismissed, "Dismissed time still owns input"),
         (&selected, &file, &time, "Unexpected selected day"),
+        (&sheet, &file, &time, "The calendar covers the page"),
         (&stale_date, &file, &time, "Stale date revision"),
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),

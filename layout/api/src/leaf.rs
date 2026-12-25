@@ -6,10 +6,12 @@ use crate::*;
 use alloc::rc::Rc;
 
 mod memo;
+mod simple;
 pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
+pub use simple::{is_simple_leaf, measure_simple_leaf};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -321,7 +323,7 @@ fn invariant_from(
     })
 }
 
-/// Measures a `natural_block_is_final()` leaf using the session `LeafMemo` cache.
+/// Measures a leaf that `is_simple_leaf` accepts, using the session `LeafMemo` cache.
 /// Returns `(min_w, max_w, nat_h, baseline)` (with `min_w == max_w == w` when `known[0]` is `Some(w)`),
 /// or `None` for text that shows outside its box: only the general solver reports its overflow.
 #[inline(never)]
@@ -333,6 +335,13 @@ pub fn measure_leaf_cached(
     known: [Option<U>; 2],
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
+    if let [Some(width), Some(height)] = known {
+        if tree.style(node).leaf_sizing.is_replaced() {
+            // A memo keeps no answer with a ratio. At a given size only the baseline is unknown.
+            let answer = src.measure(known).ok().filter(|m| m.valid(known))?;
+            return Some((width, width, height, answer.baseline));
+        }
+    }
     let epoch = tree.epoch(node);
     let memo = leaf_memos.current(node, epoch, env);
     let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
@@ -491,40 +500,6 @@ impl LeafConstraints {
         }
         Ok(Self { min, max, known })
     }
-}
-
-/// Measure a horizontal, non-replaced leaf whose natural block size is final.
-/// The returned size includes the edges. The baseline is relative to the content.
-pub fn measure_simple_leaf(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    src: &dyn MeasureLeaf,
-    space: &ConstraintSpace,
-    edges: [U; 2],
-    memos: &mut Pages<LeafMemo>,
-) -> Option<([U; 2], Option<U>, HeightProof)> {
-    let style = tree.style(node);
-    if style.has_intrinsic_bounds(1) && !space.ignore_own_bounds[1] {
-        return None;
-    }
-    let LeafConstraints { min, max, known } =
-        LeafConstraints::new(style, space, edges, tree.calc_table(), false, None).ok()?;
-    let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
-    let (_, natural_width, mut natural_height, mut baseline) = measure(known)?;
-    let width = natural_width.min(max[0]).max(min[0]);
-    if width != natural_width {
-        (_, _, natural_height, baseline) = measure([Some(width), known[1]])?;
-    }
-    let height = known[1].unwrap_or_else(|| natural_height.min(max[1]).max(min[1]));
-    if known[1].is_none() && height != natural_height {
-        baseline = measure([Some(width), Some(height)])?.3;
-    }
-    let proof = if known[1].is_some() && space.fixed[1].is_none_or(|(_, d)| d.0) {
-        HeightProof::Definite
-    } else {
-        HeightProof::Measured
-    };
-    Some(([width + edges[0], height + edges[1]], baseline, proof))
 }
 
 #[inline(never)]
@@ -1103,8 +1078,10 @@ fn answer_complex(
                 let block = clamp(1, size[1]);
                 if known[0].is_none()
                     && (block != size[1]
+                        || round_trip_default
                         || replaced
-                            && (answer.has_natural_size || positioned || round_trip_default))
+                            && (authored.is_some() || !intrinsic_query)
+                            && (answer.has_natural_size || positioned))
                 {
                     size[0] = transfer(1, block)?;
                 }

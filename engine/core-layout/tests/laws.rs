@@ -441,6 +441,75 @@ fn a_refused_turn_replays_records_in_proportion_to_what_it_touched() {
     println!("SEED snapshot rollback: {snapshot}");
 }
 
+/// A row, or a row group, that no table lays out is a box like any other, and shows its
+/// boxes in their order: a keyed row inserted or moved before others, and a closed dialog.
+#[test]
+fn a_table_part_without_a_table_keeps_the_order_of_its_boxes() {
+    use LayoutKind::{Container, Dialog, Table, TableBody, TableCell, TableRow};
+    let space = Constraints::new(320 * 64, 640 * 64);
+    let around: [&[LayoutKind]; 2] = [&[Container], &[Table, TableRow, TableCell, Container]];
+    for (kinds, kind) in around.iter().flat_map(|&k| [(k, TableRow), (k, TableBody)]) {
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let [keyed, plain, dialog, next] = s
+            .turn(|t| {
+                let mut parent = None;
+                for &kind in kinds {
+                    parent = Some(t.layout_node("", parent, kind, space, Default::default())?);
+                }
+                let mut mount = |text, parent, kind| {
+                    t.layout_node(text, parent, kind, space, Default::default())
+                };
+                let keyed = mount("", parent, kind)?;
+                let plain = mount("", parent, kind)?;
+                let dialog = mount("", Some(plain), Dialog)?;
+                mount("dialog", Some(dialog), LayoutKind::Text)?;
+                let next = mount("next", Some(plain), LayoutKind::Text)?;
+                let schema = RowSchema {
+                    desc: KEYED,
+                    key_field: 0,
+                };
+                t.mount_collection(keyed, schema, RowBinding::text(1))?;
+                Ok([keyed, plain, dialog, next])
+            })
+            .unwrap();
+        let top = |s: &CoreSession, slot| s.layout_output(slot).unwrap().rect.y;
+        let row = |s: &CoreSession, at| {
+            let rows = s.collection(keyed).unwrap();
+            rows.order().select_logical(at).unwrap()
+        };
+        let in_order = |s: &CoreSession| {
+            let tops: Vec<_> = (0..3).map(|at| top(s, row(s, at))).collect();
+            assert!(
+                tops.is_sorted_by(|a, b| a < b),
+                "{kinds:?} {kind:?} {tops:?}"
+            );
+        };
+        let apply = |s: &mut CoreSession, edits| {
+            let base = s.collection(keyed).unwrap().base();
+            s.turn(|t| t.apply_keyed(KeyedReceipt { base, edits }))
+                .unwrap();
+        };
+        let insert = |key: u32| KeyedEdit::Insert {
+            at: 0,
+            fields: vec![Scalar::U32(key), Scalar::Utf8("row".into())],
+        };
+        apply(&mut s, vec![insert(1)]);
+        apply(&mut s, vec![insert(2), insert(3)]);
+        in_order(&s);
+        let id = row(&s, 2);
+        let first = KeyedEdit::Move {
+            id,
+            dest_after_removal: 0,
+        };
+        apply(&mut s, vec![first]);
+        in_order(&s);
+        s.turn(|t| t.dialog_block(dialog, false)).unwrap();
+        assert!(top(&s, dialog) < top(&s, next), "{kinds:?} {kind:?}");
+        assert_eq!(s.layout_output(dialog).unwrap().parent, Some(plain));
+    }
+}
+
 const TEXTS: [&str; 5] = [
     "a",
     "Row",

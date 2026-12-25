@@ -695,6 +695,26 @@ impl LayoutJob {
         true
     }
 
+    /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
+    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
+        let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
+        if asked_by.is_some() && !self.state.txn.moved {
+            return asked_by;
+        }
+        let position = self.tree.style(node).position;
+        let positioned = matches!(position, Position::Absolute | Position::Fixed);
+        let mut above = self.tree.parent(node)?;
+        while positioned && !self.tree.style(above).contains_positioned(position) {
+            slices.charge().await;
+            let Some(next) = self.tree.parent(above) else {
+                break;
+            };
+            above = next;
+        }
+        Some(above)
+    }
+
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.

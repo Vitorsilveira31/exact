@@ -113,22 +113,36 @@ fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
 }
 
 #[test]
-fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
+fn seeded_a_provider_result_holds_lists_and_records_but_no_bytes() {
     let app = App::new();
     app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |kind: &str, field: &str| {
+    app.file("modules/barcode/windows/lib.rs", "");
+    let declare = |kind: &str, field: &str| {
         app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
+            "type Shop = {{ name: string }}\ntype Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
         ));
-        crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
+    };
+    let linux = || crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?);
+    let generate = |kind: &str, field: &str| {
+        declare(kind, field);
+        linux()
     };
     let binding = generate("read", "number").unwrap();
     assert!(binding.contains("fn find_code("));
     assert_eq!(binding, generate("async", "number").unwrap());
     let error = generate("read", "bytes").unwrap_err();
     assert!(
-        error.contains("Code.index") && error.contains("findCode") && error.contains("required")
+        error.contains("Code.index")
+            && error.contains("findCode")
+            && error.contains("also optional")
     );
+    declare("read", "Shop[]?");
+    let windows = load(&app.0, "local/barcode", Target::Windows).unwrap();
+    for binding in [linux(), crate::codegen::generate_windows(&windows)] {
+        let binding = binding.unwrap();
+        assert!(binding.contains("index: Option<Vec<Shop>>"), "{binding}");
+        assert!(binding.contains("From<Shop> for Json"), "{binding}");
+    }
     app.file(
         "modules/barcode/module.contract",
         "module:\n  present pick() -> string\n",

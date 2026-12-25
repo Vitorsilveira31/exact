@@ -40,18 +40,29 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
-fn only_apps_with_a_checkbox_or_a_switch_ship_their_drawing() {
-    for (control, required) in [
-        (r#"input type="checkbox" aria-label="Sync""#, true),
-        (r#"input type="checkbox" switch aria-label="Sync""#, true),
-        (r#"input type="radio" value="a" aria-label="A""#, false),
-        (r#"input aria-label="Name""#, false),
+fn only_apps_with_a_drawn_control_ship_its_drawing() {
+    for (control, toggle, slider) in [
+        (r#"input type="checkbox" aria-label="Sync""#, true, false),
+        (
+            r#"input type="checkbox" switch aria-label="Sync""#,
+            true,
+            false,
+        ),
+        (r#"input type="range" aria-label="Level""#, false, true),
+        (
+            r#"input type="radio" value="a" aria-label="A""#,
+            false,
+            false,
+        ),
+        (r#"input aria-label="Name""#, false, false),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
         for (class, ships) in [
-            ("TogglesKt", required),
-            ("TextKt", !required),
+            ("TogglesKt", toggle),
+            ("SliderKt", slider),
+            ("TextKt", !toggle && !slider),
             ("TogglesStubKt", false),
+            ("SliderStubKt", false),
         ] {
             let dex = [format!("exact.android.{class}")].into();
             let verdict = verify(&plan, false, &dex, "");

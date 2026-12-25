@@ -135,6 +135,7 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
+pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
     enclosing_row, file_inputs, handles, mount_parents, needs_clips, needs_date_picker,

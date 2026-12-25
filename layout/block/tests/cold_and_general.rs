@@ -11,6 +11,12 @@ mod captions;
 mod column_items;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/floats.rs"]
+mod floats;
+#[path = "cold_and_general/grid_heights.rs"]
+mod grid_heights;
+#[path = "cold_and_general/grid_placement.rs"]
+mod grid_placement;
 #[path = "cold_and_general/implicit_column.rs"]
 mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]
@@ -91,7 +97,7 @@ impl MeasureLeaf for Words {
 
 struct Node(BoxStyle, bool, Vec<Node>);
 
-/// An image of 40 by 20.
+/// An image of 40 by 20. Its source has a ratio while its style takes one from it.
 fn image(mut s: BoxStyle) -> Node {
     s.aspect_ratio = Some(AspectRatio::new(2., 1.));
     s.leaf_sizing = LeafSizing::Replaced {
@@ -114,14 +120,15 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        let source: Rc<dyn MeasureLeaf> = if node.0.leaf_sizing.is_replaced() {
-            let mut image = LeafMetrics::fixed([40, 20].map(units));
-            image.has_natural_size = true;
-            image.ratio = Some(2.);
-            Rc::new(image)
-        } else {
-            Rc::new(Words)
-        };
+        let source: Rc<dyn MeasureLeaf> =
+            if let LeafSizing::Replaced { ratio_from_host } = node.0.leaf_sizing {
+                let mut image = LeafMetrics::fixed([40, 20].map(units));
+                image.has_natural_size = true;
+                image.ratio = ratio_from_host.then_some(2.);
+                Rc::new(image)
+            } else {
+                Rc::new(Words)
+            };
         tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {
@@ -139,6 +146,13 @@ fn registry() -> SolverRegistry {
     registry.register_measured_leaves();
     registry
 }
+
+/// By the cold paths, by the general solvers alone, and in a product's turn.
+const LAYOUTS: [fn(&Node) -> CanonicalTree; 3] = [
+    |root| solve(root, u32::MAX),
+    |root| solve(root, 1),
+    solve_in_turn,
+];
 
 fn viewport() -> ConstraintSpace {
     let width = units(320);

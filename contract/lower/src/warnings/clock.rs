@@ -176,52 +176,60 @@ fn visit_clock_statements(
     locals: &mut Vec<(String, Kinds)>,
     visit: &mut impl FnMut(&Stmt, &[(String, Kinds)]),
 ) {
+    let of = |s: &Stmt, locals: &[(String, Kinds)]| match s {
+        Stmt::Let { expr, .. }
+        | Stmt::Match { subject: expr, .. }
+        | Stmt::MatchArms { subject: expr, .. } => clock.kinds(expr, locals, 4),
+        _ => 0,
+    };
+    visit_statements(body, locals, &of, visit);
+}
+
+/// Each statement of `body` with the locals in scope and what `of` says of the value each
+/// is bound to. Over a branch, a local without a name holds what `of` says of its condition.
+pub(super) fn visit_statements<'a, L: Clone>(
+    body: &'a [Stmt],
+    locals: &mut Vec<(String, L)>,
+    of: &impl Fn(&Stmt, &[(String, L)]) -> L,
+    visit: &mut impl FnMut(&'a Stmt, &[(String, L)]),
+) {
     let scope = locals.len();
     for s in body {
         visit(s, locals);
-        match s {
-            Stmt::Let { name, expr, .. } => {
-                let kinds = clock.kinds(expr, locals, 4);
-                locals.push((name.clone(), kinds));
+        let arms: &[(&[String], &[Stmt])] = match s {
+            Stmt::Let { name, .. } => {
+                locals.push((name.clone(), of(s, locals)));
+                continue;
+            }
+            Stmt::Call { body, .. } => {
+                visit_statements(body, locals, of, visit);
+                continue;
             }
             Stmt::If {
                 then, otherwise, ..
-            } => {
-                visit_clock_statements(clock, then, locals, visit);
-                visit_clock_statements(clock, otherwise, locals, visit);
+            } => &[(&[], then), (&[], otherwise)],
+            Stmt::Match { some, none, .. } => {
+                &[(std::slice::from_ref(&some.0), &some.1), (&[], none)]
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                let kinds = clock.kinds(subject, locals, 4);
-                locals.push((some.0.clone(), kinds));
-                visit_clock_statements(clock, &some.1, locals, visit);
-                locals.pop();
-                visit_clock_statements(clock, none, locals, visit);
-            }
-            Stmt::MatchArms { subject, arms, .. } => {
-                let kinds = clock.kinds(subject, locals, 4);
-                for arm in arms {
-                    let mark = locals.len();
-                    for b in arm.pattern.bindings() {
-                        if b != "_" {
-                            locals.push((b.clone(), kinds));
-                        }
-                    }
-                    visit_clock_statements(clock, &arm.body, locals, visit);
-                    locals.truncate(mark);
-                }
-            }
-            Stmt::Call { body, .. } => visit_clock_statements(clock, body, locals, visit),
+            Stmt::MatchArms { arms, .. } => &arms
+                .iter()
+                .map(|arm| (arm.pattern.bindings(), arm.body.as_slice()))
+                .collect::<Vec<_>>(),
             Stmt::Assign { .. }
             | Stmt::Command { .. }
             | Stmt::Send { .. }
             | Stmt::Refresh { .. }
             | Stmt::More { .. }
-            | Stmt::Retry { .. } => {}
+            | Stmt::Retry { .. } => continue,
+        };
+        let value = of(s, locals);
+        for (names, body) in arms {
+            let mark = locals.len();
+            locals.push((String::new(), value.clone()));
+            let names = names.iter().filter(|name| *name != "_");
+            locals.extend(names.map(|name| (name.clone(), value.clone())));
+            visit_statements(body, locals, of, visit);
+            locals.truncate(mark);
         }
     }
     locals.truncate(scope);

@@ -84,14 +84,13 @@ fn simple_child<'a>(
             if !info.has_leaf {
                 return Some(None);
             }
-            if !cold.has_builtin_leaf()
-                || cs.leaf_sizing.is_replaced()
-                || matches!(cs.leaf_sizing, LeafSizing::Block { .. })
-            {
+            if !cold.has_builtin_leaf() {
                 return None;
             }
             let source = tree.leaf_source(ch).flatten();
-            return source.filter(|src| src.natural_block_is_final()).map(Some);
+            return source
+                .filter(|src| is_simple_leaf(cs, src.as_ref()))
+                .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
         Display::Grid | Display::GridLanes => {

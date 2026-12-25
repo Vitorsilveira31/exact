@@ -20,6 +20,7 @@ const val KIND_PROGRESS = 10
 const val KIND_FRAME = 11
 const val KIND_CHECKBOX = 12
 const val KIND_SWITCH = 13
+const val KIND_RANGE = 14
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -113,7 +114,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ToggleOwner() {
+class SceneState : SliderOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -285,6 +286,7 @@ class SceneState : ToggleOwner() {
     private fun recycleNode(node: SceneNode) {
         if (PROGRESS && node.kind == KIND_PROGRESS) trackRing(node, false)
         if (TOGGLES) forgetToggle(node)
+        if (SLIDERS) forgetSlider(node)
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
         if (HIT_SLOP) removeHitSlop(node)
@@ -766,7 +768,7 @@ class SceneState : ToggleOwner() {
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
                     8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
-                    else -> error("unexpected field_hints tag $tag")
+                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else error("unexpected field_hints tag $tag")
                 }
             }
 

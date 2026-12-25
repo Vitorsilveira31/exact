@@ -1,24 +1,25 @@
 //! The Rust interface of a provider that a session's worker runs, for every host that links one.
 use super::*;
 
-/// Whether a host's session can check a result of type `ty`. A `deep` one checks the whole value
-/// by its type, so it also takes lists, optional values and records inside each other.
-fn carries(ty: &TypeRef, deep: bool) -> bool {
-    match innermost(ty, deep) {
-        TypeRef::Bool | TypeRef::Id { .. } | TypeRef::String { .. } | TypeRef::Float { .. } => true,
-        TypeRef::Named { .. } => deep,
-        _ => false,
-    }
+/// Whether a provider can answer with `ty`, or have it in a record.
+fn carries(ty: &TypeRef) -> bool {
+    matches!(
+        innermost(ty),
+        TypeRef::Bool
+            | TypeRef::Id { .. }
+            | TypeRef::String { .. }
+            | TypeRef::Float { .. }
+            | TypeRef::Named { .. }
+    )
 }
 
-fn innermost(ty: &TypeRef, deep: bool) -> &TypeRef {
-    nested(ty).last().filter(|_| deep).unwrap_or(ty)
+fn innermost(ty: &TypeRef) -> &TypeRef {
+    nested(ty).last().unwrap_or(ty)
 }
 
 /// Emit `Operations` for the provider to implement, and the adapter that calls it.
 pub(super) fn operations(
     host: &str,
-    deep: bool,
     operations: &[&OperationDecl],
     streams: &[StreamDecl],
     out: &mut String,
@@ -32,7 +33,7 @@ pub(super) fn operations(
     out.push_str("pub trait Operations: Send {\n");
     for op in operations {
         let (name, args) = (snake_ident(&op.name), rust_args(&op.name));
-        let value = result(host, deep, op)?;
+        let value = result(host, op)?;
         let (sender, reply) = match streams.contains(&op.name) {
             true => (format!(", sender: Sender<{value}>"), "()"),
             false => (String::new(), &*value),
@@ -57,17 +58,10 @@ pub(super) fn operations(
 }
 
 /// The Rust type that an operation answers with.
-pub(super) fn result(host: &str, deep: bool, op: &OperationDecl) -> Result<String, String> {
-    let supported =
-        matches!(op.result, TypeRef::Unit | TypeRef::Named { .. }) || carries(&op.result, deep);
-    if !supported {
-        let allowed = if deep {
-            "a scalar or a record, also optional or in a list"
-        } else {
-            "a scalar or a record of required scalar fields"
-        };
+pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
+    if op.result != TypeRef::Unit && !carries(&op.result) {
         return Err(format!(
-            "unsupported {host} operation {}. Return {allowed}",
+            "unsupported {host} operation {}. Return a scalar or a record, also optional or in a list",
             op.name
         ));
     }
@@ -81,12 +75,7 @@ pub(super) fn result(host: &str, deep: bool, op: &OperationDecl) -> Result<Strin
 }
 
 /// Turn each named result into the record that the session checks.
-pub(super) fn results(
-    host: &str,
-    deep: bool,
-    schema: &ModuleSchema,
-    out: &mut String,
-) -> Result<(), String> {
+pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
     let mut emitted = BTreeSet::new();
     let mut types: Vec<_> = schema
         .operations
@@ -96,7 +85,7 @@ pub(super) fn results(
     let mut next = 0;
     while let Some(&(ty, op)) = types.get(next) {
         next += 1;
-        let TypeRef::Named { name } = innermost(ty, deep) else {
+        let TypeRef::Named { name } = innermost(ty) else {
             continue;
         };
         if !emitted.insert(name) {
@@ -116,14 +105,9 @@ pub(super) fn results(
         .unwrap();
         out.push_str("Json::Object(::std::iter::FromIterator::from_iter([\n");
         for f in &shape.fields {
-            if (f.optional && !deep) || !carries(&f.ty, deep) {
-                let allowed = if deep {
-                    "bool, number, string, Id<T> or record fields, also optional or in lists"
-                } else {
-                    "required bool, number, string or Id<T> fields"
-                };
+            if !carries(&f.ty) {
                 return Err(format!(
-                    "unsupported {host} result field {name}.{} for {}. Use {allowed}",
+                    "unsupported {host} result field {name}.{} for {}. Use bool, number, string, Id<T> or record fields, also optional or in lists",
                     f.name, op.name
                 ));
             }

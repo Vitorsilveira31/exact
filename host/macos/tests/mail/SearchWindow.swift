@@ -80,8 +80,28 @@ extension ExactMacAppDelegate {
     check(text("searches") == "" && text("events") == "FBF")
     editor.insertText("仮名", replacementRange: candidate)
     until("apply converted query once") { text("searches") == "all仮名" }
+    // Edits in one turn of the run loop, or directly after each other, are one undo step.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    editor.breakUndoCoalescing()
     editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
+    editor.undoManager!.undo()
+    until("undo in the toolbar") { text("echo") == "Query: 仮名" && field.stringValue == "仮名" }
+    editor.undoManager!.redo()
+    until("redo in the toolbar") { text("echo") == "Query: fuji" }
+    // The field hears the plain paste shortcut, and the app's own item keeps it.
+    let own = NSMenuItem(
+      title: "Own", action: #selector(NSText.selectAll(_:)), keyEquivalent: "V")
+    own.target = editor
+    NSApp.mainMenu!.items[0].submenu!.addItem(own)
+    editor.setSelectedRange(NSRange(location: 4, length: 0))
+    let chord = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "V",
+      charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9)!
+    check(field.performKeyEquivalent(with: chord))
+    check(editor.selectedRange() == NSRange(location: 0, length: 4) && field.stringValue == "fuji")
+    own.menu!.removeItem(own)
     let original = host.additionalSafeAreaInsets
     func checkSplit(_ width: Int, _ left: Int, _ right: Int) {
       guard let page = find("page"), let pane = host.views[page],

@@ -353,12 +353,18 @@ impl ColdContext<'_> {
         if self.recording_obs() || self.answers_generally() {
             self.keep_layout(child.0, child.1.style.display.child_solver(), first);
         }
+        // The layout in `slot` can be an earlier turn's.
+        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
+            self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
+            return Some((id, 0, in_slot));
+        }
         let outer = (self.prev_holds_taken, self.prev_of_this_run);
         self.prev_holds_taken = taken;
         self.prev_of_this_run = true;
-        let answer = self.layout_child(ctx, child, space, slot, Some(first), budget);
+        let solved = self.ask_child(ctx, child, space, Some(first), 0, budget);
+        let answer = self.or_general(child, &space, solved, 0, budget);
         (self.prev_holds_taken, self.prev_of_this_run) = outer;
-        answer
+        answer.map(|(id, run)| (id, run, false))
     }
 }
 

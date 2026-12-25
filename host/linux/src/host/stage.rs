@@ -66,12 +66,17 @@ where
             let due = self.engine.armed_deadline();
             if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
                 self.engine.post_deadline(arm, arm.time.now_ms);
-                self.drain_input();
             }
-            // The next revision that is applied would discard what an action asked for.
-            for (name, arguments) in self.engine.drain_terminal_commands() {
-                self.command(&name, &arguments);
-            }
+            self.obey();
+        }
+    }
+
+    /// Do what the actions of the last turn ask of the host. The next revision that is applied
+    /// would discard it.
+    pub(super) fn obey(&mut self) {
+        self.drain_input();
+        for (name, arguments) in self.engine.drain_terminal_commands() {
+            self.command(&name, &arguments);
         }
     }
 

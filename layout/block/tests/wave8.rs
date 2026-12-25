@@ -1070,7 +1070,7 @@ fn sticky_items_keep_their_natural_height_in_flex_and_grid() {
             let mut job = new_session(tree);
             let style = job.tree().style(item);
             let reuse = match solver {
-                Solver::Grid => natural_grid_item(job.tree(), item, style),
+                Solver::Grid => natural_grid_item(job.tree(), job.arena(), item, style),
                 _ => natural_height_item(job.tree(), job.arena(), item, style),
             };
             assert_eq!(reuse, top == lpx(0.));

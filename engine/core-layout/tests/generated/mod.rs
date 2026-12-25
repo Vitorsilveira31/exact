@@ -6,18 +6,19 @@
 //! hands the driver: an insertion of any kind under any box that holds children (a
 //! caption under a native button), a removal that promotes children or a caption to
 //! roots, a removal of a whole subtree, a restyle, a text, a kind that turns between
-//! text and absent text and between field and text area, a viewport, and a keyed row
-//! inserted, moved and deleted. Half the sequences measure with the core's monospace
-//! grid, whose answer depends on the offered width, and half with a grid that also
-//! moves a first line. `Coverage` counts what was generated, and its check fails for
-//! a kind, an edit or a property never produced.
+//! text and absent text, between field and text area and between box and dialog, a
+//! viewport, and a keyed row inserted, moved and deleted. The layout is read once a turn
+//! or after every edit, and done whole or in steps. Half the sequences measure with the
+//! core's monospace grid, whose answer depends on the offered width, and half with a grid
+//! that also moves a first line. `Coverage` counts what was generated, and its check fails
+//! for a kind, an edit or a property never produced.
 #![allow(dead_code)]
 use exact_core::{
     codec::{FieldDesc, TypeDesc, WireKind},
     keyed::{KeyedEdit, KeyedReceipt, RowBinding, RowSchema, Scalar},
     layout_seam::{
-        Constraints, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        MeasureFont, Measurement, TextSource, MONOSPACE,
+        Constraints, DriverStats, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush,
+        LayoutKind, MeasureFont, Measurement, TextSource, MONOSPACE,
     },
     scene_delta::StringProperty,
     style_ir::*,
@@ -44,7 +45,7 @@ pub enum Seed {
 }
 
 /// The edits a generated turn makes, by name.
-pub const EDITS: [&str; 15] = [
+pub const EDITS: [&str; 17] = [
     "insert",
     "insert a caption",
     "remove, promoting children",
@@ -60,6 +61,8 @@ pub const EDITS: [&str; 15] = [
     "keyed insert",
     "keyed move",
     "keyed delete",
+    "box made a dialog",
+    "dialog made a box",
 ];
 /// The driver's entry points, each of which the generated turns must reach.
 pub const DRIVER: [&str; 7] = [
@@ -194,6 +197,34 @@ impl Probe {
     fn count(&self, entry: usize) {
         self.seen.borrow_mut().coverage.driver[entry] += 1;
     }
+    /// Starts a flush: `emit` with the frames kept in `seen`, and what the seed does to them.
+    fn watched<'a>(
+        &mut self,
+        emit: &'a mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<impl FnMut(LayoutDelta) -> Result<(), CoreFault> + 'a, CoreFault> {
+        self.flushes += 1;
+        if self.seed == Seed::RefusesAlone && self.flushes % 7 == 3 {
+            let key = exact_core::layout_seam::LayoutRefusalKey::GridTrackLimit;
+            return Err(CoreFault::LayoutRefused(key));
+        }
+        let withhold = self.seed == Seed::StaleFrame && self.flushes > 1;
+        let stale = self.seed == Seed::StaleScroll;
+        let seen = self.seen.clone();
+        let mut emitted = 0;
+        Ok(move |mut delta: LayoutDelta| {
+            emitted += 1;
+            if withhold && emitted == 2 {
+                return Ok(());
+            }
+            if let Some(last) = seen.borrow().frames.get(&delta.id) {
+                if stale && last.rect == delta.rect {
+                    delta.interior = last.interior;
+                }
+            }
+            seen.borrow_mut().frames.insert(delta.id, delta);
+            emit(delta)
+        })
+    }
 }
 
 impl LayoutDriver for Probe {
@@ -236,7 +267,8 @@ impl LayoutDriver for Probe {
         if let Some((before, frames)) = self.before.take() {
             seen.frames = frames;
             let after = self.inner.state_text();
-            if before != after {
+            // The records of a resize may wait for the next turn, which does not undo them.
+            if before != after && !before.contains("\nwaits ") {
                 let pair = before.lines().zip(after.lines()).find(|(a, b)| a != b);
                 let (a, b) = pair.unwrap_or(("(fewer lines)", "(more lines)"));
                 let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
@@ -304,31 +336,27 @@ impl LayoutDriver for Probe {
         emit: &'a mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
     ) -> LayoutFlush<'a> {
         Box::pin(async move {
-            self.flushes += 1;
-            if self.seed == Seed::RefusesAlone && self.flushes % 7 == 3 {
-                let key = exact_core::layout_seam::LayoutRefusalKey::GridTrackLimit;
-                return Err(CoreFault::LayoutRefused(key));
-            }
-            let withhold = self.seed == Seed::StaleFrame && self.flushes > 1;
-            let mut emitted = 0;
-            let seen = self.seen.clone();
-            let stale = self.seed == Seed::StaleScroll;
-            self.inner
-                .flush(text, &mut |mut delta| {
-                    emitted += 1;
-                    if withhold && emitted == 2 {
-                        return Ok(());
-                    }
-                    if let Some(last) = seen.borrow().frames.get(&delta.id) {
-                        if stale && last.rect == delta.rect {
-                            delta.interior = last.interior;
-                        }
-                    }
-                    seen.borrow_mut().frames.insert(delta.id, delta);
-                    emit(delta)
-                })
-                .await
+            let mut emit = self.watched(emit)?;
+            self.inner.flush(text, &mut emit).await
         })
+    }
+    /// Every second flush runs in steps: a turn may follow a layout done either way.
+    fn flush_sync(
+        &mut self,
+        text: &TextSource,
+        emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<DriverStats, CoreFault> {
+        let mut emit = self.watched(emit)?;
+        if self.flushes % 2 == 1 {
+            return self.inner.flush_sync(text, &mut emit);
+        }
+        let mut steps = self.inner.flush(text, &mut emit);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(stats) = steps.as_mut().poll(&mut cx) {
+                break stats;
+            }
+        }
     }
 }
 
@@ -487,7 +515,11 @@ pub enum Op {
     /// Text made present (`true`) or absent; a field made multiline or single-line.
     Present(usize, bool),
     Multiline(usize, bool),
-    /// Remove one box; its children stay, without a parent.
+    /// A box made a dialog, or a dialog a box again.
+    Modal(usize, bool),
+    /// Remove one box; its children stay, without a parent. A dialog or popover among them
+    /// can keep the place it had, which these sequences are too few to meet. The engine
+    /// itself removes a box with everything in it.
     Remove(usize),
     /// Remove a box and everything in it, leaves first.
     RemoveTree(usize),
@@ -541,11 +573,12 @@ const KEYED: TypeDesc = TypeDesc {
     ],
 };
 
-/// How a turn ends: kept, refused before any layout, refused after its layout is read
-/// at its end, or refused after a layout read after every edit.
+/// How a turn ends: kept, refused before any layout, or refused after its layout is read
+/// at its end. `Each`: with a layout read after every edit.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum End {
     Keep,
+    KeepEach,
     Fault,
     LaidOut,
     LaidOutEach,
@@ -574,7 +607,7 @@ pub fn turn(
         if late {
             t.propose_effect(1)?;
         }
-        for (op, state) in replay {
+        for (i, (op, state)) in replay.iter().enumerate() {
             let id = |at: usize| made[at].ok_or(CoreFault::StaleSlot);
             let mount = |t: &mut exact_core::Turn, made: &[Option<SlotId>], at: usize| {
                 let item = &after[at];
@@ -627,6 +660,7 @@ pub fn turn(
                     let tag = if multiline { "textarea" } else { "input" };
                     t.set_string_property(id(at)?, StringProperty::SemanticTag, tag)?
                 }
+                Op::Modal(at, modal) => t.dialog_block(id(at)?, modal)?,
                 Op::Remove(at) => t.remove(id(at)?)?,
                 Op::RemoveTree(at) => {
                     let mut order = Vec::new();
@@ -649,14 +683,16 @@ pub fn turn(
                     })?
                 }
             }
-            if end == End::LaidOutEach {
-                if let Some(any) = made.iter().flatten().next().copied() {
-                    t.into_view(|q| q.layout(any).map(|_| ()))?;
+            if matches!(end, End::KeepEach | End::LaidOutEach) {
+                let state = replay.get(i + 1).map_or(after, |(_, state)| state);
+                let live = made.iter().zip(state).filter(|(_, item)| item.alive);
+                if let Some(any) = live.filter_map(|(id, _)| *id).next() {
+                    t.layout_rect(any)?;
                 }
             }
         }
         match end {
-            End::Keep => Ok(()),
+            End::Keep | End::KeepEach => Ok(()),
             End::Fault => Err(CoreFault::BudgetExceeded),
             End::LaidOut | End::LaidOutEach => {
                 let any = made.iter().flatten().next().copied();
@@ -750,6 +786,13 @@ pub fn apply(items: &mut Vec<Item>, op: &Op, made: Option<Item>) {
                 LayoutKind::Field
             }
         }
+        Op::Modal(at, modal) => {
+            items[at].kind = if modal {
+                LayoutKind::Dialog
+            } else {
+                LayoutKind::Container
+            }
+        }
         Op::Remove(at) => {
             items[at].alive = false;
             for child in 0..items.len() {
@@ -818,7 +861,16 @@ fn declarations(
 ) -> Vec<(StylePropId, StyleValue)> {
     let mut style = shape(bits.next(if root { 6 } else { SHAPES }));
     for _ in 0..bits.next(3) {
-        let (property, value) = table[bits.next(table.len())];
+        // A property with one value among hundreds would rarely come up by values alone.
+        let (mut property, mut value) = table[bits.next(table.len())];
+        if bits.next(2) == 0 {
+            let properties = table.chunk_by(|a, b| a.0 == b.0);
+            let values = properties
+                .clone()
+                .nth(bits.next(properties.count()))
+                .unwrap();
+            (property, value) = values[bits.next(values.len())];
+        }
         *coverage.properties.entry(property).or_default() += 1;
         style.push((property, value));
     }
@@ -847,10 +899,15 @@ pub fn generate(
         let texts = of(&|item| item.kind.is_text());
         let present = of(&|item| matches!(item.kind, LayoutKind::Text | LayoutKind::AbsentText));
         let fields = of(&|item| matches!(item.kind, LayoutKind::Field | LayoutKind::TextArea));
+        let modal = of(&|item| {
+            matches!(item.kind, LayoutKind::Container | LayoutKind::Dialog)
+                && item.parent.is_some()
+                && !item.holder
+        });
         let buttons = of(&|item| item.kind == LayoutKind::Button);
         let removable = of(&|item| !item.holder);
         let pick = |list: &[usize], bits: &mut Bits| list.get(bits.next(list.len())).copied();
-        let choice = if alive.len() < 3 { 0 } else { bits.next(18) };
+        let choice = if alive.len() < 3 { 0 } else { bits.next(20) };
         let rank = after.len() as u64 * 2 + 1;
         let mut made = None;
         let op = match choice {
@@ -887,8 +944,13 @@ pub fn generate(
                 Op::Add(after.len())
             }),
             4 => pick(&holders, bits).map(|parent| {
+                let tables = [
+                    LayoutKind::Table,
+                    LayoutKind::TableBody,
+                    LayoutKind::TableRow,
+                ];
                 made = Some(Item {
-                    kind: LayoutKind::Container,
+                    kind: *tables.get(bits.next(6)).unwrap_or(&LayoutKind::Container),
                     style: shape([0, 1, 10][bits.next(3)]),
                     text: 0,
                     parent: Some(parent),
@@ -981,6 +1043,11 @@ pub fn generate(
             15 => pick(&keyed, bits).map(|at| {
                 coverage.edits[4] += 1;
                 Op::RemoveTree(at)
+            }),
+            16 | 17 => pick(&modal, bits).map(|at| {
+                let modal = after[at].kind == LayoutKind::Container;
+                coverage.edits[if modal { 15 } else { 16 }] += 1;
+                Op::Modal(at, modal)
             }),
             _ => pick(&roots, bits).map(|at| {
                 coverage.edits[11] += 1;
@@ -1088,7 +1155,7 @@ fn run(
                 End::Keep,
                 End::Keep,
                 End::Keep,
-                End::Keep,
+                End::KeepEach,
                 End::Fault,
                 End::LaidOut,
             ][bits.next(7)]
@@ -1097,12 +1164,12 @@ fn run(
         let verdict = turn(&mut live, &replay, &after, &mut ids, end, true);
         let edits: Vec<&Op> = replay.iter().map(|(op, _)| op).collect();
         match (&verdict, end) {
-            (Ok(()), End::Keep) => {
+            (Ok(()), End::Keep | End::KeepEach) => {
                 items = after.clone();
                 counts[1] += 1;
             }
             (Ok(()), _) => return Err(fail(turn_index, "a refused turn was kept".into())),
-            (Err(kept), End::Keep) => {
+            (Err(kept), End::Keep | End::KeepEach) => {
                 // The solver refused: a fresh session in the state the turn would
                 // leave refuses alike, by the same name.
                 let (mut fresh, _) = session(Seed::None, measurer);

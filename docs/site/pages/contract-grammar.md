@@ -1374,7 +1374,7 @@ component App:
         text("Remember me")
 ```
 
-Android refuses the range in this example, and Linux refuses its `::slider-track`.
+Linux refuses the `::slider-track` in this example. Android accepts it and keeps the look of its own slider.
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |

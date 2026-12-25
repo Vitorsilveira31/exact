@@ -17,9 +17,14 @@ impl BoxStyle {
         self.aspect_ratio.is_some() && !self.has_unread_ratio()
     }
 
-    fn has_unread_ratio(&self) -> bool {
+    /// Whether the width and the height are lengths, without limits.
+    pub fn has_given_sizes(&self) -> bool {
         self.size.iter().all(|size| size.is_nonneg_finite_px())
             && [self.min_size, self.max_size] == [[LengthValue::Auto; 2]; 2]
+    }
+
+    fn has_unread_ratio(&self) -> bool {
+        self.has_given_sizes()
             && (self.flex_basis == LengthValue::Auto || self.flex_basis.is_nonneg_finite_px())
             && self.flex_item_keywords == FlexItemKeywords::default()
             && AspectRatio::preferred(self.aspect_ratio).is_ok()
@@ -784,7 +789,7 @@ fn resolve_edges_slow<const SIGNED: bool>(
     ])
 }
 
-#[inline]
+#[inline(always)]
 pub fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
     edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
 }

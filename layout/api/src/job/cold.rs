@@ -137,11 +137,12 @@ const UNBOUNDED: u32 = u32::MAX / 2;
 type General<'a> =
     dyn Fn(&mut JobState, &mut Work, Question, &mut Budget) -> Option<FrameAnswer> + 'a;
 
-/// The content widths found by a run, and whether only the max-content width counts. Those of
-/// earlier runs no longer count, and leave their room to the next.
+/// The content widths found by a run, and whether only the max-content width counts, or `None`
+/// where the fast path has no max-content width. Those of earlier runs no longer count, and leave
+/// their room to the next.
 #[derive(Default)]
 pub struct WidthMemos {
-    pub(super) pages: Pages<(u32, bool, MinMaxSizes)>,
+    pub(super) pages: Pages<(u32, Option<(bool, MinMaxSizes)>)>,
     pub(super) run: u32,
 }
 impl WidthMemos {
@@ -150,12 +151,12 @@ impl WidthMemos {
 
     #[inline]
     pub fn get(&self, node: &NodeKey) -> Option<(bool, MinMaxSizes)> {
-        let &(run, max_only, sizes) = self.pages.get(node)?;
-        (run == self.run).then_some((max_only, sizes))
+        let &(run, found) = self.pages.get(node)?;
+        found.filter(|_| run == self.run)
     }
     #[inline]
     pub fn insert(&mut self, node: NodeKey, max_only: bool, sizes: MinMaxSizes) {
-        self.pages.insert(node, (self.run, max_only, sizes));
+        self.pages.insert(node, (self.run, Some((max_only, sizes))));
     }
     pub(crate) fn remove(&mut self, node: &NodeKey) {
         self.pages.remove(node);
@@ -235,6 +236,22 @@ impl<'a> ColdContext<'a> {
                 self.general_widths(ctx.node, solver, input, budget)
             }
             None => None,
+        }
+    }
+
+    /// Whether an earlier question found that the fast path has no max-content width for `node`.
+    /// Where the general solver can answer for a box in it, it is asked again.
+    pub fn width_refused(&self, node: NodeKey) -> bool {
+        let memos = &self.intrinsic_memos;
+        let found = memos.pages.get(&node);
+        self.general.is_none() && found.is_some_and(|f| f.0 == memos.run && f.1.is_none())
+    }
+
+    /// Keeps that the fast path has none, unless a budget that ends may have been the reason.
+    pub fn refuse_width(&mut self, node: NodeKey, budget: &Budget) {
+        if budget.remaining >= UNBOUNDED {
+            let run = self.intrinsic_memos.run;
+            self.intrinsic_memos.pages.insert(node, (run, None));
         }
     }
 
@@ -324,7 +341,7 @@ impl<'a> ColdContext<'a> {
     /// Whether the turn only resizes a root.
     #[inline]
     pub fn resizes(&self) -> bool {
-        self.state.deferred.collecting.is_some()
+        self.state.deferred.resizes
     }
 
     /// The levels this run's solvers may descend.
@@ -428,14 +445,17 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// Whether `fragment`, which an earlier layout placed for `node`, holds a layout that a
-    /// boundary has replaced.
+    /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has
+    /// replaced. A `prev` of this run holds none, though the run has yet to record it: a run is
+    /// one call, in which nothing is edited or rolled back. A fragment from anywhere else is
+    /// looked at before `prev_of_this_run` is set.
     #[inline]
     pub(crate) fn outdated(&self, node: NodeKey, fragment: FragmentId) -> bool {
-        self.has_patched(node)
-            || self.patches
-                && (self.state.caches.observation(&node))
-                    .is_some_and(|o| o.held == Held::Renewed && o.accepted() != Some(fragment))
+        !self.prev_of_this_run
+            && (self.has_patched(node)
+                || self.patches
+                    && (self.state.caches.observation(&node))
+                        .is_some_and(|o| o.held == Held::Renewed && o.accepted() != Some(fragment)))
     }
 
     /// Whether `node` stands as a layout of its container at `placed` put it, in `fragment`.
@@ -458,6 +478,12 @@ impl<'a> ColdContext<'a> {
     #[inline]
     pub fn recording_obs(&self) -> bool {
         self.recording
+    }
+
+    /// Whether an edit records what its boxes ask, and not a resize.
+    #[inline]
+    pub fn edits(&self) -> bool {
+        self.work.record_observations && !self.resizes()
     }
 
     /// Asks a question whose answer no observation of this run rests on.
@@ -699,7 +725,7 @@ fn can_memo_decline(kind: &QuestionKind) -> bool {
     )
 }
 
-#[inline]
+#[inline(always)]
 fn check_builtin(registry: &SolverRegistry, state: &mut JobState, solver: Solver) -> bool {
     if !registry.is_default() {
         return false;

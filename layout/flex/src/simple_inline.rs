@@ -237,15 +237,20 @@ fn solve_simple_flex_items(
         };
         // The automatic minimum of a box with a ratio and both sizes is at least the size that
         // the other gives, and at most its own. Only between the two does its content count.
-        if automatic_min && (has_kids || leaf_src.is_some()) && cs.aspect_ratio.is_some() {
+        if automatic_min
+            && (has_kids || leaf_src.is_some())
+            && cs.aspect_ratio.is_some()
+            && !cs.leaf_sizing.ratio_from_host()
+        {
             if let (Some(own), Some(other)) = (size[a], size[b]) {
                 cold_path();
                 if let Some(r) = AspectRatio::preferred(cs.aspect_ratio).ok()? {
-                    if ratio_transfer(r, cs, edges, a, other) < own {
+                    if ratio_transfer(r, cs, edges, a, other) >= own {
+                        automatic_min = false;
+                        min_content_main = own - edges[a];
+                    } else if !cs.leaf_sizing.is_replaced() {
                         return None;
                     }
-                    automatic_min = false;
-                    min_content_main = own - edges[a];
                 }
             }
         }
@@ -279,11 +284,12 @@ fn solve_simple_flex_items(
         let base = if let Some(base) = opt_base {
             if automatic_min
                 && (has_kids || leaf_src.is_some())
-                && !it
-                    .most_minimum(a)
-                    .is_some_and(|most| base >= (most - edges[a]).max(ZERO))
+                && !it.minimum_within(a, |most| base >= (most - edges[a]).max(ZERO))
             {
                 cold_path();
+                if cs.leaf_sizing.is_replaced() {
+                    return None;
+                }
                 let grows = single_line && factor(cs.flex_grow) > 0. && c_inner[a].is_some();
                 if grows {
                     lines[0].unmeasured = true;

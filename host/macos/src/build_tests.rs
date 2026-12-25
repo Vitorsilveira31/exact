@@ -273,12 +273,16 @@ fn routed_release() -> (super::MacosAppConfig, super::SelectedPlan) {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_plain_scroller_typechecks_with_minimal_scene() {
+fn small_releases_typecheck_with_the_scene_header_they_select() {
     let config = super::MacosAppConfig::defaults_for("Log");
-    let page = "component App:\n  view:\n    scroll height=100:\n      text \"Log\"\n";
-    let selected = super::select_for_plan(&contract::compile(page).unwrap(), &config, true);
-    assert!(selected.scroll && !selected.native_hints);
-    typecheck_host(&config, selected);
+    let scroll = "    scroll height=100:\n      text \"Log\"\n";
+    let grouped = "    list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"Log\"\n";
+    for (view, native) in [(scroll, false), (grouped, true)] {
+        let plan = contract::compile(&format!("component App:\n  view:\n{view}")).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.native_hints, native);
+        typecheck_host(&config, selected);
+    }
 }
 
 #[test]

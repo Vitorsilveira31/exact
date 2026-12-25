@@ -968,7 +968,7 @@ extension ExactMacAppDelegate {
     fresh.deleteBackward(nil)
     until("show new placeholder") { text("draft-value") == "" }
     guard let label = fresh.subviews.compactMap({ $0 as? NSTextField }).first,
-      !label.isHidden, label.stringValue == "New message"
+      label.layer?.opacity == 1, label.stringValue == "New message"
     else { fatalError("missing placeholder after reopening the editor") }
     guard let search = host.views[find("q")!] as? NSTextField,
       let scope = host.views[find("scope")!] as? SceneControlView,

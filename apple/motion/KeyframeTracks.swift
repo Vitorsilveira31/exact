@@ -136,6 +136,7 @@ extension MotionAnimSpec {
   var fillsBefore: Bool { fillMode == 2 || fillMode == 3 }
   var fillsAfter: Bool { fillMode == 1 || fillMode == 3 }
   var initialProgress: Double { direction == 0 || direction == 2 ? 0 : 1 }
+  var scalesAxes: Bool { stops.contains { $0.scale.map { $0.x != $0.y } == true } }
 
   var activeDuration: Double {
     if durationMs == 0 { return 0 }

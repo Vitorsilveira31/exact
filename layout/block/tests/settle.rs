@@ -119,6 +119,62 @@ fn a_first_layout_settles_to_the_same_geometry_before_an_edit() {
     assert_eq!((held.full_roots, held.short_circuits), (0, 1));
 }
 
+/// A box takes a new root, is laid out there and then edited, all in one turn. Its record
+/// names a box above its old parent, its containing block, until its new root records.
+#[test]
+fn an_edit_reaches_the_root_that_a_turn_gave_a_positioned_box() {
+    for whole in [false, true] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        let body = tree.insert(Some(root), block());
+        let mut positioned = block();
+        positioned.position = Position::Absolute;
+        let moved = tree.insert(Some(body), positioned);
+        let leaf = tree.insert(Some(moved), sized(100., 10.));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        job.begin_txn();
+        revalidated(&mut job, root, false);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        job.begin_txn();
+        let own = job.txn_insert(None, block());
+        job.txn_reparent(moved, own, 0);
+        revalidated(&mut job, own, whole);
+        assert_eq!(width_of(&job, moved), px(100));
+        job.txn_set_style(leaf, sized(50., 10.));
+        revalidated(&mut job, own, whole);
+        assert_eq!(width_of(&job, moved), px(50), "whole={whole}");
+    }
+}
+
+/// An item as wide as its content follows an edit inside it, also where the layout before
+/// came after a first one that was rolled back.
+#[test]
+fn a_first_layout_rolled_back_leaves_no_unrecorded_answer() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let mut grid = block();
+    grid.display = Display::Grid;
+    let grid = tree.insert(Some(root), grid);
+    let mut at_the_end = block();
+    at_the_end.margin[3] = LengthValue::Auto;
+    let item = tree.insert(Some(grid), at_the_end);
+    let inner = tree.insert(Some(item), block());
+    let leaf = tree.insert(Some(inner), sized(100., 10.));
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.begin_txn();
+    revalidated(&mut job, root, true);
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    let mut narrower = block();
+    narrower.size[0] = LengthValue::Px(400.);
+    for (edited, style, width) in [(root, narrower, 100), (leaf, sized(50., 10.), 50)] {
+        job.begin_txn();
+        job.txn_set_style(edited, style);
+        revalidated(&mut job, root, false);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        assert_eq!(width_of(&job, item), px(width));
+    }
+}
+
 /// A column 200 wide that has settled, of rows no wider than 300. Each holds a box of half
 /// its width, and that one another.
 fn settled() -> (LayoutSession, NodeKey, Vec<[NodeKey; 2]>) {
@@ -397,6 +453,47 @@ fn a_resize_keeps_content_widths_and_an_edit_does_not() {
     }
 }
 
+/// The fast path has no content width for a row with a ratio that takes its width from a height.
+/// Resizes ask for it once.
+#[test]
+fn a_resize_keeps_that_a_row_has_no_simple_content_width() {
+    let (mut job, root, _) = settled();
+    let row = BoxStyle {
+        display: Display::Flex,
+        align_self: AlignSelf::FlexStart,
+        ..block()
+    };
+    let ratio = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Px(10.)],
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..block()
+    };
+    job.begin_txn();
+    let row = job.txn_insert(Some(root), row);
+    job.txn_insert(Some(row), sized(30., 10.));
+    let last = job.txn_insert(Some(row), ratio);
+    #[cfg(debug_assertions)]
+    let mut read = vec![];
+    for width in 200..205 {
+        if width > 200 {
+            job.begin_txn();
+        }
+        if width == 203 {
+            job.txn_set_style(last, sized(40., 10.));
+        }
+        let mut budget = Budget::new(u32::MAX);
+        laid_out(&mut job, root, width, &mut budget);
+        let wide = if width < 203 { 50 } else { 70 };
+        assert_eq!(width_of(&job, row), px(wide));
+        #[cfg(debug_assertions)]
+        read.push(budget.layout_work.content_width_items);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    }
+    // The fourth turn edits the row.
+    #[cfg(debug_assertions)]
+    assert_eq!(read, [2, 0, 0, 2, 0]);
+}
+
 /// A box whose column gives it its width is not laid out again while that stays the same,
 /// though the percentage it comes from has another basis. Any other percentage of a width that
 /// it reads still counts.
@@ -509,5 +606,180 @@ fn a_box_held_to_its_maximum_width_is_kept_when_its_container_is_resized() {
                 before = now;
             }
         }
+    }
+}
+
+/// The boxes inside a fragment, each at its place in the one around it.
+fn boxes(job: &LayoutJob, of: FragmentId, out: &mut Vec<(LayoutPoint, LayoutSize, LayoutRect)>) {
+    let of = job.published_child(of);
+    let children: Vec<_> = (job.arena()).with(of, |f| f.children.iter().copied().collect());
+    for child in children {
+        out.push((job.arena()).with(child.fragment, |f| (child.offset, f.size, f.overflow)));
+        boxes(job, child.fragment, out);
+    }
+}
+
+/// Wrapping lines, which ask their item for its height and then lay it out at the height of its
+/// line: a box in it reads that. Returns the boxes in its other rows, as wide and high as given.
+fn asked_twice(leaves: [(f32, f32); 8]) -> (LayoutSession, NodeKey, Vec<NodeKey>) {
+    let row = |flex_wrap| BoxStyle {
+        display: Display::Flex,
+        flex_wrap,
+        ..block()
+    };
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, row(FlexWrap::Wrap));
+    let whole = BoxStyle {
+        size: [LengthValue::Percent(1.), LengthValue::Auto],
+        ..block()
+    };
+    let item = tree.insert(Some(root), whole);
+    let leaves = (leaves.into_iter())
+        .map(|(width, height)| {
+            let line = tree.insert(Some(item), row(FlexWrap::default()));
+            let outer = tree.insert(Some(line), sized(50., height));
+            tree.insert(Some(outer), sized(width, height))
+        })
+        .collect();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    turn(&mut job, root, 400);
+    job.settle();
+    (job, root, leaves)
+}
+
+/// Gives the item of [`asked_twice`] a box as high as itself.
+fn read_height(job: &mut LayoutJob, root: NodeKey) {
+    let item = job.tree().children(root)[0];
+    let full = BoxStyle {
+        size: [LengthValue::Px(10.), LengthValue::Percent(1.)],
+        ..block()
+    };
+    job.begin_txn();
+    job.txn_insert(Some(item), full);
+    revalidated_at(job, root, 400);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+}
+
+/// Edits held in an item earlier do not have a resize lay out its boxes twice.
+#[test]
+fn a_resize_after_edits_lays_out_no_more_than_one_without_them() {
+    let resize_after = |edits: usize| {
+        let (mut job, root, leaves) = asked_twice([(30., 10.); 8]);
+        for &leaf in &leaves[..edits] {
+            assert_edit_holds(&mut job, root, leaf, 400);
+        }
+        read_height(&mut job, root);
+        let mut budget = Budget::new(u32::MAX);
+        job.begin_txn();
+        laid_out(&mut job, root, 390, &mut budget);
+        budget.spent
+    };
+    assert_eq!(resize_after(8), resize_after(0));
+}
+
+/// A run takes its own first layout of an item as it is, and not one from an earlier run of the
+/// same turn, or of a turn that rolled back.
+#[test]
+fn a_second_question_goes_on_from_the_same_run_only() {
+    let now = |job: &LayoutJob, root| {
+        let mut placed = vec![];
+        boxes(job, job.accepted_fragment(root).unwrap(), &mut placed);
+        placed
+    };
+    let (mut job, root, leaves) = asked_twice([(30., 10.); 8]);
+    for &leaf in &leaves {
+        assert_edit_holds(&mut job, root, leaf, 400);
+    }
+    read_height(&mut job, root);
+    let edit = |job: &mut LayoutJob, n: usize, height, width| {
+        job.txn_set_style(leaves[n], sized(20., height));
+        let outer = job.tree().parent(leaves[n]).unwrap();
+        job.txn_set_style(outer, sized(50., height));
+        revalidated_at(job, root, width);
+    };
+    for keep in [false, true] {
+        job.begin_txn();
+        revalidated_at(&mut job, root, 390);
+        edit(&mut job, 3, 40., 390);
+        edit(&mut job, 5, 25., 380);
+        edit(&mut job, 3, 15., 390);
+        if keep {
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        } else {
+            while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        }
+        let mut edited = [(20., 10.); 8];
+        if keep {
+            (edited[3].1, edited[5].1) = (15., 25.);
+        }
+        let (mut fresh, same, _) = asked_twice(edited);
+        read_height(&mut fresh, same);
+        turn(&mut fresh, same, 390);
+        turn(&mut job, root, 390);
+        assert_eq!(now(&job, root), now(&fresh, same), "kept: {keep}");
+    }
+}
+
+/// An item asked twice is looked for in its container's last layout too, which can have it as it
+/// was before an edit held in it. Nor does the item before it leave it unchecked.
+#[test]
+fn an_item_asked_twice_shows_its_edit() {
+    let mut cells = BoxStyle {
+        display: Display::Grid,
+        ..block()
+    };
+    cells.grid.columns = vec![GridTrackSize::Fr(1.)];
+    let lines = BoxStyle {
+        display: Display::Flex,
+        flex_wrap: FlexWrap::Wrap,
+        ..block()
+    };
+    for (around, width, edited) in [
+        (&lines, LengthValue::Percent(1.), 0),
+        (&lines, LengthValue::Percent(1.), 1),
+        (&cells, LengthValue::Auto, 0),
+        (&cells, LengthValue::Auto, 1),
+    ] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, around.clone());
+        let leaves = [0, 1].map(|_| {
+            let whole = BoxStyle {
+                size: [width, LengthValue::Auto],
+                ..block()
+            };
+            let item = tree.insert(Some(root), whole);
+            let outer = tree.insert(Some(item), sized(50., 10.));
+            let leaf = tree.insert(Some(outer), sized(30., 10.));
+            let full = BoxStyle {
+                size: [LengthValue::Px(10.), LengthValue::Percent(1.)],
+                ..block()
+            };
+            tree.insert(Some(item), full);
+            [outer, leaf]
+        });
+        let solver = tree.style(root).display.child_solver();
+        let lay_out = |job: &mut LayoutJob, node, width, height| {
+            job.begin_txn();
+            job.txn_set_style(node, sized(width, height));
+            let slices = LayoutCheckpoints::default();
+            let roots = [(root, space(400), solver)];
+            let mut fut = job.txn_revalidate_roots(&roots, &slices);
+            slices
+                .run_to_completion(fut.as_mut(), &mut Budget::new(u32::MAX))
+                .unwrap();
+            drop(fut);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        };
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        lay_out(&mut job, leaves[edited][1], 30., 10.);
+        job.settle();
+        lay_out(&mut job, leaves[edited][1], 20., 10.);
+        lay_out(&mut job, leaves[1 - edited][0], 50., 12.);
+        let mut placed = vec![];
+        boxes(&job, job.accepted_fragment(root).unwrap(), &mut placed);
+        let shown = [0, 1].map(|item| placed[item * 4 + 2].1.width);
+        let mut widths = [px(30); 2];
+        widths[edited] = px(20);
+        assert_eq!(shown, widths, "{solver:?}");
     }
 }

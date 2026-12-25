@@ -653,6 +653,8 @@ extension MacTextBox {
     hooks! { swift, selected.typography;
         "snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> MacTextStyleExtra" => "row", "MacTextStyleExtra()";
         "macTextDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any]" => ["{ textDecoration(raw) }"], "[:]";
+        "macTextEllipsis(_ raw: UInt32) -> Bool" => "raw != SceneKernelTextOverflow.clip.rawValue", "false";
+        "macTextKeepsEnd(_ raw: UInt32) -> Bool" => "raw == SceneKernelTextOverflow.exactmiddle.rawValue", "false";
         "macWhitespaceIsPre(_ raw: UInt32) -> Bool" =>
             "raw == SceneKernelWhiteSpace.prewrap.rawValue || raw == SceneKernelWhiteSpace.pre.rawValue", "false";
         "macWhitespaceIsPreLine(_ raw: UInt32) -> Bool" => "raw == SceneKernelWhiteSpace.preline.rawValue", "false";

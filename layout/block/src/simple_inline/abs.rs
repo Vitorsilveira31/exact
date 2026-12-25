@@ -88,22 +88,23 @@ pub(super) fn place_simple_abs_children(
             }
             let prev_slot = prev.map(|pf| (pf, slot));
             let asked = (ch, &cinfo);
-            let (cid, child_run, in_slot) =
-                match cold.reuse_child(ctx, prev_slot, asked, &abs.space) {
-                    Ok((cid, in_slot)) => (cid, 0, in_slot),
-                    Err(earlier) => {
-                        let (cid, run) =
-                            cold.ask_child(ctx, asked, abs.space, earlier, depth, budget)?;
-                        (cid, run, false)
-                    }
-                };
+            let (cid, child_run, in_slot) = match cold
+                .reuse_child(ctx, prev_slot, asked, &abs.space)
+            {
+                Ok((cid, in_slot)) => (cid, 0, in_slot),
+                Err(earlier) => {
+                    let solved = cold.ask_child(ctx, asked, abs.space, earlier, depth, budget);
+                    let (cid, run) = cold.or_general(asked, &abs.space, solved, depth, budget)?;
+                    (cid, run, false)
+                }
+            };
             (cid, child_run, in_slot, ctx.arena.read_child(cid, cs)?)
         } else {
             if abs.shrinks && sized_by_tracks(cs)[0]
                 || tree.text_style(ch).properties.is_some()
                 || cinfo.has_leaf
                     && (!allow_leaf
-                        || cs.leaf_sizing.is_replaced()
+                        || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
                         || matches!(cs.leaf_sizing, LeafSizing::Block { .. }))
             {
                 return None;

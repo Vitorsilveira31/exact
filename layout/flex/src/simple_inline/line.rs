@@ -59,15 +59,10 @@ fn minimum_over(
     let (tree, memos) = (ctx.tree, &mut *cold.leaf_memos);
     let src = tree.leaf_source(it.node).flatten()?;
     let src = src.as_ref();
-    let min = if src.natural_block_is_final() {
-        // The minimum may be bounded to `enough` whatever the text is.
-        let bounded = it.content_minimum(0, U::MAX) <= enough;
-        let enough = if bounded { U::MAX } else { enough };
-        measure_leaf_over(tree, it.node, src, given.0, enough, memos)?.0
-    } else {
-        let height = it.cross_known.get().map(|v| (v - it.edges[1]).max(ZERO));
-        measure_leaf_cached(tree, it.node, src, given.0, [None, height], memos)?.0
-    };
+    // The minimum may be bounded to `enough` whatever the text is.
+    let bounded = it.content_minimum(0, U::MAX) <= enough;
+    let enough = if bounded { U::MAX } else { enough };
+    let min = measure_leaf_over(tree, it.node, src, given.0, enough, memos)?.0;
     Some(it.content_minimum(0, min + edges))
 }
 

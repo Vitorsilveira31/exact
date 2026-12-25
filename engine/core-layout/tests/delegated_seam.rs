@@ -294,8 +294,12 @@ fn text_root_rolls_back_the_measurement_and_the_published_frame() {
                 if r.width < 8. {
                     return [1., 5., 6.];
                 }
-                let height = if r.width < 50. { 26.25 } else { 13.125 };
-                [30., height, 10.125]
+                let (width, height) = if r.width < 50. {
+                    (30., 26.25)
+                } else {
+                    (50., 13.125)
+                };
+                [width, height, 10.125]
             })),
             ..SessionInputs::from(1)
         }

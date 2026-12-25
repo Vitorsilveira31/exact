@@ -58,6 +58,8 @@ pub(crate) fn open_roles(
     Some(())
 }
 
+/// Reads a style value for Android.
+///
 /// Android resolves a system caret at the field, where the palette and
 /// any local accent are known. A fixed theme override still supplies a pair.
 pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
@@ -79,7 +81,15 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
             return Some(Declaration::Paint(PaintOp::caret_color(Some(pair))));
         }
     }
-    parse_in_column(plan, binding, value, Column::Web)
+    let declaration = parse_in_column(plan, binding, value, Column::Web)?;
+    // Android plays no keyframes. Refuse a second scale factor here, as the source check does.
+    if let Declaration::KeyframeAnims(list) = &declaration {
+        let mut stops = list.entries().iter().flat_map(|entry| entry.stops.iter());
+        if stops.any(|stop| stop.scales_axes()) {
+            return None;
+        }
+    }
+    Some(declaration)
 }
 
 fn caret_role(plan: &Plan, word: &str) -> Option<u8> {

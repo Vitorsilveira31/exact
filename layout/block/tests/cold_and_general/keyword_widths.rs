@@ -1,12 +1,6 @@
 //! Flex items with a width of `max-content` or `fit-content`.
 use super::*;
 
-const LAYOUTS: [fn(&Node) -> CanonicalTree; 3] = [
-    |root| solve(root, u32::MAX),
-    |root| solve(root, 1),
-    solve_in_turn,
-];
-
 fn keyword(keyword: SizeKeyword) -> LengthValue {
     LengthValue::Keyword(keyword)
 }

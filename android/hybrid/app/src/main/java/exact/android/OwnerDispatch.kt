@@ -70,7 +70,7 @@ internal fun ExactActivity.dispatchGestureCommitOnOwner(
             }
             val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
             if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
-            if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
+            if (settled != null && (ok || wireKind != TRANSFORM_RELEASE)) {
                 drainOwnerAndNotifyUi(settled)
             } else {
                 drainOwner()

@@ -185,7 +185,7 @@ impl ColdContext<'_> {
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !source.natural_block_is_final() {
+            if !is_simple_leaf(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;

@@ -724,7 +724,7 @@ extension ExactMacAppDelegate {
     scratch.applyControlledValue("")
     precondition(
       scratch.placeholderField?.superview === scratch
-        && scratch.placeholderField?.isHidden == false,
+        && scratch.placeholderField?.layer?.opacity == 1,
       "clearing text did not reveal the prompt")
     precondition(scratch.placeholderField?.font == face, "prompt inherited a hidden marker's font")
     for literal in [

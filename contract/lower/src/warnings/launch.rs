@@ -334,7 +334,7 @@ fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
 }
 
 /// A lifted or hoisted identifier without its inliner suffix (`#hash`, `@Component`).
-fn authored(name: &str) -> &str {
+pub(super) fn authored(name: &str) -> &str {
     let name = contract_syntax::inline::calls::shown(name);
     name.split('@').next().unwrap_or(name)
 }

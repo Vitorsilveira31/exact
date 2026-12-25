@@ -205,6 +205,32 @@ mod dialog_tests {
         assert_eq!(policy("Alert"), (0, 1));
     }
 
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn a_popover_opens_with_the_mode_of_an_edit_that_sent_no_revision() {
+        let (mut session, mut scene) = boot_popovers(
+            r#"component App:
+  state light = false
+  action swap:
+    light = !light
+  view:
+    main:
+      button "Swap" press=swap testId="swap"
+      button "Open" popovertarget="p" testId="open"
+      column id="p" popover=(light ? "hint" : "manual") aria-label="Panel"
+"#,
+        );
+        for (now, name) in ["swap", "open"].into_iter().enumerate() {
+            let node = scene.by_test_id(name).unwrap();
+            let generation = scene.nodes[&node].generation;
+            assert!(session.press(scene.revision, node, generation, now as u64));
+            pump_all(&mut session, &mut scene);
+        }
+        let row = &scene.dialogs.as_ref().unwrap().dialogs[0];
+        assert!(row.open);
+        assert_eq!(row.closedby, 2);
+    }
+
     #[cfg(all(exact_android_canvas, exact_hrefs))]
     #[test]
     fn opening_the_same_dialog_as_a_modal_or_a_popover_controls_input_and_back() {

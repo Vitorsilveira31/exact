@@ -5,7 +5,8 @@ extension SessionView {
   func sequentialKeyView(_ id: UInt32, kind: UInt32) -> NSView? {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
-    return isFormControlSceneKind(kind) ? macFocusTargetView(view) : macVideoKeyView(view) ?? view
+    return isFormControlSceneKind(kind)
+      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
@@ -58,14 +59,19 @@ extension SessionView {
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
   func rebuildKeyViewLoopIfNeeded() {
-    guard keyViewLoopDirty, let snapshot, let owner = macInputWindow(self) else { return }
+    guard let snapshot, let owner = macInputWindow(self) else { return }
+    func target(_ id: UInt32) -> NSView? { eligibleKeyView(id, in: snapshot, owner: owner) }
+    guard keyViewLoopDirty || nativeKeyViews.changed(target) else { return }
+    nativeKeyViews.reset()
     keyViewLoopDirty = false
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     var ranked: [(rank: Int64, view: NSView)] = []
     // The scene's reading order already excludes inert and covered subtrees.
     for id in snapshot.order {
-      guard let view = eligibleKeyView(id, in: snapshot, owner: owner) else { continue }
+      let candidate = target(id)
+      nativeKeyViews.record(id, in: self, target: candidate)
+      guard let view = candidate else { continue }
       let rank = macTabRank(snapshot, id) ?? 0
       if rank > 0 {
         ranked.append((rank, view))

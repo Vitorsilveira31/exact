@@ -164,6 +164,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Read,
         &[
             "has_builtin_leaf",
+            "width_refused",
+            "edits",
             "is_declined",
             "has_patched",
             "stands",
@@ -188,6 +190,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Within,
         &[
             "has_builtin",
+            "refuse_width",
             "try_answer",
             "mark_declined",
             "mark_transient_decline",

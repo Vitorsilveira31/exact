@@ -136,3 +136,36 @@ MainActor.assumeIsolated {
   }
   print("AppKit replacement passed")
 }
+
+MainActor.assumeIsolated {
+  let area = SceneTextAreaView(nodeId: 1, frame: window.contentView!.bounds)
+  window.contentView = area
+  precondition(window.makeFirstResponder(area))
+  area.applyControlledValue("Draft")
+  area.applyPlaceholder("Write a note", colour: nil, dark: false)
+  let prompt = area.placeholderField!
+  precondition(prompt.superview == nil)
+  area.applyControlledValue("")
+  let plain = NSRange(location: NSNotFound, length: 0)
+  @MainActor func checkPrompt(_ opacity: Float) {
+    precondition(prompt.superview === area && !prompt.isHidden, "prompt changed view visibility")
+    precondition(
+      prompt.layer?.opacity == opacity && prompt.layer?.animation(forKey: "opacity") == nil)
+    let point = NSPoint(x: prompt.frame.midX, y: prompt.frame.midY)
+    precondition(area.hitTest(area.convert(point, to: area.superview)) === area)
+    precondition(NSAccessibility.unignoredChildren(from: [prompt]).isEmpty)
+    let screen = window.convertPoint(toScreen: area.convert(point, to: nil))
+    precondition(prompt.accessibilityHitTest(screen) == nil)
+    precondition(area.accessibilityHitTest(screen) as? NSView === area)
+  }
+  checkPrompt(1)
+  area.insertText("a", replacementRange: plain)
+  checkPrompt(0)
+  area.undo(nil)
+  precondition(area.string.isEmpty)
+  checkPrompt(1)
+  area.setMarkedText("ㅎ", selectedRange: NSRange(1..<1), replacementRange: plain)
+  checkPrompt(0)
+  area.setMarkedText("", selectedRange: NSRange(0..<0), replacementRange: plain)
+  checkPrompt(1)
+}

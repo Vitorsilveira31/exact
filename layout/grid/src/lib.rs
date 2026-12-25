@@ -442,7 +442,7 @@ impl GridFrame {
                     && !style.is_scroll_container()
                     && style.writing.mode == WritingMode::HorizontalTb;
                 if block_independent {
-                    let natural_ok = natural_grid_item(ctx.tree, node, style);
+                    let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
                     let fixed_or_non_stretch = deps.available_block == 0
                         && (style.size[1] != LengthValue::Auto
                             || !matches!(

@@ -525,7 +525,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
     app.file("modules/board/windows/lib.rs", "");
     app.file(
         "modules/board/module.contract",
-        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> string[]\n",
+        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> bytes\n",
     );
     let mut board = load(&app.0, "local/board", Target::Windows).unwrap();
     let error = crate::codegen::generate_windows(&board).unwrap_err();
@@ -555,9 +555,8 @@ fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
     assert!(crate::codegen::generate_linux(&board).is_err());
     let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
     assert!(error.unwrap_err().contains("`latest-value` stream"));
-    let error = crate::codegen::generate_windows(
-        &declare("  stream rows: string[] latest-value\n").unwrap(),
-    );
+    let error =
+        crate::codegen::generate_windows(&declare("  stream rows: bytes latest-value\n").unwrap());
     assert!(error.unwrap_err().contains("Return a scalar"));
 
     // The other hosts cannot read the arguments yet, and say so.

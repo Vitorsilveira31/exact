@@ -6753,6 +6753,27 @@ component A:
 `…` is not a resource or mutation
 ```
 
+### `lower-first-page-only`
+
+```contract
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+```
+
+```text
+8:3 warning [lower-first-page-only] `terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`
+```
+
 ### `lower-flex-basis`
 
 ```text
@@ -8467,6 +8488,33 @@ use `…` through its served collection or remove `next` for a single reply
 
 ```text
 mapped lowering needs source provenance from `check_all(file, true)`
+```
+
+### `lower-stale-answer`
+
+```contract
+source oneNote(id: string) -> string:
+  url "https://notes.example/notes/{id}"
+source rename(id: string, title: string) -> string:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+component App:
+  state openId = "1"
+  resource title = oneNote(openId)
+  mutation saved as shape string
+  action open(id: string):
+    openId = id
+  action save:
+    send saved = rename(openId, title.trim())
+  view:
+    column:
+      button "Open note 2" press=open("2")
+      button "Save" press=save
+```
+
+```text
+14:33 warning [lower-stale-answer] when `openId` changes, `title` still reads the answer for the earlier `openId` until the new one arrives, and for good if that request fails. `save` then sends the earlier answer: put this under `if current(title):`
 ```
 
 ### `lower-state-dead`

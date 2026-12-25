@@ -136,10 +136,12 @@ impl BoxStyle {
                 })
     }
 
+    /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an
+    /// image has none.
     pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
         self.position == Position::Absolute
             && self.writing == Writing::default()
-            && self.aspect_ratio.is_none()
+            && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
             && self.block.is_none()
             && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
     }

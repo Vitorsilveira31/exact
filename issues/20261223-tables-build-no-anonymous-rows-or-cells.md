@@ -21,5 +21,8 @@ are from the table's corner, in px. Chromium is 159.
 | Row: `one`, the cell, `two` | table 130×36; `one` at x 2, cell at 44, `two` at 88 | table 46×36; all three at x 2, `one` and `two` over the cell |
 | Row: `one`, `two` | table 44×34 | table 0×30 |
 
-An HTML parser moves such boxes out of a table, so a page has them only through script. An app that
-writes a table without its rows or cells gets them directly.
+No app can write these trees. The Contract compiler holds a table to HTML's content model
+(`lower-table-content` in `contract/lower/src/tables.rs`, LLP 1153 D7): a `table` holds only `caption`,
+`thead`, `tbody`, `tfoot` and `tr`, a row group only `tr`, and a `tr` only `th` and `td`. An HTML parser
+moves such boxes out of a table too, so a page has them only through script. Only a caller of the
+engine's own interface meets the difference.

@@ -1,6 +1,7 @@
 //! What a flex container records of each item it read, for a later edit to ask again.
 use super::support::SimpleItem;
 use crate::geometry::*;
+use crate::simple_inline::cold_path;
 use core::num::NonZeroU64;
 use exact_layout::*;
 
@@ -34,7 +35,7 @@ pub(super) fn record_flex_child_obs(
     let mut main_ok = !given[a]
         || (!it.obs_content_main()
             && !it.has_ratio()
-            && (!it.needs_auto_min() || it.most_minimum(a).is_some_and(hides_no_minimum)));
+            && (!it.needs_auto_min() || it.minimum_within(a, hides_no_minimum)));
     let mut measure_unconstrained_block = false;
     if a == 1
         && !c_definite[1]
@@ -70,7 +71,7 @@ pub(super) fn record_flex_child_obs(
     // A column can fix the final width to a fit-content measurement. Replaying
     // that fixed width alone cannot detect a change in the intrinsic widths.
     let fitted_cross = a == 1 && it.measured_unconstrained() && it.cross_known.is_some();
-    let intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
+    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
         min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
         max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
@@ -79,24 +80,23 @@ pub(super) fn record_flex_child_obs(
     // A column's item that is then stretched took its height from a layout at that width, which
     // no record holds. A row's item of automatic width keeps its gap: it can be a long list, where
     // the general solver's records stop an edit at the edited box.
-    let widest = it.takes_widest()
-        && given[0]
-        && (a == 1 && !it.stretch()
-            || a == 0
-                && ctx.tree.style(it.node).size[0].is_intrinsic_keyword()
-                && !reads_minimum
-                && !it.has_ratio()
-                && !base_hidden());
-    main_ok |= widest && a == 0;
-    let widest = widest.then(|| MinMaxSizes {
-        min_content: ZERO,
-        max_content: it.clamp(0, it.nat_w + it.edges[0]),
-    });
+    let mut widest = false;
+    if it.takes_widest() {
+        cold_path();
+        widest = given[0]
+            && (a == 1 && !it.stretch()
+                || a == 0
+                    && ctx.tree.style(it.node).size[0].is_intrinsic_keyword()
+                    && !reads_minimum
+                    && !it.has_ratio()
+                    && !base_hidden());
+        main_ok |= widest && a == 0;
+    }
     let fitted_container = a == 1
         && it.is_container()
         && !(it.stretch() && single_line)
         && !it.size[0].is_some()
-        && widest.is_none();
+        && !widest;
     let cross_ok = !given[b]
         || (!fitted_container
             && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
@@ -110,6 +110,12 @@ pub(super) fn record_flex_child_obs(
             || stands_at_content_height(ctx.tree, ctx.arena, it.node)
     );
     let ineligible = !(main_ok && cross_ok);
+    if widest && !ineligible && intrinsic_sizes.is_none() {
+        intrinsic_sizes = Some(MinMaxSizes {
+            min_content: ZERO,
+            max_content: it.clamp(0, it.nat_w + it.edges[0]),
+        });
+    }
     let obs = ColdObs {
         parent: node,
         parent_solver: Solver::Flex,
@@ -120,8 +126,8 @@ pub(super) fn record_flex_child_obs(
         fragment: child_id,
         ineligible,
         measure_unconstrained_block,
-        intrinsic_sizes: intrinsic_sizes.or(widest.filter(|_| !ineligible)),
-        max_content_only: it.min_deferred() || widest.is_some(),
+        intrinsic_sizes,
+        max_content_only: it.min_deferred() || widest,
         held: false,
     };
     if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {

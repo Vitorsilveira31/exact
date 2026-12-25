@@ -655,7 +655,7 @@ pub(super) struct Dialogs {
     parts: BTreeMap<u32, (Properties, bool)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct DialogRoot {
     id: Option<Text>,
     label: Option<String>,
@@ -693,12 +693,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
-        let props = self
-            .view
-            .last
-            .as_ref()
-            .and_then(|frame| frame.dialogs.parts.get(&row.node))
-            .and_then(|(props, _)| props.carried());
+        // An edit that sends no revision leaves the projection's facts behind.
+        let props = self.session.as_ref().and_then(|session| {
+            let reader = session.reader();
+            let slot = self.view.numbers.resolve(&reader, row.node)?;
+            reader.get(slot)?.properties.carried()
+        });
         let Some(props) = props else {
             return row.closedby;
         };
@@ -893,6 +893,19 @@ impl Dialogs {
                 .iter()
                 .any(|p| cols.get(*p as u16).is_some())
             })
+    }
+
+    /// A layout update may keep a dialog's derived rows when the node still
+    /// contributes the same facts. Nested presentations take the full walk.
+    pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
+        cfg!(exact_host_appkit)
+            && self.roots.get(&node) == next.root.as_ref()
+            && self.ids.get(&node) == next.id.as_ref()
+            && self.parts.get(&node) == next.part.as_ref()
+            && core::iter::successors(Some(node), |&x| scene.parent(x))
+                .filter(|x| self.roots.contains_key(x))
+                .nth(1)
+                .is_none()
     }
 
     pub fn menu_for(

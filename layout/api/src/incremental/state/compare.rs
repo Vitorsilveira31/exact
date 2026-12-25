@@ -83,7 +83,7 @@ impl LayoutJob {
                     fresh.arena().release(id);
                     equal
                 }
-                (FrameAnswer::Intrinsic(sizes), ObservedEntry::Intrinsic(_, a)) => sizes == a.sizes,
+                (FrameAnswer::Intrinsic(sizes), ObservedEntry::Intrinsic(_, a)) => a.agrees(sizes),
                 _ => false,
             };
             if !equal {

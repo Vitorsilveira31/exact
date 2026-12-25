@@ -1,10 +1,7 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
-#[cfg(any(
-    exact_text_fit,
-    all(target_vendor = "apple", not(exact_no_system_spacing))
-))]
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
 use core::cell::Cell;
 
 #[inline]
@@ -411,10 +408,6 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     host: Option<Rc<HostText>>,
-    /// The size in 1/64 px and the first line of a text that its last measurement shrank.
-    /// The size is 0 if it shrank none.
-    #[cfg(exact_text_fit)]
-    pub shrunk: Cell<[i32; 2]>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
     /// The size of the host's switch, or 0 for the size of the control table.
@@ -589,8 +582,6 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
-            #[cfg(exact_text_fit)]
-            shrunk: Cell::default(),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]

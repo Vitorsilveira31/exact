@@ -13,6 +13,9 @@ use exact_core::{
 use exact_core_layout::{driver_all_without_inline, with_typography};
 use std::{cell::RefCell, rc::Rc};
 
+#[path = "reviewed/grid_templates.rs"]
+mod grid_templates;
+
 fn site(rules: &[(StylePropId, StyleValue)]) -> StyleSite {
     let rules: Vec<_> = rules
         .iter()
@@ -690,55 +693,6 @@ fn text_outside_its_box_extends_the_scroller() {
             s.turn(|t| t.set_text(text, label)).unwrap();
             assert_eq!(extent(&s), [width, 16], "{label} in {display:?}");
         }
-    }
-}
-
-/// A bare grid of 4,097 children needs 4,097 implicit rows: the grid solver's limit
-/// of 4,096 tracks reaches the session as that refusal.
-#[test]
-fn a_grid_past_its_track_limit_is_refused_by_name() {
-    let mut s = session();
-    let verdict = s.turn(|t| {
-        let space = Constraints::new(800 * 64, 600 * 64);
-        let grid = site(&[(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))]);
-        let grid = t.layout_node("", None, LayoutKind::Container, space, grid)?;
-        for _ in 0..4097 {
-            let cell = site(&[(StylePropId::HEIGHT, px(1))]);
-            t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
-        }
-        t.into_view(|q| q.layout(grid).map(|_| grid))
-    });
-    assert_eq!(refused(verdict), Some("layout.grid-track-limit"));
-    // Admission counts against the limit the solver holds.
-    assert_eq!(
-        exact_core::layout_seam::GRID_TRACK_LIMIT,
-        exact_layout_grid::MAX_GRID_TRACKS
-    );
-}
-
-/// Both axes need a template resolver even when the grid has only one child.
-#[test]
-fn a_grid_template_without_a_resolver_is_refused() {
-    let grid = |property: Option<StylePropId>| {
-        let mut s = session();
-        s.turn(|t| {
-            let space = Constraints::new(800 * 64, 600 * 64);
-            let mut rules = vec![(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))];
-            rules.extend(property.map(|p| (p, StyleValue::GridTracks(1))));
-            let grid = t.layout_node("", None, LayoutKind::Container, space, site(&rules))?;
-            let cell = site(&[(StylePropId::HEIGHT, px(1))]);
-            t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
-            t.into_view(|q| q.layout(grid).map(|_| grid))
-        })
-    };
-    assert!(grid(None).is_ok());
-    for axis in [StylePropId::GRID_COLUMNS, StylePropId::GRID_ROWS] {
-        assert!(matches!(
-            grid(Some(axis)),
-            Err(CoreVerdict::Refused(RefusalCause::Fault(
-                CoreFault::MalformedStyle
-            )))
-        ));
     }
 }
 

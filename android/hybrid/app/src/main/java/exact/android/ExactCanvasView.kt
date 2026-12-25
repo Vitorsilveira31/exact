@@ -32,7 +32,8 @@ class ExactCanvasView(
 ) : ControlCanvas(context) {
     internal val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
-    internal fun releaseSettlement(id: Int, wireKind: Int) = gestures.releaseSettlement(id, wireKind)
+    internal fun releaseSettlement(id: Int, wireKind: Int) =
+        (if (SLIDERS) scene.sliderSettlement(this, id, wireKind) else null) ?: gestures.releaseSettlement(id, wireKind)
     /** Where the node takes touches. A pressed control is drawn with [gestureTransform]. */
     internal fun restingTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
     internal fun gestureTransform(id: Int): GestureController.TransformState? {
@@ -119,6 +120,7 @@ class ExactCanvasView(
     private var activeScrollAxis: Int = SCROLL_AXIS_NONE
     internal var downHit: CanvasHitResult? = null
     private var downTargetId: Int = 0
+    internal val pressedId get() = downTargetId
     private var downTargetGen: Int = 0
     private var downTargetRev: Long = 0L
     private var downX: Float = 0f
@@ -253,6 +255,7 @@ class ExactCanvasView(
     }
 
     internal fun cancelActiveInteractionForPredictiveBack() {
+        if (SLIDERS) scene.cancelSlide(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
         cancelActivePress()
         releaseVelocityTracker()
@@ -484,6 +487,7 @@ class ExactCanvasView(
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
         if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
+        if (SLIDERS) scene.keepThumbs(this)
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
@@ -783,6 +787,8 @@ class ExactCanvasView(
             canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
         } else if (TOGGLES && node.isToggle && wPx > 0f && hPx > 0f) {
             canvas.drawToggle(scene, node, wPx, hPx, primitives.fillPaint)
+        } else if (SLIDERS && node.kind == KIND_RANGE && wPx > 0f && hPx > 0f) {
+            canvas.drawSlider(scene, node, wPx, hPx, density, primitives.fillPaint)
         } else if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
@@ -965,6 +971,7 @@ class ExactCanvasView(
                 }
             }
         }
+        if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         // The controller retires its owner on lift. Keep the id for the canvas release.
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
@@ -1037,6 +1044,7 @@ class ExactCanvasView(
                 if (gestures.hasGestures()) {
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
+                if (SLIDERS) scene.holdSlider(this, hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
                     (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null) &&
@@ -1165,6 +1173,16 @@ class ExactCanvasView(
     private val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
     private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
+
+    /** A control takes the rest of this touch from the page and its gestures. */
+    internal fun yieldTouch(event: MotionEvent) {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
+        if (gestures.hasGestures()) {
+            event.dispatchCancel { gestures.onTouchEvent(it, SceneNode.EMPTY_INTS, activeScrollId) }
+        }
+        finishHandoff {}
+    }
 
     private inline fun finishHandoff(endScroll: () -> Unit) {
         if (LAYOUT_PANS) downHit?.discardPans()

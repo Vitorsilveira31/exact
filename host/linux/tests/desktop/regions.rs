@@ -270,17 +270,37 @@ fn seeded_region_package_checks_the_linked_policy_after_layout_edits() {
     use exact_linux_api::{describe, encode, regions};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for (manifest, entry, label) in [
-        (SHOWCASE_MANIFEST, DEMO, "Explore server-driven"),
-        (ASSISTANT_MANIFEST, NOTES, "Ask Notes Assistant"),
+    for (manifest, entry, label, condition, policy) in [
+        (
+            SHOWCASE_MANIFEST,
+            DEMO,
+            "Explore server-driven",
+            ("when isFeed", "when current.name != \"widgets\""),
+            ("empty() keep", "empty()"),
+        ),
+        (
+            ASSISTANT_MANIFEST,
+            NOTES,
+            "Ask Notes Assistant",
+            ("assistantFeed(activeTab)", "assistantFeed(`${activeTab}`)"),
+            ("refreshes feed", "refreshes messages"),
+        ),
     ] {
         std::fs::write(root.join("app.json"), manifest).unwrap();
+        let edit = |(from, to)| {
+            assert!(entry.contains(from), "{from}");
+            entry.replacen(from, to, 1)
+        };
+        let changed = contract::compile(&edit(policy)).unwrap();
+        let refusal = describe(root, &changed, false).err().unwrap();
+        assert!(refusal.contains("linked region policy"), "{refusal}");
         let mut schema = None;
         for source in [
             entry.to_string(),
             entry
                 .replacen(label, "Edited text", 1)
                 .replacen("gap=8", "gap=10", 1),
+            edit(condition),
         ] {
             let plan = contract::compile(&source).unwrap();
             let app = describe(root, &plan, false).unwrap();

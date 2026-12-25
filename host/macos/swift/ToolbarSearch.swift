@@ -90,6 +90,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   var pendingValue: String?
   var lastAuthoredValue = ""
   var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
   var changeOnly = false
 
   override var isEnabled: Bool {
@@ -132,6 +133,12 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
     if owner?.fieldFocus?.node == nodeId, owner?.fieldFocus?.generation == generation {
       owner?.fieldFocus = nil
     }
+  }
+
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
   }
 
   override func becomeFirstResponder() -> Bool {

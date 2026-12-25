@@ -309,7 +309,7 @@ impl CoreLayoutDriver {
         let at = before.and_then(|b| list.iter().position(|&c| c == b));
         list.insert(at.unwrap_or(list.len()), id);
         self.mark_table_stale_for(parent);
-        true
+        self.table_context(parent).is_some() || self.table_of(parent).is_some()
     }
 
     pub(crate) fn table_on_style(&mut self, id: SlotId, kind: LayoutKind) {

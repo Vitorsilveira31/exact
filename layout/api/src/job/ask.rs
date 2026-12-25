@@ -141,12 +141,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                     self.tree.style(q.node),
                     self.tree.has_measured_leaf(q.node),
                 );
-                if let Some(sizes) = self
-                    .state
-                    .caches
-                    .get(&q.node)
-                    .and_then(|cache| cache.intrinsic(q.solver, *i))
-                {
+                let cache = self.state.caches.get(&q.node);
+                if let Some(sizes) = cache.and_then(|cache| cache.widths(q.solver, i)) {
                     let answer = FrameAnswer::Intrinsic(sizes);
                     if work.record_observations && caller.is_some() {
                         let input = CacheInput::Intrinsic(*i);

@@ -1360,7 +1360,21 @@ final class CanvasHandoffTest {
         }
     }
 
+    private static void sliders() {
+        SdkLevel.at(30, () -> SliderTestKt.testSliderTouches((scene, heard) -> {
+            var context = new ScrollContext();
+            context.getResources().getDisplayMetrics().density = 2f;
+            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                    (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
+                    (r, i, g, kind, value) -> heard.invoke(kind, value), () -> Unit.INSTANCE);
+            view.setSizeForTest(800, 1400);
+            return view;
+        }));
+    }
+
     static void run() {
+        sliders();
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);

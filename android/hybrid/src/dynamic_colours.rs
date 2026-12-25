@@ -254,7 +254,11 @@ fn paint_roles(snap: &Snapshot, id: u32) -> Option<ColourRoles> {
         use ColourRole as R;
         let mut roles = authored.unwrap_or_default();
         let node = &snap.item(id)?.node;
-        if node.kind == exact_scene::Kind::Progress as u32 {
+        if crate::fields::slider(node.kind) && node.flags & flag::DISABLED != 0 {
+            roles.tint = R::GrayText;
+        } else if node.kind == exact_scene::Kind::Progress as u32
+            || crate::fields::slider(node.kind)
+        {
             roles.tint = R::AccentColor;
         } else if let Some(on) = crate::fields::checked(snap, id) {
             roles.tint = match on {

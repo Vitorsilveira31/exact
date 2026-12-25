@@ -108,6 +108,9 @@ impl IntrinsicInput {
         if !deps.reads_basis(1, self.orthogonal_flow) {
             key.percent_basis[1] = None;
         }
+        if hints.intrinsic_depends_on_block == 0 && !has_leaf {
+            key.ignore_preferred_block_size = false;
+        }
         if hints.intrinsic_depends_on_block == 0
             && deps.percentage[1] == 0
             && deps.calc[1] == 0

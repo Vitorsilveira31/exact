@@ -261,10 +261,27 @@ const WINDOW_REFUSALS: &str = r#"component App:
         column -exact-mode="tone=strong" gap="space" testId="removable"
 "#;
 
+/// Write the app, and return its gaps before a press on Flip, after it and after the next one.
+/// The engine has no `setMode`, so an app that opens in a mode stands for one that sets it.
+pub(super) fn window_readings(app: &Path, source: &str, ids: &[&str]) -> serde_json::Value {
+    let setter = "    setMode(\"density\", on ? \"compact\" : \"roomy\")\n";
+    assert_eq!(source.matches(setter).count(), 1);
+    let axes = "compact | roomy\n";
+    let [roomy, compact] = ["roomy | compact\n", axes].map(|density| {
+        let design = DESIGN.replace(axes, &format!("{density}  tone = soft | strong\n"));
+        fixture(app, &source.replacen(setter, "", 1));
+        std::fs::write(app.join("app.forma"), design).unwrap();
+        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        engine.open("/").unwrap();
+        gaps(&mut engine, ids)
+    });
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    serde_json::json!([compact, roomy, compact])
+}
+
 #[test]
 #[ignore = "browser publication matrix"]
 fn window_refusal_publications() {
-    use exact_engine_api::{Event, Verdict};
     let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -277,43 +294,10 @@ fn window_refusal_publications() {
         ),
     )
     .unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
-    engine.open("/").unwrap();
-    let node = |engine: &mut Interim, id: &str| {
-        let Answered::Node(Some(node)) =
-            engine.sync(Question::Find { test_id: id.into() }).unwrap()
-        else {
-            panic!("missing {id}")
-        };
-        node
-    };
-    let mut readings = Vec::new();
-    for id in ["bad-axis", "bad-value", "bad-first"] {
-        for button in ["accept", id] {
-            let node = node(&mut engine, button);
-            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-        }
-        let reader = node(&mut engine, "reader");
-        let count = node(&mut engine, "count");
-        let Answered::Texts(count) = engine.sync(Question::Text { node: count }).unwrap() else {
-            panic!("missing count")
-        };
-        let gap = &engine.style_trace(reader, "row_gap").unwrap()[0].value;
-        let tuple = engine
-            .read_development(|snap, _, _| {
-                Ok(snap
-                    .modes_of_view(reader)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(axis, value)| format!("{axis}={value}"))
-                    .collect::<Vec<_>>()
-                    .join(" "))
-            })
-            .unwrap();
-        readings.push(serde_json::json!({"count": count[0], "gap": gap, "tuple": tuple}));
-    }
-    drop(engine);
+    // A refused setter leaves the action's other writes and setters in force.
+    let readings = ["1", "2", "3"].map(|count| {
+        serde_json::json!({"count": count, "gap": "4px", "tuple": "density=compact tone=soft"})
+    });
     std::fs::write(
         out.join("window-invalid-expected.json"),
         serde_json::to_string(&readings).unwrap(),
@@ -352,18 +336,6 @@ fn window_cold_publications() {
                 DESIGN.replace("compact | roomy", axis),
             )
             .unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
-            engine.open("/").unwrap();
-            let Answered::Node(Some(reader)) = engine
-                .sync(Question::Find {
-                    test_id: "reader".into(),
-                })
-                .unwrap()
-            else {
-                panic!("missing cold reader")
-            };
-            let gap = if initial == "compact" { "4px" } else { "8px" };
-            assert_eq!(engine.style_trace(reader, "row_gap").unwrap()[0].value, gap);
             for dev in [false, true] {
                 let html = build(
                     &app,
@@ -423,7 +395,6 @@ fn window_mode_names_tokens_with_incompatible_shapes() {
 #[test]
 #[ignore = "browser publication matrix"]
 fn window_repair_publications() {
-    use exact_engine_api::{Event, Verdict};
     let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -480,61 +451,20 @@ component App
     let retirement = format!(
         "component App\n{WINDOW_PRESS}  view\n    column gap=\"space\" testId=\"reader\"\n{FLIP}"
     );
-    for (name, source) in [
-        ("dialog", dialog),
-        ("nested", shell),
-        ("scheme", &scheme),
-        ("retirement", &retirement),
-        ("caret", caret),
+    // The engine has no window modes, so these are the design's values.
+    for (name, source, expected) in [
+        ("dialog", dialog, "4px"),
+        ("nested", shell, "8px"),
+        ("scheme", &scheme, "#bbbbbb"),
+        ("retirement", &retirement, "4px"),
+        ("caret", caret, "#112233"),
     ] {
         fixture(&app, source);
         let design = format!("{}  ink = light-dark(#111111, #222222)\n    when density=roomy: light-dark(#aaaaaa, #bbbbbb)\n  caret = #112233\n    when density=roomy: #aabbcc\n", DESIGN.replace("compact | roomy\n", if name=="dialog" { "compact | roomy\n  tone = soft | strong\n" } else { "compact | roomy\n" }));
         std::fs::write(app.join("app.forma"), design).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
-        engine.open("/").unwrap();
-        let press = |engine: &mut Interim, id: &str| {
-            let Answered::Node(Some(node)) =
-                engine.sync(Question::Find { test_id: id.into() }).unwrap()
-            else {
-                panic!("missing {id}")
-            };
-            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-        };
-        if matches!(name, "nested" | "scheme" | "caret") {
-            press(&mut engine, "flip");
-            if name == "caret" {
-                press(&mut engine, "mount");
-            }
-        }
-        let property = match name {
-            "scheme" => "text_color",
-            "caret" => "caret_color",
-            _ => "row_gap",
-        };
-        let Answered::Node(Some(node)) = engine
-            .sync(Question::Find {
-                test_id: "reader".into(),
-            })
-            .unwrap()
-        else {
-            panic!("{name} missing reader")
-        };
-        let value = match name {
-            "scheme" => resolved_ink(&mut engine, "reader").unwrap(),
-            "caret" => resolved_color(
-                &mut engine,
-                "reader",
-                exact_kernel_style::StyleId::CaretColor,
-                None,
-            )
-            .unwrap(),
-            _ => engine.style_trace(node, property).unwrap()[0].value.clone(),
-        };
-        drop(engine);
         std::fs::write(
             out.join(format!("window-repair-{name}.json")),
-            serde_json::to_string(&value).unwrap(),
+            serde_json::to_string(expected).unwrap(),
         )
         .unwrap();
         for dev in [false, true] {

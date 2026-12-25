@@ -259,6 +259,8 @@ pub(crate) struct TxnState {
     pub(crate) isolated: crate::pages::Pages<u64>,
     scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: NodeMarks,
+    /// Empty between replays.
+    scratch_answers: Vec<ObservedEntry>,
     /// A box known to be isolated, if it is the next one read. Its walk to the root is the
     /// rest of the walk made for the box below it. That box's run wrote no record above
     /// itself, and the epoch the edit gave this box is read only in the step from below.
@@ -457,13 +459,15 @@ impl LayoutJob {
 }
 
 impl crate::job::JobState {
-    pub(crate) fn save_observed_for_txn(&mut self, key: NodeKey) {
+    /// Whether this is the first time in the turn.
+    pub(crate) fn save_observed_for_txn(&mut self, key: NodeKey) -> bool {
         if !self.txn.saves_observed(key) {
-            return;
+            return false;
         }
         let obs = self.caches.observation(&key);
         let old = obs.map(|o| Box::new(o.clone_retaining(&self.arena)));
         self.txn.undo.push(TxnUndo::Observed { key, old });
+        true
     }
 }
 
@@ -962,6 +966,10 @@ impl LayoutJob {
         }
         if old_parent != Some(parent) {
             self.state.txn.moved = true;
+            // Another root may record its layouts, and it would reuse these answers.
+            if !self.state.deferred.roots.is_empty() {
+                self.drop_answers_below(key);
+            }
             self.forget_parent_run(key, old_parent);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);

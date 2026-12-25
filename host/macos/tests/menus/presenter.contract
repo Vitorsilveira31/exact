@@ -8,7 +8,9 @@ component App:
     count = count + 1
   view:
     column:
-      sample-menu width=10 height=10
+      button "Before" press=save tabindex=0 testId="before"
+      sample-menu width=100 height=40 testId="module"
+      button "After" press=save tabindex=0 testId="after"
       select value=choice change=commit testId="select" aria-label="Folder" width=180 height=28:
         option "Folder" value="first"
         option "Folder" value="second"

@@ -26,7 +26,19 @@ struct MotionSpec {
     prop_scale: u8,
     prop_rotate: u8,
     prop_background: u8,
+    prop_scale_y: u8,
     header_bytes: usize,
+}
+
+impl MotionSpec {
+    fn prop_valid(&self) -> u8 {
+        self.prop_opacity
+            | self.prop_translate
+            | self.prop_scale
+            | self.prop_rotate
+            | self.prop_background
+            | self.prop_scale_y
+    }
 }
 
 fn field_width(ty: &str) -> usize {
@@ -97,6 +109,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         prop_scale: table["prop_mask"]["scale"].as_u64().unwrap() as u8,
         prop_rotate: table["prop_mask"]["rotate"].as_u64().unwrap() as u8,
         prop_background: table["prop_mask"]["background"].as_u64().unwrap() as u8,
+        prop_scale_y: table["prop_mask"]["scale_y"].as_u64().unwrap() as u8,
         header_bytes,
     }
 }
@@ -109,8 +122,7 @@ pub(super) fn generate(table: &Value) -> (String, String) {
 fn generate_rust(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
-    let prop_valid =
-        s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
+    let prop_valid = s.prop_valid();
     let mut out = String::new();
     writeln!(
         out,
@@ -148,6 +160,8 @@ pub const PROP_TRANSLATE: u8 = {prop_translate};
 pub const PROP_SCALE: u8 = {prop_scale};
 pub const PROP_ROTATE: u8 = {prop_rotate};
 pub const PROP_BACKGROUND: u8 = {prop_background};
+/// Follows `PROP_SCALE` when the height has a factor of its own.
+pub const PROP_SCALE_Y: u8 = {prop_scale_y};
 pub const PROP_VALID_MASK: u8 = {prop_valid};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +182,8 @@ pub struct WireStop {{
     pub easing: Option<WireEasing>,
     pub opacity: Option<f32>,
     pub translate: Option<[f32; 4]>,
-    pub scale: Option<f32>,
+    /// Factors for the width and the height.
+    pub scale: Option<[f32; 2]>,
     pub rotate: Option<f32>,
     pub background: Option<[u32; 2]>,
 }}
@@ -282,7 +297,7 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
             }}
         }}
         if let Some(sc) = stop.scale {{
-            if !sc.is_finite() {{
+            if !sc.iter().all(|v| v.is_finite()) {{
                 return Err("non-finite keyframe scale");
             }}
         }}
@@ -359,8 +374,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
         if stop.translate.is_some() {{
             mask |= PROP_TRANSLATE;
         }}
-        if stop.scale.is_some() {{
+        if let Some([x, y]) = stop.scale {{
             mask |= PROP_SCALE;
+            if x != y {{
+                mask |= PROP_SCALE_Y;
+            }}
         }}
         if stop.rotate.is_some() {{
             mask |= PROP_ROTATE;
@@ -378,8 +396,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
             push_f32(out, tx_pct);
             push_f32(out, ty_pct);
         }}
-        if let Some(sc) = stop.scale {{
-            push_f32(out, sc);
+        if let Some([x, y]) = stop.scale {{
+            push_f32(out, x);
+            if x != y {{
+                push_f32(out, y);
+            }}
         }}
         if let Some(rot) = stop.rotate {{
             push_f32(out, rot);
@@ -574,7 +595,12 @@ impl<'a> WireCursor<'a> {{
             }} else {{
                 None
             }};
-            let scale = if mask & PROP_SCALE != 0 {{ Some(self.f32()?) }} else {{ None }};
+            let scale = match (mask & PROP_SCALE != 0, mask & PROP_SCALE_Y != 0) {{
+                (true, false) => Some([self.f32()?; 2]),
+                (true, true) => Some([self.f32()?, self.f32()?]),
+                (false, false) => None,
+                (false, true) => return Err("second keyframe scale without a first"),
+            }};
             let rotate = if mask & PROP_ROTATE != 0 {{ Some(self.f32()?) }} else {{ None }};
             let background = if mask & PROP_BACKGROUND != 0 {{
                 Some([self.u32()?, self.u32()?])
@@ -694,6 +720,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         prop_scale = s.prop_scale,
         prop_rotate = s.prop_rotate,
         prop_background = s.prop_background,
+        prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
     )
     .unwrap();
@@ -703,8 +730,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
 fn generate_swift(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
-    let prop_valid =
-        s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
+    let prop_valid = s.prop_valid();
     let mut out = String::new();
     writeln!(
         out,
@@ -743,7 +769,8 @@ struct MotionStopSpec: Equatable {{
   let easing: MotionEasingSpec?
   let opacity: Float?
   let translate: (Float, Float, Float, Float)?
-  let scale: Float?
+  /// Factors for the width and the height.
+  let scale: SIMD2<Float>?
   let rotate: Float?
   let background: (UInt32, UInt32)?
 
@@ -800,6 +827,7 @@ enum MotionWire {{
   static let propScale: UInt8 = {prop_scale}
   static let propRotate: UInt8 = {prop_rotate}
   static let propBackground: UInt8 = {prop_background}
+  static let propScaleY: UInt8 = {prop_scale_y}
   static let propValidMask: UInt8 = {prop_valid}
 
   private struct Cursor {{
@@ -900,7 +928,7 @@ enum MotionWire {{
         guard let mask = u8(), (mask & ~MotionWire.propValidMask) == 0 else {{ return nil }}
         var opacity: Float? = nil
         var translate: (Float, Float, Float, Float)? = nil
-        var scale: Float? = nil
+        var scale: SIMD2<Float>? = nil
         var rotate: Float? = nil
         var background: (UInt32, UInt32)? = nil
         if mask & MotionWire.propOpacity != 0 {{
@@ -914,8 +942,12 @@ enum MotionWire {{
           translate = (tx, ty, txp, typ)
         }}
         if mask & MotionWire.propScale != 0 {{
-          guard let v = f32(), v.isFinite else {{ return nil }}
-          scale = v
+          guard let x = f32(), let y = mask & MotionWire.propScaleY != 0 ? f32() : x,
+            x.isFinite, y.isFinite
+          else {{ return nil }}
+          scale = [x, y]
+        }} else if mask & MotionWire.propScaleY != 0 {{
+          return nil
         }}
         if mask & MotionWire.propRotate != 0 {{
           guard let v = f32(), v.isFinite else {{ return nil }}
@@ -1018,6 +1050,7 @@ enum MotionWire {{
         prop_scale = s.prop_scale,
         prop_rotate = s.prop_rotate,
         prop_background = s.prop_background,
+        prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
     )
     .unwrap();

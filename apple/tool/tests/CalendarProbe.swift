@@ -134,16 +134,20 @@ final class SessionView {
       self.owner.presentedViewController?.view.window != nil
         && self.owner.presentedViewController?.isBeingPresented == false
     }
-    let top = owner.presentedViewController as! UINavigationController
-    let calendar = top.topViewController!.view as! UICalendarView
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    if calendar.bounds.height > owner.view.bounds.height / 2 {
+      report("The calendar covers the page")
+    }
     precondition(calendar.calendar.identifier == .gregorian && calendar.timeZone == .current)
     return calendar.selectionBehavior as! UICalendarSelectionSingleDate
   }
   func cancel() async {
-    let panel = owner.presentedViewController as! UINavigationController
-    let item = panel.topViewController!.navigationItem.rightBarButtonItem!
-    UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    let panel = owner.presentedViewController!
+    let presentation = panel.presentationController!
+    panel.dismiss(animated: false)
     await wait { self.owner.presentedViewController == nil }
+    // Programmatic dismissal does not send the interactive dismissal callback.
+    presentation.delegate?.presentationControllerDidDismiss?(presentation)
   }
   func update(_ day: String) {
     scene.day = day
@@ -495,6 +499,7 @@ final class SessionView {
     scene.blocked = false
     let disabled = await open()
     picker.isEnabled = false
+    await wait { self.owner.presentedViewController == nil }
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
     let locked = await open()

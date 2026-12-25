@@ -209,6 +209,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         removing: _, // Complete before any other call.
         isolated: _, // Discarded before revalidation returns.
         scratch_heap,
+        scratch_answers: _, // Empty between replays.
         scratch_queued,
         walked: _, // Read by the next step of the revalidation that sets it.
         moved,

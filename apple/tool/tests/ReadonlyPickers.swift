@@ -5,6 +5,11 @@ final class Observe: XCTestCase {
   var day: XCUIElement { app.buttons["Day"].firstMatch }
   var clock: XCUIElement { app.buttons["Clock"].firstMatch }
   var wheel: XCUIElement { app.pickerWheels.firstMatch }
+  var twelfth: XCUIElement {
+    app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'March 12' OR label CONTAINS '12 March'")
+    ).firstMatch
+  }
 
   func holds(_ values: String) {
     XCTAssertTrue(
@@ -19,7 +24,7 @@ final class Observe: XCTestCase {
     day.tap()
     clock.tap()
     // A query waits for the app to settle after the taps.
-    XCTAssertFalse(app.navigationBars["Day"].exists || wheel.exists, app.debugDescription)
+    XCTAssertFalse(twelfth.exists || wheel.exists, app.debugDescription)
   }
 
   func testReadonly() {
@@ -31,15 +36,25 @@ final class Observe: XCTestCase {
 
     app.buttons["Unlock"].tap()
     waitUntilClock(enabled: true)
+    let keyboard = app.keyboards.firstMatch
+    app.textFields["Note"].tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
     day.tap()
-    XCTAssertTrue(app.navigationBars["Day"].waitForExistence(timeout: 5), app.debugDescription)
-    app.descendants(matching: .any).matching(
-      NSPredicate(format: "label CONTAINS 'March 12' OR label CONTAINS '12 March'")
-    ).firstMatch.tap()
+    XCTAssertTrue(twelfth.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), app.debugDescription)
+    // VoiceOver leaves the calendar through this element.
+    XCTAssertTrue(app.otherElements["PopoverDismissRegion"].exists, app.debugDescription)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+    XCTAssertTrue(twelfth.waitForNonExistence(timeout: 5), app.debugDescription)
+    holds("2026-03-04 10:00")
+
+    day.tap()
+    XCTAssertTrue(twelfth.waitForExistence(timeout: 5), app.debugDescription)
+    twelfth.tap()
     holds("2026-03-12 10:00")
 
     // The time editor cannot open while the calendar is closing.
-    XCTAssertTrue(app.navigationBars["Day"].waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(twelfth.waitForNonExistence(timeout: 5), app.debugDescription)
     clock.tap()
     XCTAssertTrue(wheel.waitForExistence(timeout: 5), app.debugDescription)
     wheel.adjust(toPickerWheelValue: "11")

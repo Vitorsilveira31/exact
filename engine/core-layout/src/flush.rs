@@ -187,7 +187,7 @@ impl CoreLayoutDriver {
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
         self.summarize_measured_text(slices).await?;
-        self.asked.set(0);
+        self.asked.host.set(0);
         let mut root_specs = core::mem::take(&mut self.root_specs);
         for &slot in &self.roots {
             slices.charge().await;
@@ -378,7 +378,7 @@ impl CoreLayoutDriver {
         self.releafed = dirty_emit;
         root_specs.clear();
         self.root_specs = root_specs;
-        stats.host_measurements = self.asked.get();
+        stats.host_measurements = self.asked.host.get();
         Ok(stats)
     }
 }

@@ -141,9 +141,16 @@ component App:
         true,
     ));
     assert!(
-        swift.contains("CAValueFunction(name: .rotateZ)") && swift.contains("CAKeyframeAnimation")
+        swift.contains("CAValueFunction(name: axis ?? .rotateZ)")
+            && swift.contains("CAKeyframeAnimation")
     );
     assert!(swift.contains("let macScaleKeyframes: Bool = true"));
+    assert!(swift.contains("let macScalePairs: Bool = false"));
+    let pair = contract::compile(&source.replace("scale=0.5", "scale=\"0.4 0.55\"")).unwrap();
+    exact_macos::admit::admit_plan(&pair, dir.path(), false).unwrap();
+    let config = MacosAppConfig::defaults_for("Motion");
+    let (_, swift) = emit_links(&select_for_plan(&pair, &config, true));
+    assert!(swift.contains("let macScalePairs: Bool = true"));
     for unsupported in [
         source.replace("scale=0.5", "background-color=\"green\""),
         source.replace("to opacity=0", "to opacity=0 background-color=\"red\""),

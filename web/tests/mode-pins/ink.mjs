@@ -497,7 +497,7 @@ export function modeInkTests({ publish, inBrowsers, fixture, address }) {
     });
   }, 120000);
 
-  test('awaited: activation retains a fragment stylesheet with a scheme and no tuples', async () => {
+  test('activation keeps the stylesheet of a fragment that has a scheme and no modes', async () => {
     await publish('scheme_only_fragment_publications');
     const [light, dark] = await fixture('fragment-scheme.json').json();
     await inBrowsers(async (browser, name) => {
@@ -531,17 +531,11 @@ export function modeInkTests({ publish, inBrowsers, fixture, address }) {
             console.log(name, dev, 'scheme-only fragment', JSON.stringify({ cold, live, flipped, remainingSheets, errors }));
             expect(errors).toEqual([]);
             expect(cold).toEqual({ scheme: 'dark', ink: dark, text: 'Off' });
-            expect(live).toEqual({ scheme: 'light', ink: light, text: 'Off' });
-            expect(flipped).toEqual({ scheme: 'light', ink: light, text: 'On' });
-            expect(remainingSheets).toBe(0);
-            // Awaited: the scheme has a scoped sheet in cold markup and no tuple rule to retain it.
-            expect(() => expect(live).toEqual(cold)).toThrow();
-            await mount.evaluate((node, css) => {
-              const style = document.createElement('style');
-              style.textContent = css;
-              node.prepend(style);
-            }, css);
-            expect(await read()).toEqual({ scheme: 'dark', ink: dark, text: 'On' });
+            expect(live).toEqual(cold);
+            expect(flipped).toEqual({ scheme: 'dark', ink: dark, text: 'On' });
+            expect(remainingSheets).toBe(1);
+            await sheet.evaluate(node => node.remove());
+            expect(await read()).toEqual({ scheme: 'light', ink: light, text: 'On' });
           } finally {
             page.off('pageerror', onError);
           }

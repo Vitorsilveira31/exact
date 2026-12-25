@@ -174,8 +174,10 @@ source search(text: string) -> number:
   url "http://{at}/search/{{text}}"
 
 component App:
-  mutation found as shape number
+  mutation found as shape number then bring
   mutation saved as shape number
+  action bring:
+    focus()
   action look:
     send found = search("a")
   action save:
@@ -196,6 +198,12 @@ component App:
     assert_eq!(head, "GET /search/a HTTP/1.1");
     reply(stream, "200 OK", "7");
     until(&mut display, &wakes, "told", "7");
+    let asked = display.host.take_window();
+    assert_eq!(
+        asked,
+        Some(true),
+        "the action after the reply calls focus()"
+    );
     // Only a write leaves a marker.
     assert!(!folder.path().join("write").exists());
 }

@@ -141,6 +141,61 @@ fn a_declined_box_leaves_the_grids_above_it_on_the_fast_path() {
     }
 }
 
+/// So does a declined absolute box, for the block that places it and the rows of that block. One
+/// that fits its content is not declined, in a first layout or in a resize.
+#[test]
+fn an_absolute_box_leaves_its_container_on_the_fast_path() {
+    let steps = |rows, fits: bool| {
+        let build = || {
+            let root_style = BoxStyle {
+                size: [300., 400.].map(LengthValue::Px),
+                ..plain(FlexDirection::Column)
+            };
+            let (mut tree, root) = flat(root_style, &[]);
+            let block = BoxStyle {
+                display: Display::Block,
+                position: Position::Relative,
+                ..Default::default()
+            };
+            let around = tree.insert(Some(root), block.clone());
+            for _ in 0..rows {
+                let row = BoxStyle {
+                    position: Position::Static,
+                    ..block.clone()
+                };
+                let row = tree.insert(Some(around), row);
+                let line = BoxStyle {
+                    display: Display::Block,
+                    ..sized([LengthValue::Px(20.); 2])
+                };
+                tree.insert(Some(row), line);
+            }
+            let reverse = BoxStyle {
+                flex_wrap: FlexWrap::WrapReverse,
+                size: [LengthValue::Percent(1.), LengthValue::Auto],
+                ..plain(FlexDirection::Row)
+            };
+            let bar = if fits { block } else { reverse };
+            let bar = tree.insert(
+                Some(around),
+                BoxStyle {
+                    position: Position::Absolute,
+                    ..bar
+                },
+            );
+            tree.insert(Some(bar), item(30.));
+            tree.insert(Some(bar), item(40.));
+            (tree, root)
+        };
+        let (tree, root) = build();
+        let resize = fits.then(|| works(tree, root, &[310.])[1].1);
+        (check(build).1, resize)
+    };
+    for fits in [false, true] {
+        assert_eq!(steps(4, fits), steps(16, fits), "fits its content: {fits}");
+    }
+}
+
 /// A box can begin and stop being declined by an edit, and be edited while it is, with the
 /// boxes around it kept or laid out again.
 #[test]
@@ -564,8 +619,10 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
         size: [LengthValue::Auto, LengthValue::Percent(1.)],
         ..plain(FlexDirection::Column)
     };
-    let inner = [rigid(FlexDirection::Column), filling];
-    let layouts = |outer: &[BoxStyle], boxes: usize| {
+    let mut grid = rigid(FlexDirection::Column);
+    grid.display = Display::Grid;
+    grid.grid.columns = vec![GridTrackSize::Fr(1.)];
+    let layouts = |outer: &[BoxStyle], container: &BoxStyle, boxes: usize| {
         let root_style = BoxStyle {
             size: [300., 400.].map(LengthValue::Px),
             ..plain(FlexDirection::Column)
@@ -573,7 +630,7 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
         let (mut tree, root) = flat(root_style, &[]);
         tree.insert(Some(root), by_content.clone());
         let mut at = root;
-        for style in outer.iter().chain(&inner) {
+        for style in outer.iter().chain([container, &filling]) {
             at = tree.insert(Some(at), style.clone());
         }
         for _ in 0..boxes {
@@ -582,15 +639,22 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
         }
         works(tree, root, &[310., 290.])
     };
-    let for_ten_boxes = |outer: &[BoxStyle]| {
-        let (few, many) = (layouts(outer, 10), layouts(outer, 20));
+    let for_ten_boxes = |outer: &[BoxStyle], container: &BoxStyle| {
+        let (few, many) = (layouts(outer, container, 10), layouts(outer, container, 20));
         let mut both = few.iter().zip(&many);
-        assert!(both.all(|(few, many)| few.1 == 0 && many.1 == 0));
+        // An item as tall as its row takes the grid to the general solver.
+        let general = container.display == Display::Grid;
+        assert!(both.all(|(few, many)| general || few.1 == 0 && many.1 == 0));
         let added = few.iter().zip(&many).map(|(few, many)| many.0 - few.0);
         added.collect::<Vec<_>>()
     };
     let outer = [by_content.clone(), from_zero];
-    assert_eq!(for_ten_boxes(&outer), for_ten_boxes(&[]));
+    for container in [rigid(FlexDirection::Column), grid] {
+        assert_eq!(
+            for_ten_boxes(&outer, &container),
+            for_ten_boxes(&[], &container)
+        );
+    }
 }
 
 /// A shrinking column needs the content heights of its items, which it has laid out, and a

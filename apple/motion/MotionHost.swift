@@ -337,12 +337,21 @@ final class MotionHost: NSObject {
     var exitRestTransform = restingTransform(for: id, size: bounds.size, on: session)
     exitRestTransform.offset = CGPoint(x: liveTransform.m41, y: liveTransform.m42)
     exitRestTransform.depth = liveTransform.m43
-    if CATransform3DIsAffine(liveTransform) {
-      exitRestTransform.scale = hypot(liveTransform.m11, liveTransform.m12)
-      exitRestTransform.angle = atan2(liveTransform.m12, liveTransform.m11) * 180 / .pi
-      exitRestTransform.axisX = 0
-      exitRestTransform.axisY = 0
-      exitRestTransform.axisZ = 1
+    // A uniform scale track also scales the depth, which a flat box does not show.
+    var plane = liveTransform
+    (plane.m33, plane.m43) = (1, 0)
+    if CATransform3DIsAffine(plane) {
+      exitRestTransform.adoptShown(liveTransform)
+    }
+    // Core Animation splits a mirrored matrix into a half turn in space and negative factors.
+    // Scale tracks replace only the factors, so give them a ghost that is not mirrored.
+    let shown = exitRestTransform.scale
+    if shown.x * shown.y < 0,
+      state.exitSpecs.contains(where: { $0.stops.contains { $0.scale != nil } })
+    {
+      let factors = CGPoint(x: abs(shown.x), y: abs(shown.y))
+      ghost.transform = makeTransform(
+        for: MotionPose(scale: factors), restTransform: exitRestTransform)
     }
     let basis = KeyframeBasis(
       size: bounds.size, alpha: restAlpha, transform: exitRestTransform,

@@ -283,7 +283,11 @@ open class ExactNativeInstance {
     fatalError("ExactNativeInstance subclasses must override var view")
   }
 
-  #if !os(macOS)
+  #if os(macOS)
+    /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
+    /// The host reads this again on traversal, so a module can replace its document in place.
+    open var keyView: NSView? { nil }
+  #else
     /// UIKit can resize the container with its parent between scene layouts.
     /// The native view itself always fills the container.
     open var containerAutoresizingMask: UIView.AutoresizingMask { [] }

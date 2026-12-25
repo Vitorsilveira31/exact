@@ -2,7 +2,7 @@ use super::{anim_op, wire};
 
 pub(super) fn checks() -> String {
     let mut hold = anim_op("hold", 0., 0., 1., 0, 1, false, 1., 0.55);
-    hold.stops[1].scale = Some(2.);
+    hold.stops[1].scale = Some([2.; 2]);
     let hold_wire = wire(&[hold], &[]);
     let mut angle = anim_op("angle", 0., 0., 1., 0, 1, false, 1., 1.);
     for stop in &mut angle.stops {

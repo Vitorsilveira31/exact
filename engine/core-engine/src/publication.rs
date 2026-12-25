@@ -237,7 +237,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             drawn_bars: false,
             uikit: links.uikit_scene(),
             #[cfg(exact_dynamic_slider_text)]
-            slider_text: links.uikit_scene() && exact_core_plan::needs_slider_text(plan),
+            slider_text: (cfg!(exact_slider_text) || links.uikit_scene())
+                && exact_core_plan::needs_slider_text(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]
@@ -833,7 +834,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text and progress, and the side of a thumb.
         let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
-            || cfg!(exact_android_toggles) && kind == Kind::Switch;
+            || cfg!(exact_android_toggles) && kind == Kind::Switch
+            || cfg!(exact_android_slider) && kind == Kind::Range;
         let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl

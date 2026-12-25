@@ -4,6 +4,22 @@ let exactModule: ExactModule.Type = MenuModule.self
 
 final class MenuMarker: ExactNativeInstance {
   private let marker = NSView()
+  var page: NSView?
+  override var keyView: NSView? { page }
+
+  func replacePage() -> NSView {
+    keyView?.removeFromSuperview()
+    let page = Page(frame: marker.bounds)
+    marker.addSubview(page)
+    self.page = page
+    return page
+  }
+
+  private final class Page: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+  }
+
   override var view: ExactNativeView { marker }
 }
 
