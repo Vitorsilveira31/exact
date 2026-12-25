@@ -36,6 +36,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-row-delete-button"
         | "lower-delete-row"
         | "lower-sound-undeclared"
+        | "lower-stale-answer"
         | "lower-symbol-tint"
         | "lower-symbol-unknown" => 0,
         "lower-symbol-alias" => 2,

@@ -11,7 +11,7 @@ private const val ACCENT = 0xff0b57d0.toInt()
 private const val QUIET = 0xff49454f.toInt()
 private const val WHITE = 0xffffffff.toInt()
 
-private class ToggleBox(
+internal class ToggleBox(
     val id: Int,
     val parent: Int,
     val frame: List<Float>,
@@ -20,9 +20,10 @@ private class ToggleBox(
     val children: List<Int> = emptyList(),
     val ink: Int = if (flags and FLAG_AX_CHECKED != 0) ACCENT else QUIET,
     val ground: Int = 0,
+    val range: List<Float>? = null,
 )
 
-private fun SceneState.publish(revision: Long, whole: Boolean, boxes: List<ToggleBox>) {
+internal fun SceneState.publish(revision: Long, whole: Boolean, boxes: List<ToggleBox>) {
     val buf = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
     fun zeros(bytes: Int) = repeat(bytes) { buf.put(0) }
     buf.putLong(revision).putInt(1).put(if (whole) 1 else 0).putInt(1).putInt(1).putInt(0).putInt(0)
@@ -41,7 +42,9 @@ private fun SceneState.publish(revision: Long, whole: Boolean, boxes: List<Toggl
         zeros(3 + 17 + 16)
         buf.putInt(box.children.size)
         for (child in box.children) buf.putInt(child)
-        zeros(5 * 4 + 1)
+        zeros(5 * 4)
+        buf.put(if (box.range == null) 0 else 10)
+        box.range?.forEach(buf::putFloat)
     }
     zeros(16)
     applyDelta(buf.array().copyOf(buf.position()))
@@ -67,7 +70,7 @@ private fun SceneState.picture(width: Int, height: Int): Bitmap {
     return pixels
 }
 
-private fun Bitmap.expect(name: String, vararg points: Pair<Pair<Int, Int>, Int>) {
+internal fun Bitmap.expect(name: String, vararg points: Pair<Pair<Int, Int>, Int>) {
     for ((at, colour) in points) requireHybridEquals(
         Integer.toHexString(colour), Integer.toHexString(getPixel(at.first, at.second)), "$name at $at",
     )

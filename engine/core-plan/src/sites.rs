@@ -1047,6 +1047,11 @@ pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::Range)
 }
 
+/// Whether the plan mounts a slider.
+pub fn needs_slider(p: &Plan) -> bool {
+    range_inputs(p).next().is_some()
+}
+
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
         .any(|id| node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::AccessibilityValueText)))

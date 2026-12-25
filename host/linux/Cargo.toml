@@ -29,6 +29,7 @@ exact-module-door = { path = "../../modules/door", optional = true }
 exact-module-schema = { path = "../../modules/schema", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 url = { version = "2", optional = true }
 exact-auth-door = { path = "../../auth/door", optional = true }
@@ -95,6 +96,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+exact-js-value = { path = "../../js/value" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
@@ -177,7 +179,7 @@ notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
-services = ["dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
+services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]

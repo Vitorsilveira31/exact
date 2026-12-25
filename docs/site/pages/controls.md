@@ -13,7 +13,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
-| Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
+| Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Time (`input type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
@@ -269,6 +269,8 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `progress` with a `value` is a bar, and without one a spinner. `max` is 1 unless it is a number above 0, and `value` is 0 unless you give one, held between 0 and `max`. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
 
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. The action hears `input` for each new value and `change` when the finger lifts. If the system takes the touch back, the slider returns to the value it had, with one more `input` and no `change`.
+
 ```contract
 component App:
   state volume = 50
@@ -281,7 +283,7 @@ component App:
       progress aria-label="Loading"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses the range (`input.range`): use buttons that set the value or change it by one step. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
 
 ## Accessible names and roles
 
@@ -292,7 +294,7 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-On Android, a `label` can wrap a text field, a `textarea`, a checkbox or a switch. Put `aria-label` directly on any other control.
+On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
@@ -324,7 +326,7 @@ component App:
       input type="range" min=0 max=10 value=5 aria-label="Level"
 ```
 
-With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS and Linux, with a warning that macOS draws the switch and the slider in the system accent. Android refuses the slider (`input.range`). Without the `host` keys, `exact check` does not warn.
+With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android and Linux, with a warning that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
 
 ## Content helpers
 

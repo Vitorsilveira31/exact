@@ -147,7 +147,7 @@ pub struct CoreLayoutDriver {
     abs_nodes: BTreeSet<SlotId>,
     buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<leaf::Asked>,
     txn_active: bool,
     rollback_count: Option<usize>,
     /// Recheck these boxes even without a solver receipt. A new leaf can move
@@ -471,7 +471,7 @@ impl CoreLayoutDriver {
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
-            asked: Rc::new(Cell::new(0)),
+            asked: Rc::default(),
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),

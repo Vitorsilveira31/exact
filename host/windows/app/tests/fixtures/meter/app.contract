@@ -53,6 +53,7 @@ component App:
       heard = `${heard}${beat}`
       focus()
   action show:
+    focus()
     match reading:
       some(value):
         shown = `${value.label} ${value.process}`

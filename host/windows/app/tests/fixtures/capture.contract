@@ -1,0 +1,44 @@
+use GlobalShortcut, globalShortcut from "local/global-shortcuts"
+use Snapshot, captureScreens from "local/screen-capture"
+
+type Size = { width: number }
+type Page = { visibilityState: string }
+
+component App:
+  state picked = "Press a pixel"
+  resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
+  resource window = exactViewport() as shape Size
+  resource page = exactPage() as shape Page
+  mutation taken as shape Snapshot then show
+    on failed(e):
+      focus()
+  task follow key=keys.presses:
+    change(pressed)
+  action pressed:
+    // While the window is open, it would be in the picture.
+    if keys.presses > 0 && page.visibilityState == "hidden":
+      send taken = captureScreens()
+  action show:
+    picked = "Press a pixel"
+    focus()
+  action pick(left: number, top: number, size: number, e: MouseEvent):
+    picked = `Pixel ${left + floor(e.offsetX * size)}, ${top + floor(e.offsetY * size)}`
+  action leave:
+    hideWindow()
+  view:
+    column position="absolute" inset=0:
+      if failed(taken):
+        text "Windows gave no picture"
+      else:
+        match taken:
+          some(all):
+            // The display's pixels in one pixel of the page.
+            let size = all.width / window.width
+            for d in all.displays key=d.image:
+              button position="absolute" left=((d.left - all.left) / size) top=((d.top - all.top) / size) press=pick(d.left, d.top, size):
+                image `${d.image}` width=(d.width / size) height=(d.height / size) alt="A display"
+            text `Pointer ${all.pointerX}, ${all.pointerY}`
+            text picked
+          none:
+            text (keys.registered ? "Press Done. Then press Ctrl+Shift+F9 at any time." : "Ctrl+Shift+F9 is not free")
+      button "Done" aria-keyshortcuts="Escape" press=leave

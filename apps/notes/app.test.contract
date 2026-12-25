@@ -21,6 +21,17 @@ test "Saving a deliberate clear sends an empty title":
   tap "save"
   expect request PATCH "https://notes.example/notes/1" { "id": "1", "title": "" }
 
+test "A note that is still loading does not offer the last note's title":
+  at "/notes/1"
+  answer fetch "https://notes.example/notes" with 200 [{"id":1,"title":"Groceries"},{"id":2,"title":"Ideas"}]
+  answer fetch "https://notes.example/notes/1" with 200 {"id":1,"title":"Groceries"}
+  expect text "title" == "Groceries"
+  defer fetch "https://notes.example/notes/2" method GET
+  back
+  tap "row-2"
+  expect text "title" == ""
+  release fetch "https://notes.example/notes/2" method GET
+
 test "Retrying a failed read preserves the draft and the other error":
   at "/notes/1"
   before data

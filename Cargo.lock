@@ -3096,6 +3096,7 @@ dependencies = [
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-value",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",

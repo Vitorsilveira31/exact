@@ -1,5 +1,5 @@
 //! The values that a provider's stream sends to the page (LLP 1271.008 D8).
-use super::{complete, converted, Json, Session};
+use super::{complete, from_json, Json, Session, Shape};
 use crate::answer::{Mail, Mailbox};
 use exact_module_schema::StreamContract;
 use exact_plan::Value;
@@ -26,12 +26,11 @@ pub(crate) struct Line {
     room: Condvar,
     capacity: usize,
     lossless: bool,
-    /// The fields of a record, in the page's order.
-    fields: Option<Arc<[String]>>,
+    shape: Shape,
 }
 
 impl Line {
-    pub fn new(policy: StreamContract, fields: Option<Arc<[String]>>) -> Self {
+    pub fn new(policy: StreamContract, shape: Shape) -> Self {
         let (capacity, lossless) = match policy {
             StreamContract::LatestValue { .. } => (1, false),
             StreamContract::Lossless { capacity } => (capacity, true),
@@ -42,7 +41,7 @@ impl Line {
             room: Condvar::new(),
             capacity: capacity.max(1) as usize,
             lossless,
-            fields,
+            shape,
         }
     }
 
@@ -58,8 +57,7 @@ impl Line {
         state.taken += values.len() as u64;
         drop(state);
         self.room.notify_all();
-        let fields = self.fields.as_deref();
-        let values = values.into_iter().map(|value| converted(value, fields));
+        let values = values.iter().map(|value| from_json(value, &self.shape));
         (first, values.collect())
     }
 

@@ -57,8 +57,10 @@ extension SessionView {
     resetRecycledTransform(self, id, view)
     resetRecycledScrollEdge(self, id, view)
     resetRecycledRefreshHook(self, id, view)
-    resetRecycledMotion(self, id, view)
+    // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
+    // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
+    resetRecycledMotion(self, id, view)
     if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
     cancelFoldViewAnimations(self, view)
   }

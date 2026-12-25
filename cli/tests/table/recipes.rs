@@ -302,3 +302,63 @@ fn a_live_weekday_takes_the_language_of_the_app() {
         }
     }
 }
+
+#[test]
+fn the_long_live_list_guide_keeps_each_row_once_as_rows_move() {
+    let guide = include_str!("../../../docs/site/pages/contract.md");
+    let (_, section) = guide
+        .split_once("### Keep a long list up to date\n")
+        .expect("long live list section");
+    let post = |id: u32, at: u32| format!(r#"{{"id":"{id}","at":{at},"text":"{id} at {at}"}}"#);
+    let answer = |path: &str, posts: &[(u32, u32)], next: &str| {
+        let items: Vec<_> = posts.iter().map(|&(id, at)| post(id, at)).collect();
+        format!(
+            "  answer fetch \"https://api.example.com/{path}\" with 200 {{\"items\":[{}],\"next\":{next}}}\n",
+            items.join(",")
+        )
+    };
+    let begin = answer("newest", &[(4, 4), (3, 3)], "\"3\"")
+        + &answer("posts?after=3", &[(2, 2), (1, 1)], "null")
+        + "  reload\n  clock settle\n";
+    let moves = [
+        "test \"moves\":\n".to_owned() + &begin,
+        // 3 leaves the first page.
+        answer("newest", &[(5, 5), (4, 4)], "\"4\"") + "  clock +1000\n",
+        "  expect text \"post-3\" == \"3 at 3\"\n  expect state count == 5\n".into(),
+        // 1 moves up from the older page, and 4 leaves.
+        answer("newest", &[(1, 6), (5, 5)], "\"5\"") + "  clock +1000\n",
+        "  expect text \"post-1\" == \"1 at 6\"\n  expect text \"post-4\" == \"4 at 4\"\n  expect state count == 5\n".into(),
+        // 5 is deleted, and 4 comes back.
+        answer("newest", &[(1, 6), (4, 4)], "\"4\"") + "  clock +1000\n",
+        "  expect tree missing \"post-5\"\n  expect text \"post-4\" == \"4 at 4\"\n".into(),
+        "  expect text \"post-3\" == \"3 at 3\"\n  expect state count == 4\n".into(),
+        // Nothing of the last first page is left, so the older pages start again.
+        answer("posts?after=8", &[(7, 7), (1, 6)], "null"),
+        answer("newest", &[(9, 9), (8, 8)], "\"8\"") + "  clock +1000\n  clock +0\n",
+        "  expect text \"post-7\" == \"7 at 7\"\n  expect tree missing \"post-3\"\n  expect state count == 4\n".into(),
+    ]
+    .concat();
+    let source = std::str::from_utf8(block(section, "contract")).unwrap();
+    let source = source.replace(
+        "  derive newer",
+        "  derive count = rows.length\n  derive newer",
+    );
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Posts","app":{"id":"org.example.posts","name":"Posts"}}"#,
+        ),
+        ("app.contract", source.as_bytes()),
+        ("app.test.contract", block(section, "contract-test")),
+        ("moves.test.contract", moves.as_bytes()),
+    ]);
+    for args in [
+        &["check", "--strict"][..],
+        &["test"],
+        &["test", "moves.test.contract"],
+    ] {
+        let args: Vec<_> = args.iter().map(|a| (*a).into()).collect();
+        let out = exact_cli::run(&args, &app.0);
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+    }
+}

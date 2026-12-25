@@ -1,0 +1,7 @@
+// Physical pixels. Windows puts 0, 0 at the top left of the primary display.
+type Still = { image: string, left: number, top: number, width: number, height: number, scale: number, primary: bool }
+type Snapshot = { left: number, top: number, width: number, height: number, pointerX: number, pointerY: number, displays: Still[] }
+
+module:
+  requires device.screen-capture
+  async captureScreens() -> Snapshot

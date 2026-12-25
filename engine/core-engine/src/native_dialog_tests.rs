@@ -917,3 +917,231 @@ fn interestfor_keeps_the_component_and_branch_of_the_button() {
         );
     }
 }
+
+#[cfg(all(exact_host_appkit, debug_assertions))]
+#[test]
+fn resizing_a_window_keeps_dialog_rows_in_place() {
+    let mut host = presented(&format!(
+        r#"component App:
+  view:
+    column width=600 height=1200:
+      column id="menu" popover="auto" testId="menu" width=100%:
+        text "Draft"
+        button "Close" popovertarget="menu" popovertargetaction="hide"
+      dialog id="settings":
+        text "Settings"
+{}
+"#,
+        "      text \"retained\"\n".repeat(32)
+    ));
+    let menu = host.node("menu");
+    let before = host.engine.table_work().unwrap();
+    host.apply(&Op::Resize(460.));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let after = host.engine.table_work().unwrap();
+    assert_eq!(host.scene.item(menu).unwrap().node.width, 460.);
+    let bytes = after.bytes_copied - before.bytes_copied;
+    assert_eq!(after.sites_projected - before.sites_projected, 5);
+    crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+    assert_eq!(bytes, 4 * 4, "only the four child numbers move");
+}
+
+#[cfg(all(exact_host_appkit, debug_assertions))]
+#[test]
+fn a_reverted_action_survives_a_late_popover_target() {
+    use exact_engine_api::Engine;
+    let mut host = presented(
+        r#"component App:
+  state hide = false
+  state named = false
+  action turn:
+    hide = !hide
+  action name:
+    named = true
+  view:
+    column:
+      button "Open" testId="open" popovertarget="menu" popovertargetaction=(hide ? "hide" : "show")
+      column id=(named ? "menu" : "other") popover="auto":
+        text "Options"
+"#,
+    );
+    for _ in 0..2 {
+        host.engine.act_by_name("turn", &[]).unwrap();
+        assert!(host.engine.take_revision().unwrap().is_none());
+    }
+    host.engine.act_by_name("name", &[]).unwrap();
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let node = host.node("open");
+    assert_eq!(
+        host.scene.row::<Invocation>(node).unwrap().0.command,
+        exact_scene::native_command("show-popover").unwrap()
+    );
+}
+
+#[cfg(all(exact_host_appkit, debug_assertions))]
+#[test]
+fn a_dialog_command_settles_an_action_whose_popover_comes_later() {
+    use exact_engine_api::Engine;
+    let mut host = presented(
+        r#"component App:
+  state hide = false
+  state named = false
+  action turn:
+    hide = true
+    showModal("note")
+  action name:
+    named = true
+  view:
+    column:
+      button "Open" testId="open" popovertarget="menu" popovertargetaction=(hide ? "hide" : "show")
+      column id=(named ? "menu" : "other") popover="auto":
+        text "Options"
+      dialog id="note":
+        text "Note"
+"#,
+    );
+    host.engine.select_dialog_commands().unwrap();
+    for action in ["turn", "name"] {
+        host.engine.act_by_name(action, &[]).unwrap();
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+    }
+    let node = host.node("open");
+    assert_eq!(
+        host.scene.row::<Invocation>(node).unwrap().0.command,
+        exact_scene::native_command("hide-popover").unwrap()
+    );
+}
+
+#[cfg(all(exact_host_appkit, debug_assertions))]
+#[test]
+fn dialog_edits_match_a_full_projection_across_refused_and_delayed_revisions() {
+    use exact_engine_api::{Engine, Verdict};
+    use exact_scene::Acknowledgement;
+
+    const FLIPS: u32 = 20;
+    let states: String = (0..FLIPS)
+        .map(|i| {
+            format!(
+                "  state s{i} = {}\n  action f{i}\n    s{i} = !s{i}\n",
+                i % 2 == 0
+            )
+        })
+        .collect();
+    let source = format!(
+        r#"component App
+{states}  state rows = ["a", "b", "c"]
+  state aimed = 0
+  action turn
+    rows = rows.slice(1).concat(rows.slice(0, 1))
+  action drop
+    rows = rows.length > 2 ? rows.slice(1) : ["c", "a", "b"]
+  action aim
+    aimed = aimed + 1
+  view
+    column width=600 height=400
+      button popovertarget=(s0 ? "menu-a" : "menu-b") popovertargetaction=(s1 ? "hide" : "show")
+        text "First"
+      button popovertarget="menu-a" width=(s2 ? 80 : 60)
+        text (s2 ? "One" : "Two")
+      column width=(s3 ? 260 : 0) inert=(!s3)
+        column id="menu-a" popover="auto" width=(s5 ? 220 : 180) aria-label=(s6 ? "Label" : "")
+          text (s7 ? "Draft" : "")
+          text (s4 ? "Body" : "Other body") width=(s5 ? 90 : 70)
+          button popovertarget="menu-a" popovertargetaction=(s8 ? "hide" : "show") disabled=s14
+            text "Close"
+      column id=(s9 ? "menu-b" : "menu-c") popover="auto" contextmenu=aim contextPopover=(s10 ? "menu-a" : "menu-b") position="relative" z-index=(s12 ? 2 : 1)
+        text (s13 ? "Beta" : "Gamma")
+      list virtualized=true width=200 height=60 testId="list"
+        for i in range(60) key=i
+          row height=20
+            button popovertarget=`q-${{i}}` width=(s2 ? 30 : 40)
+              text `Row ${{i}}`
+            column id=`q-${{i}}` popover="auto" width=(s5 ? 60 : 50)
+              text (s18 ? `In ${{i}}` : "In")
+      dialog id="help" closedby=(s14 ? "any" : "closerequest") role=(s11 ? "alertdialog" : "") width=(s5 ? 420 : 380) aria-label=(s15 ? "Help" : "")
+        text (s16 ? "Title" : "")
+        text (s4 ? "Help body" : "Help text")
+        column id="inner" popover="auto" width=(s13 ? 100 : 140)
+          text (s7 ? "Inner" : "Nested")
+        button command="close" commandfor="help" width=(s8 ? 50 : 40)
+          text (s6 ? "Done" : "OK")
+      if s17
+        column id="late" popover="auto" width=(s2 ? 120 : 110)
+          text (s18 ? "Late" : "Later")
+          button popovertarget="late" popovertargetaction="hide"
+            text "X"
+      button popovertarget="late"
+        text "Open late"
+      for r in rows key=r
+        row height=(s19 ? 20 : 30)
+          button popovertarget=`p-${{r}}` contextmenu=aim contextPopover=(s10 ? `p-${{r}}` : "menu-a")
+            text r
+          column id=`p-${{r}}` popover="auto" width=(s2 ? 60 : 50)
+            text (s18 ? r : `${{r}}!`)
+{}
+"#,
+        "      text \"retained\"\n".repeat(32)
+    );
+    let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+    for seed in 0..60u64 {
+        let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut roll = |n: u64| {
+            at = at
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (at >> 33) % n
+        };
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        let mut trail = Vec::new();
+        for _ in 0..14 {
+            let mut names = Vec::new();
+            for _ in 0..=roll(3) {
+                let name = match roll(u64::from(FLIPS) + 2) {
+                    20 => "turn".to_owned(),
+                    21 => "drop".to_owned(),
+                    i => format!("f{i}"),
+                };
+                host.engine.act_by_name(&name, &[]).unwrap();
+                names.push(name);
+            }
+            if roll(8) == 0 {
+                names.push("scroll".to_owned());
+                host.apply(&Op::Scroll("list"));
+            }
+            // 0: the next revision joins these changes. 1: the host refuses this one.
+            let fate = roll(6);
+            trail.push((names, fate));
+            if fate == 0 {
+                continue;
+            }
+            if fate == 1 {
+                if let Some(revision) = host.engine.take_revision().unwrap() {
+                    let h = revision.header;
+                    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                    assert_eq!(host.engine.refuse(ack), Verdict::Accepted);
+                }
+                continue;
+            }
+            // 2: more changes come while the host holds this revision.
+            if fate == 2 {
+                host.apply(&Op::Take);
+                let more = format!("f{}", roll(u64::from(FLIPS)));
+                host.engine.act_by_name(&more, &[]).unwrap();
+                trail.push((vec![more], fate));
+                if let Some(held) = host.last.take() {
+                    assert!(host.engine.take_revision().unwrap().is_none());
+                    assert_eq!(host.engine.acknowledge(held), Verdict::Accepted);
+                }
+            }
+            host.apply(&Op::Present);
+            crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+            assert_eq!(
+                host.scene.tables(),
+                host.engine.view.last.as_ref().unwrap().tables,
+                "seed {seed} {trail:?}"
+            );
+        }
+    }
+}

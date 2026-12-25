@@ -119,19 +119,40 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
                 #[cfg(exact_native)]
-                if self.dialogs {
-                    let entry = self.dialog_entry(core, &host)?;
-                    if !last.dialogs.independent(scene, node, Some(&entry)) {
-                        return Ok(None);
-                    }
-                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
-                        side(&mut fresh, menu);
-                    }
-                    staged.dialog_updates.push((node, entry));
-                }
+                let dialog = self
+                    .dialogs
+                    .then(|| self.dialog_entry(core, &host))
+                    .transpose()?;
                 let built = self.row(core, host, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
+                #[cfg(exact_native)]
+                if let Some(entry) = dialog {
+                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
+                        side(&mut fresh, menu);
+                    }
+                    if last.dialogs.independent(scene, node, Some(&entry)) {
+                        staged.dialog_updates.push((node, entry));
+                    } else {
+                        let sides = &last.tables.sides;
+                        let key = u64::from(node);
+                        if !last.dialogs.keeps_dialog(scene, node, &entry)
+                            || record.kind != held.node.kind
+                            || fresh.texts.get(&key) != sides.texts.get(&key)
+                        {
+                            return Ok(None);
+                        }
+                        if let Some((root, title)) = sides.dialogs.get(&key) {
+                            insert(&mut fresh, *root, title.clone());
+                        }
+                        if let Some((part, _)) = sides.dialogparts.get(&key) {
+                            side(&mut fresh, *part);
+                        }
+                        if let Some((command, _)) = sides.invocations.get(&key) {
+                            side(&mut fresh, *command);
+                        }
+                    }
+                }
                 core.table_work().count(|c| {
                     c.sites_projected += 1;
                     c.entries_compared += 1;

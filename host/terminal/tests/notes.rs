@@ -122,3 +122,29 @@ fn notes_terminal_compiles_decodes_and_navigates_in_vt100() {
     let nf = vt.text(false);
     assert!(nf.contains("Page not found"), "NotFound rendered:\n{nf}");
 }
+
+#[test]
+fn a_note_that_fails_to_load_does_not_offer_the_last_notes_title() {
+    let compiled = contract::compile_path_terminal(&notes_dir().join("terminal.contract"))
+        .unwrap_or_else(|errs| panic!("compile terminal.contract failed: {errs:?}"));
+    let plan = Plan::decode_terminal(&compiled.encode()).unwrap();
+    let mut http = notes_fixtures();
+    http.on("GET", "https://notes.example/notes/2", 503, "{}");
+    let mut host = Host::boot(plan, "/", (), http, Mode::Fullscreen, 80, 24).unwrap();
+    let mut vt = Vt::new(&host);
+    let mut open = |row: &str| {
+        let row = host.find_by_test_id(row).unwrap();
+        host.press_node(row).unwrap();
+        vt.render(&mut host);
+        let screen = vt.text(false);
+        host.handle_key(Key::Named("Escape")).unwrap();
+        vt.render(&mut host);
+        screen
+    };
+    assert!(open("row-1").contains("Groceries"));
+    let second = open("row-2");
+    assert!(
+        second.contains("Note #2") && !second.contains("Groceries"),
+        "{second}"
+    );
+}

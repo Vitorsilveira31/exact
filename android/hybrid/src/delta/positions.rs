@@ -117,6 +117,7 @@ impl Session {
                 k if crate::fields::toggle(k) => {
                     super::KIND_CHECKBOX + u8::from(k == Kind::Switch as u32)
                 }
+                k if crate::fields::slider(k) => super::KIND_RANGE,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
                 #[cfg(exact_android_frames)]

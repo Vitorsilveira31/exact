@@ -206,17 +206,8 @@ fn window_modes_publish_engine_readings() {
                         "{indent}text \"{text}\" testId=\"retained-{index}\"\n"
                     ));
                 }
-                fixture(&app, &source);
-                std::fs::write(
-                    app.join("app.forma"),
-                    DESIGN.replace(
-                        "compact | roomy\n",
-                        "compact | roomy\n  tone = soft | strong\n",
-                    ),
-                )
-                .unwrap();
+                let expected = window::window_readings(&app, &source, &ids);
                 let label = format!("window-{placement}-{size}-{pins}");
-                let expected = readings(&app, &ids);
                 std::fs::write(out.join(format!("{label}.json")), expected.to_string()).unwrap();
                 for development in [false, true] {
                     let result = exact_static_web::build(&exact_static_web::Build {
@@ -551,23 +542,25 @@ fn readings(app: &Path, ids: &[&str]) -> serde_json::Value {
                 assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                 assert_eq!(engine.run(), Verdict::Accepted);
             }
-            ids.iter()
-                .map(|&id| {
-                    let Answered::Node(node) =
-                        engine.sync(Question::Find { test_id: id.into() }).unwrap()
-                    else {
-                        panic!("invalid Find reply");
-                    };
-                    let style = node.map(|node| {
-                        let trace = &engine.style_trace(node, "row_gap").unwrap()[0];
-                        serde_json::json!({"value":trace.value,"selection":trace.selection})
-                    });
-                    (id, style)
-                })
-                .collect::<std::collections::BTreeMap<_, _>>()
+            gaps(&mut engine, ids)
         })
         .collect();
     serde_json::json!(steps)
+}
+
+fn gaps(engine: &mut Interim, ids: &[&str]) -> serde_json::Value {
+    let gaps = ids.iter().map(|&id| {
+        let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("invalid Find reply");
+        };
+        let style = node.map(|node| {
+            let trace = &engine.style_trace(node, "row_gap").unwrap()[0];
+            serde_json::json!({"value":trace.value,"selection":trace.selection})
+        });
+        (id, style)
+    });
+    serde_json::json!(gaps.collect::<std::collections::BTreeMap<_, _>>())
 }
 
 #[test]

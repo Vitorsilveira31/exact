@@ -57,6 +57,7 @@ plan_answers \
     --has-set-scheme \
     --has-share \
     --has-sizing-titles \
+    --has-slider \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
@@ -127,6 +128,7 @@ read -r \
     has_set_scheme \
     has_share \
     has_sizing_titles \
+    has_slider \
     has_status_bar \
     has_text_box \
     has_text_decoration \

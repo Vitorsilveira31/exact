@@ -33,6 +33,7 @@ public class AccessibilityNodeInfo {
         public static final AccessibilityAction ACTION_CLEAR_ACCESSIBILITY_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null);
         public static final AccessibilityAction ACTION_SCROLL_FORWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null);
         public static final AccessibilityAction ACTION_SCROLL_BACKWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null);
+        public static final AccessibilityAction ACTION_SET_PROGRESS = new AccessibilityAction(16908349, null);
         public static final AccessibilityAction ACTION_SCROLL_UP = new AccessibilityAction(16908344, null);
         public static final AccessibilityAction ACTION_SCROLL_DOWN = new AccessibilityAction(16908346, null);
         public static final AccessibilityAction ACTION_SCROLL_LEFT = new AccessibilityAction(16908345, null);
@@ -61,6 +62,9 @@ public class AccessibilityNodeInfo {
             this.max = max;
             this.current = current;
         }
+        public float getMin() { return min; }
+        public float getMax() { return max; }
+        public float getCurrent() { return current; }
         public static RangeInfo obtain(int type, float min, float max, float current) {
             return new RangeInfo(type, min, max, current);
         }

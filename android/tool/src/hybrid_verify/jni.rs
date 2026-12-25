@@ -60,6 +60,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
+        ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
+        ("SliderStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),

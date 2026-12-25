@@ -616,6 +616,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
+    let back = include_str!("../swift/BackStack.swift");
     let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
@@ -626,7 +627,7 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
 
     // 2. Secondary-column swipe-back scopes entriesForPop to column & excludes placeholder sentinels.
     assert!(nav.contains("placeholderVisitBit: UInt64 = 1 << 63"));
-    assert!(nav.contains("splitColumnOwner(navigationController)"));
+    assert!(back.contains("splitColumnOwner(navigationController)"));
     assert!(nav.contains("splitColumnNav(entry.outlet, entry.column)"));
     assert!(split.contains("makeNavController: (UInt32) -> UINavigationController"));
     assert!(!split.contains("defaultSidebarWidth"));

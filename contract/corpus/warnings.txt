@@ -269,6 +269,40 @@ component App:
             button press=begin:
               text "Continue"
 ---
+== lower-first-page-only
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+---
+== lower-stale-answer
+source oneNote(id: string) -> string:
+  url "https://notes.example/notes/{id}"
+source rename(id: string, title: string) -> string:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+component App:
+  state openId = "1"
+  resource title = oneNote(openId)
+  mutation saved as shape string
+  action open(id: string):
+    openId = id
+  action save:
+    send saved = rename(openId, title.trim())
+  view:
+    column:
+      button "Open note 2" press=open("2")
+      button "Save" press=save
+---
 == lower-resource-launch-identity
 type Clock = {
   epochAtZero: number,

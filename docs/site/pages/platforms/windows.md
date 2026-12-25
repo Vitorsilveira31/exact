@@ -223,6 +223,102 @@ Write the keys as in `aria-keyshortcuts`, with `Mod` or `Control` for Ctrl and `
 
 The module is a Rust file in your app, so the build needs the tools that [an app's own module](#call-win32) needs.
 
+## Take a picture of every display
+
+The `screen-capture` module takes a still of all displays at one moment, when your app asks. Together with an [overlay](#cover-every-display) and a [shortcut](#hear-a-shortcut-in-any-program), it can freeze the screen for a color picker, a ruler or a screenshot tool. Install both modules from the app's folder:
+
+```sh
+exact module install global-shortcuts
+exact module install screen-capture
+```
+
+Add both grants to `app.json`, and make the window an overlay that outlives its closing:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "grants": ["device.global-shortcuts", "device.screen-capture"],
+  "host": { "windows": { "window": { "kind": "overlay", "keepRunning": true } } },
+  "packages": ["local/global-shortcuts", "local/screen-capture"]
+}
+```
+
+This page takes the stills when the person presses Ctrl+Shift+F9, lays each one over its display and names the pixel under a press:
+
+```contract
+use GlobalShortcut, globalShortcut from "local/global-shortcuts"
+use Snapshot, captureScreens from "local/screen-capture"
+
+type Size = { width: number }
+type Page = { visibilityState: string }
+
+component App:
+  state picked = "Press a pixel"
+  resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
+  resource window = exactViewport() as shape Size
+  resource page = exactPage() as shape Page
+  mutation taken as shape Snapshot then show
+    on failed(e):
+      focus()
+  task follow key=keys.presses:
+    change(pressed)
+  action pressed:
+    // While the window is open, it would be in the picture.
+    if keys.presses > 0 && page.visibilityState == "hidden":
+      send taken = captureScreens()
+  action show:
+    picked = "Press a pixel"
+    focus()
+  action pick(left: number, top: number, size: number, e: MouseEvent):
+    picked = `Pixel ${left + floor(e.offsetX * size)}, ${top + floor(e.offsetY * size)}`
+  action leave:
+    hideWindow()
+  view:
+    column position="absolute" inset=0:
+      if failed(taken):
+        text "Windows gave no picture"
+      else:
+        match taken:
+          some(all):
+            // The display's pixels in one pixel of the page.
+            let size = all.width / window.width
+            for d in all.displays key=d.image:
+              button position="absolute" left=((d.left - all.left) / size) top=((d.top - all.top) / size) press=pick(d.left, d.top, size):
+                image `${d.image}` width=(d.width / size) height=(d.height / size) alt="A display"
+            text `Pointer ${all.pointerX}, ${all.pointerY}`
+            text picked
+          none:
+            text (keys.registered ? "Press Done. Then press Ctrl+Shift+F9 at any time." : "Ctrl+Shift+F9 is not free")
+      button "Done" aria-keyshortcuts="Escape" press=leave
+```
+
+`captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
+
+The overlay has one scale for all displays, so the page divides by the snapshot's width over its own to go from pixels to its own units, and `pick` multiplies by it to go back. If the overlay's display has a scale of 100% in Windows, the named pixel is exact. A press reaches the page in whole units, so with a scale up to 250% the pixel can be up to two off. `pointerX` and `pointerY` are exact at any scale.
+
+### What is in the picture
+
+The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
+
+The module takes a picture only when your page calls it. The files are in the app's folder under `%LOCALAPPDATA%`. Windows deletes them at the next call and when the app ends, also after a crash. If the computer loses power, the next call deletes what is left.
+
+### How long it takes
+
+On a small Windows 11 desktop computer, the page called the module 33 ms after the shortcut. Windows then copies the screen, and the picture is fixed. Microsoft publishes no time for this copy, and it depends on the graphics card and the number of pixels. Saving comes after it: a still of 3840 by 2160 took 105 ms with windows and text, and 470 ms with a photo over the whole display. The person sees the overlay after that.
+
+To time the copy on your own displays, run this in Windows PowerShell. It copies the screen five times, keeps no picture and prints only the milliseconds:
+
+```powershell
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -Namespace Win -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][Win.Dpi]::SetProcessDPIAware()
+$all = [Windows.Forms.SystemInformation]::VirtualScreen
+$copy = New-Object Drawing.Bitmap $all.Width, $all.Height
+$to = [Drawing.Graphics]::FromImage($copy)
+1..5 | ForEach-Object { (Measure-Command { $to.CopyFromScreen($all.Location, [Drawing.Point]::Empty, $all.Size) }).TotalMilliseconds }
+$to.Dispose(); $copy.Dispose()
+```
+
 ## What Windows shows
 
 | Area | Runs | Refused by the check |
@@ -293,7 +389,7 @@ impl Operations for Provider {
 
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
-Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take and return text, numbers and booleans, or return a record of them. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take text, numbers and booleans. It can return one of them or a record, and a record can hold lists, optional values and other records. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
 
 A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 

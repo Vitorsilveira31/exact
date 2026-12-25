@@ -18,7 +18,7 @@ const LINKED: [&str; 6] = [
 
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 22] = [
+const FLAGS: [(&str, &str); 23] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
@@ -29,6 +29,7 @@ const FLAGS: [(&str, &str); 22] = [
     ("HOVER", "swift/Style.swift"),
     ("IMAGES", "swift/ImageLoader.swift"),
     ("IMAGES", "swift/ImageView.swift"),
+    ("NAVIGATION", "swift/BackStack.swift"),
     ("NAVIGATION", "swift/ModalPresent.swift"),
     ("NAVIGATION", "swift/Navigation.swift"),
     ("NAV_CHROME", "swift/Chrome.swift"),

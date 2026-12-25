@@ -167,6 +167,16 @@ public class View {
     public void setPivotY(float value) { pivotY = value; }
     public float getPivotX() { return pivotX; }
     public float getPivotY() { return pivotY; }
+    public int hapticsForTest;
+    public boolean performHapticFeedback(int kind) { hapticsForTest++; return true; }
+    public interface OnKeyListener {
+        boolean onKey(View view, int keyCode, KeyEvent event);
+    }
+    public OnKeyListener keysForTest;
+    public void setOnKeyListener(OnKeyListener listener) { keysForTest = listener; }
+    private java.util.List<Rect> gestureExclusions = java.util.List.of();
+    public java.util.List<Rect> getSystemGestureExclusionRects() { return gestureExclusions; }
+    public void setSystemGestureExclusionRects(java.util.List<Rect> rects) { gestureExclusions = rects; }
     public void setTranslationX(float value) {}
     public void setTranslationY(float value) {}
     public void setLayerType(int type, android.graphics.Paint paint) {}

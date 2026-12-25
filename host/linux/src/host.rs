@@ -734,6 +734,8 @@ where
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
+            // The action after an answer.
+            self.obey();
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {

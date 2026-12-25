@@ -189,6 +189,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -513,6 +514,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
@@ -575,6 +577,9 @@ object PlainStubParityTest {
                 "isToggle",
                 "pressToggle",
                 "trackToggle",
+                "SliderStubKt",
+                "setOnKeyListener",
+                "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
@@ -615,7 +620,12 @@ object PlainStubParityTest {
     );
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
-        for class in ["ProgressKt.class", "ToggleOwner.class", "ToggleHit.class"] {
+        for class in [
+            "ProgressKt.class",
+            "ToggleOwner.class",
+            "ToggleHit.class",
+            "SliderOwner.class",
+        ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
         let controller = fs::read(host.join("GestureController.class")).unwrap();
@@ -1033,6 +1043,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();

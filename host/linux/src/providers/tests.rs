@@ -6,6 +6,12 @@ use std::{fs, sync::mpsc, time::Duration};
 const LIMIT: Duration = Duration::from_secs(5);
 
 fn fixture() -> (Plan, ModuleSchema) {
+    answering("string", "", "value")
+}
+
+/// A module whose operation answers with `result`, which `types` can declare. The page shows
+/// `shown` of it.
+fn answering(result: &str, types: &str, shown: &str) -> (Plan, ModuleSchema) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let module = root.join("modules/meter");
@@ -13,7 +19,7 @@ fn fixture() -> (Plan, ModuleSchema) {
     fs::write(module.join("linux/lib.rs"), "// boundary double").unwrap();
     fs::write(
         module.join("module.contract"),
-        "module:\n  async read(value: string, count: number) -> string\n",
+        format!("{types}module:\n  async read(value: string, count: number) -> {result}\n"),
     )
     .unwrap();
     fs::write(
@@ -22,26 +28,33 @@ fn fixture() -> (Plan, ModuleSchema) {
     )
     .unwrap();
     let path = root.join("app.contract");
+    let names = match types {
+        "" => "read as sample".into(),
+        _ => format!("{result}, read as sample"),
+    };
     fs::write(
         &path,
-        r#"use read as sample from "local/meter"
+        r#"use NAMES from "local/meter"
 
 component App:
-  mutation result as shape string then accept
+  mutation result as shape RESULT then accept
   state status = "empty"
   action start:
     send result = sample(value="sample", count=2)
   action accept:
     match result:
-      some(text):
-        status = text
+      some(value):
+        status = SHOWN
       none:
         status = "failed"
   view:
     column:
       button "Read" press=start testId="start"
       text status testId="status"
-"#,
+"#
+        .replace("NAMES", &names)
+        .replace("RESULT", result)
+        .replace("SHOWN", shown),
     )
     .unwrap();
     let plan = contract::compile_path(&path).unwrap();
@@ -96,30 +109,19 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
 
 #[test]
 fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
-    let (plan, mut schema) = fixture();
-    let mut fields = schema.operations[0].args.clone();
-    assert_eq!(fields[0].name, "value");
-    fields.push(exact_module_schema::FieldDecl {
-        name: "active".into(),
-        ty: exact_module_schema::TypeRef::Bool,
-        optional: false,
-        doc: String::new(),
-    });
-    schema.shapes.push(exact_module_schema::ShapeDecl {
-        name: "Reading".into(),
-        fields,
-        doc: String::new(),
-    });
-    schema.operations[0].result = exact_module_schema::TypeRef::Named {
-        name: "Reading".into(),
-    };
+    let types = "type Place = { name: string, height: number? }\n\
+        type Reading = { value: string, places: Place[], active: bool }\n";
+    let (plan, schema) = answering("Reading", types, "value.value");
     let mut driver = Driver::with_schema(plan, schema);
     driver.send(1, "record");
     assert_eq!(
         driver.reply(1).unwrap(),
         Value::record(vec![
             Value::Bool(true),
-            Value::Number(3.),
+            Value::list(vec![
+                Value::record(vec![Value::some(Value::Number(3.)), Value::str("hill")]),
+                Value::record(vec![Value::Option(None), Value::str("lake")]),
+            ]),
             Value::str("west")
         ])
     );
@@ -130,7 +132,10 @@ fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
 }
 
 fn presentation() -> (Plan, ModuleSchema) {
-    let (plan, mut schema) = fixture();
+    presented(fixture())
+}
+
+fn presented((plan, mut schema): (Plan, ModuleSchema)) -> (Plan, ModuleSchema) {
     let op = &mut schema.operations[0];
     op.affinity = ExecutionAffinity::Main;
     op.requires_foreground = true;
@@ -141,13 +146,12 @@ fn presentation() -> (Plan, ModuleSchema) {
 #[test]
 fn seeded_clipboard_write_needs_a_grant_and_a_foreground_press() {
     let build = |grants| {
-        let (plan, mut schema) = presentation();
+        let (plan, mut schema) = presented(answering("bool", "", r#"value ? "yes" : "no""#));
         schema.slices[0]
             .grants
             .push(exact_module_schema::GrantSpec::Capability {
                 name: "clipboard.write".into(),
             });
-        schema.operations[0].result = exact_module_schema::TypeRef::Bool;
         Driver::with_grants(plan, schema, grants)
     };
     let mut denied = build(SessionGrants::default());
@@ -319,14 +323,18 @@ impl Service for Held {
             }
             "panic" => panic!("provider failed"),
             "invalid" => return Ok(Json::Bool(false)),
+            "record" => {
+                let places = serde_json::json!([{"name": "hill", "height": 3}, {"name": "lake", "height": null}]);
+                return Ok(serde_json::json!({"value": "west", "places": places, "active": true}));
+            }
             "extra field" => {
                 return Ok(
-                    serde_json::json!({"value":"west","count":3,"active":true,"secret":"ignored"}),
-                )
+                    serde_json::json!({"value": "west", "places": [], "active": true, "secret": "ignored"}),
+                );
             }
-            "record" => return Ok(serde_json::json!({"count":3,"value":"west","active":true})),
             "bad record" => {
-                return Ok(serde_json::json!({"count":false,"value":"west","active":true}))
+                let places = serde_json::json!([{"name": "hill", "height": "high"}]);
+                return Ok(serde_json::json!({"value": "west", "places": places, "active": true}));
             }
             _ => {}
         }

@@ -1994,7 +1994,7 @@
       "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
     },
     {
-      "file": "Navigation.swift",
+      "file": "BackStack.swift",
       "seeds": [
         "stages-retained-pop"
       ],
@@ -2028,7 +2028,7 @@
       "replace": "    modalController.view = content\n    if forcesBackTitle && seeded(\"forces-back-title\") {\n      modalController.navigationItem.backButtonTitle = \"Back\"\n    }\n    controllers[entry.visit] = modalController\n"
     },
     {
-      "file": "Navigation.swift",
+      "file": "BackStack.swift",
       "seeds": [
         "skips-guarded-pop-animation"
       ],
@@ -2196,7 +2196,7 @@
       "replace": "          #if APPEARANCE\n            if let layer = layers[id], !groupedPaint(self, id), !seeded(\"leaves-loose-paint-behind\") {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n"
     },
     {
-      "file": "Navigation.swift",
+      "file": "BackStack.swift",
       "seeds": [
         "ignores-pop-outlet"
       ],
@@ -2214,7 +2214,7 @@
       "replace": "      if let guardedNavigation {\n        func complete() {\n          if guardedNavigation.consumeCompletion(viewController) { postBack(outlet) }\n        }\n        complete()\n        #if DEVELOPMENT\n          if seeded(\"replays-completed-back\") { complete() }\n        #endif\n        return\n"
     },
     {
-      "file": "Navigation.swift",
+      "file": "BackStack.swift",
       "seeds": [
         "wrong-pop-outlet"
       ],

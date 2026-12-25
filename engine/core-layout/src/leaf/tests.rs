@@ -10,7 +10,7 @@ impl CoreLeaf {
         text: DriverText,
         font: FontSize,
         measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
+        asked: Rc<Asked>,
     ) -> Self {
         Self::with_natural(kind, text, None, font, None, None, measurer, asked)
     }

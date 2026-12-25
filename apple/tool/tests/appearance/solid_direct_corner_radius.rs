@@ -679,6 +679,10 @@ extension Snapshot {
   guard let sep = host.groupedSeparators[id], let view = host.views[id] else { return }
   sep.fillColor = UIColor.separator.resolvedColor(with: view.traitCollection).cgColor
 }
+@MainActor var cardFill: UIColor?
+@MainActor func groupedColours(_: SessionView, _: UInt32, _: ExactScenePaint) -> (UIColor?, UIColor?) {
+  (cardFill, nil)
+}
 @MainActor func resetRecycledMotion(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   // Mirrors MotionHost.resetRecycled(id, view:on:) clearing layer.backgroundColor.
   view.layer.backgroundColor = nil
@@ -933,6 +937,18 @@ struct DynamicDirectMain {
     // Restore node 1 mapping for the remaining checks.
     let restore = host.detachRecycledViews([(old: 3, new: 1)])
     host.adoptRecycledViews(restore)
+    host.style(1)
+
+    // 4b. The card of a grouped list has a system colour, which UIView does not always give up.
+    cardFill = .secondarySystemGroupedBackground
+    host.style(1)
+    let lent = host.detachRecycledViews([(old: 1, new: 3)])
+    check(box.backgroundColor == nil, "a recycled box kept its system colour")
+    host.adoptRecycledViews(lent)
+    host.style(3)
+    check(box.layer.backgroundColor != nil, "a recycled card stayed empty")
+    host.adoptRecycledViews(host.detachRecycledViews([(old: 3, new: 1)]))
+    cardFill = nil
     host.style(1)
 
     // 5. Transitioning to a bordered paint clears view.backgroundColor so dark flips never resurrect it.

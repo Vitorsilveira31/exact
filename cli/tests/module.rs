@@ -981,6 +981,39 @@ component App:";
 }
 
 #[test]
+fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let run = |arguments: &str| {
+        let arguments: Vec<_> = arguments.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let manifest = r#"{
+        "app": {"id": "example.capture", "name": "Capture"},
+        "grants": ["device.global-shortcuts"],
+        "host": {"windows": {"window": {"kind": "overlay", "keepRunning": true}}}
+    }"#;
+    fs::write(app.join("app.json"), manifest).unwrap();
+    for module in ["global-shortcuts", "screen-capture"] {
+        let (passed, said) = run(&format!("module install {module}"));
+        assert!(passed, "{said}");
+    }
+    let page = include_str!("../../host/windows/app/tests/fixtures/capture.contract");
+    let guide = include_str!("../../docs/site/pages/platforms/windows.md");
+    assert!(guide.contains(page), "the guide has another page");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let (passed, said) = run("check windows");
+    assert!(!passed && said.contains("device.screen-capture"), "{said}");
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let shortcuts = r#""device.global-shortcuts""#;
+    let both = format!(r#"{shortcuts}, "device.screen-capture""#);
+    fs::write(app.join("app.json"), manifest.replace(shortcuts, &both)).unwrap();
+    let (passed, said) = run("check windows");
+    assert!(passed, "{said}");
+}
+
+#[test]
 fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();

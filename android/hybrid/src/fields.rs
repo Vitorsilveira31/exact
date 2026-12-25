@@ -112,6 +112,11 @@ pub(crate) fn toggle(kind: u32) -> bool {
         && (kind == Kind::Checkbox as u32 || kind == Kind::Switch as u32)
 }
 
+/// A slider, which the canvas draws and a finger moves.
+pub(crate) fn slider(kind: u32) -> bool {
+    cfg!(all(exact_native, exact_android_slider)) && kind == exact_scene::Kind::Range as u32
+}
+
 /// The state of a checkbox or switch. A press asks for the other one.
 #[cfg(exact_native)]
 pub(crate) fn checked(scene: &Snapshot, id: u32) -> Option<bool> {
@@ -217,6 +222,7 @@ fn caret_color(
 /// - Tag 0 carries no hints. Tag 2 carries minimum and maximum epoch days (i32::MIN if absent).
 /// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
 ///   each option.
+/// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
@@ -244,6 +250,17 @@ pub fn encode_field_hints(
                 crate::delta::push_str(buf, &option.title);
                 crate::delta::push_str(buf, &option.value);
                 buf.push(u8::from(option.enabled));
+            }
+            return;
+        }
+        #[cfg(exact_android_slider)]
+        if let Some((row, _)) = snapshot
+            .row::<exact_scene::FormControl>(node)
+            .filter(|_| snapshot.item(node).is_some_and(|i| slider(i.node.kind)))
+        {
+            buf.push(10);
+            for value in [row.value, row.min, row.max, row.step] {
+                buf.extend_from_slice(&value.to_le_bytes());
             }
             return;
         }

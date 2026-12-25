@@ -287,8 +287,8 @@ elif seed in ("image", "image-asks"):
     sys.exit(f"{seed} seed requires ImageView.swift")
 
 if seed == "blur-order":
-    frame = "        geometry.append(id)"
-    edit("ApplierApply.swift", [(frame + "\n        replaced.append(id)", frame)])
+    frame = "          geometry.append(id)"
+    edit("ApplierApply.swift", [(frame + "\n          replaced.append(id)", frame)])
 if seed == "blur-pair":
     paired = "let pairedChildSet = recycledPairedChildren(recycle, snapshot)"
     adopt = "    adoptRecycledViews(recycled)"

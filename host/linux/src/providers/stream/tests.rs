@@ -10,7 +10,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 
 /// A sender that belongs to no page.
 fn sender(policy: StreamContract) -> (Sender<f64>, Arc<Line>, Arc<Mailbox>) {
-    let line = Arc::new(Line::new(policy, None));
+    let line = Arc::new(Line::new(policy, Shape::Number));
     let mailbox = Arc::<Mailbox>::default();
     let output = Output {
         line: line.clone(),

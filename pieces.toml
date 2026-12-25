@@ -2044,6 +2044,9 @@ grow = [
   [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
   [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
+  [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
+  [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
 ]
 
 [[piece]]
@@ -3142,6 +3145,9 @@ grow = [
   [10, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
+  [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
+  [2, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
 ]
 
 [[piece]]
@@ -4415,6 +4421,7 @@ grow = [
   [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
+  [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
 ]
 
 [[piece]]
@@ -4583,6 +4590,7 @@ grow = [
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
   [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
 ]
 
 [[piece]]

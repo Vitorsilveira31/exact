@@ -227,6 +227,17 @@ fn seeded_the_page_acts_on_every_value_and_a_shown_frame_brings_none() {
     }
 }
 
+#[test]
+fn seeded_the_action_after_an_answer_can_bring_the_window_back() {
+    let data = tempfile::tempdir().unwrap();
+    let mut page = open(data.path());
+    page.says(" of 1, 0 stops");
+    page.display.host.take_window();
+    click(&mut page.display, "read");
+    page.says("Process 7");
+    assert_eq!(page.display.host.take_window(), Some(true));
+}
+
 /// No window of a test is in front, so a call that did not ask again would say "In front".
 #[test]
 fn seeded_each_call_asks_whether_the_app_is_in_front() {

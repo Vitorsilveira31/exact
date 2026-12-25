@@ -98,6 +98,7 @@ web-pictures = ["reads", "picture-preview"]
 modules = [
     "display/services",
     "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_Graphics_GdiPlus",
     "windows-sys/Win32_Globalization",
     "windows-sys/Win32_Media_Audio",
     "windows-sys/Win32_Media_Multimedia",

@@ -109,6 +109,7 @@ object AndroidHybridRegressionTest {
         testPickerButtons { emptyScene().bytes() }
         testSelectMenus { emptyScene().bytes() }
         testToggles()
+        testSliders()
         testListReveals { emptyScene() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()

@@ -1,6 +1,7 @@
 component App:
   state day = "2026-03-04"
   state clock = "10:00"
+  state note = ""
   state locked = true
   task lock when clock == "11:00":
     after(1000, fix)
@@ -10,6 +11,7 @@ component App:
     locked = true
   view:
     column padding=80 gap=20:
+      input bind=note aria-label="Note"
       input type="date" bind=day readonly=locked aria-label="Day"
       input type="time" bind=clock readonly=locked aria-label="Clock"
       button press=unlock:

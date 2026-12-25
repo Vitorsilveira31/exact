@@ -379,7 +379,7 @@ fn styled_answers(text: &DriverText, reference: &str) -> Vec<(LeafMetrics, LeafM
     let source = Rc::new(RefCell::new(TextSource::default()));
     let mut answers = Vec::new();
     for rows in typographies() {
-        let asked = Rc::new(Cell::new(0));
+        let asked = Rc::default();
         let leaf = CoreLeaf::new(LayoutKind::Text, text.clone(), font, source.clone(), asked);
         let leaf = crate::leaf::styled(leaf, rows);
         let monospace = MONOSPACE.0;
