@@ -126,14 +126,8 @@ impl<'p> Mounts<'p, { u32::MAX }> {
     }
 
     /// Whether one mount reaches the page through allowed nodes, including the site itself.
-    pub fn can_mount_through(&self, site: NodesId, allowed: impl Fn(NodesRow) -> bool) -> bool {
-        self.walk(
-            Some(site),
-            None,
-            None,
-            |id, _, _| !allowed(self.plan.node(id)),
-            None,
-        )
+    pub fn can_mount_through(&self, site: NodesId, allowed: impl Fn(NodesId) -> bool) -> bool {
+        self.walk(Some(site), None, None, |id, _, _| !allowed(id), None)
     }
 
     /// A declaration can reach the same ancestor through a different parent.

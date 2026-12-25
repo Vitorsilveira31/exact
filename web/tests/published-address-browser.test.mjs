@@ -1,5 +1,5 @@
 import {expect} from 'bun:test';
-import {publishedPages} from './support/published-pages.mjs';
+import {prose, publishedPages} from './support/published-pages.mjs';
 
 const {published} = publishedPages();
 
@@ -86,4 +86,48 @@ component App:
   await page.reload();
   await page.getByText('Under home', {exact: true}).waitFor();
   expect(await page.getByTestId('page').innerText()).toBe('Under home\nMore');
+});
+
+// An element that is drawn again loses what a person scrolled or selected before the script ran.
+published('a page opened as it was built keeps every element', 'address-kept', `routes nav:
+  home "/"
+  other "/other" render=request
+  notfound render=build
+component App:
+  state total = 0
+  action count:
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  task timer when true:
+    after(300, count)
+  view:
+    column testId="page" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Card()
+        text fragment(top(nav))
+${prose}
+      if top(nav).name == "other":
+        Card()
+        text \`Count \${total} \${searchParam(top(nav), "q")}\`
+${prose}
+component Card:
+  view:
+    column height=40 overflow-y="auto":
+      text "Card" height=80
+`, '/', async page => {
+  await page.addInitScript(() => {
+    const parsed = new MutationObserver(records => {
+      const nodes = records.flatMap(({addedNodes}) => [...addedNodes]);
+      for (const node of nodes) node.built = true;
+      // The parser has reached the script after the view, which has not run yet.
+      if (nodes.some(node => node.localName === 'script' && node.previousElementSibling?.matches('[data-testid=page]'))) parsed.disconnect();
+    });
+    parsed.observe(document, {childList: true, subtree: true});
+  });
+  await page.reload();
+  await page.getByText('Card', {exact: true}).waitFor();
+  expect(await page.getByTestId('page').evaluate(view =>
+    [...view.querySelectorAll('*')].filter(node => !node.built).map(node => node.textContent))).toEqual([]);
 });

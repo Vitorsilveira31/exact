@@ -904,6 +904,7 @@ open class ExactActivity : AudioActivity() {
         // Pre-API 33 devices rely on onBackPressed(); only intercept when the active stack can
         // actually pop or dismiss a modal, otherwise delegate to super so users exit cleanly.
         if (::dialogHost.isInitialized && dialogHost.hasOpenDialog()) return
+        if (TEXT_SELECTION && scene.endSelection(canvasView)) return
         if (!shouldInterceptBack(scene.predictiveBackEnabled())) {
             super.onBackPressed()
             return

@@ -219,7 +219,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         style(n, id)
             .as_ref()
             .and_then(Value::as_str)
-            .is_some_and(|v| values.contains(&v))
+            .is_some_and(|v| {
+                values
+                    .iter()
+                    .any(|word| v.trim().eq_ignore_ascii_case(word))
+            })
     };
     let allows = |n: &NodesRow, id, values: &[&str]| !has_style(n, id) || one_of(n, id, values);
     let in_flow = |n: &NodesRow| {
@@ -307,7 +311,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 && !any_style(&owner, &[OverflowY, OverflowX])
                 && [Height, MaxHeight, FlexBasis]
                     .into_iter()
-                    .all(|s| allows(&owner, s, &["auto", "none"])))
+                    .all(|s| allows(&owner, s, &content)))
             .then_some(())?;
         }
     }

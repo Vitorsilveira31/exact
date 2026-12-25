@@ -94,7 +94,7 @@ Because Exact is in active bring-up, security controls fall into three distinct 
 
 ### Web CSP today vs. planned (`web/src/chunk_policy.rs`)
 
-- Both document builders in `web/src/chunk_policy.rs` name each inline script by SHA-256 hash and set `object-src 'none'`, `base-uri 'none'`, and `frame-ancestors 'self'`. Split publications emit `worker-src 'none'`; live Markdown reader builds emit `worker-src 'self'` (when a web source worker is declared) or `worker-src 'none'`, plus `'wasm-unsafe-eval'`.
+- Both document builders in `web/src/chunk_policy.rs` name each inline script by SHA-256 hash and set `object-src 'none'`, `base-uri 'none'`, and `frame-ancestors 'self'`. Publications emit `worker-src 'none'`, or `worker-src 'self'` when the app registers for push, a `local/*` module imports `exact:modules`, or a live Markdown reader declares a web source worker. Reader builds add `'wasm-unsafe-eval'`.
 - The `worker-src blob:` (`links_verified_workers`) branch and `build_document_csp_with_connect` (explicit connection origins) exist in `web/src/chunk_policy.rs` and are unit-tested, awaiting production wiring. Deriving `connect-src`, `default-src`, and `Permissions-Policy` from grants is planned.
 - An app can list exact origins for `script-src`, `connect-src`, and `img-src` in [`host.web.csp`](contract/reference/APP-JSON.md#add-tags-to-every-page) in `app.json`. The build also adds the origin of each remote script in `host.web.head` to `script-src`.
 - The policy omits `connect-src` and `img-src` until the app lists an origin for them. Each then allows only `'self'` and the listed origins, plus `data:` for images.

@@ -575,7 +575,7 @@ internal class CanvasPrimitives(
         return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
     }
 
-    private fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
+    fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
         if (node.singleLineState == 0) {
             val text = node.text
             node.singleLineState = 2
@@ -595,37 +595,45 @@ internal class CanvasPrimitives(
         if (node.singleLineState != 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
             if (fitsLine(node, drawPaint, wPx)) {
-                val tw = node.singleLineWidthPx
-                val tx = when (node.textAlign) {
-                    1 -> ((wPx - tw) * 0.5f).coerceAtLeast(0f)
-                    2 -> (wPx - tw).coerceAtLeast(0f)
-                    else -> 0f
-                }
-                val ascent = drawPaint.ascent()
-                val lineHeight = drawnLine(node, drawPaint)
-                val shiftPx = if (lineHeight.isFinite() && lineHeight > 0f) {
-                    lineLeadingShiftPx(ascent, drawPaint.descent(), lineHeight * density)
-                } else {
-                    0f
-                }
-                canvas.drawText(node.text, tx, -ascent + shiftPx, drawPaint)
+                canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
                 return
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        val lp = layout.paint as LabelPaint
-        val lineHeight = drawnLine(node, lp)
-        if (lineHeight.isFinite() && lineHeight > 0f) {
-            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), lineHeight * density)
-            if (shiftPx != 0f) {
-                val save = canvas.save()
-                canvas.translate(0f, shiftPx)
-                layout.draw(canvas)
-                canvas.restoreToCount(save)
-                return
-            }
+        val shiftPx = leading(node, layout.paint as LabelPaint)
+        if (shiftPx != 0f) {
+            val save = canvas.save()
+            canvas.translate(0f, shiftPx)
+            layout.draw(canvas)
+            canvas.restoreToCount(save)
+            return
         }
         layout.draw(canvas)
+    }
+
+    /** The lines that [drawTextFast] shows. [at] receives where they begin in the box of the text. */
+    inline fun linesOf(node: SceneNode, fallbackInk: Int, at: (Float, Float) -> Unit): StaticLayout {
+        val edges = node.fieldHints
+        val box = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
+        val color = if (node.hasTextColor) node.textColor else fallbackInk
+        val single = node.singleLineState == 1 ||
+            node.singleLineState == 0 && fitsLine(node, measurer.drawPaintFor(node, color), box)
+        // A pixel more keeps a single line from wrapping. The layout can put it at either end of this width.
+        val layout = obtainLayout(node, if (single) node.singleLineWidthPx + 1f else box, color) { node.text }
+        at(if (single) lineLeft(node, box) - layout.getLineLeft(0) else 0f, leading(node, layout.paint as LabelPaint))
+        return layout
+    }
+
+    fun lineLeft(node: SceneNode, wPx: Float): Float = when (node.textAlign) {
+        1 -> ((wPx - node.singleLineWidthPx) * 0.5f).coerceAtLeast(0f)
+        2 -> (wPx - node.singleLineWidthPx).coerceAtLeast(0f)
+        else -> 0f
+    }
+
+    fun leading(node: SceneNode, paint: LabelPaint): Float {
+        val lineHeight = drawnLine(node, paint)
+        if (!lineHeight.isFinite() || lineHeight <= 0f) return 0f
+        return lineLeadingShiftPx(paint.ascent(), paint.descent(), lineHeight * density)
     }
 
     private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =

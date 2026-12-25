@@ -227,7 +227,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
         let base = host_inherits(h);
         let listed =
             list(&k["presented"]).iter().any(|p| s(p) == name || base.is_some_and(|b| s(p) == b));
-        listed && !(name == "appkit" && k["uikit_only"] == true)
+        listed
     };
     let appkit = hosts.iter().find(|h| s(h) == "appkit").unwrap();
     let appkit_kinds = kinds

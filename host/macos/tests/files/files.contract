@@ -1,0 +1,37 @@
+routes nav:
+  home "/"
+  beside "/beside" window=new
+
+component App:
+  state log = ""
+  state paths: string[] = []
+  state many = true
+  state shown = true
+  action preview(files: Picked[]):
+    log = `${log}[${files.map(f => f.name).join(",")}`
+  action picked(files: Picked[]):
+    log = log + files.map(f => ` ${f.type} ${f.size}`).join("") + "]"
+    paths = files.map(f => f.path)
+  action cancelled:
+    log = log + "[cancel]"
+  action single:
+    many = false
+  action toggle:
+    shown = !shown
+  action second:
+    openWindow(path("beside"))
+  view:
+    column gap=8 padding=20:
+      if shown:
+        input type="file" accept=".txt,image/png" multiple=many input=preview change=picked cancel=cancelled aria-label="Attach" testId="attach"
+      input type="file" aria-label="Unheard" testId="unheard"
+      button "Single" press=single testId="single"
+      button "Toggle" press=toggle testId="toggle"
+      button "Second" press=second testId="second"
+      text log testId="log"
+      for path in paths key=path:
+        text path testId=`file ${path}`
+      list virtualized=true listStyle="none" width=320 height=60 estimated-item-height=20:
+        for word in ["one", "two"] key=word:
+          li:
+            text word

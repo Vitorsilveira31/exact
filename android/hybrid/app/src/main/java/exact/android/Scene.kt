@@ -41,6 +41,8 @@ const val FLAG_LAYOUT_RTL = 1 shl 18
 const val FLAG_FIELD_MULTILINE = 1 shl 19
 /** On a box: a `label`. */
 const val FLAG_TOGGLE_LABEL = FLAG_FIELD_MULTILINE
+/** On a text: a long press selects a word of it. */
+const val FLAG_SELECTABLE = FLAG_FIELD_LITERAL
 /** On a scroller: its drag hides the software keyboard, or takes it along. */
 const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
@@ -117,7 +119,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : SliderOwner() {
+class SceneState : SelectionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()

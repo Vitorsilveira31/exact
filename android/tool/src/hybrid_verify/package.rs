@@ -240,7 +240,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BoxShadowStubKt HitSlopStubKt PressFeedbackStubKt TapPositionsStubKt
         PressDetailStubKt ExactExternalLinkStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt
         ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt

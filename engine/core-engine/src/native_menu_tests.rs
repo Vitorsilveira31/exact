@@ -41,28 +41,16 @@ component App:
             let mut host = Host::new(&wire);
             let opened = host.apply(&Op::Open("/"));
             let taken = host.apply(&Op::Present);
-            if legal {
-                assert!(
-                    taken.starts_with("taken"),
-                    "{fixture}, reversed {reversed}: {opened}, {taken}"
-                );
-                let button = host.node("open");
-                let menu = host.node("menu");
-                assert!(host.scene.row::<exact_scene::ChromeItem>(button).is_some());
-                assert_eq!(
-                    host.scene
-                        .row::<exact_scene::Invocation>(button)
-                        .unwrap()
-                        .0
-                        .target,
-                    menu
-                );
-            } else {
-                assert!(
-                    format!("{opened}, {taken}").contains(super::POPOVER_ERR),
-                    "{fixture}, reversed {reversed}: {opened}, {taken}"
-                );
-            }
+            assert!(
+                taken.starts_with("taken"),
+                "{fixture}, reversed {reversed}: {opened}, {taken}"
+            );
+            let (button, menu) = (host.node("open"), host.node("menu"));
+            // UIKit has no bar for some headers. Their button opens the menu from the page.
+            let in_bar = host.scene.row::<exact_scene::ChromeItem>(button).is_some();
+            assert_eq!(in_bar, legal, "{fixture}, reversed {reversed}");
+            let invocation = host.scene.row::<exact_scene::Invocation>(button).unwrap().0;
+            assert_eq!(invocation.target, menu);
         }
     };
     let (root, route) = menu.split_once("key=e.id:\n").unwrap();
@@ -487,12 +475,20 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
               text a
       text picked testId="picked"
 "#;
-    for invalid in [
+    for shared in [
         source.replace(
             "        button popovertarget=",
             "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
         ),
         source.replace("        column id=", "      row:\n        column id="),
+        source.replace(
+            "role=\"menuitemradio\"",
+            "appearance=\"none\" role=\"menuitemradio\"",
+        ),
+    ] {
+        page_menu_routes_the_choice(&shared);
+    }
+    for invalid in [
         source.replace("action=\"hide\"", "action=\"show\""),
         source.replace(
             "testId=\"open\"",
@@ -777,4 +773,145 @@ fn an_open_row_menu_follows_its_row() {
     assert!(host.apply(&Op::Present).starts_with("taken"));
     assert_eq!(opens(&host), None);
     assert_eq!(choose(&mut host), (false, "saved=B".into()));
+}
+
+/// Two pages in a stack with rows and a button for one menu, which `menu` places.
+fn shared_menu_app(menu: &str) -> String {
+    let column = r#"column id="rows" popover="auto" role="menu" testId="menu""#;
+    let choice = r#"button press=choose popovertarget="rows" popovertargetaction="hide""#;
+    let (inside, around) = match menu {
+        "inside" => (format!("          {column}:\n"), String::new()),
+        _ => (String::new(), format!("      {column}:\n")),
+    };
+    let body = |indent: &str| {
+        format!(
+            "{indent}{choice} testId=\"pick\":\n{indent}  text `Pick ${{aimed}}`\n\
+             {indent}column role=\"group\" aria-label=\"More\":\n{indent}  {choice}:\n{indent}    text \"Other\"\n"
+        )
+    };
+    let inside = if inside.is_empty() {
+        inside
+    } else {
+        inside + &body("            ")
+    };
+    let around = if around.is_empty() {
+        around
+    } else {
+        around + &body("        ")
+    };
+    format!(
+        r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = ""
+  state items: string[] = []
+  action aim(value: string):
+    aimed = value
+  action choose:
+    aimed = `${{aimed}} chosen`
+  action fill:
+    items = ["First", "Second"]
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          for item in items key=item:
+            link href="/detail" contextmenu=aim(item) contextPopover="rows" testId=item:
+              text item
+          button "Fill" press=fill testId="fill"
+          if items.length > 0:
+            row:
+              button popovertarget="rows" testId="open":
+                text "Open"
+{inside}{around}"#
+    )
+}
+
+#[test]
+fn rows_and_a_button_share_one_menu_that_waits_for_them() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::{ContextMenu, DialogPart, Invocation};
+    for place in ["inside", "around"] {
+        let source = shared_menu_app(place);
+        let plan = contract::compile(&source).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        let empty = h.apply(&Op::Present);
+        assert!(empty.starts_with("taken"), "{place}: {empty}");
+        h.apply(&Op::Press("fill"));
+        let filled = h.apply(&Op::Present);
+        assert!(filled.starts_with("taken"), "{place}: {filled}");
+        let (menu, pick) = (h.node("menu"), h.node("pick"));
+        for name in ["First", "Second"] {
+            let link = h.node(name);
+            assert_eq!(h.scene.row::<ContextMenu>(link).unwrap().0.target, menu);
+        }
+        let open = h.node("open");
+        assert_eq!(h.scene.row::<Invocation>(open).unwrap().0.target, menu);
+        let part = h.scene.row::<DialogPart>(pick).unwrap().0;
+        assert_eq!((part.owner, part.part), (menu, 4));
+        // Two menus of that name in one entry leave the rows without a certain target.
+        let second = r#"column id="rows" popover="auto" role="menu":"#;
+        let twice = source.replace(
+            "          button \"Fill\"",
+            &format!("          for n in [1, 2] key=n:\n            {second}\n              button press=choose popovertarget=\"rows\" popovertargetaction=\"hide\":\n                text \"Pick\"\n          button \"Fill\""),
+        );
+        let plan = contract::compile(&twice).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        h.apply(&Op::Press("fill"));
+        let refused = h.apply(&Op::Present);
+        assert!(refused.contains(super::POPOVER_ERR), "{place}: {refused}");
+    }
+}
+
+#[test]
+fn a_bar_button_opens_the_menu_in_its_own_box() {
+    use crate::failure_tests::{Host, Op};
+    let pair = |name: &str, pad: &str| {
+        format!(
+            r#"{pad}button "{name}" popovertarget="choices" testId="open {name}"
+{pad}column id="choices" popover="auto" role="menu" testId="menu {name}":
+{pad}  button "Pick" press=pick popovertarget="choices" popovertargetaction="hide"
+"#
+        )
+    };
+    let bar = pair("Bar", "              ");
+    // The other menu is in a box of the page, or beside the header.
+    for page in [
+        format!("          column:\n{}", pair("Page", "            ")),
+        pair("Page", "          "),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state last = ""
+  action pick:
+    last = "picked"
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 "Title"
+            row:
+{bar}{page}          text last
+"#
+        );
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{taken}\n{source}");
+        for name in ["Bar", "Page"] {
+            let button = h.node(&format!("open {name}"));
+            let bar = h.scene.row::<exact_scene::ChromeItem>(button).is_some();
+            assert_eq!(bar, name == "Bar");
+            let invocation = h.scene.row::<exact_scene::Invocation>(button).unwrap().0;
+            let menu = h.node(&format!("menu {name}"));
+            assert_eq!(invocation.target, menu, "{name}\n{source}");
+        }
+    }
 }

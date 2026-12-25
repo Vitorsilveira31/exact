@@ -130,6 +130,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_android_selection)
+        && exact_core_plan::uses_text_selection(plan)
+    {
+        "user-select=\"text\" requires --cfg exact_android_selection"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

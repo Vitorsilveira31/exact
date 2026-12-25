@@ -23,6 +23,9 @@ impl<'a> Context<'a> {
 
     /// The package owns this directory. Merely resolving the path creates no files.
     pub fn data_dir(&self) -> Result<&Path, String> {
+        if self.data_dir.as_os_str().is_empty() {
+            return Err("this session has no folder for the app's data".into());
+        }
         Ok(self.data_dir)
     }
 

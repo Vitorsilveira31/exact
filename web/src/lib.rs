@@ -200,6 +200,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
@@ -1046,6 +1047,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
+            plan.facts.modules.local_workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
@@ -1171,7 +1173,7 @@ fn prepare_inner(
                 &import_map,
                 false,
                 false,
-                false,
+                plan.facts.modules.local_workers,
                 &collected.head_sources,
             )
             .map_err(input_error("Check host.web.head in app.json"))?,
@@ -1182,6 +1184,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
+        local_workers: plan.facts.modules.local_workers,
         regions: census.regions.clone(),
         reader_policies: if reader {
             let docs = document_files.into_iter().collect::<Vec<_>>();

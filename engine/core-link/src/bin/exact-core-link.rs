@@ -65,6 +65,7 @@ const QUERIES: &[&str] = &[
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
+    "--has-text-selection",
     "--has-tier2",
     "--has-toggles",
     "--has-transforms",
@@ -146,6 +147,7 @@ fn main() {
                 "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),
                 "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
                 "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
+                "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
                 "--material-sp" => {

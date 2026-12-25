@@ -549,7 +549,7 @@ On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywo
 
 A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
 
-For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller with `max-height="max-content"` can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
+For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller sized by one of them, in `height` or `max-height`, can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
 
 ## Calculated sizes, padding and offsets
 

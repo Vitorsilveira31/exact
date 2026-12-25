@@ -530,3 +530,168 @@ fn an_action_can_cancel_the_press_of_a_modules_view() {
     );
     assert!(!plain.contains("preventDefault(){}"));
 }
+
+/// Builds an app whose provider and `modules/web` hold these sources.
+fn viewer(root: &Path, provider: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let app = root.join("app");
+    for dir in ["modules/viewer/web", "modules/web/data"] {
+        fs::create_dir_all(app.join(dir)).unwrap();
+    }
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"test.viewer","name":"Viewer"},"packages":["local/viewer"]}"#,
+        ),
+        (
+            "app.contract",
+            "use viewer-view from \"local/viewer\"\ncomponent App:\n  view:\n    viewer-view height=60\n",
+        ),
+        (
+            "modules/viewer/module.contract",
+            "module:\n  view viewer-view:\n    prop label: string = \"\"\n",
+        ),
+        ("modules/viewer/web/index.mjs", provider),
+    ]
+    .iter()
+    .chain(files)
+    {
+        fs::write(app.join(name), text).unwrap();
+    }
+    app
+}
+
+fn provider(out: &Path) -> (String, String) {
+    let dir = out.join("exact-pkg/local/viewer");
+    let [file] = &*fs::read_dir(dir).unwrap().collect::<Vec<_>>() else {
+        panic!("one provider");
+    };
+    let path = file.as_ref().unwrap().path();
+    (
+        path.file_name().unwrap().to_str().unwrap().to_owned(),
+        fs::read_to_string(path).unwrap(),
+    )
+}
+
+const VIEWER: &str = r#"import { moduleURL as address } from "exact:modules";
+const model = () => address(`data/model.bin`);
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    this.worker = new Worker(address("worker.mjs"), {type: "module"});
+    element.title = model();
+  }
+}}};
+"#;
+
+#[test]
+fn a_provider_addresses_the_files_of_modules_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [
+        ("modules/web/worker.mjs", "postMessage(1);"),
+        ("modules/web/data/model.bin", "one"),
+    ];
+    let app = viewer(tmp.path(), VIEWER, &files);
+    let build = |name: &str| {
+        let out = tmp.path().join(name);
+        crate::tests::publish(&app, &out);
+        let worker = crate::tests::addressed(&out, "exact-app-modules/*/worker.mjs").unwrap();
+        let directory = worker.parent().unwrap();
+        assert!(directory.join("data/model.bin").is_file());
+        assert!(!out.join("exact-app-modules/worker.mjs").exists());
+        let (file, script) = provider(&out);
+        let digest = directory.file_name().unwrap().to_str().unwrap();
+        assert!(script.contains(&format!("\"../../../exact-app-modules/{digest}/\"")));
+        (file, script)
+    };
+    let first = build("first");
+    // The bundler works in a new directory each time, which the script must not name.
+    assert_eq!(first, build("again"));
+    fs::write(app.join("modules/web/data/model.bin"), "two").unwrap();
+    assert_ne!(first.0, build("second").0);
+
+    // With an entry that the page loads, the provider and the page share one directory.
+    fs::write(app.join("modules/web/index.mjs"), "export const abi = 1;").unwrap();
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let manifest = manifest.replace("\"packages\"", "\"modules\":[],\"packages\"");
+    fs::write(app.join("app.json"), manifest).unwrap();
+    build("entry");
+    let directories = fs::read_dir(tmp.path().join("entry/exact-app-modules")).unwrap();
+    assert_eq!(directories.count(), 1);
+}
+
+#[test]
+fn a_provider_that_names_no_file_of_modules_web_is_refused() {
+    let refusal = |call: &str, files: &[(&str, &str)]| {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = viewer(tmp.path(), &VIEWER.replace("\"worker.mjs\"", call), files);
+        let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+        assert_ne!(result.exit_code, 0);
+        format!("{:?}", result.findings)
+    };
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    for name in ["work.mjs", "../viewer/web/index.mjs"] {
+        let why = refusal(&format!("'{name}'"), &files);
+        assert!(why.contains(name), "{why}");
+        assert!(why.contains("modules/viewer/web/index.mjs"), "{why}");
+        assert!(why.contains("data/model.bin, worker.mjs"), "{why}");
+    }
+    let why = refusal("\"worker.mjs\"", &[]);
+    assert!(why.contains("has no files"), "{why}");
+}
+
+#[test]
+fn a_namespace_import_of_module_addresses_is_checked_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"import * as files from "exact:modules";
+export const kept = Object.keys(files);
+export const model = files.moduleURL("data/missing.bin");
+export const roster = {"viewer-view": {view: class {}}};
+"#;
+    let app = viewer(tmp.path(), source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    assert_ne!(result.exit_code, 0);
+    let why = format!("{:?}", result.findings);
+    assert!(why.contains("data/missing.bin"), "{why}");
+}
+
+#[test]
+fn only_the_helper_receives_the_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = format!("{VIEWER}globalThis.note = \"__EXACT_APP_MODULES__\";\n");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    let (_, script) = provider(&out);
+    assert!(script.contains("\"__EXACT_APP_MODULES__\""), "{script}");
+    assert_eq!(script.matches("exact-app-modules/").count(), 1, "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+
+    let source = source.replace(
+        "const model",
+        "const late = () => import(\"exact:modules\");\nconst model",
+    );
+    fs::write(app.join("modules/viewer/web/index.mjs"), source).unwrap();
+    let late = tmp.path().join("late");
+    crate::tests::publish(&app, &late);
+    let (_, script) = provider(&late);
+    assert!(script.contains("init_modules"), "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+}
+
+#[test]
+fn a_provider_without_module_addresses_publishes_none_of_modules_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "export const roster = {\"viewer-view\": {view: class {}}};\n";
+    let app = viewer(tmp.path(), source, &[("modules/web/worker.mjs", "")]);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    assert!(!out.join("exact-app-modules").exists());
+    let (_, script) = provider(&out);
+    assert!(!script.contains("exact-app-modules") && !script.contains("moduleURL"));
+}

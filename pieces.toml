@@ -650,6 +650,8 @@ grow = [
   [96, "A page can hold a details whose state the app owns: a press on its summary runs the app's action, also when that press is the one that starts the page's script."],
   [17, "A page opened or reloaded at an address with a query, or below other visits, shows the arm its address chooses and no element of the arm it was built with."],
   [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
+  [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
+  [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
 ]
 
 [[piece]]
@@ -868,6 +870,7 @@ grow = [
   [4, "An app with sign-in is checked and built from source on iOS, and a named prebuilt host is refused with the reason."],
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
+  [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
   [1, "The check of an Android app names the elements that can have a player event."],
 ]
 
@@ -2073,6 +2076,8 @@ grow = [
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
+  [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
+  [8, "The window can name the folder of a copy before the copy starts, so that an unfinished one is removed too."],
 ]
 
 [[piece]]
@@ -3196,6 +3201,10 @@ grow = [
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [43, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [41, "One menu can serve every row of a list and any number of buttons. The engine finds the menu of an opener beside it, in its page or around the pages, by an index."],
+  [8, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
+  [8, "A macOS Origin app names the file input that it cannot serve."],
+  [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [17, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
 ]
 
@@ -4483,6 +4492,7 @@ grow = [
   [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
+  [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
 ]
 
 [[piece]]
@@ -4656,6 +4666,7 @@ grow = [
   [24, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
 ]
 
@@ -5555,6 +5566,7 @@ grow = [
   [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
   [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
 ]
 
 [[piece]]
@@ -6194,6 +6206,7 @@ grow = [
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
+  [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
 ]
 
 [[piece]]

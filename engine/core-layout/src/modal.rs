@@ -72,8 +72,8 @@ impl CoreLayoutDriver {
                     out.margin[side] = LengthValue::Px(0.);
                 }
             }
-            if out.size[axis] == LengthValue::Auto && !out.max_size[axis].is_intrinsic_keyword() {
-                let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
+            if out.size[axis] == LengthValue::Auto {
+                let edges = if out.box_sizing == BoxSizing::ContentBox {
                     pad_and_edges(&out.padding, out.border, Some(width), calc)
                         .map_err(|_| CoreFault::OutOfBounds)?
                         .1[axis]
@@ -81,9 +81,19 @@ impl CoreLayoutDriver {
                     LayoutUnit::ZERO
                 };
                 let limit = (basis - edges).max(LayoutUnit::ZERO);
-                let own = resolve_length(out.max_size[axis], Some(basis), calc)
-                    .map_err(|_| CoreFault::OutOfBounds)?
-                    .unwrap_or(limit);
+                let own = if out.max_size[axis].is_intrinsic_keyword() {
+                    // An automatic width is already at most its max-content width, and an
+                    // automatic height is its content's. Only min-content is a smaller limit.
+                    if axis == 0 && out.max_size[0] == LengthValue::Keyword(SizeKeyword::MinContent)
+                    {
+                        out.size[0] = out.max_size[0];
+                    }
+                    limit
+                } else {
+                    resolve_length(out.max_size[axis], Some(basis), calc)
+                        .map_err(|_| CoreFault::OutOfBounds)?
+                        .unwrap_or(limit)
+                };
                 out.max_size[axis] =
                     LengthValue::Px(own.clamp(LayoutUnit::ZERO, limit).to_f64() as f32);
             }

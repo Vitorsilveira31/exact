@@ -294,6 +294,55 @@ fn seeded_linux_theme_icons_require_the_svg_loader() {
     }
 }
 
+#[test]
+fn seeded_linux_checks_a_shared_rust_provider_without_running_rust() {
+    let check = |declaration: &str, lock: bool| {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            (
+                "app.contract",
+                br#"use read from "local/meter"
+component App:
+  mutation reading as shape string
+  action start:
+    send reading = read()
+  view:
+    button "Read" press=start
+"#,
+            ),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.exact.meter","name":"Meter"},"packages":["local/meter"]}"#,
+            ),
+            ("modules/meter/module.contract", declaration.as_bytes()),
+            (
+                "modules/meter/rust/lib.rs",
+                br#"compile_error!("only a build compiles Rust");"#,
+            ),
+            (
+                "modules/meter/rust/Cargo.toml",
+                b"[package]\nname = \"meter\"\n",
+            ),
+        ];
+        if lock {
+            files.push(("modules/meter/rust/Cargo.lock", b"version = 4\n"));
+        }
+        let (out, dir) = run("exact check linux", &files);
+        assert!(!dir.0.join("target").exists());
+        out.findings
+            .first()
+            .map(|finding| finding.message.to_string())
+    };
+    let read = "module:\n  async read() -> string\n";
+    let refused = check(read, false).unwrap();
+    assert!(refused.contains("Cargo.toml needs a lock"), "{refused}");
+    assert_eq!(check(read, true), None);
+    let refused = check(&read.replace("async", "present"), true).unwrap();
+    assert!(refused.contains("Change `present read`"), "{refused}");
+    assert!(refused.contains("write modules/meter/linux/lib.rs"));
+    let refused = check("module:\n  async read(value: bytes) -> string\n", true).unwrap();
+    assert!(!refused.contains("lib.rs"), "{refused}");
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn seeded_linux_only_links_capture_for_a_selected_camera_provider() {

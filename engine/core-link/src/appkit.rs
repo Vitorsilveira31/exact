@@ -137,6 +137,14 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     );
     if is_origin {
         report(
+            exact_core_plan::file_inputs(plan)
+                .map(AdmissionSite::Node)
+                .collect(),
+            "host.macos.unpresented-control.file",
+            "a macOS Origin app cannot hand picked files to its server",
+            "Remove the file input from the macOS view.",
+        );
+        report(
             crate::video_control_sites(plan).collect(),
             "host.macos.video-controls",
             "macOS Origin products do not yet present native video playback controls (`controls`)",

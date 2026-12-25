@@ -29,6 +29,14 @@ public class RectF {
         right = r;
         bottom = b;
     }
+    public void set(RectF r) { set(r.left, r.top, r.right, r.bottom); }
+    public void setEmpty() { set(0, 0, 0, 0); }
+    public boolean isEmpty() { return left >= right || top >= bottom; }
+    public boolean intersect(RectF r) {
+        if (left >= r.right || right <= r.left || top >= r.bottom || bottom <= r.top) return false;
+        set(Math.max(left, r.left), Math.max(top, r.top), Math.min(right, r.right), Math.min(bottom, r.bottom));
+        return true;
+    }
     public void roundOut(Rect result) {
         result.set((int) Math.floor(left), (int) Math.floor(top), (int) Math.ceil(right), (int) Math.ceil(bottom));
     }

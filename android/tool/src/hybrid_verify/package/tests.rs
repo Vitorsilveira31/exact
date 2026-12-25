@@ -921,6 +921,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        (r#"text "Price" user-select="text""#, false),
         (PARAGRAPH, false),
     ] {
         let features = Features::for_plan(&hello_plan(dir.path(), body));
@@ -933,6 +934,16 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let selects = body.contains("user-select");
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_selection"),
+            selects,
+            "{body}"
+        );
+        assert_eq!(has("TextSelection.kt"), selects, "{body}");
+        assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
     }
 }
 

@@ -409,8 +409,14 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
                 "(sender?.draggingSource as? LinkSource)?.localTransfer", "nil";
         }
     }
-    swift_sources!(swift; selected.file_drops => [
+    swift_sources!(swift; selected.imports_files() => [
         include_str!("../../../apple/scene/PickedFiles.swift"),
+        include_str!("../swift/ImportedFiles.swift")
+    ] else r#"struct MacImportedFiles {
+  @inline(__always) func close() {}
+}
+"#);
+    swift_sources!(swift; selected.file_drops => [
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}

@@ -190,7 +190,7 @@ fn intrinsic_bounds_match_chrome_and_follow_state() {
 }
 
 #[test]
-fn intrinsic_maxima_on_automatic_top_layer_boxes() {
+fn intrinsic_maxima_keep_automatic_top_layer_boxes_in_the_viewport() {
     let plan = compile(
         r#"component App:
   view:
@@ -200,6 +200,17 @@ fn intrinsic_maxima_on_automatic_top_layer_boxes() {
         row flex-wrap="wrap" gap=8:
           view width=80 height=37
           view width=120 height=37
+      button "Wide" popovertarget="wide"
+      column id="wide" popover="manual" max-width="max-content" max-height="fit-content" testId="wide":
+        row flex-wrap="wrap":
+          for i in range(5) key=i:
+            view width=120 height=200 flex-shrink=0
+      button "Solid" popovertarget="solid"
+      column id="solid" popover="manual" max-width="min-content" max-height="max-content" testId="solid":
+        view width=500 height=920 flex-shrink=0
+      button "Padded" popovertarget="padded"
+      column id="padded" popover="manual" padding=16 max-width="min-content" max-height="max-content" testId="padded":
+        view width=500 height=920 flex-shrink=0
       button "Open" command="show-modal" commandfor="sheet"
       dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
         column height=920
@@ -209,9 +220,16 @@ fn intrinsic_maxima_on_automatic_top_layer_boxes() {
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
-    let (_, _, w, h) = node_frame(&mut engine, &scene, "panel");
-    let height = node_frame(&mut engine, &scene, "sheet").3;
-    assert_eq!((w, h, height), (120., 82., 920.));
+    for (id, size) in [
+        ("panel", (120., 82.)),
+        ("wide", (390., 400.)),
+        ("solid", (390., 844.)),
+        ("padded", (390., 844.)),
+        ("sheet", (200., 844.)),
+    ] {
+        let (_, _, width, height) = node_frame(&mut engine, &scene, id);
+        assert_eq!((width, height), size, "{id}");
+    }
 }
 
 #[test]

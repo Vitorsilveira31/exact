@@ -595,7 +595,8 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &
 
 /// A document is built for its path. Its query, its fragment and the visits below it are known only
 /// in the browser, and can choose another arm of an `if`. An element is then adopted only by a row
-/// of the view line that wrote it, and the first patch draws the other rows.
+/// of the view line that wrote it, and the first patch draws the other rows. A sleeping page's
+/// buttons carry no key and are adopted by position (`tx_lazy`).
 pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked<String> {
     const TAG: &str = "cursor.localName!==row.tag";
     const TAKE: &str = "node.dataset.k=row.key;";
@@ -604,11 +605,12 @@ pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked
     } else {
         let differs = pick(development, "hostAdoptionAgrees=false;");
         let check =
-            format!("if(adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
+            format!("if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
         adoption.patch(TAKE, &format!("{check}{TAKE}"))?;
     }
-    // A key is its line's number, and then the keys of the rows and visits around it.
-    adoption.push_str("function adoptSite(key){return /^[^[r]*/.exec(key)[0];}");
+    // A key is its line's number, and then the keys of the rows, visits and components around it. The
+    // document and the script can write that rest differently: `n19[["u",0]]` and `n19:u0`.
+    adoption.push_str(r"function adoptSite(key){return /^\w?\d*-?\d*/.exec(key)[0];}");
     Ok(adoption)
 }
 

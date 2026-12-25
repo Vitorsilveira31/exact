@@ -1,0 +1,12 @@
+check = "cargo test -p exact-web-routes-check -- routes_notes_hostless_emitted routes_publication_awaits_named_lowering routes_check_stays tabs::routes_tabs_script_cost links::routed_"
+measured_ms = 2009
+budget_ms = 4100
+readings_ms = [2009, 1835, 1906, 1835, 1918]
+
+gate = true
+
+package = "exact-web-routes-check"
+
+paths = ["web/src", "web/Cargo.toml", "web/build.rs", "web/ratchets/history_restoration.toml", "web/ratchets/routed_input_pages.toml", "web/ratchets/routed_state.toml", "web/ratchets/routes_source.toml", "web/ratchets/tab_focus.toml", "web/ratchets/tabs.toml", "web/tests/notes-bytes", "web/tests/routes-awaited", "web/tests/routes-bytes", "web/tests/routes-disagreements.json", "web/tests/routes-tabs-awaited.json", "web/tests/support/records.rs", "web/tests/support/routes.rs", "route/src/router.rs", "apps/notes/app.contract", "apps/notes/app.forma", "apps/notes/app.json", "apps/notes/data", "apps/web-fixture/routes", "apps/web-fixture/tabs"]
+
+reason = "The published scripts of the notes, routes and tabs apps keep to their recorded sizes. The emitted history of the notes app agrees with the runner and refuses its seeded faults. web-routes-check runs the other cases hourly."

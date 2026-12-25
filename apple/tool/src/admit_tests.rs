@@ -869,6 +869,8 @@ fn file_picker_selects_only_uikit_and_delivers_a_typed_list() {
 
 #[path = "bar_menu_tests.rs"]
 mod bar_menu;
+#[path = "page_menu_tests.rs"]
+mod page_menu;
 
 #[test]
 fn context_popover_refusal_locates_the_button_even_without_a_menu() {
@@ -1087,64 +1089,6 @@ component App:
         if let Err(errors) = result {
             assert!(errors.iter().any(|e| e.key.as_deref() == Some("start_url")));
         }
-    }
-}
-
-#[test]
-fn page_button_opens_the_menu_beside_it() {
-    let source = r#"component App:
-  state picked = "First"
-  action pick(value: string):
-    picked = value
-  view:
-    main:
-      row:
-        button popovertarget="picker" aria-haspopup="menu" testId="choose":
-          text "Choose"
-        column id="picker" popover="auto" role="menu":
-          view role="separator"
-          for a in ["First", "Second"] key=a:
-            button press=pick(a) popovertarget="picker" popovertargetaction="hide" role="menuitemradio" aria-checked=(a == picked) testId=a:
-              image "symbol:checkmark"
-              text a
-              text "Details"
-      text picked
-"#;
-    let (dir, plan) = compile_ios_plan(source);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    assert!(product_menus(&plan).unwrap());
-    for (from, to) in [
-        (
-            "        button popovertarget=",
-            "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
-        ),
-        ("      row:", "      for n in [1, 2] key=n:"),
-        ("\"picker\"", "\"\""),
-        ("press=pick(a) ", ""),
-        ("action=\"hide\"", "action=\"show\""),
-        ("aria-checked=(a == picked) ", ""),
-        ("popover=\"auto\"", "popover=\"manual\""),
-        (
-            "button popovertarget=",
-            "button press=pick(\"x\") popovertarget=",
-        ),
-        ("text a", "text a\n              text a"),
-        ("text a", "image \"symbol:star\""),
-        (
-            "view role=\"separator\"",
-            "button \"Bad\" role=\"separator\" press=pick(\"x\")",
-        ),
-        (
-            "      text picked",
-            "      column id=\"picker\" popover=\"auto\" role=\"menu\":\n        text \"x\"",
-        ),
-        ("        column id=", "      row:\n        column id="),
-    ] {
-        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
-        assert!(
-            admit_ios_plan(&plan, dir.path(), false).is_err(),
-            "{from} -> {to}"
-        );
     }
 }
 

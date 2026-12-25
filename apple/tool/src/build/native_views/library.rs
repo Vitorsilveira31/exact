@@ -33,6 +33,7 @@ const ENTRY: &str = r#"#[allow(dead_code)]
 mod api;
 #[path = "ModuleSource"]
 mod implementation;
+mod json;
 #[allow(dead_code)]
 mod module;
 mod worker;
@@ -183,6 +184,7 @@ impl Library {
             entry: &ENTRY.replace("ModuleName", module),
             sources: &[
                 ("api.rs", &self.api),
+                ("json.rs", build::JSON),
                 ("module.rs", build::MODULE),
                 ("worker.rs", WORKER),
             ],

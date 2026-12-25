@@ -1403,24 +1403,12 @@ pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
     };
     Some((grow, shrink, basis))
 }
-/// Whether a `flex` bounds its box on the main axis by itself: a positive
-/// grow (it takes the container's free space), or a definite length basis,
-/// zero included (`flex="0 0 0px"` is an empty scrollport, as `height=0`
-/// is). `none`, `initial`, `unset`, `"0"` (grow 0 over a `0%` basis) and
-/// zero grow over `auto`, content or a zero percentage are not. A computed
-/// value is left to the bake's lint.
-pub(crate) fn flex_bounds(value: &Expr) -> bool {
-    let Some((grow, _, basis)) = flex_longhands(value) else {
-        return true;
-    };
-    grow > 0.0 || flex_basis_bounds(&basis)
-}
 /// Whether a literal flex basis is a definite length: not `auto`, a content
 /// keyword or a zero percentage.
 pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
-    let basis = basis.trim();
+    let basis = basis.trim().to_ascii_lowercase();
     let intrinsic = matches!(
-        basis,
+        basis.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     );
     let zero_percent = basis

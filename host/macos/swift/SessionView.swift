@@ -64,6 +64,7 @@ final class SessionView: SessionViewBase {
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
+  let importedFiles = MacImportedFiles()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
@@ -182,6 +183,7 @@ final class SessionView: SessionViewBase {
   func teardownForTermination() {
     retired = true
     fileDrops.close()
+    importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
     retirePointerAndSheets()

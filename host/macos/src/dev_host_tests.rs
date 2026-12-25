@@ -36,6 +36,8 @@ fn the_shared_host_restores_persisted_state() {
         "exact_composition",
         "exact_field_length",
         "exact_date_input",
+        "exact_file_input",
+        "exact_file_cancel",
         "exact_interest",
         "exact_geometry_observers",
     ] {
@@ -45,7 +47,7 @@ fn the_shared_host_restores_persisted_state() {
             "{flag} in {flags}"
         );
     }
-    for ios in ["advisory", "file_", "key_routes", "section_reorder"] {
+    for ios in ["advisory", "key_routes", "section_reorder"] {
         assert!(!flags.contains(&format!("exact_{ios}")), "{flags}");
     }
     assert!(!flags.contains("EXACT_CORE_LINKS"));
