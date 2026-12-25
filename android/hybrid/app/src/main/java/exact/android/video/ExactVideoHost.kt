@@ -640,7 +640,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
-                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId, 0)
                     mp.seekTo(0)
                 }
                 if (!pausedByLifecycle || (BACKGROUND_PLAYBACK && owns(mp))) start(binding, mp)
@@ -655,7 +655,7 @@ internal class ExactVideoHost(
             val dur = mp.duration
             val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
             binding.completed = binding.ended && atEnd(clamped, dur)
-            if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
+            if (PLAYER_REPORTS) reports?.moves(binding.nodeId, clamped)
             mp.seekTo(clamped)
         }
     }
@@ -838,7 +838,7 @@ internal class ExactVideoHost(
             }
             if (seekToMs != null) {
                 binding.completed = binding.ended && atEnd(seekToMs, mp.duration)
-                if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
+                if (PLAYER_REPORTS) reports?.moves(binding.nodeId, seekToMs)
                 mp.seekTo(seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
             }
             if (pausedChanged || (loopChanged && spec.loop)) {
@@ -863,7 +863,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
-                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId)
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId, 0)
                     mp.seekTo(0)
                 }
             }
@@ -1001,7 +1001,7 @@ internal class ExactVideoHost(
                     binding.ended = plan.completed
                     binding.completed = plan.completed && saved?.completed == true
                     if (plan.seekToMs != null) {
-                        if (PLAYER_REPORTS) reports?.moves(binding.nodeId, back = true)
+                        if (PLAYER_REPORTS) reports?.moves(binding.nodeId, plan.seekToMs, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
                     if (plan.shouldStart) {
