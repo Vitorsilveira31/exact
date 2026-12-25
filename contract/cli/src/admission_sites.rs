@@ -353,6 +353,12 @@ impl SourceMap {
             errors.push(Self::return_default_error(target, span));
         }
         if let Some(error) = sites
+            .button_role
+            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))
         {

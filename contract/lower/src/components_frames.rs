@@ -68,8 +68,10 @@ fn framed_placed(a: &Attr) -> bool {
 }
 
 pub(crate) fn native_look(a: &Attr) -> bool {
-    a.name == "-exact-return-presses"
-        || a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
+    matches!(
+        a.name.as_str(),
+        "-exact-return-presses" | crate::menus::BUTTON_ROLE
+    ) || a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
 }
 
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the

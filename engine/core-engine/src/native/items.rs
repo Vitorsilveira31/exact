@@ -103,14 +103,15 @@ impl Navigation {
                 .then(|| (item(SPACE), String::new()));
         }
         let (title, symbol, label) = self.chrome_item_spec(id, sides);
-        if !readout && title.is_empty() && symbol.is_empty() && label.is_empty() {
+        let role = node.props.button_role;
+        if !readout && role == 0 && title.is_empty() && symbol.is_empty() && label.is_empty() {
             return None;
         }
         let disabled = node.props.disabled
             || (!readout
                 && facts & (fact::PRESS | fact::OPENS) == 0
                 && !sides.hrefs.contains_key(&u64::from(id)));
-        let mut row = item((u32::from(disabled) << 1) | (u32::from(readout) << 5));
+        let mut row = item((u32::from(disabled) << 1) | (u32::from(readout) << 5) | (role << 13));
         if node.props.search_control {
             let pressed = sides
                 .roles

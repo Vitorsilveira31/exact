@@ -871,7 +871,6 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
-  [1, "The check of an Android app names the elements that can have a player event."],
 ]
 
 [[piece]]
@@ -3207,8 +3206,7 @@ grow = [
   [8, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
-  [17, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
-  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
 ]
 
 [[piece]]
@@ -4671,7 +4669,6 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
-  [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
 ]
 
 [[piece]]
@@ -4735,7 +4732,6 @@ grow = [
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
-  [3, "The check of an APK pairs the player events of the app with the class and the library that send them."],
 ]
 
 [[piece]]
@@ -6211,6 +6207,7 @@ grow = [
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
+  [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
 ]
 
 [[piece]]

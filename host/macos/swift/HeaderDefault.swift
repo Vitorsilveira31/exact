@@ -17,3 +17,12 @@
   button?.bezelStyle = .rounded
   window.defaultButtonCell = cell
 }
+
+/// The system's word for a button with a role and no title, in the language of the app. SwiftUI
+/// names its own button roles with these strings, and reading them does not load it.
+@MainActor func macHeaderRoleTitle(_ flags: UInt32) -> String? {
+  let word = ["", "Close", "Cancel", "Done"][Int(flags >> 13 & 3)]
+  guard !word.isEmpty else { return nil }
+  return Bundle(path: "/System/Library/Frameworks/SwiftUI.framework")?
+    .localizedString(forKey: word, value: nil, table: nil) ?? word
+}

@@ -74,6 +74,28 @@ component Search:
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
 - Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS, Android and the web. [Android](platforms/android.md#known-limits) takes it on fewer texts. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
+### Dismiss the keyboard with a drag
+
+Set `keyboardDismissMode` on a `list` or `scroll` to let a drag put the software keyboard away on iOS and Android.
+
+```contract
+component App:
+  state draft = ""
+  view:
+    column height="100%":
+      scroll keyboardDismissMode="interactive" flex=1 min-height=0:
+        text "Hello"
+      input bind=draft placeholder="Message" aria-label="Message"
+```
+
+- `"on-drag"` hides the keyboard when the drag starts.
+- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. In a dialog or sheet on Android 11 and later, the keyboard hides when the finger reaches it.
+- `"none"`, or no attribute, leaves the keyboard up during a drag.
+
+The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
+
+On iOS, a `textarea` can take the attribute itself. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
+
 ## Keyboard
 
 `keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
@@ -100,6 +122,15 @@ component Keys:
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+
+On macOS, such a chord also does not press its button in these cases:
+
+- An `iframe` or a module's web view has the focus.
+- The button is in a closed popover or dialog and has no `-exact-menu`.
+
+On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 

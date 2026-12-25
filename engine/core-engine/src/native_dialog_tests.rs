@@ -803,6 +803,32 @@ fn a_header_default_survives_validation_and_cancel_replacement() {
 }
 
 #[test]
+fn a_role_names_a_header_button_and_follows_its_action() {
+    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract")
+        .replacen(r#""Cancel""#, r#"-exact-button-role="cancel""#, 1)
+        .replacen(
+            r#""Cancel""#,
+            r#"-exact-button-role="close" aria-label="Close Draft""#,
+            1,
+        )
+        .replace(r#""Done""#, r#"-exact-button-role="confirm""#);
+    let mut host = presented(&editor);
+    for (op, role, words) in [
+        (Op::Press("edit"), 1, "0:0:11:Close Draft"),
+        (Op::Type("name", "Notes".into()), 2, "0:0:0:"),
+        (Op::Type("name", "".into()), 1, "0:0:11:Close Draft"),
+    ] {
+        assert!(host.apply(&op).contains("Accepted"));
+        host.apply(&Op::Present);
+        let (cancel, done) = (host.node("cancel"), host.node("done"));
+        let (item, spec) = host.scene.row::<ChromeItem>(cancel).unwrap();
+        assert_eq!((item.flags >> 13, spec.as_str()), (role, words));
+        let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
+        assert_eq!((item.flags >> 13, spec.as_str()), (3, "0:0:0:"));
+    }
+}
+
+#[test]
 fn queued_back_requires_enabled_mounts() {
     use exact_engine_api::DialogCommands;
     for source in [

@@ -686,6 +686,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-button-role" => Prop(ButtonRole),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),

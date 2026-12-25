@@ -431,6 +431,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether a header button takes its words from the system.
+pub fn button_role(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ButtonRole)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)

@@ -13,6 +13,22 @@ pub(crate) fn search_control(columns: Option<&dyn exact_core::scene_delta::colum
     )
 }
 
+/// The value of `-exact-button-role` as the item's flags carry it (LLP 1172.023.000 R10).
+fn button_role(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u32 {
+    if !cfg!(any(not(exact_core_product), exact_header_default)) {
+        return 0;
+    }
+    match columns.and_then(|c| c.get(PropId::ButtonRole as u16)) {
+        Some(Value::Str(s)) => s.with_str(|word| match word {
+            "close" => 1,
+            "cancel" => 2,
+            "confirm" => 3,
+            _ => 0,
+        }),
+        _ => 0,
+    }
+}
+
 #[cfg_attr(not(exact_native), allow(dead_code))]
 pub(super) struct BarNode {
     pub facts: u32,
@@ -21,6 +37,7 @@ pub(super) struct BarNode {
     pub disabled: bool,
     pub node_type: NodeType,
     pub search_control: bool,
+    pub button_role: u32,
 }
 
 pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, String> {
@@ -72,5 +89,6 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         disabled,
         node_type,
         search_control,
+        button_role: button_role(props_read.carried().as_deref()),
     })
 }

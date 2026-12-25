@@ -55,6 +55,7 @@ pub(super) struct NavProps {
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
     search_control: bool,
+    button_role: u32,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -193,6 +194,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
@@ -231,6 +233,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
+                button_role,
                 bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))

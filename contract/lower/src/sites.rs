@@ -167,6 +167,8 @@ pub struct Sites {
     pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
+    /// First header button with a system role.
+    pub button_role: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First request for the distances of SwiftUI, for host admission.
@@ -595,6 +597,7 @@ impl Sites {
             svg_filters: Default::default(),
             send_key: None,
             return_default: None,
+            button_role: None,
             scale_pair: None,
             system_spacing: None,
             block_handles: None,
