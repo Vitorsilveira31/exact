@@ -857,11 +857,19 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
-pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
-        "handlers.event.intersect",
-        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
-    ))
+/// Element size and visibility need the geometry observer (LLP 1258.003 D4).
+pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().find_map(|h| match h.event {
+        exact_plan::EventKind::Intersect => Some((
+            "handlers.event.intersect",
+            "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
+        )),
+        exact_plan::EventKind::Resize => Some((
+            "handlers.event.resize",
+            "Build a standalone UIKit app for `resize`. For the size of the window alone, read `exactViewport()`.",
+        )),
+        _ => None,
+    })
 }
 
 pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -1019,7 +1027,7 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
-        ("intersect_unlinked", unlinked_intersect(plan)),
+        ("geometry_unlinked", unlinked_geometry(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),

@@ -4,8 +4,6 @@ pub use exact_core_engine::forms::{Choice, Choices};
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// The options of the select `node`, as the page shows them.
     pub fn choices(&self, node: u32) -> Option<Choices> {

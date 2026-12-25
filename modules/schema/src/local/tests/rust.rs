@@ -1,5 +1,5 @@
 use super::*;
-use crate::local::rust::{inputs, left_out, named, selected, staged_manifest};
+use crate::local::rust::{inputs, left_out, lock_folder, named, selected, staged_manifest};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -387,4 +387,16 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         let error = generate(declaration).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn a_crate_that_a_workspace_excludes_has_its_own_lock() {
+    let repository = App::new();
+    repository.file("Cargo.toml", "[workspace]\nmembers = [\"data\"]\n");
+    repository.file("data/Cargo.toml", "[package]\nname = \"data\"\n");
+    let root = repository.0.canonicalize().unwrap();
+    let folder = || lock_folder(&root.join("data")).unwrap();
+    assert_eq!(folder(), root);
+    repository.file("Cargo.toml", "[workspace]\nexclude = [\"data\"]\n");
+    assert_eq!(folder(), root.join("data"));
 }

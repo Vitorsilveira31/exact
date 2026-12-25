@@ -3,7 +3,7 @@
 use crate::Session;
 #[cfg(feature = "ibex-carrier")]
 use exact_core_engine::ibex_carrier::LocalCall;
-use exact_core_engine::{Capability, DataPath};
+use exact_core_engine::Capability;
 use exact_engine_api::{CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use std::collections::BTreeMap;
 

@@ -23,8 +23,6 @@ impl Follow {
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     #[cfg(feature = "follow-end")]
     pub fn scroll_scale(&mut self, scale: f32) {

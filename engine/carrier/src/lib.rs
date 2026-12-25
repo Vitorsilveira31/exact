@@ -7,14 +7,17 @@
 //! Both ends of the pipe are here: one line per call each way, an answer marked with
 //! [`MARK`], so that what the app's own code prints is never read as an answer.
 #![forbid(unsafe_code)]
+#[cfg(feature = "build")]
 mod build;
 mod process;
+pub mod source;
 use exact_data_seam::{DataError, DataSource, Value};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+#[cfg(feature = "build")]
 pub use build::{built, built_drawing, built_drawing_in, built_queries, drawing_module, patches};
 pub use process::{Carrier, Heard};
 

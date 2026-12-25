@@ -7,80 +7,6 @@ use exact_core::{
 use StylePropId as P;
 use StyleValue as V;
 
-static FIELDS: &[FieldDesc] = &[
-    FieldDesc {
-        id: 2,
-        wire_kind: WireKind::U32,
-        offset: 0,
-        max_len: 4,
-    },
-    FieldDesc {
-        id: 5,
-        wire_kind: WireKind::Utf8,
-        offset: 4,
-        max_len: 40,
-    },
-];
-const DESC: TypeDesc = TypeDesc {
-    tag: 7,
-    version: 1,
-    fields: FIELDS,
-};
-
-#[test]
-fn descriptor_validation_precedes_field_delivery() {
-    let mut codec = BinaryCodec::default();
-    let fields = [FieldValue::U32(19), FieldValue::Utf8("café")];
-    let bytes = codec.encode(&DESC, &fields).unwrap();
-    assert_eq!(codec.decode(&DESC, &bytes).unwrap(), fields);
-    let before = codec.fields_decoded();
-    for (index, byte) in [(2, 2), (14, 0xff), (16, 1), (28, 224), (44, 0xff)] {
-        let mut bad = bytes.clone();
-        bad[index] = byte;
-        let (decoded, count, _, _) = allocations::measure(|| codec.decode(&DESC, &bad));
-        assert_eq!(decoded, Err(CoreFault::MalformedRecord));
-        assert_eq!(count, 0, "allocated before validating byte {index}");
-    }
-    for len in 0..bytes.len() {
-        assert_eq!(
-            codec.decode(&DESC, &bytes[..len]),
-            Err(CoreFault::MalformedRecord)
-        );
-    }
-    assert_eq!(codec.fields_decoded(), before);
-}
-
-#[test]
-fn a_long_record_validates_its_last_field_before_allocating() {
-    const FIELDS: [FieldDesc; 9] = {
-        let mut fields = [FieldDesc {
-            id: 0,
-            wire_kind: WireKind::Bool,
-            offset: 0,
-            max_len: 1,
-        }; 9];
-        let mut i = 0;
-        while i < fields.len() {
-            fields[i].id = i as u16;
-            fields[i].offset = i as u16;
-            i += 1;
-        }
-        fields
-    };
-    let desc = TypeDesc {
-        fields: &FIELDS,
-        ..DESC
-    };
-    let mut codec = BinaryCodec::default();
-    let fields = core::array::from_fn::<_, 9, _>(|i| FieldValue::Bool(i % 2 == 0));
-    let mut bytes = codec.encode(&desc, &fields).unwrap();
-    assert_eq!(codec.decode(&desc, &bytes).unwrap(), fields);
-    *bytes.last_mut().unwrap() = 2;
-    let (result, count, _, _) = allocations::measure(|| codec.decode(&desc, &bytes));
-    assert_eq!(result, Err(CoreFault::MalformedRecord));
-    assert_eq!(count, 0);
-}
-
 #[test]
 fn a_short_key_only_allocates_the_directory_entry() {
     for len in [0, 22, 23] {
@@ -101,73 +27,6 @@ fn a_wide_style_rule_fits_the_initial_reservation() {
     let (bytes, count, _, _) = allocations::measure(|| ir.encode());
     assert_eq!(StyleIr::decode(&bytes.unwrap()).unwrap(), ir);
     assert_eq!(count, 1);
-}
-
-#[test]
-fn malformed_descriptors_and_boolean_discriminants() {
-    const BOOL: TypeDesc = TypeDesc {
-        tag: 4,
-        version: 3,
-        fields: &[FieldDesc {
-            id: 1,
-            wire_kind: WireKind::Bool,
-            offset: 0,
-            max_len: 1,
-        }],
-    };
-    const BAD: TypeDesc = TypeDesc {
-        tag: 4,
-        version: 3,
-        fields: &[FieldDesc {
-            id: 1,
-            wire_kind: WireKind::U32,
-            offset: 1,
-            max_len: 4,
-        }],
-    };
-    let mut c = BinaryCodec::default();
-    let mut bytes = c.encode(&BOOL, &[FieldValue::Bool(true)]).unwrap();
-    *bytes.last_mut().unwrap() = 2;
-    assert_eq!(c.decode(&BOOL, &bytes), Err(CoreFault::MalformedRecord));
-    assert_eq!(
-        c.encode(&BAD, &[FieldValue::U32(2)]),
-        Err(CoreFault::MalformedRecord)
-    );
-    // A wire directory and its descriptor agree on the misalignment.
-    let mut bytes = c
-        .encode(&DESC, &[FieldValue::U32(1), FieldValue::Utf8("a")])
-        .unwrap();
-    static UNALIGNED: &[FieldDesc] = &[
-        FieldDesc {
-            offset: 1,
-            ..FIELDS[0]
-        },
-        FieldDesc {
-            offset: 5,
-            ..FIELDS[1]
-        },
-    ];
-    bytes[16] = 1;
-    bytes[28] = 5;
-    bytes[8] += 1;
-    bytes.insert(40, 0);
-    assert_eq!(
-        c.decode(
-            &TypeDesc {
-                fields: UNALIGNED,
-                ..DESC
-            },
-            &bytes
-        ),
-        Err(CoreFault::MalformedRecord)
-    );
-    assert_eq!(
-        c.encode(
-            &DESC,
-            &[FieldValue::U32(0), FieldValue::Utf8(&"x".repeat(41))]
-        ),
-        Err(CoreFault::MalformedRecord)
-    );
 }
 
 #[test]
@@ -448,30 +307,8 @@ fn malformed_style_streams_reject_unknown_units_widths_predicates_and_calc_ops()
 }
 
 #[test]
-fn unused_descriptors_and_unrelated_style_sites_have_flat_work() {
+fn unrelated_style_sites_have_flat_work() {
     for n in [10, 100, 1000, 10_000] {
-        let descriptors: Vec<_> = (0..=n)
-            .map(|i| TypeDesc {
-                tag: i as u16,
-                ..DESC
-            })
-            .collect();
-        // The plan directly selects its descriptor. Launch has no registration step.
-        let mut codec = BinaryCodec::default();
-        assert_eq!(codec.fields_decoded(), 0);
-        let active = &descriptors[n / 2];
-        let fields = [FieldValue::U32(7), FieldValue::Utf8("ok")];
-        assert_eq!(
-            codec
-                .decode(active, &codec.encode(active, &fields).unwrap())
-                .unwrap(),
-            fields
-        );
-        assert_eq!(
-            codec.fields_decoded(),
-            if cfg!(debug_assertions) { 2 } else { 0 }
-        );
-
         let hover = StyleRule {
             selector: Selector {
                 hover: true,
@@ -544,51 +381,7 @@ fn unused_descriptors_and_unrelated_style_sites_have_flat_work() {
     }
 }
 #[test]
-fn typed_record_borrows_variable_fields_after_validation() {
-    const RECORD: TypeDesc = TypeDesc {
-        tag: 88,
-        version: 5,
-        fields: &[
-            FieldDesc {
-                id: 1,
-                wire_kind: WireKind::Bool,
-                offset: 0,
-                max_len: 1,
-            },
-            FieldDesc {
-                id: 2,
-                wire_kind: WireKind::I64,
-                offset: 8,
-                max_len: 8,
-            },
-            FieldDesc {
-                id: 3,
-                wire_kind: WireKind::Bytes,
-                offset: 16,
-                max_len: 6,
-            },
-        ],
-    };
-    let fields = [
-        FieldValue::Bool(false),
-        FieldValue::I64(i64::MIN),
-        FieldValue::Bytes(&[0xff, 0, 18]),
-    ];
-    let mut c = BinaryCodec::default();
-    let bytes = c.encode(&RECORD, &fields).unwrap();
-    assert_eq!(c.decode(&RECORD, &bytes).unwrap(), fields);
-    for index in [0, 4, 6, 8, 12, 15, 20, 40] {
-        let mut invalid = bytes.clone();
-        invalid[index] ^= 1;
-        assert!(matches!(
-            BinaryCodec::validate(&RECORD, &invalid),
-            Err(CoreFault::MalformedRecord)
-        ));
-    }
-}
-
-#[test]
-fn loader_rejects_a_sorted_subscription_to_the_wrong_predicate() {
+fn decode_rejects_a_sorted_subscription_to_the_wrong_predicate() {
     let hover = StyleRule {
         selector: Selector {
             hover: true,

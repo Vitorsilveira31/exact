@@ -100,8 +100,6 @@ impl View {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn view_fixture(&self, id: SlotId) -> Option<&View> {
         let views = self.inspect.dev.as_ref()?.views.as_ref()?;

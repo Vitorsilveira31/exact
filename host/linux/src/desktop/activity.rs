@@ -530,6 +530,7 @@ fn show(
     Local {
         dev: development,
         name,
+        hint_delays,
         images,
         plan,
         placements,
@@ -546,6 +547,7 @@ fn show(
         entry,
         dev,
         activities: Some(display),
+        hint_delays,
         ..Default::default()
     };
     super::window(name, options, move |font, channels| {

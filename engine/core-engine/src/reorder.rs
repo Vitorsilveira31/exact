@@ -8,8 +8,6 @@ use exact_core_plan::lists::SECTION_REORDER;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     #[cfg(exact_native)]
     pub(super) fn dispatch_native_reorder_drop(

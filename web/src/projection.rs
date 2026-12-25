@@ -508,6 +508,7 @@ pub(crate) fn project_plan<'p>(
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
+    crate::scroll_start::publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
@@ -1159,6 +1160,10 @@ fn open(
                         region_link = Some(href);
                     }
                 }
+                PropId::ScrollStart => attrs.push_if(
+                    crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
+                    &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
+                ),
                 PropId::Target if tag == "a" && namespace == nodes::HTML => {
                     let raw = value.as_str().unwrap_or("");
                     let win_mode = props::exact_link_window(raw);

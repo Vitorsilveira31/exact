@@ -1,5 +1,6 @@
 //! A stateful mount builds the graph and installs its first settled transaction.
 use super::*;
+use exact_core::launch::LaunchScene;
 
 pub(super) fn prepare_style(
     links: &crate::Links,
@@ -117,18 +118,17 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             }
         }
     }
-    let layout = translate::scene::<SELECT>(
+    let launch = translate::scene::<SELECT>(
         p,
         space,
         links.lookup::<SELECT>(),
-        &mut Default::default(),
         links,
         stateful_flag,
         &order,
     )?;
     if SELECT & crate::STATEFUL == 0 || !stateful_flag {
         session.mounted.names = core
-            .boot_named(&layout, |i| {
+            .boot_named(&launch, |i| {
                 p.node(order[i])
                     .bindings
                     .iter()
@@ -142,7 +142,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         admitted,
         &order,
         marker,
-        &layout,
+        &launch,
         location,
         viewport_sample,
         launch_rooted,
@@ -160,7 +160,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     admitted: &Admitted<DATA, SELECT>,
     order: &[exact_plan::NodesId],
     marker: Option<(exact_plan::NodesId, usize)>,
-    layout: &[u8],
+    launch: &LaunchScene<'_>,
     location: &str,
     viewport_sample: exact_core_data::viewport::Sample,
     launch_rooted: Option<crate::LaunchRoute>,
@@ -739,8 +739,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         None
     };
     let mut owner = None;
-    let table = text_opcode_table();
-    let layout = PlanLoader::load(layout, &table).map_err(|e| format!("{e:?}"))?;
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
     let datasets = core::cell::OnceCell::new();
@@ -815,7 +813,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         for &cell in &alias_cells {
             turn.retain(cell, RootKind::Settlement)?;
         }
-        turn.execute_mounted(&layout, &table, VmBudget::default(), |turn, index, site| {
+        turn.mount_launch(launch, |turn, index, site| {
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);

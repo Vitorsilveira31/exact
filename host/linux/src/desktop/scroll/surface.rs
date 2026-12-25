@@ -118,6 +118,8 @@ fn plain(c: &Control) -> bool {
         && !c.meta.height_owner
         && !c.meta.height_drag
         && c.meta.popover.is_none()
+        && c.meta.interest.is_none()
+        && c.meta.described_by.is_none()
         && !c.meta.toggle
         && !c.meta.pointer_ignored
         && !c.meta.negative_tab_index

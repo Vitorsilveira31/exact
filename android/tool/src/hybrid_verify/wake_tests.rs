@@ -288,6 +288,28 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
 }
 
 #[test]
+fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
+    let dex = ["exact.android.PlayerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_PlayerNative_report";
+    for (element, required) in [
+        ("video \"assets/clip.mp4\"", false),
+        ("video \"assets/clip.mp4\" pause=stop", true),
+        ("audio \"assets/song.mp3\" ended=stop", true),
+        ("button \"Stop\" press=stop", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  action stop:\n    on = false\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
 fn seeded_motion_bridge_matches_the_viewport_fields() {
     let dex = ["exact.android.MotionNative".to_owned()].into();
     let symbol = "00000100 T Java_exact_android_MotionNative_set";

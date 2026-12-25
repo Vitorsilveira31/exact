@@ -85,8 +85,6 @@ impl Covered {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Whether a covered entry holds a scroller, given its slot and its host node.
     pub(super) fn covers(&self, id: SlotId, node: u32) -> bool {

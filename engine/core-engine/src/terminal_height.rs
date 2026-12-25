@@ -1,5 +1,5 @@
 //! Bind a height handle to the same mounted owner for layout and release.
-use crate::{terminal_menus::Occurrence, CoreEngine, DataPath, TerminalCompanion};
+use crate::{terminal_menus::Occurrence, CoreEngine, TerminalCompanion};
 use exact_core::SlotId;
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_scene::Snapshot;
@@ -16,8 +16,6 @@ pub struct Binding {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub fn terminal_height_binding(
         &self,

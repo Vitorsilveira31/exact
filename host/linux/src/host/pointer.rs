@@ -4,7 +4,6 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
-use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
@@ -83,8 +82,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// A secondary press never activates the control's primary action.
     /// Keyboard requests require a visible part of the focused control.

@@ -16,10 +16,7 @@ pub struct ResponseStream {
     next: u64,
 }
 
-impl<const D: bool, const E: bool, const R: bool, const S: u32> CoreEngine<D, E, R, S>
-where
-    Self: DataPath,
-{
+impl<const D: bool, const E: bool, const R: bool, const S: u32> CoreEngine<D, E, R, S> {
     /// Use in place of take_work for a carrier admitting one POST at a time.
     pub fn take_stream_work(
         &mut self,
@@ -58,9 +55,9 @@ impl ResponseStream {
         self.cap.ticket()
     }
 
-    pub(super) fn deliver<const E: bool, const R: bool, const S: u32>(
+    pub(super) fn deliver<const D: bool, const E: bool, const R: bool, const S: u32>(
         &mut self,
-        engine: &mut CoreEngine<true, E, R, S>,
+        engine: &mut CoreEngine<D, E, R, S>,
         sequence: u64,
         event: Record<'_>,
     ) -> Verdict {

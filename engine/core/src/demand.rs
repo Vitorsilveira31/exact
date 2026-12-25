@@ -7,6 +7,9 @@ use crate::{CoreFault, SlotId};
 use alloc::vec::Vec;
 pub use phases::ViewQuery;
 
+/// How deep one query can nest in others.
+const QUERY_DEPTH: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellId(pub usize);
 
@@ -370,7 +373,7 @@ impl DemandTurn {
         if candidate.verified == self.revision {
             return Ok(candidate.memo.ok_or(CoreFault::InvalidPlan)?.sample);
         }
-        if depth >= crate::vm::VmBudget::default().depth {
+        if depth >= QUERY_DEPTH {
             return Err(CoreFault::DepthBudgetExceeded);
         }
         let previous = candidate.memo;

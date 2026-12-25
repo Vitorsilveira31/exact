@@ -186,7 +186,7 @@ fn worker_engine_disqualifies_incompatible_companion_features() {
     .unwrap();
     assert!(!crate::selection::native_hints(&face));
     assert!(!crate::build::button_metrics::sized(&face));
-    let observes = exact_apple_stamp::classify::unlinked_intersect(&face).is_some();
+    let observes = exact_apple_stamp::classify::unlinked_geometry(&face).is_some();
     let mut observed = list();
     assert!(observed.select_native_hints(false, observes));
     assert!(worker(&observed));

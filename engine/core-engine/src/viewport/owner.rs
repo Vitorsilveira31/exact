@@ -7,8 +7,6 @@ const NO_BANDS: NativeReport<'static> = NativeReport::chain(&[]);
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Requested UIKit view measurements. Bit zero selects layout regions,
     /// bit one selects the readable content guide. Bits two through five

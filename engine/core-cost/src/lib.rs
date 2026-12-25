@@ -120,10 +120,7 @@ fn compiled(path: &str) -> Vec<u8> {
 /// `scene.`, `layout.` and `demand.` names.
 pub fn counts<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     e: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
-) -> Vec<(String, u64)>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: exact_core_engine::DataPath,
-{
+) -> Vec<(String, u64)> {
     let Some((scene, layout, demand)) = e.work() else {
         return vec![];
     };

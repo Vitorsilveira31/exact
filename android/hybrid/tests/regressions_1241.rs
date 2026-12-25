@@ -332,10 +332,18 @@ fn authored_scroll_positions_reach_the_host_without_a_layout_change() {
         column width=240 height=480 flex-shrink=0
       scroll width=200 height=120 scrollLeft=12.5 scrollTop=4 testId="both":
         view width=600 height=400 flex-shrink=0
+      scroll width=200 height=80 overflow-x="scroll" overflow-y="hidden" scroll-start="end" testId="chart":
+        view width=600 height=80 flex-shrink=0
 "#;
     let (mut session, mut mirror) = boot_scroll_listener(source);
     let port = mirror.by_test_id("port").unwrap();
     let both = mirror.by_test_id("both").unwrap();
+    let chart = mirror.by_test_id("chart").unwrap();
+    // The canvas clamps this to its furthest offset, as it does each request.
+    assert_eq!(
+        mirror.nodes[&chart].requested_scroll,
+        [Some(f32::MAX), None]
+    );
     let button = mirror.by_test_id("move").unwrap();
     assert_eq!(mirror.nodes[&port].requested_scroll, [None, Some(0.)]);
     assert_eq!(mirror.nodes[&both].requested_scroll, [Some(12.5), Some(4.)]);

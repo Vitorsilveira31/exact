@@ -157,6 +157,8 @@ pub(in crate::desktop) enum Action {
         Option<exact_engine_api::MouseRelease>,
     ),
     Dismiss(u64, u64, usize),
+    /// Show the hint of a button, or none.
+    Hint(Option<Target>),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

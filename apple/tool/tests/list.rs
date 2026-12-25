@@ -259,18 +259,31 @@ mod ui;
 #[test]
 #[ignore = "drives the linked release app on the iOS simulator"]
 fn intersect_follows_scroll_and_sheet_viewports() -> Result<()> {
+    observes(
+        "intersections",
+        "testIntersections",
+        include_str!("list/Intersections.swift"),
+    )
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn resize_reports_the_content_box_at_mount_and_at_each_change() -> Result<()> {
+    observes("resizes", "testResizes", include_str!("list/Resizes.swift"))
+}
+
+fn observes(app: &str, test: &str, source: &str) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: false,
             reference: false,
         },
-        "intersections",
-        &root().join("apple/tool/tests/list/intersections.contract"),
+        app,
+        &root().join(format!("apple/tool/tests/list/{app}.contract")),
     )?;
-    let test =
-        include_str!("list/Intersections.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
-    let device = Simulator::named_for_automation(&format!("intersections-{}", std::process::id()))?;
+    let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     device.install(&product)?;
-    ui::run_xctest(&device, "testIntersections", &test)
+    ui::run_xctest(&device, test, &source)
 }

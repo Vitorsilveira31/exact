@@ -132,14 +132,17 @@ fn bindings(
         let name = &shape.name;
         let count = shape.fields.len();
         let mut fields = Vec::new();
+        for f in &shape.fields {
+            fields.push(format!("val `{}`: {}", f.name, codec(&f.ty, "", 0)?.0));
+        }
         let mut read = Vec::new();
         let mut write = Vec::new();
         let mut wire_fields = shape.fields.iter().collect::<Vec<_>>();
         wire_fields.sort_by_key(|f| &f.name);
         for f in wire_fields {
-            let (ty, get, put) = codec(&f.ty, &format!("v.`{}`", f.name), 0)?;
-            fields.push(format!("val `{}`: {ty}", f.name));
-            read.push(get);
+            let (_, get, put) = codec(&f.ty, &format!("v.`{}`", f.name), 0)?;
+            // Kotlin evaluates named arguments as written: in wire order.
+            read.push(format!("`{}` = {get}", f.name));
             write.push(put);
         }
         if provider.is_none() {

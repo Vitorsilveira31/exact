@@ -271,6 +271,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Hint(opener) => {
+                self.show_hint(opener.map(|t| t.node));
+                Ok(())
+            }
             Action::Jump(j) => {
                 let Some(key) = j.key else { return Ok(()) };
                 let target = self.press_after_scroll(

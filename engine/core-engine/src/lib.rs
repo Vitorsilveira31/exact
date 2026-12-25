@@ -27,7 +27,7 @@ mod data;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
-pub use data::{Capability, DataPath};
+pub use data::Capability;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,8 +389,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     // A native reveal owns both the list window seek and the post-apply scroll.
     const HOST_REVEALS: bool = cfg!(all(
@@ -918,8 +916,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Engine
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     type Capability = Capability;
 

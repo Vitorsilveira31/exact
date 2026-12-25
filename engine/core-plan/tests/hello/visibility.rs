@@ -457,11 +457,6 @@ fn hidden_text_requires_a_noninteractive_leaf_and_a_literal() {
     let plan = label(r#"text "Hello" visibility="hidden""#);
     assert_eq!(admit(&plan).unwrap().missing, Default::default());
     exact_core_link::admit_ios(&plan, false).unwrap();
-    assert!(
-        exact_core_link::translate(&plan, exact_core::layout_seam::Constraints::new(640, 640))
-            .unwrap_err()
-            .contains("scene projection")
-    );
     for node in [
         r#"column visibility="hidden":
       button "Open""#,

@@ -897,9 +897,7 @@ fn verify_heights<const D: bool, const E: bool, const R: bool, const S: u32>(
     ids: &[&str],
     expected: &[f32],
     restore: bool,
-) where
-    CoreEngine<D, E, R, S>: exact_core_engine::DataPath,
-{
+) {
     struct Saved;
     impl exact_core_plan::RootSettings for Saved {
         fn load(&self, p: &Plan, slot: SlotsId) -> Option<Value> {

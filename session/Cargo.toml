@@ -21,7 +21,7 @@ contract-syntax = { path = "../contract/syntax" }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-carrier = { path = "../engine/carrier" }
+exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex" }

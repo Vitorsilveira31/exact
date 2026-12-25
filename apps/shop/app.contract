@@ -162,8 +162,14 @@ component App:
 
   mutation itemCode as shape string then applyItemCode
   mutation created as shape CartData queue then afterCreate
+    on failed(e):
+      explain("The cart could not be created.")
   mutation added as shape CartData queue then afterAdd
+    on failed(e):
+      explain("The item could not be added.")
   mutation updated as shape CartData queue then afterUpdate
+    on failed(e):
+      explain("The quantity could not be updated.")
 
   derive home = homeView(homeRaw, homeRaw.collections.nodes.length > 0)
   derive collectionItems = collectionPages.map(page => collectionCards(page)).flat()
@@ -279,6 +285,10 @@ component App:
   action setQuantity(lineId: string, quantity: number):
     if !cartBusy:
       send updated = shopApi.updateLines("CartLinesUpdate", cartLinesUpdateDocument(), UpdateVariables(cartId=cart.id, lines=[UpdateLine(id=lineId, quantity=quantity)]))
+
+  action explain(problem: string):
+    alertText = problem
+    showModal("cart-alert")
 
   action replaceCart(reply: CartData):
     match first(reply.userErrors):

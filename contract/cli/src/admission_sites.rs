@@ -353,6 +353,12 @@ impl SourceMap {
             errors.push(Self::return_default_error(target, span));
         }
         if let Some(error) = sites
+            .button_role
+            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))
         {
@@ -553,7 +559,10 @@ impl SourceMap {
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));
         }
-        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .interest
+            .filter(|_| !matches!(target, "macos" | "linux"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),

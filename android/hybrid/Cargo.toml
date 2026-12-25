@@ -100,6 +100,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_video)',
   'cfg(exact_now_playing)',
   'cfg(exact_audio)',
+  'cfg(exact_audio_reports)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_route_sheets)',
@@ -141,5 +142,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

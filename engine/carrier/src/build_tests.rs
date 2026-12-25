@@ -18,7 +18,6 @@ struct Fixture {
     shared: PathBuf,
     leaf: PathBuf,
     dev_dep: PathBuf,
-    cwd: PathBuf,
     cargo_home: PathBuf,
 }
 
@@ -33,7 +32,6 @@ impl Fixture {
         let shared = app.join("shared");
         let leaf = app.join("leaf");
         let dev_dep = app.join("dev-only");
-        let cwd = root.join("cwd");
         let cargo_home = root.join("cargo-home");
         for dir in [
             &carrier,
@@ -42,7 +40,6 @@ impl Fixture {
             &shared,
             &leaf,
             &dev_dep,
-            &cwd,
             &cargo_home,
         ] {
             fs::create_dir_all(dir.join("src")).unwrap();
@@ -109,7 +106,6 @@ impl Fixture {
             shared,
             leaf,
             dev_dep,
-            cwd,
             cargo_home,
         }
     }
@@ -123,13 +119,12 @@ impl Fixture {
         for (k, v) in extra_env {
             env.insert(OsString::from(k), OsString::from(v));
         }
+        let inputs = Inputs::read(&self.data, "app-data", &self.tree, &env, false)?;
         carrier_digest(
-            &self.data,
-            "app-data",
+            &inputs,
             "AppData",
             false,
             &self.tree,
-            &self.cwd,
             &env,
             Some((1234, None)),
         )
@@ -161,43 +156,14 @@ fn cache_key_preserves_length_framing_across_blocks() {
 }
 
 #[test]
-fn manifest_path_deps_extracts_build_deps_and_skips_dev_deps() {
-    let manifest = r#"
-[package]
-name = "sample"
-# path = "../commented"
-
-[dependencies]
-a = { path = "../a" }
-b = { version = "0.1", path = '../b' }
-c.path = "../c"
-
-[dependencies.d]
-path = "../d"
-
-[build-dependencies]
-e = { path = "../e" }
-
-[target.'cfg(unix)'.dependencies]
-f = { path = "../f" }
-
-[dev-dependencies]
-ignored = { path = "../ignored" }
-"#;
-    let deps: Vec<String> = manifest_path_deps(manifest)
-        .unwrap()
-        .into_iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(deps, vec!["../a", "../b", "../c", "../d", "../e", "../f"]);
-}
-
-#[test]
 fn carrier_inputs_use_cargos_paths_with_literal_and_escaped_names() {
     let tree = Path::new(r"checkout with a backslash\win");
     let manifest = "[patch.crates-io]\ncrate_a = {path='vendor/a'}\n";
     let data = tree.join("app with spaces").join("data");
-    let carrier = carrier_manifest(&data, "my-data", tree, manifest).unwrap();
+    let app = Path::new("wallet");
+    let own = "[patch.crates-io]\ncrate_a = {path='other'}\ncrate_b = {path='b'}\n";
+    let patched = [(manifest.to_owned(), tree), (own.to_owned(), app)];
+    let carrier = carrier_manifest(&data, "my-data", tree, &patched).unwrap();
     let parsed = carrier.parse::<toml::Table>().unwrap();
     let deps = &parsed["dependencies"];
     assert_eq!(Path::new(deps["app-data"]["path"].as_str().unwrap()), data);
@@ -205,20 +171,35 @@ fn carrier_inputs_use_cargos_paths_with_literal_and_escaped_names() {
         Path::new(deps["exact-engine-carrier"]["path"].as_str().unwrap()),
         tree.join("engine/carrier")
     );
-    let generated = patches(manifest, tree).unwrap();
-    let actual = manifest_path_deps(&generated).unwrap();
-    assert_eq!(actual, [tree.join("vendor/a")], "{generated}");
+    let patch = |name: &str| {
+        let path = &parsed["patch"]["crates-io"][name]["path"];
+        PathBuf::from(path.as_str().unwrap())
+    };
+    assert_eq!(patch("crate_a"), tree.join("vendor/a"));
+    assert_eq!(patch("crate_b"), app.join("b"));
 }
 
 #[test]
-fn an_empty_cargo_home_does_not_use_the_working_directory_as_cargo_home() {
+fn an_empty_cargo_home_does_not_use_the_data_directory_as_cargo_home() {
     let f = Fixture::new("cargo-home");
     let empty = [("CARGO_HOME", "")];
     let explicit = [("CARGO_HOME", ".")];
     let default_before = f.digest(&empty).unwrap();
     let local_before = f.digest(&explicit).unwrap();
-    fs::write(f.cwd.join("config.toml"), "[build]\njobs = 2\n").unwrap();
-    assert_eq!(f.digest(&empty).unwrap(), default_before);
+    let covered = |env: &[(&str, &str)]| {
+        let env = env
+            .iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        let inputs = Inputs::read(&f.data, "app-data", &f.tree, &env, false).unwrap();
+        inputs
+            .files
+            .contains(&f.data.canonicalize().unwrap().join("config.toml"))
+    };
+    fs::write(f.data.join("config.toml"), "[build]\njobs = 2\n").unwrap();
+    assert!(!covered(&empty));
+    assert!(covered(&explicit));
+    assert_ne!(f.digest(&empty).unwrap(), default_before);
     assert_ne!(f.digest(&explicit).unwrap(), local_before);
 }
 
@@ -299,10 +280,109 @@ fn carrier_digest_tracks_env_configs_external_deps_and_workspace_files() {
     let after_data_cfg = f.digest(&[]).unwrap();
     assert_ne!(after_data_cfg, after_home_cfg);
 
-    fs::create_dir_all(f.cwd.join(".cargo")).unwrap();
-    fs::write(f.cwd.join(".cargo/config.toml"), "[net]\noffline = true\n").unwrap();
-    let after_cwd_cfg = f.digest(&[]).unwrap();
-    assert_ne!(after_cwd_cfg, after_data_cfg);
+    fs::write(f.data.join("rust-toolchain"), "1.86.0").unwrap();
+    let after_own_toolchain = f.digest(&[]).unwrap();
+    assert_ne!(after_own_toolchain, after_data_cfg);
+}
+
+#[test]
+fn carrier_digest_tracks_the_workspace_and_lock_of_the_app() {
+    let f = Fixture::new("workspace");
+    let app = f.data.parent().unwrap();
+    let workspace = |paths: &str| {
+        let text = format!("[workspace]\nmembers = [\"data\"]\n[workspace.dependencies]\n{paths}");
+        fs::write(app.join("Cargo.toml"), text).unwrap();
+    };
+    workspace("shared = { path = \"shared\" }\n");
+    fs::write(
+        f.data.join("Cargo.toml"),
+        "[package]\nname = \"app-data\"\nversion = \"0.1.0\"\n[dependencies]\nshared.workspace = true\n",
+    )
+    .unwrap();
+    let mut last = f.digest(&[]).unwrap();
+    let mut changed = |what: &str| {
+        let next = f.digest(&[]).unwrap();
+        assert_ne!(next, last, "{what}");
+        last = next;
+    };
+    fs::write(f.leaf.join("src/lib.rs"), "pub fn leaf() -> u32 { 3 }\n").unwrap();
+    changed("a crate that the workspace shares");
+    fs::write(app.join("Cargo.lock"), "version = 4\n").unwrap();
+    changed("the lock of the workspace");
+    workspace("shared = { path = \"leaf\", package = \"leaf\" }\n");
+    changed("the manifest of the workspace");
+}
+
+#[test]
+fn a_lock_refusal_names_the_crate_and_the_command() {
+    let f = Fixture::new("refusal");
+    let read = || Inputs::read(&f.data, "app-data", &f.tree, &BTreeMap::new(), false).unwrap();
+    let manifest = f.data.canonicalize().unwrap().join("Cargo.toml");
+    let manifest = manifest.display();
+    let row = |name: &str, version: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+x\"\n"
+        )
+    };
+    let refusal = |added: &str, cached: bool| {
+        let tries = std::cell::RefCell::new(Vec::new());
+        let why = read()
+            .complete_lock(&f.root, |offline| {
+                tries.borrow_mut().push(offline);
+                if offline && !cached {
+                    return Err("not in the cache".into());
+                }
+                fs::write(f.root.join("Cargo.lock"), added).unwrap();
+                Ok(())
+            })
+            .unwrap_err();
+        (why, tries.into_inner())
+    };
+    let (why, tries) = refusal(&row("curve", "0.4.1"), true);
+    let command = format!("cargo generate-lockfile --manifest-path {manifest}");
+    assert!(
+        why.contains("curve 0.4.1") && why.ends_with(&command),
+        "{why}"
+    );
+    assert_eq!(tries, [true]);
+
+    fs::write(f.data.join("Cargo.lock"), row("json", "1.0.2")).unwrap();
+    let added = row("curve", "0.4.1") + &row("point", "0.1.0");
+    let (why, tries) = refusal(&added, true);
+    let command = format!("cargo update --workspace --manifest-path {manifest}");
+    assert!(
+        why.contains("curve 0.4.1 and 1 more") && why.ends_with(&command),
+        "{why}"
+    );
+    // The network cannot add to a lock that Cargo completed without it.
+    assert_eq!(tries, [true]);
+    assert_eq!(refusal(&added, false), (why, vec![true, false]));
+    let (why, _) = refusal(&row("json", "1.0.9"), true);
+    assert!(why.ends_with("json@1.0.2 --precise 1.0.9"), "{why}");
+}
+
+#[test]
+fn a_kept_carrier_needs_a_whole_record_of_the_same_files() {
+    let f = Fixture::new("record");
+    let (flag, dir) = (f.root.join("flag"), f.root.join("kept"));
+    let builds = std::cell::Cell::new(0);
+    let start = || {
+        let compile = |_: &Path, _: &Path| {
+            builds.set(builds.get() + 1);
+            let product = f.root.join("product");
+            fs::write(&product, "carrier").unwrap();
+            Ok((product, BTreeSet::from([flag.clone()])))
+        };
+        build_cached(&f.root, &dir, compile).unwrap();
+        builds.get()
+    };
+    assert_eq!([start(), start()], [1, 1]);
+    fs::write(&flag, "").unwrap();
+    assert_eq!([start(), start()], [2, 2], "an empty file is there");
+    // What a session sees while another one writes the record, or after that one was stopped.
+    let record = fs::read(dir.join(OTHERS)).unwrap();
+    fs::write(dir.join(OTHERS), &record[..record.len() / 2]).unwrap();
+    assert_eq!([start(), start()], [3, 3], "half a record");
 }
 
 #[test]

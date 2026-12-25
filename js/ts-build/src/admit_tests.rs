@@ -241,12 +241,13 @@ fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
 }
 
 #[test]
-fn only_stateless_allows_constructor_reads() {
+fn only_stateless_allows_constructor_reads_and_data_properties() {
     use super::{Bundle, ModuleOrigin::*};
     for src in [
         "obj.constructor",
         "obj?.constructor.name",
         "new date.constructor(n)",
+        "function Decimal() {} Decimal.prototype = {constructor: Decimal}",
         "x[k].constructor",
     ] {
         assert!(Bundle::new(src)
@@ -270,6 +271,9 @@ fn only_stateless_allows_constructor_reads() {
         "[x.constructor] = y",
         "for (x.constructor of y) {}",
         "const {constructor: c} = x",
+        "({constructor})",
+        "({constructor: Function})",
+        "({constructor: constructor})",
         "x['constructor']",
         "x.constructor.Function",
         "Function.constructor",
@@ -280,6 +284,48 @@ fn only_stateless_allows_constructor_reads() {
         assert!(
             bundle
                 .admit_segment(0..src.len(), NodeModules, Default::default())
+                .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn stateless_dependency_random_probe_requires_the_app_grant() {
+    use super::{Bundle, GrantedCapabilities, ModuleOrigin::*};
+    let src = "function clone() { return Math.random() * 0x20000000000000; }";
+    let grant = GrantedCapabilities {
+        crypto_random: true,
+        ..Default::default()
+    };
+    let bundle = Bundle::confined_stateless(src).unwrap();
+    let (code, report) = bundle
+        .admit_segment(0..src.len(), NodeModules, grant)
+        .unwrap();
+    assert_eq!(code, src);
+    assert_eq!(report.bridged_e14[0].symbol, "Math.random");
+    assert_eq!(report.runtime_keys, [1]);
+    for (bundle, grants) in [(&bundle, Default::default()), (&Bundle::new(src), grant)] {
+        let (code, report) = bundle
+            .admit_segment(0..src.len(), NodeModules, grants)
+            .unwrap();
+        assert_ne!(code, src);
+        assert_eq!(report.admitted_traps[0].symbol, "Math.random");
+    }
+    assert!(bundle
+        .admit_segment(0..src.len(), AppAuthored, grant)
+        .is_err());
+    for src in [
+        "const f = Math.random",
+        "Math.random = f",
+        "Math['random']()",
+        "Math?.random()",
+        "Math.random?.()",
+    ] {
+        assert!(
+            Bundle::confined_stateless(src)
+                .unwrap()
+                .admit_segment(0..src.len(), NodeModules, grant)
                 .is_err(),
             "{src}"
         );

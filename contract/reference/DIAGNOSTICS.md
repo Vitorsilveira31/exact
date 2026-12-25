@@ -8390,6 +8390,19 @@ component App:
 5:7 warning [lower-scroll-grows] this `column` is at least as tall as its content, so the `scroll` at line 6 inside it is too and never scrolls: a flex item's minimum height is its content's unless it scrolls itself (CSS `min-height: auto`). Write `min-height=0` on this `column`
 ```
 
+### `lower-scroll-start`
+
+```contract
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+```
+
+```text
+3:12 [lower-scroll-start] `scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x="scroll" overflow-y="hidden"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)
+```
+
 ### `lower-scroll-unbounded`
 
 ```contract
@@ -9061,6 +9074,30 @@ pre-expansion vNext node survived into lowering
 
 ```text
 `is` outcome test survived into lowering
+```
+
+### `lower-unheard-failure`
+
+```contract
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+```
+
+```text
+8:3 warning [lower-unheard-failure] nothing reads the failure of `sent`. `then` runs only after a good answer, so after a lost connection the person who pressed hears nothing, and any state set for the request stays set. Add `on failed(e):` that says what happened and sets the state back, or show `failed(sent)`
 ```
 
 ### `lower-uninlined-use`

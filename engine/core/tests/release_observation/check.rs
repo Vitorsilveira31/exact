@@ -30,7 +30,6 @@ fn release_sampler_storage_is_absent() {
     for (name, actual, ceiling) in sizes {
         assert!(actual <= ceiling, "{name}: {actual} > {ceiling} bytes");
     }
-    assert_eq!(size_of::<codec::BinaryCodec>(), 0);
 
     #[repr(C)]
     struct SessionWithRestoredSampler(CoreSession, CoreCounters);

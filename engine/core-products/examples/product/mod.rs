@@ -6,9 +6,7 @@ use exact_plan::Plan;
 pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     bytes: &[u8],
     links: exact_core_plan::Links,
-) where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: exact_core_engine::DataPath,
-{
+) {
     let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
     let viewport = Viewport {
         width: 320.,

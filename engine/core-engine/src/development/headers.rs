@@ -1,10 +1,8 @@
 //! Whether a header reaches its route's bar, and the site that keeps it out.
-use super::{CoreEngine, DataPath, SlotId, StringProperty};
+use super::{CoreEngine, SlotId, StringProperty};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn inspect_header(&self, id: SlotId) -> Option<Result<(), (u32, String)>> {
         use exact_core::scene_delta::ReaderProjection;

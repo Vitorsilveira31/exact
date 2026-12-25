@@ -598,7 +598,7 @@ fn a_required_route_can_be_a_top_level_page() {
     }
 }
 
-/// The split does not follow a press from a component's action to the one its caller passes.
+/// A press can change the route through a component's action and the one its caller passes.
 #[test]
 fn a_component_that_passes_a_press_on_gets_no_waiver() {
     let relay = |target: &str| {

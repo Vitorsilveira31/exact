@@ -20,7 +20,10 @@ import java.nio.file.Files
 internal object VideoPlaybackTest {
     private const val PAUSED = 1
     private const val PLAYING = 0
+    private const val LOOP = 1 shl 1
     private const val CONTROLS = 1 shl 5
+    private const val BACKGROUND = 1 shl 6
+    private const val TICKS = 1 shl 8
 
     class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         val scene = SceneState()
@@ -31,6 +34,9 @@ internal object VideoPlaybackTest {
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
         lateinit var player: MediaPlayer
             private set
+        private var source = ""
+        /** What the app hears after `hear`. */
+        val heard = Heard { "${scene.nodes.getValue(1).generation} $source" }
 
         init {
             layout.addView(canvas)
@@ -63,7 +69,9 @@ internal object VideoPlaybackTest {
             flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
             file: String = "clip.mp4",
         ) {
-            val src = (if (':' in file) file else "https://example.org/$file").toByteArray()
+            val payload = if (':' in file) file else "https://example.org/$file"
+            source = payload.substringBefore('\u0000')
+            val src = payload.toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
             tail.putInt(1).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
@@ -77,7 +85,17 @@ internal object VideoPlaybackTest {
             val calls = player.take()
             check(calls == expected) { "$label: expected <$expected>, got <$calls>" }
         }
+
+        fun hear() {
+            host.reports = heard.reports
+        }
     }
+
+    /** A video with every handler, and its player ready. */
+    private fun heardClip(flags: Int) = Clip {
+        hear()
+        row(flags or TICKS)
+    }.also { it.player.prepare() }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -90,9 +108,15 @@ internal object VideoPlaybackTest {
         beforePreparation()
         fromTheAppsFolders()
         insideAList()
+        events()
+        eventsOfALoop()
+        eventsOfABrokenSource()
+        eventsInTheBackground()
+        eventsWithoutTimes()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
             levelsFromTheControls()
+            eventsFromTheControls()
         }
         println("VideoPlaybackTest passed")
     }
@@ -105,6 +129,181 @@ internal object VideoPlaybackTest {
         val still = clip.canvas.edges.behind.single()
         check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
         clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
+    }
+
+    private fun events() {
+        val clip = heardClip(PAUSED)
+        val heard = clip.heard
+        clip.player.finishSeek(0)
+        heard.expect("durationchange 60.0", "a loaded video")
+        clip.row(PLAYING or TICKS)
+        for (ms in listOf(250, 250, 500)) heard.strike(clip.player, ms)
+        heard.expect("play, timeupdate 0.25, timeupdate 0.5", "a playing video")
+        clip.player.position = 600
+        clip.row(PAUSED or TICKS)
+        check(!heard.ticking) { "the clock of a paused video runs" }
+        heard.expect("timeupdate 0.6, pause", "the last time comes before the pause")
+        for (step in 1..2) {
+            clip.row(PAUSED or TICKS)
+            clip.row(PAUSED or TICKS, position = 2f)
+            clip.player.finishSeek(2_000)
+            heard.expect("timeupdate 2.0", "move $step to the same time")
+        }
+        clip.row(PLAYING or TICKS, position = 4f)
+        heard.strike(clip.player, 2_100)
+        clip.player.finishSeek(4_000)
+        heard.expect("play, timeupdate 4.0", "the clock strikes before a move arrives")
+        fun move(vararg goals: Float) = goals.forEach { clip.row(PLAYING or TICKS, position = it) }
+        move(7f, 8f, 9f)
+        clip.player.finishSeek(9_000)
+        heard.strike(clip.player, 9_000)
+        heard.expect("", "the first of several moves arrives")
+        clip.player.finishSeek(9_000)
+        heard.expect("timeupdate 9.0", "the last of several moves arrives")
+        move(5f, 6f, 5f)
+        clip.player.finishSeek(5_000)
+        heard.expect("timeupdate 5.0", "a move back to the goal of the one under way")
+        move(70f, 80f)
+        clip.player.finishSeek(60_000)
+        heard.expect("timeupdate 60.0", "two moves past the end")
+        clip.row(PLAYING or TICKS, position = 0f)
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        heard.strike(clip.player, 250)
+        heard.expect("timeupdate 0.25", "a move that the last player did not end")
+
+        clip.player.complete()
+        check(!heard.ticking) { "the clock of a finished video runs" }
+        clip.row(PAUSED or TICKS)
+        heard.expect("timeupdate 60.0, ended", "the end")
+        clip.row(PLAYING or TICKS)
+        clip.player.finishSeek(0)
+        heard.expect("play, timeupdate 0.0", "Play after the end")
+
+        // Leaving the app stops the player, and the return starts it. That is no stop of the video.
+        clip.host.onPause()
+        check(!heard.ticking) { "the clock runs in the background" }
+        clip.host.onResume()
+        check(heard.ticking) { "the clock stays off after the return" }
+        heard.expect("", "the way to the background and back")
+        clip.host.onPause()
+        clip.row(PAUSED or TICKS)
+        clip.host.onResume()
+        heard.expect("pause", "a stop in the background")
+
+        clip.row(PLAYING or TICKS)
+        clip.player.position = 3_000
+        clip.leaveAndReturn { check(!heard.ticking) { "the clock runs off screen" } }
+        clip.player.prepare()
+        heard.strike(clip.player, 100)
+        clip.player.finishSeek(3_000)
+        heard.expect("play, timeupdate 3.0", "the way off screen and back")
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS) }
+        clip.player.prepare()
+        clip.player.finishSeek(3_000)
+        heard.expect("pause", "a stop off screen")
+        clip.row(PLAYING or TICKS)
+        clip.player.position = 3_100
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS) }
+        heard.expect("play, timeupdate 3.1, pause", "the last time comes before a stop off screen")
+        fun arrive(ms: Int, label: String) {
+            heard.expect("", "$label, before it")
+            clip.player.prepare()
+            clip.player.finishSeek(ms)
+            heard.expect("timeupdate ${ms / 1000.0}", label)
+        }
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS, position = 30f) }
+        arrive(30_000, "the end of a move off screen")
+        clip.leaveAndReturn {
+            clip.row(PAUSED or TICKS)
+            clip.row(PAUSED or TICKS, position = 30f)
+        }
+        arrive(30_000, "the end of a move off screen to the same time")
+        clip.row(PLAYING or TICKS)
+        clip.leaveAndReturn { clip.row(PAUSED or TICKS, position = 31f) }
+        heard.expect("play, pause", "a move and a stop off screen")
+        arrive(31_000, "the end of that move")
+        clip.row(PLAYING or TICKS)
+        clip.leaveAndReturn(leaving = { clip.row(PAUSED or TICKS, position = 32f) })
+        heard.expect("play, pause", "a move and a stop as the video leaves")
+        arrive(32_000, "the end of a move as the video leaves")
+        clip.leaveAndReturn { clip.scene.nodes.getValue(1).generation++ }
+        clip.player.prepare()
+        heard.expect("durationchange 60.0", "another node with the same source")
+        clip.host.onDestroy()
+    }
+
+    private fun eventsOfALoop() {
+        val clip = heardClip(LOOP)
+        clip.heard.strike(clip.player, 60_005)
+        clip.player.complete()
+        clip.heard.strike(clip.player, 100)
+        clip.heard.expect("durationchange 60.0, play, timeupdate 60.0, timeupdate 0.1", "a loop has no end")
+        clip.row(PLAYING or TICKS)
+        clip.heard.expect("", "a new loop")
+        clip.host.onDestroy()
+        check(!clip.heard.ticking) { "the clock runs after the Activity" }
+    }
+
+    private fun eventsOfABrokenSource() {
+        val clip = heardClip(PLAYING)
+        clip.heard.expect("durationchange 60.0, play", "a good source")
+        clip.row(PLAYING or TICKS, file = "broken.mp4")
+        check(!clip.heard.ticking) { "the clock of the last source runs" }
+        MediaPlayer.latest.fail()
+        clip.row(PLAYING or TICKS, file = "broken.mp4")
+        clip.leaveAndReturn()
+        clip.player.fail()
+        clip.heard.expect("error", "a broken source, off screen and back")
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        clip.player.fail()
+        clip.heard.expect("durationchange 60.0, play, error", "a source that loads and fails again")
+        clip.row(PLAYING or TICKS)
+        MediaPlayer.latest.prepare()
+        clip.heard.expect("durationchange 60.0, play", "a good source after a broken one")
+        clip.host.onDestroy()
+    }
+
+    private fun eventsInTheBackground() {
+        val clip = heardClip(BACKGROUND)
+        val service = PlaybackService()
+        service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        fun press() = service.onStartCommand(service.notification.action.press.intent, 0, 2)
+        clip.host.onPause()
+        clip.player.position = 900
+        press()
+        clip.heard.expect("durationchange 60.0, play, timeupdate 0.9, pause", "Pause in the notification")
+        press()
+        clip.heard.expect("play", "Play in the notification")
+        clip.manager.focus!!.change(-1)
+        clip.heard.expect("pause", "another app that plays")
+        service.onDestroy()
+        clip.host.onDestroy()
+
+        val refused = Clip {
+            hear()
+            manager.granted = false
+            row(BACKGROUND or TICKS)
+        }
+        refused.player.prepare()
+        refused.heard.expect("durationchange 60.0, pause", "a start that Android refuses")
+        refused.host.onDestroy()
+    }
+
+    /** The clock runs only for an app that has a handler for the times. */
+    private fun eventsWithoutTimes() {
+        val clip = Clip {
+            hear()
+            row(PLAYING)
+        }
+        clip.player.prepare()
+        check(!clip.heard.ticking) { "the clock runs without a handler" }
+        clip.row(PLAYING, position = 5f)
+        clip.player.finishSeek(5_000)
+        clip.player.complete()
+        clip.heard.expect("durationchange 60.0, play, ended", "a video without times")
+        clip.host.onDestroy()
     }
 
     private fun backgroundStory() {
@@ -363,8 +562,10 @@ internal object VideoPlaybackTest {
             RandomAccessFile(File(data, "long.mp4"), "rw").use { it.setLength(size.toLong()) }
             clip.row(PAUSED, file = "app:/data/long.mp4")
             check(MediaPlayer.latest.source?.length == size) { "a long clip did not open" }
+            clip.hear()
             for (name in listOf("missing.mp4", "../clip.mp4")) {
                 clip.row(PAUSED, file = "app:/data/$name")
+                clip.heard.expect("error", name)
                 val refused = MediaPlayer.latest
                 check(refused !== opened && refused.source == null && refused.released) {
                     "$name opened ${refused.source}"
@@ -413,6 +614,25 @@ internal object VideoPlaybackTest {
         controls.onSeekTo(60_000)
         controls.onTogglePlayPause()
         clip.told("seek 4000 seek 60000 seek 0 start", "scrub back to the end before Play")
+    }
+
+    private fun eventsFromTheControls() {
+        val clip = heardClip(CONTROLS)
+        val controls = ExactVideoControls.latest
+        clip.player.position = 400
+        controls.onTogglePlayPause()
+        clip.row(PAUSED or CONTROLS or TICKS)
+        clip.heard.expect("durationchange 60.0, play, timeupdate 0.4, pause", "Pause, which the app then writes")
+        for (step in 1..2) {
+            controls.onSeekTo(5_000)
+            clip.player.finishSeek(4_900)
+            clip.heard.expect("timeupdate 4.9", "move $step with the controls to the same time")
+        }
+        controls.onTogglePlayPause()
+        clip.host.onPause()
+        clip.host.onResume()
+        clip.heard.expect("play", "Play, although the app has it paused")
+        clip.host.onDestroy()
     }
 
     private fun levelsFromTheControls() {

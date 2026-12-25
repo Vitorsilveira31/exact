@@ -4,8 +4,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The app has made the field read-only, perhaps after the edit was sent.
     pub(crate) fn locked_field(&self, id: SlotId) -> bool {
@@ -218,8 +216,6 @@ mod passwords {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         /// An unrecorded callback can change a field's type between turns.
         pub(crate) fn start_password_turn(&mut self) {

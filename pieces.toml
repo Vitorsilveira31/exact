@@ -652,6 +652,7 @@ grow = [
   [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
   [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
+  [68, "A sideways scroll, such as a chart whose newest week comes last, opens at its trailing edge before the first frame; the code is only in pages that ask for it."],
 ]
 
 [[piece]]
@@ -871,6 +872,7 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
+  [1, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -1028,6 +1030,7 @@ grow = [
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -2182,6 +2185,7 @@ grow = [
   [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
   [21, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
+  [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
 ]
 
 [[piece]]
@@ -3129,6 +3133,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [-304, "Hand the core typed launch boxes and gate data delivery on one constant instead of a trait with two implementations (LLP 1190)."],
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
@@ -3204,6 +3209,13 @@ grow = [
   [8, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
+  [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
+  [20, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
+  [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -4326,6 +4338,7 @@ grow = [
   [106, "Share sorted pages of host numbers and scroll offsets across staged revisions (LLP 1190 C9.2)."],
   [34, "Compute the paragraph trim and edge in the existing typography row (LLP 1186.000)."],
   [18, "Share space between live values and free links and verify pool growth, refusal and reuse across the full slot range (LLP 1190 C1)."],
+  [-758, "Mount a launch from typed boxes and remove the bytecode, its loader and the record codec (LLP 1190)."],
   [63, "Resolve Mac inline spaces across runs for Tier 1 measurement while retaining source offsets (LLP 1186.005 D1)."],
   [12, "Resolve UIKit line pitch at the body size only for named styles (LLP 1115 D3)."],
   [54, "Preserve hairlines and compute border widths in physical pixels for opted-in hosts (LLP 1115.000)."],
@@ -4491,6 +4504,7 @@ grow = [
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
+  [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
 ]
 
 [[piece]]
@@ -4513,6 +4527,9 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
+grow = [
+  [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+]
 
 [[piece]]
 path = "android"
@@ -4665,6 +4682,8 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [68, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -4728,6 +4747,8 @@ grow = [
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
+  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
@@ -5563,6 +5584,7 @@ grow = [
   [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
+  [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]
@@ -5662,6 +5684,7 @@ grow = [
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]
@@ -6203,6 +6226,8 @@ grow = [
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
+  [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [1, "An app whose only native need is a scroll that opens at its end links the scroll position code."],
 ]
 
 [[piece]]

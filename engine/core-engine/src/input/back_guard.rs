@@ -1,6 +1,6 @@
 //! Active `navigationBack` guard resolution and dispatch on [`CoreEngine`].
 //! Compiled outside `exact_core_no_std` for native hosts and non-product builds.
-use crate::{CoreEngine, DataPath};
+use crate::CoreEngine;
 use exact_core::scene_delta::{ReaderProjection, StringProperty};
 use exact_engine_api::{Verdict, Write};
 
@@ -28,8 +28,6 @@ pub(super) fn enabled(back_guards: bool, plan: &exact_plan::Plan) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn dispatch_back_guard(&mut self, writes: &mut Vec<Write>) -> Verdict {
         match self.find_active_back_guard() {

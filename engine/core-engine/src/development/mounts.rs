@@ -7,8 +7,6 @@ use exact_plan::{Opcode, RegionKind};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Every node of the current scene, in tree order; none without the source map.
     pub fn scene(&self) -> Vec<Mounted> {

@@ -150,12 +150,6 @@ pub fn admit(plan: &Plan) -> Result<Admission, String> {
     hostless().admit(plan)
 }
 
-/// Compile a complete admitted stateless plan to the core wire format. Root
-/// constraints are supplied by the host in 1/64 px.
-pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
-    exact_core_plan::translate(plan, space, hostless())
-}
-
 /// Boot under a fresh host-issued session identity, in the column its caller states.
 pub fn boot(
     plan: impl exact_core_plan::IntoPlan,

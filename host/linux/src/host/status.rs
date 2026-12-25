@@ -55,8 +55,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn statuses(&self) -> &[Status] {
         self.placed.as_ref().map_or(&[], |placed| &placed.status)

@@ -77,6 +77,14 @@ struct ScrollPositionProbe {
     publish(40, 0, axes: 4)
     precondition(scroll.animations == [false, !UIAccessibility.isReduceMotionEnabled])
     precondition(scroll.contentOffset == CGPoint(x: 35, y: 420))
+
+    // `scroll-start="end"` asks for the end once. Later content leaves the reader in place.
+    publish(.greatestFiniteMagnitude, 0, replacing: true, axes: 1)
+    precondition(scroll.contentOffset == CGPoint(x: 415, y: 420))
+    scroll.setContentOffset(swiped, animated: false)
+    scroll.contentSize.width = 600
+    publish(.greatestFiniteMagnitude, 0, axes: 1)
+    precondition(scroll.contentOffset == swiped)
     print("scroll positions passed")
   }
 }

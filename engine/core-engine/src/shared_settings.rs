@@ -53,8 +53,6 @@ impl RootSettings for Shared {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// Route this window's saves through the app it attached to. The store is
     /// installed first, and the session opens afterwards.

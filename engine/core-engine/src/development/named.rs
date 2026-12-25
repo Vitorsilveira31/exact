@@ -1,5 +1,5 @@
 //! Accessible names in authored tests.
-use super::{CoreEngine, DataPath, EventKind};
+use super::{CoreEngine, EventKind};
 use exact_scene::{state, Authored};
 
 fn hidden(scene: &exact_scene::Snapshot, node: u32) -> bool {
@@ -10,8 +10,6 @@ fn hidden(scene: &exact_scene::Snapshot, node: u32) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the scene's name even when a control is disabled or has no press action.
     pub fn control_name(&self, node: u32) -> Result<Option<String>, String> {

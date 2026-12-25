@@ -8,8 +8,6 @@ use exact_core_plan::{CarryReport, TerminalCarry};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Open a newly constructed terminal `CoreEngine` with an initial [`TerminalSurfaceSample`]
     /// seeded before derives and resource questions run (eliminating spurious default-args boot

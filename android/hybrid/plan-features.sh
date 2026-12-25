@@ -43,11 +43,13 @@ plan_answers \
     --has-page \
     --has-pan \
     --has-paragraphs \
+    --has-player-events \
     --has-popovers \
     --has-press-detail \
     --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
+    --has-resize \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
@@ -116,11 +118,13 @@ read -r \
     has_page \
     has_pan \
     has_paragraphs \
+    has_player_events \
     has_popovers \
     has_press_detail \
     has_press \
     has_progress \
     has_reduced_motion \
+    has_resize \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \

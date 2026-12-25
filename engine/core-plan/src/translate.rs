@@ -1,7 +1,7 @@
 use crate::{
     binding_name, catalog,
     code::{self, Value},
-    inspect, node_bindings,
+    node_bindings,
     paint::{PaintField, PaintValue},
     support::{Field, Lower},
     vocab::PropId,
@@ -10,9 +10,9 @@ use crate::{
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::style_ir::literal as styles;
 use exact_core::{
+    launch::LaunchScene,
     layout_seam::{Constraints, LayoutKind},
     style_ir::{StyleOperand, StylePropId, StyleRule, StyleValue},
-    vm::LayoutProgram,
 };
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, StrId};
 
@@ -396,67 +396,16 @@ pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
     }
 }
 
-pub(super) fn with_support(
-    p: &Plan,
+pub(super) fn scene<'a, const SELECT: u32>(
+    p: &'a Plan,
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
-    scan: &mut code::Scan,
-    links: Links,
-) -> Result<Vec<u8>, String> {
-    let report = inspect(p, &lookup, scan, links)?;
-    crate::require_supported::<{ u32::MAX }>(&report)?;
-    if crate::visibility::selected(&report.used) {
-        return Err("Use CoreEngine for hidden text because it requires scene projection".into());
-    }
-    if links
-        .styles
-        .and_then(|s| (s.paint?.prepare)(p, s.parse, s.metric, links.style_column))
-        .is_some_and(|rows| rows.has_any_row(p))
-    {
-        return Err("host style rows require a Contract session; use boot".into());
-    }
-    // Translation without a session is the dynamic reader's, and the evaluator's own
-    // names say whether a plan needs one, whatever a caller's links claim.
-    if crate::needs_session(p, &report.used, exact_core_eval::supports) {
-        return Err("stateful format-6 plan requires a Contract session; use boot".into());
-    }
-    for b in p.bindings.iter() {
-        let resource = match linked_literal(p, &b, links) {
-            Some(StyleValue::GridTracks(_)) => "a grid template",
-            Some(StyleValue::Inset(_)) => "a safe-area inset",
-            Some(StyleValue::Math(_)) => "a calculated length",
-            // Standalone translation also lacks the session's text transformation.
-            _ if crate::style_selection::typography_style(&b)
-                || b.is_style(crate::vocab::StyleId::TextTransform) =>
-            {
-                "measurement typography"
-            }
-            _ => continue,
-        };
-        return Err(format!("{resource} requires a Contract session; use boot"));
-    }
-    scene::<{ u32::MAX }>(
-        p,
-        space,
-        lookup,
-        scan,
-        links,
-        false,
-        &mount_order(p, links.regions),
-    )
-}
-
-pub(super) fn scene<const SELECT: u32>(
-    p: &Plan,
-    space: Constraints,
-    lookup: impl Fn(&str) -> Option<Lower>,
-    scan: &mut code::Scan,
     links: Links,
     defer_properties: bool,
     nodes: &[NodesId],
-) -> Result<Vec<u8>, String> {
+) -> Result<LaunchScene<'a>, String> {
     let mut indices = vec![0; p.nodes.len()];
-    let mut program = LayoutProgram::new(space);
+    let mut launch = LaunchScene::new(space);
     #[cfg(not(exact_core_no_std))]
     let fixed = links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
@@ -488,10 +437,12 @@ pub(super) fn scene<const SELECT: u32>(
                 continue;
             }
             let key = binding_name(&b);
-            let v = scan.literal(&p.code_at(b.expr)).map_err(|e| match e {
-                code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
-                code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
-            })?;
+            let v = code::Scan::default()
+                .literal(&p.code_at(b.expr))
+                .map_err(|e| match e {
+                    code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
+                    code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
+                })?;
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .or_else(|| {
@@ -542,12 +493,12 @@ pub(super) fn scene<const SELECT: u32>(
                 _ => kind,
             }
         };
-        program
+        launch
             .push(kind, parent, text.map_or("", |id| p.str(id)), &rules)
             .map_err(|e| format!("style: {e:?}"))?;
     }
-    program
-        .compile()
+    launch
+        .check()
         .map_err(|e| format!("core descriptor: {e:?}"))
 }
 

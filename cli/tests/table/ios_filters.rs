@@ -197,13 +197,13 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
     let source = account_filter()
         .replace(
             "column:",
-            r#"column id="status" resize=measure:
+            r#"column id="status" wheel=turned:
       input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
         )
         .replace(
             "  action signIn:",
-            r#"  action measure(w: number, h: number):
-    query = `${w}x${h}`
+            r#"  action turned(event: WheelEvent):
+    query = `${event.deltaY}`
   action typeTitle(v: string):
     query = v
   action signIn:
@@ -234,7 +234,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
             ("command.setSelectionRange.direction", "setSelectionRange"),
             ("style-binding.computed", "filter"),
             ("style.caret_color", "caret-color"),
-            ("handlers.event.resize", "resize"),
+            ("handlers.event.wheel", "wheel"),
         ] {
             let found = findings
                 .iter()

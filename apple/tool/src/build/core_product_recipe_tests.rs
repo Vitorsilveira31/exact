@@ -112,6 +112,8 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
   action seen(i: number, e: IntersectionObserverEntry):
     if e.isIntersecting:
       last = i
+  action sized(width: number, height: number):
+    last = width
   view:
     scroll height=200:
       for i in range(40) key=i:
@@ -119,22 +121,32 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
           text `Row ${i}`
 "#;
     let dir = tempfile::tempdir().unwrap();
-    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+    for (binding, key) in [
+        (" intersect=seen(i)", Some("handlers.event.intersect")),
+        (" resize=sized", Some("handlers.event.resize")),
+        ("", None),
+    ] {
+        let listens = key.is_some();
         let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
         crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
         let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
         assert_eq!(origin.is_err(), listens);
         if let Err(errors) = origin {
-            assert!(errors.iter().any(|error| error.key.as_deref()
-                == Some("handlers.event.intersect")
-                && error.message.contains("standalone UIKit")));
+            assert!(errors
+                .iter()
+                .any(|error| error.key.as_deref() == key
+                    && error.message.contains("standalone UIKit")));
         }
         let mut selected = Selected::of(&BuildAction::Link);
         selected
             .select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(selected.config.geometry_observers, listens);
-        assert_eq!(crate::selection::reports(&plan), listens);
+        // Scrolling moves an element without a change of its size.
+        assert_eq!(
+            crate::selection::reports(&plan),
+            binding.contains("intersect")
+        );
         let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
         assert_eq!(inputs.shown, listens);
         let mut swift = String::new();

@@ -1134,7 +1134,7 @@
       "replace": "    guard let presented = presenter?.presentedViewController else { return false }\n    if host?.seeded(\"unscoped-dialog-access\") == true { return presenter === hostController() }\n    guard !presented.isBeingDismissed, controllerIDs[ObjectIdentifier(presented)] != nil else {\n      return false\n    }\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-message",
         "alert-title"
@@ -1144,7 +1144,7 @@
       "replace": "    alert.title =\n      host?.seeded(\"alert-title\") == true ? \"wrong\" : title.isEmpty ? nil : title\n    alert.message =\n      host?.seeded(\"alert-message\") == true ? \"wrong\" : message.isEmpty ? nil : message\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-action-style"
       ],
@@ -1153,7 +1153,7 @@
       "replace": "    guard let host else { return false }\n    let style =\n      host.seeded(\"alert-action-style\")\n      ? UIAlertAction.Style.default : (UIAlertAction.Style(rawValue: Int(part.style)) ?? .default)\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-loses-action"
       ],
@@ -1162,7 +1162,7 @@
       "replace": "      }\n      if host.seeded(\"alert-loses-action\") {\n        close(.immediate)\n      } else {\n        _ = deliver(action, close)\n      }\n    }\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-allows-inert-action"
       ],

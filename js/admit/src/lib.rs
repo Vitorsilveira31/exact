@@ -57,7 +57,7 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
-    /// Segment-relative lines of keys and reads needing confinement.
+    /// Segment-relative lines of keys, reads and entropy calls needing confinement.
     pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
@@ -530,48 +530,45 @@ fn inspect(
             }
         }
 
-        // Dynamic code identifiers — ALWAYS build-refused across all origins!
-        if matches!(&tok.kind, TokKind::Ident(id) if id == "eval") {
+        let mut refuse = |symbol, byte_end, reason| {
             report.findings.push(Finding {
-                symbol: "eval".into(),
+                symbol,
                 line: tok.line,
                 byte_start: tok.start,
-                byte_end: tok.end,
+                byte_end,
                 in_function: in_fn,
                 shorthand_key: false,
                 disposition: Disposition::Refused,
-                reason: "eval is build-refused across all origins",
+                reason,
             });
+        };
+        // Dynamic code identifiers — ALWAYS build-refused across all origins!
+        if matches!(&tok.kind, TokKind::Ident(id) if id == "eval") {
+            refuse(
+                "eval".into(),
+                tok.end,
+                "eval is build-refused across all origins",
+            );
             i += 1;
             continue;
         }
         if matches!(&tok.kind, TokKind::Ident(id) if id == "new")
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::Ident(f)) if f == "Function")
         {
-            report.findings.push(Finding {
-                symbol: "new Function".into(),
-                line: tok.line,
-                byte_start: tok.start,
-                byte_end: tokens[i + 1].end,
-                in_function: in_fn,
-                shorthand_key: false,
-                disposition: Disposition::Refused,
-                reason: "dynamic Function constructor is build-refused",
-            });
+            refuse(
+                "new Function".into(),
+                tokens[i + 1].end,
+                "dynamic Function constructor is build-refused",
+            );
             i += 2;
             continue;
         }
         if matches!(&tok.kind, TokKind::Ident(id) if id == "Function") {
-            report.findings.push(Finding {
-                symbol: "Function".into(),
-                line: tok.line,
-                byte_start: tok.start,
-                byte_end: tok.end,
-                in_function: in_fn,
-                shorthand_key: false,
-                disposition: Disposition::Refused,
-                reason: "dynamic Function invocation is build-refused",
-            });
+            refuse(
+                "Function".into(),
+                tok.end,
+                "dynamic Function invocation is build-refused",
+            );
             i += 1;
             continue;
         }
@@ -592,16 +589,7 @@ fn inspect(
             None
         };
         if let Some((symbol, last, reason)) = import_refusal {
-            report.findings.push(Finding {
-                symbol: symbol.into(),
-                line: tok.line,
-                byte_start: tok.start,
-                byte_end: tokens[last].end,
-                in_function: in_fn,
-                shorthand_key: false,
-                disposition: Disposition::Refused,
-                reason,
-            });
+            refuse(symbol.into(), tokens[last].end, reason);
             i = last + 1;
             continue;
         }
@@ -610,22 +598,16 @@ fn inspect(
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::LParen))
             && !bundle.locals().methods.contains(&(base + tok.start))
         {
-            report.findings.push(Finding {
-                symbol: "with".into(),
-                line: tok.line,
-                byte_start: tok.start,
-                byte_end: tok.end,
-                in_function: in_fn,
-                shorthand_key: false,
-                disposition: Disposition::Refused,
-                reason: "with statement creates dynamic object scope and is build-refused",
-            });
+            refuse(
+                "with".into(),
+                tok.end,
+                "with statement creates dynamic object scope and is build-refused",
+            );
             i += 1;
             continue;
         }
-        // Destructured or bare `constructor` identifier is build-refused everywhere except
-        // a class-element `constructor(...)` method definition (including ASI-separated elements
-        // and `static`/`async`, while refusing `=`, `(`, `,`, `:`, `.`, `?.` expression positions).
+        // Only a class element's `constructor(...)` defines a method. Any other bare use can
+        // reach a function constructor.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "constructor") {
             let prev_is_expr_op = i > 0
                 && matches!(
@@ -642,16 +624,11 @@ fn inspect(
                 && !prev_is_expr_op
                 && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::LParen));
             if !is_class_ctor {
-                report.findings.push(Finding {
-                    symbol: "constructor".into(),
-                    line: tok.line,
-                    byte_start: tok.start,
-                    byte_end: tok.end,
-                    in_function: in_fn,
-                    shorthand_key: false,
-                    disposition: Disposition::Refused,
-                    reason: "constructor identifier/destructuring access is build-refused",
-                });
+                refuse(
+                    "constructor".into(),
+                    tok.end,
+                    "constructor identifier/destructuring access is build-refused",
+                );
                 i += 1;
                 continue;
             }
@@ -662,62 +639,42 @@ fn inspect(
                     let mut at = i + 2;
                     match eval_const_string_expr(&tokens, &mut at, 0) {
                         ConstStrEval::TooDeep => {
-                            report.findings.push(Finding {
-                                symbol: "require(<deep>)".into(),
-                                line: tok.line,
-                                byte_start: tok.start,
-                                byte_end: tokens[close].end,
-                                in_function: in_fn,
-                                shorthand_key: false,
-                                disposition: Disposition::Refused,
-                                reason: "require() specifier nesting exceeds limit",
-                            });
+                            refuse(
+                                "require(<deep>)".into(),
+                                tokens[close].end,
+                                "require() specifier nesting exceeds limit",
+                            );
                             i = close + 1;
                             continue;
                         }
                         ConstStrEval::Value(spec) if at == close => {
                             if is_forbidden_builtin_specifier(&spec) {
-                                report.findings.push(Finding {
-                                    symbol: spec.into_owned(),
-                                    line: tok.line,
-                                    byte_start: tok.start,
-                                    byte_end: tokens[close].end,
-                                    in_function: in_fn,
-                                    shorthand_key: false,
-                                    disposition: Disposition::Refused,
-                                    reason: "builtin host module require() is build-refused",
-                                });
+                                refuse(
+                                    spec.into_owned(),
+                                    tokens[close].end,
+                                    "builtin host module require() is build-refused",
+                                );
                             }
                             i = close + 1;
                             continue;
                         }
                         _ => {
-                            report.findings.push(Finding {
-                                symbol: "require(<dynamic>)".into(),
-                                line: tok.line,
-                                byte_start: tok.start,
-                                byte_end: tokens[close].end,
-                                in_function: in_fn,
-                                shorthand_key: false,
-                                disposition: Disposition::Refused,
-                                reason: "dynamic require() specifier is build-refused",
-                            });
+                            refuse(
+                                "require(<dynamic>)".into(),
+                                tokens[close].end,
+                                "dynamic require() specifier is build-refused",
+                            );
                         }
                     }
                 }
             } else {
                 // Any non-direct `require` reference (`const load = require`, `(require)(...)`,
                 // `require?.(...)`) escapes static specifier validation and is build-refused.
-                report.findings.push(Finding {
-                    symbol: "require".into(),
-                    line: tok.line,
-                    byte_start: tok.start,
-                    byte_end: tok.end,
-                    in_function: in_fn,
-                    shorthand_key: false,
-                    disposition: Disposition::Refused,
-                    reason: "aliased or indirect require reference is build-refused",
-                });
+                refuse(
+                    "require".into(),
+                    tok.end,
+                    "aliased or indirect require reference is build-refused",
+                );
                 i += 1;
                 continue;
             }
@@ -725,16 +682,11 @@ fn inspect(
         if matches!(&tok.kind, TokKind::Ident(id) if id == "from" || id == "import") {
             if let Some(TokKind::Str(spec)) = tokens.get(i + 1).map(|t| &t.kind) {
                 if is_forbidden_builtin_specifier(spec) {
-                    report.findings.push(Finding {
-                        symbol: spec.as_ref().to_owned(),
-                        line: tok.line,
-                        byte_start: tok.start,
-                        byte_end: tokens[i + 1].end,
-                        in_function: in_fn,
-                        shorthand_key: false,
-                        disposition: Disposition::Refused,
-                        reason: "builtin host module import is build-refused",
-                    });
+                    refuse(
+                        spec.as_ref().to_owned(),
+                        tokens[i + 1].end,
+                        "builtin host module import is build-refused",
+                    );
                     i += 2;
                     continue;
                 }
@@ -884,6 +836,18 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
+            let mut bridge = |symbol, byte_end, reason| {
+                report.bridged_e14.push(Finding {
+                    symbol,
+                    line: tok.line,
+                    byte_start: tok.start,
+                    byte_end,
+                    in_function: in_fn,
+                    shorthand_key: false,
+                    disposition: Disposition::AdmittedBridgedE14,
+                    reason,
+                });
+            };
             if crypto_call
                 || name_str == "crypto"
                     && !bundle
@@ -918,16 +882,7 @@ fn inspect(
                     && (digest.is_some()
                         || matches!(sym.as_str(), "crypto.getRandomValues" | "crypto.randomUUID"))
                 {
-                    report.bridged_e14.push(Finding {
-                        symbol: sym,
-                        line: tok.line,
-                        byte_start: tok.start,
-                        byte_end: end,
-                        in_function: in_fn,
-                        shorthand_key: false,
-                        disposition: Disposition::AdmittedBridgedE14,
-                        reason: "bridged E14 deterministic crypto under grant",
-                    });
+                    bridge(sym, end, "bridged E14 deterministic crypto under grant");
                 } else {
                     record_ungranted(
                         &mut report,
@@ -961,16 +916,7 @@ fn inspect(
                 };
                 let assign_lhs = is_assignment_target(&tokens, i, next_i);
                 if !assign_lhs && grants.clock {
-                    report.bridged_e14.push(Finding {
-                        symbol: sym,
-                        line: tok.line,
-                        byte_start: tok.start,
-                        byte_end: end,
-                        in_function: in_fn,
-                        shorthand_key: false,
-                        disposition: Disposition::AdmittedBridgedE14,
-                        reason: "bridged E14 deterministic clock under grant",
-                    });
+                    bridge(sym, end, "bridged E14 deterministic clock under grant");
                 } else {
                     record_ungranted(
                         &mut report,
@@ -988,15 +934,33 @@ fn inspect(
                 continue;
             }
 
-            // `Math`: ONLY explicit deterministic ECMA-262 members are allowed;
-            // `Math.random`, `Math.valueOf`, `Math.toString`, dynamic `Math[k]`, and bare `Math`
-            // are refused (or trapped in `node_modules` functions, never `.constructor`).
+            // Inherited members and an alias of `Math` could reach a function constructor or
+            // an unchecked `random`.
             if name_str == "Math" {
                 let static_mem = static_member_after(&tokens, i);
                 match static_mem {
                     Some((ref prop, ni, _))
                         if !is_assignment_target(&tokens, i, ni) && is_safe_math_member(prop) =>
                     {
+                        i = ni;
+                        continue;
+                    }
+                    Some((ref prop, ni, end))
+                        if prop == "random"
+                            && origin == ModuleOrigin::NodeModules
+                            && grants.crypto_random
+                            && bundle
+                                .locals
+                                .get()
+                                .is_some_and(|p| p.random_calls.contains(&(base + tok.start))) =>
+                    {
+                        bridge(
+                            "Math.random".into(),
+                            end,
+                            "stateless dependency draws session entropy under crypto.random",
+                        );
+                        // Shared output would carry the call to a host that refuses it.
+                        report.runtime_keys.push(tok.line);
                         i = ni;
                         continue;
                     }
@@ -1052,16 +1016,11 @@ fn inspect(
             if name_str == "setTimeout" {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);
                 if !bare_assign_lhs && grants.timers {
-                    report.bridged_e14.push(Finding {
-                        symbol: "setTimeout".into(),
-                        line: tok.line,
-                        byte_start: tok.start,
-                        byte_end: tok.end,
-                        in_function: in_fn,
-                        shorthand_key: false,
-                        disposition: Disposition::AdmittedBridgedE14,
-                        reason: "bridged E14 deterministic timer under grant",
-                    });
+                    bridge(
+                        "setTimeout".into(),
+                        tok.end,
+                        "bridged E14 deterministic timer under grant",
+                    );
                 } else {
                     record_ungranted(
                         &mut report,

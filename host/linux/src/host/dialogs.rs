@@ -21,8 +21,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {

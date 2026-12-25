@@ -157,6 +157,22 @@ fn an_engine_a_host_may_present_leaves_each_request_to_the_host() {
     assert_eq!(travelled(&mut engine, "across"), [30., 0.]);
 }
 
+#[test]
+fn a_sideways_scroll_opens_at_its_trailing_edge_and_then_leaves_the_reader_alone() {
+    let source = APP
+        .replace("scrollLeft=x", r#"scroll-start="end""#)
+        .replace("x = 40", "x = 41");
+    let (_dir, mut engine) = open(&source, true);
+    assert_eq!(travelled(&mut engine, "across"), [200., 0.]);
+    assert_eq!(engine.state(&["last".into()]).unwrap(), ["999"]);
+    scroll(&mut engine, "across", ScrollMotion::By(-150.));
+    press(&mut engine, "bump");
+    assert_eq!(travelled(&mut engine, "across"), [50., 0.]);
+    press(&mut engine, "toggle");
+    press(&mut engine, "toggle");
+    assert_eq!(travelled(&mut engine, "across"), [200., 0.]);
+}
+
 const MESSAGES: &str = r#"component App:
   state count = 100
   action append:

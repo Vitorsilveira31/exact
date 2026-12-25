@@ -8,7 +8,6 @@ use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
 use crate::paint::field_value;
-use exact_core_engine::{CoreEngine, DataPath};
 use exact_scene::Kind;
 
 impl<
@@ -19,8 +18,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Focus events share the input queue with text changes. A blur
     /// belongs to the edit that started it, even if the field survives.

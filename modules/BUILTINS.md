@@ -584,9 +584,9 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web and in a standalone iOS app, a `video` reports `play`, `pause`,
-`ended`, `error`, `timeupdate` and `durationchange`. They also fire when
-the viewer uses the playback controls:
+On the web, in a standalone iOS app and on Android, a `video` reports
+`play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. They
+also fire when the viewer uses the playback controls:
 
 ```contract
 component App:
@@ -674,10 +674,10 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. `exact check` refuses `currentTime` and event
-handlers there. Playback pauses while another page covers the element. A
-modal sheet leaves it playing, and an `audio` in a `dialog` plays only while
-the dialog is open.
+`playbackRate` and `metadata`, and handle the same events. `exact check`
+refuses `currentTime` there. Playback pauses while another page covers the
+element, and `pause` does not fire. A modal sheet leaves it playing, and an
+`audio` in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 ### Keep listening in the background
@@ -731,7 +731,7 @@ player uses them, so a short sound leaves them to the music. The other
 sounds pause and come back with the app. The system Pause button silences
 every sound. Playback starts in the foreground. Pause keeps the
 notification controls for five minutes. When a call or another app takes
-the audio focus, playback stops until you play it again.
+the audio focus, `pause` fires and playback stops until you play it again.
 For an iOS-only app, choose `playback-mix` to mix with other apps
 and leave them the system buttons. Omit the policy and `metadata` on
 desktop hosts.

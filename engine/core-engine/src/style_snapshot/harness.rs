@@ -1,14 +1,12 @@
 //! Dispatch, navigation, and explicit-landing hooks on [`CoreEngine`] for SSR and test harnesses
 //! (compiled only under the opt-in `ssr` feature; 0 B in native/mobile products).
-use crate::{input::WindowCommit, Capability, CoreEngine, DataPath};
+use crate::{input::WindowCommit, Capability, CoreEngine};
 use exact_core_plan::{Session, WorkTarget};
 use exact_engine_api::{Call, Cause, Event, Node, Reply, Verdict};
 use exact_plan::Value;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Dispatch an authored event kind directly to a mounted `CoreEngine` node ID,
     /// returning `Ok(())` on commit or `Err(reason)` on refusal.

@@ -95,22 +95,12 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
     if !selected(plan).event_commands {
         return names;
     }
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        for target in plan.action_targets(vec![action]) {
-            if !seen.insert(target.0) {
-                continue;
-            }
-            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
-                match i.op {
-                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
-                    Opcode::Command => {
-                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
-                        if matches!(name, "preventDefault" | "stopPropagation") {
-                            names.insert(name);
-                        }
-                    }
-                    _ => {}
+    for target in plan.action_targets(vec![action]) {
+        for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+            if i.op == Opcode::Command {
+                let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                if matches!(name, "preventDefault" | "stopPropagation") {
+                    names.insert(name);
                 }
             }
         }

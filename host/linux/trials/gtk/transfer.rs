@@ -15,6 +15,7 @@ fn main() -> Result<(), String> {
         world: None,
         images: Default::default(),
         vectors: Default::default(),
+        hint_delays: Default::default(),
     };
     exact_linux::desktop::present(app, plan, false, move |_| Ok(()))
 }

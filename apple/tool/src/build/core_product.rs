@@ -278,7 +278,7 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
-        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_intersect(plan) {
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
             reject_if!(!per_app => message.into());
             self.config.geometry_observers = true;
         }

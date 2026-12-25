@@ -231,6 +231,10 @@ impl Session {
             }
             self.flush_deferred_invokers(self.dialogs.last_now_ms);
         }
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        if !theme_only {
+            self.report_sizes();
+        }
         true
     }
 

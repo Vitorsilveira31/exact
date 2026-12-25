@@ -1,6 +1,6 @@
 //! Linked Rust providers hand work to a worker and post replies to the session owner.
 use crate::{BootInputs, Session};
-use exact_core_engine::{Capability, DataPath};
+use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::Arc;

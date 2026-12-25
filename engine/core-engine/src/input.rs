@@ -83,8 +83,6 @@ pub(super) fn mask(event: &mut Event) -> SecureEdit {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The canvas must project even changes that may leave the revision unchanged.
     #[cfg(exact_android_image_events)]

@@ -11,6 +11,7 @@ pub mod document;
 pub mod door;
 pub mod journal;
 pub mod keyed;
+pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
@@ -52,7 +53,6 @@ pub enum DialogTarget {
     Anchor,
 }
 use slot::{PagedColumn, SlotAllocator};
-use vm::{MiniPlan, OpcodeTable, PlanLoader, VmBudget};
 
 /// Mounted and staged navigation-split sites inspected pre-flush (`LLP 1212.003` D1).
 #[derive(Default, Debug, Clone)]
@@ -73,10 +73,7 @@ pub enum CoreFault {
     InvalidPhase,
     StepBudgetExceeded,
     DepthBudgetExceeded,
-    InvalidOpcode,
-    UnsupportedOpcode,
     TypeMismatch,
-    StackUnderflow,
     OutOfBounds,
     AllocationRefused,
     ResourceExhausted,
@@ -105,7 +102,6 @@ pub enum CoreVerdict {
     Door(DoorVerdict),
     ResourceExhausted,
     Refused(RefusalCause),
-    InvalidPlan(CoreFault),
 }
 
 const REMOVED_TEXT: usize = usize::MAX;
@@ -329,52 +325,6 @@ impl CoreSession {
         if let Some(driver) = self.layout_links.driver.as_mut() {
             driver.settle();
         }
-        Ok(())
-    }
-    pub fn boot_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        self.turn(|turn| turn.execute(&plan, &table, VmBudget::default()))
-    }
-    /// Publish the mounted text-presence index in the same order as the layout sites.
-    pub fn boot_named(
-        &mut self,
-        bytes: &[u8],
-        mut shows: impl FnMut(usize) -> bool,
-    ) -> Result<scene_names::Names, CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let mut names = scene_names::Names::default();
-        self.turn(|t| {
-            t.execute_mounted(&plan, &table, VmBudget::default(), |_, i, id| {
-                names.show(id, shows(i))
-            })
-        })?;
-        Ok(names)
-    }
-    /// Replace the mounted plan atomically. Only a successful replacement retires UI continuations.
-    pub fn reload_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let generation = self
-            .door
-            .next_ui_generation()
-            .ok_or(CoreVerdict::ResourceExhausted)?;
-        let previous = self.reader();
-        self.turn(|t| {
-            for index in 0..previous.len() {
-                let node = previous.node_at(index).ok_or(CoreFault::StaleSlot)?;
-                let id = node.id;
-                // Removing a window also stages removal of every mounted member.
-                if t.session.keyed.window_owners.get(id.bits()).is_none()
-                    && (node.layout.is_none() || t.session.layout.output(id).is_some())
-                {
-                    t.remove(id)?;
-                }
-            }
-            t.execute(&plan, &table, VmBudget::default())
-        })?;
-        self.door.install_ui_generation(generation);
         Ok(())
     }
     pub fn deliver<T>(
@@ -934,54 +884,6 @@ impl Turn<'_> {
             s.scratch.effects.try_reserve(1)?;
             s.scratch.effects.push(effect);
             Ok(())
-        })
-    }
-    pub fn execute(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-    ) -> Result<(), CoreFault> {
-        self.execute_mounted(plan, table, budget, |_, _, _| Ok(()))
-    }
-    /// Apply authored fields to a layout node in its creating turn.
-    pub fn execute_mounted(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        self.stage(|_| Ok(()))?;
-        let result = self.execute_nodes(plan, table, budget, mount);
-        if let Err(fault) = result {
-            self.fault = Some(fault);
-        }
-        result
-    }
-    fn execute_nodes(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mut mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        if plan.layout.is_empty() {
-            return plan.execute_nodes(table, budget, &mut |_, text| self.create_text(text));
-        }
-        let mut mounted = Vec::new();
-        mounted.try_reserve_exact(plan.layout.len())?;
-        mounted.resize(plan.layout.len(), None);
-        plan.execute_nodes(table, budget, &mut |index, text| {
-            let node = &plan.layout[index as usize];
-            let parent = node
-                .parent
-                .map(|p| mounted[p as usize].ok_or(CoreFault::InvalidPlan))
-                .transpose()?;
-            let id = self.layout_node(text, parent, node.kind, node.space, node.site.clone())?;
-            mount(self, index as usize, id)?;
-            mounted[index as usize] = Some(id);
-            Ok(id)
         })
     }
     /// A carrier arriving synchronously at an open turn uses the same door.

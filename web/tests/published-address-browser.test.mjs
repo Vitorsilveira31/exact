@@ -88,6 +88,35 @@ component App:
   expect(await page.getByTestId('page').innerText()).toBe('Under home\nMore');
 });
 
+published("a component's own action opens a route", 'address-relay', `routes nav:
+  home "/"
+  second "/second"
+component App:
+  action show:
+    nav = go(nav, "/second")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Second" href="/second"
+        Opener(go=show)
+${prose}
+      if top(nav).name == "second":
+        h1 "Second"
+        Opener(go=show)
+${prose}
+component Opener(go: action()):
+  action open:
+    go()
+  view:
+    button "Open" press=open
+`, '/', async page => {
+  await page.getByRole('button', {name: 'Open'}).click();
+  await page.getByRole('heading', {name: 'Second'}).waitFor();
+  expect(new URL(page.url()).pathname).toBe('/second');
+});
+
 // An element that is drawn again loses what a person scrolled or selected before the script ran.
 published('a page opened as it was built keeps every element', 'address-kept', `routes nav:
   home "/"
