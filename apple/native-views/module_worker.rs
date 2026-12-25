@@ -164,12 +164,8 @@ impl Reader<'_> {
     }
 }
 
-/// The call that runs and those that wait for it.
-const CAPACITY: usize = 32;
-
 pub const ANSWERED: u32 = 0;
 pub const REFUSED: u32 = 1;
-pub const BUSY: u32 = 2;
 
 pub type Answer = unsafe extern "C" fn(*mut c_void, u32, *const u8, usize);
 
@@ -242,14 +238,9 @@ impl Worker {
     }
 
     /// Run one operation after those before it. `ticket` names the call to `cancel`.
-    pub fn call(&self, ticket: u64, operation: String, fields: String, mut reply: Reply) {
+    pub fn call(&self, ticket: u64, operation: String, fields: String, reply: Reply) {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut calls = lock(&self.calls);
-        // Answer without the lock, because the answer runs Swift.
-        if calls.len() == CAPACITY {
-            drop(calls);
-            return reply.send(BUSY, "provider busy");
-        }
         let sent = self.jobs.send(Job {
             ticket,
             cancelled: cancelled.clone(),
@@ -260,6 +251,8 @@ impl Worker {
         if sent.is_ok() {
             calls.insert(ticket, cancelled);
         }
+        // The queue gives the call back if the thread did not start. Dropping it answers, which
+        // runs Swift, so release the lock first.
         drop(calls);
         drop(sent);
     }

@@ -73,12 +73,9 @@ private func answer(
   guard let reply else { return }
   let data = bytes.map { Data(bytes: $0, count: length) } ?? Data()
   let result: Result<Data, any Error> =
-    switch status {
-    case 0: .success(data)
-    case 2: .failure(ModuleCallError.busy(resource: "module-folder"))
-    default:
-      .failure(ModuleCallError.declaredRefusal(reason: String(decoding: data, as: UTF8.self)))
-    }
+    status == 0
+    ? .success(data)
+    : .failure(ModuleCallError.declaredRefusal(reason: String(decoding: data, as: UTF8.self)))
   Unmanaged<RustReply>.fromOpaque(reply).takeRetainedValue().continuation.resume(with: result)
 }
 

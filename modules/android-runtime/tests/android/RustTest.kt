@@ -109,11 +109,10 @@ private fun aCancelledCallLeavesTheThreadToTheNext() {
     // The first call starts the thread, so all the calls after it wait.
     val running = session.call("wait")
     session.waits()
-    val waiting = (1..31).map { session.call("count") }
-    check(session.call("count").declined()) { "more calls wait than the queue holds" }
+    val waiting = (1..100).map { session.call("count") }
     running.lease.close()
     check(running.bytes().contentEquals(byteArrayOf(3)))
-    check(waiting.map { it.number() } == (1..31).map { it.toDouble() })
+    check(waiting.map { it.number() } == (1..100).map { it.toDouble() })
 
     val last = session.call("wait")
     val behind = session.call("count")
@@ -121,7 +120,7 @@ private fun aCancelledCallLeavesTheThreadToTheNext() {
         last.lease.close()
         check(behind.declined()) { "a waiting call ran after its session closed" }
     }
-    check(session.counted() == "31") { "the provider outlived its session" }
+    check(session.counted() == "100") { "the provider outlived its session" }
     check(session.call("count").declined()) { "a closed session answered" }
 }
 
