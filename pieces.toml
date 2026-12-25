@@ -2808,6 +2808,7 @@ grow = [
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
+  [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4196,6 +4197,7 @@ grow = [
   [12, "Fade a disabled pressable box on Android."],
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4247,6 +4249,7 @@ grow = [
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
+  [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
