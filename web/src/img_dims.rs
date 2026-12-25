@@ -403,6 +403,7 @@ mod tests {
                 &serde_json::Value::Null,
                 cached,
                 false,
+                &mut crate::assets::Faces::new(false),
                 &mut std::path::Path::canonicalize,
             )
             .unwrap()

@@ -78,7 +78,7 @@ fn directory_and_headers_agree_on_the_rebuilt_offsets() {
             offset = 12 + 16 * tables.len() + body.len();
         }
         sfnt.extend(body);
-        let woff2 = encode(&sfnt).unwrap();
+        let woff2 = encode(&sfnt, brotlic::Quality::best()).unwrap();
         // The transformed loca entry follows glyf and occupies no stream bytes (§5.3).
         let mut at = 48;
         let base128 = |at: &mut usize| {
