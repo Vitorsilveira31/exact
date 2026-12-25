@@ -287,19 +287,13 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
-        if target == Target::Ios {
-            let library = rust::inputs(root)?;
-            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
-                return Err(format!(
-                    "{}: select one iOS provider, {swift} or {}",
-                    root.display(),
-                    rust::ENTRY
-                ));
-            }
-            if !library.is_empty() {
-                consulted.extend(library.into_iter().filter(|path| path.is_file()));
-                paths.push(rust::ENTRY.into());
-            }
+    }
+    // A provider in the phone's own folder comes first, so each phone can have its own language.
+    if paths.is_empty() && matches!(target, Target::Android | Target::Ios) {
+        let library = rust::inputs(root)?;
+        if !library.is_empty() {
+            consulted.extend(library.into_iter().filter(|path| path.is_file()));
+            paths.push(rust::ENTRY.into());
         }
     }
     paths.sort();
@@ -415,7 +409,9 @@ fn add_sources(
                     let slug = &schema.package_id[6..];
                     let file = match target {
                         Target::Linux | Target::Windows => "lib.rs".into(),
-                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
+                        Target::Android | Target::Ios => {
+                            format!(" or modules/{slug}/{}", rust::ENTRY)
+                        }
                         _ => String::new(),
                     };
                     format!(

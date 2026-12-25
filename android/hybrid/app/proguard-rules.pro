@@ -120,6 +120,9 @@
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*
+-keep class exact.local.*.RustProvider {
+    native <methods>;
+}
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }

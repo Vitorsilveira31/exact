@@ -965,18 +965,25 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     Ok(out)
 }
 
-/// Emit the Rust interface of a provider that an iOS app links (LLP 1172.008.003 D3).
-/// The build puts it beside the provider and the `worker` that runs it.
-pub fn generate_ios_rust(schema: &ModuleSchema) -> Result<String, String> {
-    let operations = worker_operations("Rust on iOS", schema)?;
+/// Emit the Rust interface of a provider that a phone's app links (LLP 1172.008.003 D3).
+/// The build puts it beside the provider and the `module` that runs it.
+pub fn generate_rust_provider(schema: &ModuleSchema) -> Result<String, String> {
+    let operations = worker_operations("Rust", schema)?;
     if operations.is_empty() {
         return Err(format!("{} needs an operation in Rust", schema.package_id));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
-    out.push_str("pub use super::worker::Context;\n");
-    out.push_str("use super::worker::{Fields, Json, Service};\n");
+    out.push_str("pub use super::module::Context;\n");
+    out.push_str("use super::module::{Fields, Json, Service};\n");
     service::results("Rust", true, schema, &mut out)?;
     service::operations("Rust", true, &operations, &mut out)?;
+    // The encoding of the plan has the values of a record in the order of their names.
+    out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
+    for op in operations {
+        let names: BTreeSet<_> = op.args.iter().map(|arg| &arg.name).collect();
+        writeln!(out, "{:?} => &{:?},", op.name, Vec::from_iter(names)).unwrap();
+    }
+    out.push_str("_ => &[],\n}\n}\n");
     Ok(out)
 }
 

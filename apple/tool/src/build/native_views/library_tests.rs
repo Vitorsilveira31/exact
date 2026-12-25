@@ -1,6 +1,8 @@
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::strings;
+use exact_module_schema::local;
+use module::{Context, Fields, Json, Service};
 use std::{
     ffi::c_void,
     sync::{
@@ -8,9 +10,11 @@ use std::{
         Mutex,
     },
 };
-use worker::{Context, Fields, Json, Reply, Service, Worker};
+use worker::{Reply, Worker};
 
 #[allow(dead_code)]
+#[path = "../../../../../modules/rust-runtime/module.rs"]
+mod module;
 #[path = "../../../../native-views/module_worker.rs"]
 mod worker;
 
@@ -653,105 +657,4 @@ static OPEN: extern \"C\" fn() = open;
     args.extend(libraries);
     crate::run("xcrun", &args).unwrap();
     assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
-}
-
-#[test]
-fn the_app_names_no_folder_of_the_developer() {
-    let app = tempfile::tempdir().unwrap();
-    let mut library = library(app.path(), "notes", PROVIDER);
-    library.inputs.insert("/crates/words/Cargo.toml".into());
-    let variables = [("HOME", "/developer"), ("CARGO_HOME", "/cache")];
-    let flags = library.shorter_paths(
-        "/developer/target".as_ref(),
-        "/toolchains/stable",
-        &variables
-            .map(|(name, value)| (name.into(), value.into()))
-            .into(),
-    );
-    let expected = [
-        "/=",
-        "/cache=cargo",
-        "/developer=~",
-        "/developer/target=target",
-        "/toolchains/stable=rust",
-    ]
-    .map(|folder| format!("--remap-path-prefix={folder}"));
-    assert_eq!(flags.unwrap(), expected.join("\u{1f}"));
-}
-
-#[test]
-fn the_lock_covers_a_crate_that_cargo_downloads() {
-    let app = tempfile::tempdir().unwrap();
-    let library = library(app.path(), "notes", PROVIDER);
-    let record = app.path().join("notes.d");
-    fs::write(&record, "").unwrap();
-    let variables = [("CARGO_HOME".into(), "/cache".into())].into();
-    let check = |source: &str| {
-        let row = serde_json::json!({
-            "reason": "compiler-artifact",
-            "target": { "src_path": source },
-        });
-        library.check_inputs(&record, &row.to_string(), "/stage".as_ref(), &variables)
-    };
-    check("/cache/registry/src/index/words/lib.rs").unwrap();
-    check("/cache/git/checkouts/words/lib.rs").unwrap();
-    assert!(check("/cache/words/lib.rs").is_err());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_build_reads_nothing_else_through_its_own_folder() {
-    let app = tempfile::tempdir().unwrap();
-    let app = app.path().canonicalize().unwrap();
-    let library = library(&app, "notes", PROVIDER);
-    let out = app.join("target/out");
-    fs::create_dir_all(out.join("links/.exact")).unwrap();
-    write(&out, &[("words.rs", ""), ("folder/words.rs", "")]);
-    for (link, to) in [
-        ("target/out/notes", "../../modules/notes/rust"),
-        ("target/out/later.rs", "../../absent.rs"),
-        // The first of these leads out of the build's folder, and the other one back.
-        ("target/out/links/.exact/choice.rs", "../../../../choice.rs"),
-        ("choice.rs", "target/out/words.rs"),
-    ] {
-        std::os::unix::fs::symlink(to, app.join(link)).unwrap();
-    }
-    let check = |path: &Path| {
-        let record = app.join("notes.d");
-        fs::write(&record, format!("notes.a: {}\n", path.display())).unwrap();
-        library.check_inputs(&record, "", &app.join("stage"), &BTreeMap::new())
-    };
-    for path in ["words.rs", "absent.rs", "folder", "../out/words.rs"] {
-        check(&out.join(path)).unwrap();
-    }
-    let source = "modules/notes/rust/lib.rs";
-    check(&app.join(source)).unwrap();
-    let above = app.parent().unwrap();
-    let back = above.join("..").join(above.file_name().unwrap());
-    for path in [
-        // Cargo leaves nothing of a path to its own base folder.
-        PathBuf::new(),
-        out.join("notes/lib.rs"),
-        out.join("later.rs"),
-        out.join("links/.exact/choice.rs"),
-        out.join("links"),
-        out.join("../..").join(source),
-        out.join("absent/../../..").join(source),
-        out.join("../../modules/../target/out/words.rs"),
-        out.join("notes/../../../target/out/words.rs"),
-        app.join("modules/../target/out/words.rs"),
-        back.join(app.file_name().unwrap()).join(source),
-    ] {
-        assert!(check(&path).is_err(), "{}", path.display());
-    }
-}
-
-#[test]
-fn a_build_record_names_each_file_it_read() {
-    let record = "/out/lib.a: /app/my\\ module/lib.rs /app/data.json\n\n/app/data.json:\n";
-    let files: Vec<_> = recorded(record).collect();
-    assert_eq!(
-        files,
-        ["/app/my module/lib.rs", "/app/data.json"].map(PathBuf::from)
-    );
 }

@@ -21,6 +21,7 @@ BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
 UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
+MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
@@ -229,9 +230,17 @@ def elf(data, symbols):
     return note[16:].hex(), digest(content[b".text"])
 
 
-def android_libraries(world, updates):
+def android_libraries(world, updates, names):
+    """Each module in Rust has a library of its own, which `names` can hold."""
     optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
-    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
+    modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
+    return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
+            | {module[1]: module[0] for module in modules if module})
+
+
+def product_libraries(meta):
+    names = [f"lib/arm64-v8a/{key}.so" for key in meta]
+    return android_libraries(meta.get("world"), "updates" in meta, names)
 
 
 def symbol_path(lib):
@@ -241,7 +250,7 @@ def symbol_path(lib):
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world, "assets/delivery.json" in names)
+    libraries = android_libraries(world, "assets/delivery.json" in names, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -338,13 +347,13 @@ def android_manifest(xml, meta):
 
 def android_product(root, meta):
     files = set(meta["files"])
-    world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world, "updates" in meta).values())}
+    libraries = product_libraries(meta)
+    required = {"base.zip", *map(symbol_path, libraries.values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     reject_extra_files(files - required - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
-    measured = android_input(root, world)
-    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    measured = android_input(root, meta.get("world"))
+    claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
         check_updates(root / "base.zip", meta["delivery"])
@@ -425,7 +434,7 @@ def sign_android(root, meta, work, out):
             if name.startswith(("assets/", "lib/", "dex/")):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
+        for lib in product_libraries(meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     mapping = root / "symbols/mapping.txt"
     if mapping.exists():
@@ -805,6 +814,7 @@ def approve(app, root, approval, platform, version, build):
             fields.update({"world", "surface"})
         if takes_updates(app):
             fields.add("updates")
+        fields.update(product_libraries(meta))
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),

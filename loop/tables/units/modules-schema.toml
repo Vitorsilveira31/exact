@@ -22,6 +22,7 @@ paths = [
   "modules/registry/declarations/media.json",
   "modules/registry/declarations/notifications.json",
   "modules/registry/declarations/translation.json",
+  "modules/rust-runtime",
   "modules/schema",
 ]
 

@@ -702,6 +702,18 @@ else
 fi
 
 delivery_library
+# Each module in Rust has a library of its own.
+if [ -f "$nv_stage/src/RustModule.kt" ]; then
+    echo "[2d/6] Building the app's modules in Rust..."
+    require_ndk
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" CC_aarch64_linux_android="$clang" \
+        CXX_aarch64_linux_android="$clang++" AR_aarch64_linux_android="$ar_bin" ANDROID_NDK_ROOT="$ndk" \
+        host_tool exact-android-tool build-rust-modules "$stage/assets/app.plan" "$app_dir" \
+        "$storage/rust" "$stage/unstripped"
+    for library in "$stage/unstripped"/libexact_module_*.so; do
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/${library##*/}" "$library"
+    done
+fi
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
     require_ndk

@@ -5,6 +5,7 @@ use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_location as location;
+use library::Library;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -288,6 +289,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         local::check_operation_modes(plan, &schema)?;
+        Library::select(&root, &schema)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -404,6 +406,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             calls.push_str(&format!("        \"{id}\" -> recorder.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
+        let mut library = None;
         let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
             let schema = local::browser_provider(plan, id, browser::schema())?;
             write(dir, "Browser.kt", browser::ANDROID_SOURCE)?;
@@ -425,10 +428,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             let slug = local::slug(id)?;
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
+            library = Library::select(&root, &schema)?;
             let paths = schema.slices[0]
                 .adapter_sources(Target::Android)
                 .ok_or_else(|| format!("missing Android source for {id}"))?;
-            for path in paths {
+            // The one source of a library is not Kotlin.
+            for path in paths.iter().filter(|_| library.is_none()) {
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 write(dir, &format!("provider_{idx}_{sources}.kt"), &src)?;
@@ -467,7 +472,14 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
             destroy.push_str(&format!("            if (m{idx}.isInitialized()) runCatching {{ m{idx}.value.destroy() }}\n"));
         }
-        if let Some(src) = bindings(&schema, &pkg, None)? {
+        let source = if let Some(library) = library {
+            write(dir, "RustModule.kt", library::KOTLIN)?;
+            sources += 1;
+            Some(library.kotlin())
+        } else {
+            bindings(&schema, &pkg, None)?
+        };
+        if let Some(src) = source {
             write(dir, &format!("bindings_{idx}.kt"), &src)?;
             calls.push_str(&format!(
                 "        \"{id}\" -> {pkg}.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"
@@ -609,6 +621,7 @@ pub(crate) fn check_release_class(
 
 mod gradle;
 mod libraries;
+pub(crate) mod library;
 pub(crate) mod protocol;
 pub(crate) mod resources;
 

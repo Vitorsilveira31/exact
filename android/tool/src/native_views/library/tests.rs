@@ -1,0 +1,191 @@
+use crate::{
+    hybrid_verify::{verify_hybrid_with, HybridExpectation, HybridVerifyOptions},
+    hybrid_verify_tests::MockTools,
+    native_views::{check_manifests, stage_android_native_views},
+    native_views_tests::multi_class_dex,
+    tests::{elf, zip},
+    PAGE,
+};
+use std::{fs, path::Path};
+
+const LIBRARY: &str = "lib/arm64-v8a/libexact_module_my_notes.so";
+
+/// An app with one module, whose provider is in Rust.
+fn app(root: &Path, declaration: &str) -> exact_plan::Plan {
+    fs::create_dir_all(root.join("modules/my-notes/rust")).unwrap();
+    let config = r#"{"app":{"id":"example.notes","name":"Notes"},"packages":["local/my-notes"],"link":["local/my-notes"]}"#;
+    for (path, text) in [
+        ("app.json", config),
+        (
+            "app.contract",
+            "component App:\n  view:\n    text \"Notes\"\n",
+        ),
+        ("modules/my-notes/module.contract", declaration),
+        ("modules/my-notes/rust/lib.rs", "pub struct Provider;\n"),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
+    contract::compile_path(&root.join("app.contract")).unwrap()
+}
+
+#[test]
+fn a_provider_in_rust_is_staged_beside_one_in_kotlin() {
+    let dir = tempfile::tempdir().unwrap();
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/android-runtime/tests/notes");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    check_manifests(&plan, &app, 29).unwrap();
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+
+    let calls = fs::read_to_string(out.join("calls.kt")).unwrap();
+    for (id, package) in [("clock", "clock"), ("my-notes", "my_notes")] {
+        let call = format!("\"local/{id}\" -> exact.local.{package}.invokeExact(");
+        assert!(calls.contains(&call), "{calls}");
+    }
+    // Kotlin compiles every file in this folder.
+    let sources = fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let kotlin = sources.filter(|path| path.extension().is_some_and(|name| name == "kt"));
+    let text: String = kotlin
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    assert!(text.contains("suspend fun now("));
+    assert!(text.contains(r#"class RustProvider : exact.android.app.RustModule("my-notes")"#));
+    assert!(
+        !text.contains("impl Operations"),
+        "a Rust source is among the Kotlin"
+    );
+}
+
+#[test]
+fn a_declaration_that_rust_cannot_serve_is_refused_before_a_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let plan = app(
+        &root,
+        "module:\n  read count() -> number\n  stream live: string latest-value\n",
+    );
+    let out = dir.path().join("staged");
+    for refusal in [
+        check_manifests(&plan, &root, 29).unwrap_err(),
+        stage_android_native_views(&plan, &root, &out).unwrap_err(),
+    ] {
+        let expected = "Rust has no streams or published values for local/my-notes yet";
+        assert!(refusal.contains(expected), "{refusal}");
+    }
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_provider_in_rust_and_its_library_are_packaged_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let plan = app(&root, "module:\n  read count() -> number\n");
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let release = fs::read_to_string(out.join("release.kt")).unwrap();
+    let release = format!(
+        "Lexact/android/app/{};",
+        release.split_whitespace().last().unwrap()
+    );
+    let record = fs::read(out.join("ExactModules.json")).unwrap();
+    let (plan, elf) = (plan.encode(), elf(PAGE));
+
+    let expected = HybridExpectation {
+        manifest: None,
+        package: "example.notes".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    // What the built library exports last, and one more library that it needs.
+    let tools = |export: &str, needed: &str| {
+        let mut tools = MockTools::plain(&expected.package, false);
+        for call in ["take", "complete", "sample"] {
+            let name = format!("Java_exact_android_LocalCalls_{call}");
+            tools.android_symbols += &format!("0000000000001100 T {name}\n");
+        }
+        for call in ["open", "invoke", export] {
+            let name = format!("Java_exact_local_my_1notes_RustProvider_{call}");
+            tools.android_exports += &format!("{name} T 00001000 00000010\n");
+        }
+        tools.android_needed += &format!(" 0x01 (NEEDED) Shared library: [{needed}]\n");
+        tools
+    };
+    let verify = |tools: MockTools, class: &str, libraries: &[(&str, u16)]| {
+        let dex = multi_class_dex(&[
+            &release,
+            "Lexact/android/app/GeneratedLocalCalls;",
+            "Lexact/android/LocalCalls;",
+            class,
+        ]);
+        let mut entries = vec![
+            ("AndroidManifest.xml", &b"manifest"[..], 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", &plan, 0),
+            ("assets/ExactModules.json", &record, 0),
+            ("lib/arm64-v8a/libexact_android.so", &elf, 0),
+        ];
+        entries.extend(
+            libraries
+                .iter()
+                .map(|(name, method)| (*name, &elf[..], *method)),
+        );
+        let apk = zip(&entries, true, None);
+        verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
+    };
+
+    let (class, library) = ("Lexact/local/my_notes/RustProvider;", (LIBRARY, 0));
+    let sizes = verify(tools("free", "liblog.so"), class, &[library]).unwrap();
+    assert_eq!(sizes.android_library, 2 * elf.len() as u64);
+
+    let other = "lib/arm64-v8a/libexact_module_other.so";
+    for (export, needed, class, libraries, expected) in [
+        (
+            "free",
+            "liblog.so",
+            class,
+            &[][..],
+            "disagrees with the provider in the DEX",
+        ),
+        (
+            "free",
+            "liblog.so",
+            "LOther;",
+            &[library],
+            "disagrees with the provider in the DEX",
+        ),
+        (
+            "free",
+            "liblog.so",
+            class,
+            &[library, (other, 0)],
+            "belongs to no module of the app",
+        ),
+        (
+            "free",
+            "liblog.so",
+            class,
+            &[(LIBRARY, 8)],
+            "must be stored uncompressed",
+        ),
+        (
+            "drop",
+            "liblog.so",
+            class,
+            &[library],
+            "does not export Java_exact_local_my_1notes_RustProvider_free",
+        ),
+        ("free", "libz.so", class, &[library], "needs libz.so"),
+    ] {
+        let refusal = verify(tools(export, needed), class, libraries).unwrap_err();
+        assert!(
+            refusal.starts_with("lib/arm64-v8a/libexact_module_"),
+            "{refusal}"
+        );
+        assert!(refusal.contains(expected), "{refusal}");
+    }
+}

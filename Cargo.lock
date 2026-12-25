@@ -1565,6 +1565,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-loader",
  "exact-module-schema",
+ "exact-native-cache",
  "exact-origin-state",
  "exact-pkg-in-app-browser",
  "exact-pkg-location",

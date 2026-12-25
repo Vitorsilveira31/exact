@@ -14,7 +14,7 @@ mod jni;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
-use crate::native_views::{self, protocol};
+use crate::native_views::{self, library, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{
@@ -863,7 +863,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            delivery::LIB => {
+            name if name == delivery::LIB || library::is_library(name) => {
                 item.require_stored("zip -0")?;
                 elf(item.data)?;
                 sizes.android_library += len;
@@ -973,6 +973,7 @@ pub(crate) fn verify_hybrid_with(
         .into_values()
         .filter(|id| local::app_owned(id))
         .collect::<BTreeSet<_>>();
+    library::check_libraries(&local_ids, &entries, &dex_classes, tools)?;
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;

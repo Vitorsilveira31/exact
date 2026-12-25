@@ -1132,6 +1132,38 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
 
+    def test_play_carries_the_library_of_each_module_in_rust(self):
+        root, meta = self.prepared("android")
+        raw, proto, key = self.root / "raw", self.root / "resources.apk", "libexact_module_my_notes"
+        library = f"lib/arm64-v8a/{key}.so"
+        for name, data in {release.LIB: b"host", library: b"notes", "dex/classes.dex": b"dex",
+                           "unstripped/libexact_android.so": b"host-debug", f"unstripped/{key}.so": b"notes-debug"}.items():
+            (raw / name).parent.mkdir(parents=True, exist_ok=True)
+            (raw / name).write_bytes(data)
+        with ZipFile(proto, "w") as z:
+            for name in ("AndroidManifest.xml", "resources.pb", "assets/app.plan"):
+                z.writestr(name, b"plan")
+
+        def elf(data, symbols):
+            self.assertEqual(symbols, data.endswith(b"-debug"))
+            code = data.removesuffix(b"-debug")
+            return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
+
+        with patch.object(release, "elf", elf):
+            worker.write_module(raw, proto, root, meta)
+            self.assertEqual(self.preview(root, meta)[key], "c" * 40)
+            with self.assertRaisesRegex(ValueError, "plan or native"):
+                self.preview(root, dict(meta, **{key: "d" * 40}))
+            with self.assertRaisesRegex(ValueError, key):
+                self.preview(root, {k: v for k, v in meta.items() if k != key})
+            (root / release.symbol_path(library)).write_bytes(b"other-debug")
+            with self.assertRaisesRegex(ValueError, "symbol mismatch"):
+                self.preview(root, meta)
+            with ZipFile(root / "base.zip") as z:
+                rest = {n: z.read(n) for n in z.namelist() if n != library}
+            with self.assertRaisesRegex(ValueError, "plan or native"):
+                self.preview_module(root, meta, rest)
+
     def test_an_update_file_for_ios_asks_nothing_of_a_play_bundle(self):
         root, meta = self.prepared("android")
         for target in ("ios-arm64", "android-arm64"):

@@ -1,0 +1,57 @@
+use super::api::{Context, FailArgs, KeepArgs, Note, Operations};
+use std::{fs, path::PathBuf};
+
+#[derive(Default)]
+pub struct Provider {
+    calls: u32,
+    folder: PathBuf,
+}
+
+impl Provider {
+    fn open(&mut self, context: &Context) -> Result<(), String> {
+        self.folder = context.data_dir()?.into();
+        fs::create_dir_all(&self.folder).map_err(|e| e.to_string())
+    }
+}
+
+impl Operations for Provider {
+    fn keep(&mut self, context: &Context, args: KeepArgs) -> Result<Note, String> {
+        self.open(context)?;
+        Ok(Note {
+            title: args.title,
+            size: args.size / 2.0,
+            pinned: !args.pinned,
+            parent: None,
+            tags: vec!["bird".into(), "é😀".into()],
+        })
+    }
+
+    fn count(&mut self, _: &Context) -> Result<f64, String> {
+        self.calls += 1;
+        Ok(self.calls.into())
+    }
+
+    fn wait(&mut self, context: &Context) -> Result<(), String> {
+        self.open(context)?;
+        fs::write(self.folder.join("waits"), "").map_err(|e| e.to_string())?;
+        while !context.cancelled() {
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+
+    fn fail(&mut self, _: &Context, args: FailArgs) -> Result<f64, String> {
+        match &*args.how {
+            "infinite" => Ok(f64::INFINITY),
+            "panic" => panic!("a provider's bug"),
+            other => Err(other.into()),
+        }
+    }
+}
+
+/// The test looks for this file to know that the session dropped its provider.
+impl Drop for Provider {
+    fn drop(&mut self) {
+        let _ = fs::write(self.folder.join("closed"), self.calls.to_string());
+    }
+}

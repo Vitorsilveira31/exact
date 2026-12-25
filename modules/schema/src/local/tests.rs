@@ -3,6 +3,8 @@ use std::fs;
 
 mod linux;
 mod rust;
+#[cfg(unix)]
+mod rust_build;
 
 struct App(PathBuf);
 impl App {

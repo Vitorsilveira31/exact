@@ -72,7 +72,9 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, path, apk.read(name))
         for path in sorted((raw / "dex").glob("classes*.dex")):
             add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
-        for lib in release.android_libraries(world, (raw / "assets/delivery.json").exists()).values():
+        libraries = [path.relative_to(raw).as_posix() for path in (raw / "lib").rglob("*.so")]
+        updates = (raw / "assets/delivery.json").exists()
+        for lib in release.android_libraries(world, updates, libraries).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)

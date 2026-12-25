@@ -4,7 +4,7 @@ builds = "Build a local Swift package and link its provider against the Mac, iOS
 gate = false
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/native-views", "modules/apple-runtime", "modules/schema/src", "host/macos/src/build.rs"]
+paths = ["apple/native-views", "modules/apple-runtime", "modules/rust-runtime", "modules/schema/src", "host/macos/src/build.rs"]
 requires = ["xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --sdk iphoneos --show-sdk-path"]
 
 reason = "Check the release host and development registration against the selected C imports. A warm build must catch a change to a transitive header alone. Simulator reuse must distinguish a Contract edit from a Swift package edit."

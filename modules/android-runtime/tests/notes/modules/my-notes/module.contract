@@ -1,0 +1,12 @@
+type Note = {
+  title: string,
+  size: number,
+  pinned: boolean,
+  parent: string?,
+  tags: string[],
+}
+module:
+  async keep(title: string, size: number, pinned: boolean) -> Note
+  read count() -> number
+  async wait() -> unit
+  async fail(how: string) -> number
