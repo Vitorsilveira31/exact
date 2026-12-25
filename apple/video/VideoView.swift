@@ -11,8 +11,8 @@ import UIKit
 /// layer, foreground resume, and clean teardown on retirement/disposal.
 final class SceneVideoView: UIView {
   private let story = StoryPlayback()
-  private let playerLayer = AVPlayerLayer()
-  private var player: AVQueuePlayer?
+  let playerLayer = AVPlayerLayer()
+  private(set) var player: AVQueuePlayer?
   private var controls: UIViewController?
   private var wantsControls = false
   private var looper: AVPlayerLooper?
@@ -30,8 +30,9 @@ final class SceneVideoView: UIView {
   private var position: Float = -1
   /// The last time the app asked for, also after it cleared `currentTime`.
   private var requested = CMTime.invalid
-  /// A video that had ended was moved. As in HTML, it waits there for the next Play.
-  private var waitsForPlay = false
+  /// A video that had ended was moved, or the person closed its floating window. As in HTML, it
+  /// waits there for the next Play.
+  var waitsForPlay = false
   /// Play was asked for at the end. AVPlayer stays stopped if a second seek replaces the rewind
   /// while it plays, so playback starts when the last seek is done.
   private var playsAfterSeek = false
@@ -210,7 +211,8 @@ final class SceneVideoView: UIView {
   }
 
   private func updatePolicy(_ player: AVPlayer, in scene: UIScene.ActivationState?) -> Bool {
-    let continues = continuesInBackground && !player.isMuted && player.volume > 0
+    let continues =
+      videoFloats(self) || (continuesInBackground && !player.isMuted && player.volume > 0)
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
       continues ? .continuesIfPossible : .pauses
     if !continues && scene == .background {
@@ -221,6 +223,10 @@ final class SceneVideoView: UIView {
     guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
     player.audiovisualBackgroundPlaybackPolicy = policy
     return true
+  }
+
+  func updatePlayback() {
+    if let player { updatePlayback(player) }
   }
 
   private func updatePlayback(_ player: AVQueuePlayer, layoutChanged: Bool = false) {
@@ -394,7 +400,9 @@ final class SceneVideoView: UIView {
     }
   }
 
-  private func updateVideoLayout() {
+  func updateVideoLayout() {
+    // A window can stay open while its view has no place.
+    if videoFloats(self) && superview == nil { return }
     let intrinsic = player?.currentItem?.presentationSize ?? .zero
     let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
     CATransaction.begin()
@@ -443,6 +451,7 @@ final class SceneVideoView: UIView {
       // AVKit owns transport state while its controls are active. The authored default
       // does not track a pause made with the system controls.
       guard let self, self.controls == nil, !self.isPaused, !self.waitsForPlay,
+        !videoFloats(self),
         let player = self.player, !self.isAtEnd(),
         !MediaPlayback.videoPolicy
           || player.audiovisualBackgroundPlaybackPolicy != .continuesIfPossible
@@ -549,8 +558,15 @@ private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLoo
 @MainActor private func unwatchVideo<T: UIView>(_: T) {}
 @MainActor private func videoMoves<T: UIView>(_: T, arrived: Bool) {}
 
+// VideoPicture.swift replaces these in an app that can float a video.
+@MainActor private func videoFloats<T: UIView>(_: T) -> Bool { false }
+
 extension SessionView {
   @inline(__always) private func reportVideo<T>(_: T, _: UInt32) {}
+  @inline(__always) private func readyPicture<T>(_: T, _: UInt32, _: UInt32) {}
+  @inline(__always) private func keepsPicture<T>(_: T) -> Bool { false }
+  @inline(__always) private func detachPicture<T>(_: T) {}
+  @inline(__always) private func floatVideo<T>(_: T?) {}
 
   func syncVideoFace(_ id: UInt32) {
     guard let snapshot = snapshot,
@@ -564,6 +580,7 @@ extension SessionView {
         exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
       }
     reportVideo(view, id)
+    readyPicture(view, id, row?.flags ?? 0)
     view.configure(
       source: source,
       flags: row?.flags ?? 1,
@@ -581,14 +598,18 @@ extension SessionView {
   }
 
   func retireVideoView(_ view: UIView, keepingDisplay: Bool) {
-    (view as? SceneVideoView)?.stop(keepingDisplay: keepingDisplay)
+    guard let video = view as? SceneVideoView, !keepsPicture(video) else { return }
+    video.stop(keepingDisplay: keepingDisplay)
   }
 
   func resetRecycledVideoView(_ view: UIView) {
-    (view as? SceneVideoView)?.resetRecycledVideo()
+    guard let video = view as? SceneVideoView else { return }
+    detachPicture(video)
+    video.resetRecycledVideo()
   }
 
   func disposeAllVideoViews() {
+    floatVideo(nil as UInt32?)
     for view in views.values { (view as? SceneVideoView)?.stop() }
   }
 }

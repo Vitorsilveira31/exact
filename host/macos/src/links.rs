@@ -380,7 +380,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                back_history: false,
+                back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,

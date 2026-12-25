@@ -39,6 +39,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_file_input",
         "exact_file_cancel",
         "exact_interest",
+        "exact_text_popover",
         "exact_geometry_observers",
     ] {
         assert_eq!(
@@ -157,4 +158,15 @@ fn a_mistake_in_a_provider_is_reported_before_the_archive_builds() {
         !work.join("core-links.rs").exists(),
         "the archive was built first"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a development app with Xcode"]
+fn a_passkey_app_runs_in_development_without_its_entitlement() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests/account");
+    let cache = tempfile::tempdir().unwrap();
+    let product = super::build_dev_generation_observing(&app, cache.path(), Some(1), None).unwrap();
+    assert!(product.signed && product.entitlements_path.is_none());
 }

@@ -651,6 +651,17 @@ component App:
             run(&format!("{plan} --build-number 1"), &files).0.exit_code,
             0
         );
+        let plan = "exact build linux --plan";
+        let mut own = files.clone();
+        own.push(("data/Cargo.lock", b"version = 4\n"));
+        let (answer, _) = run(plan, &own);
+        assert!(answer.result["host"].get("app_lock").is_none());
+        // The folder of this test is in Exact's own workspace.
+        let manifest = [files[3].1, b"\n[workspace]\n"].concat();
+        own[3].1 = &manifest;
+        let (answer, _) = run(plan, &own);
+        let sha256 = "083791b01c1a67ae66aca99070c9ee48082d04307473d494376e6de7cf9a654a";
+        assert_eq!(answer.result["host"]["app_lock"], sha256);
     }
     files.push(("rust/answers.json", b"[]"));
     assert_ne!(run("exact check linux", &files).0.exit_code, 0);

@@ -192,6 +192,13 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
             "true",
             "an empty date shows a day",
         ),
+        (
+            "steps",
+            time,
+            "rise > 0 && rise <= 60 ? .up : .down",
+            ".down",
+            "change 3 08:00",
+        ),
     ] {
         let source = std::fs::read_to_string(file).unwrap();
         assert_eq!(source.matches(find).count(), 1, "{name}");

@@ -254,6 +254,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.origin && s.account.is_none(), "OriginStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
+        (s.video_picture, "MacVideoPicture"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -290,6 +291,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.archive_plan.images || s.video,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
+        (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -420,7 +422,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 pub enum BuildError {
     Admission(String),
     Source(Vec<Diagnostic>),
-    AppleSignIn,
+    ExternalSigning,
     EntitlementsConflict(PathBuf, SigningConflict),
     Presentation(Box<PresentationFailure>),
     Tool(String),
@@ -462,9 +464,9 @@ impl std::fmt::Debug for PresentationFailure {
 impl std::fmt::Display for BuildError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AppleSignIn => write!(
+            Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple needs a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {APPLE_SIGN_IN_PROFILE}"
+                "Sign in with Apple and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
@@ -497,7 +499,7 @@ impl std::fmt::Display for BuildError {
     }
 }
 
-pub const APPLE_SIGN_IN_PROFILE: &str = r#"The external signer must embed a matching Mac development or Mac App Store provisioning profile with com.apple.developer.applesignin = ["Default"]. A Developer ID profile cannot authorize Sign in with Apple."#;
+pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
 
 struct PresentedApp {
     plan: Plan,
@@ -623,6 +625,7 @@ pub fn record_signing_plan(
         blockers.push(HELPER_SIGNING.into());
     }
     if local::protocol_routes(app_dir)?.is_empty()
+        && !crate::admit::granted(app_dir, local::PASSKEYS)?
         && (!app_dir.join("modules").is_dir()
             || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
     {
@@ -630,13 +633,13 @@ pub fn record_signing_plan(
     }
     let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
     let packages = local::macos(&plan, app_dir)?;
-    if packages.apple_sign_in {
+    if packages.needs_profile() {
         result["entitlements"] = crate::plist::module_entitlements(&packages).into();
         if options.unsigned {
-            result["steps"] = serde_json::json!([APPLE_SIGN_IN_PROFILE]);
-            return Ok(Some(APPLE_SIGN_IN_PROFILE));
+            result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
+            return Ok(Some(EXTERNAL_PROFILE));
         }
-        blockers.push(BuildError::AppleSignIn.to_string());
+        blockers.push(BuildError::ExternalSigning.to_string());
     }
     Ok(None)
 }
@@ -711,8 +714,8 @@ pub fn build_artifacts(
 
     let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
     let has_identity = options.signing_identity.is_some();
-    reject_if!(compiled.packages.apple_sign_in && (!options.unsigned || has_identity) =>
-        BuildError::AppleSignIn);
+    reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>
+        BuildError::ExternalSigning);
     reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(format!(
         "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
     )));
@@ -777,7 +780,9 @@ fn build_compiled(
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
     let published = |file: &Path| out_dir.join(file.file_name().unwrap());
-    let entitlements = if packages.apple_sign_in {
+    // `exact dev macos` signs for this Mac, without the entitlements that need a profile.
+    let external = options.unsigned && packages.needs_profile();
+    let entitlements = if external {
         // Refuse before compiling native code. Publication checks again in case of a later edit.
         let file = publish::signing_input(&stage_bundle);
         publish::check_signing_input(published(&file), true)?;
@@ -1042,7 +1047,7 @@ fn build_compiled(
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
     let capture = hardened_runtime && !packages.purposes.is_empty();
-    if capture || packages.apple_sign_in {
+    if capture || external {
         fs::write(&entitlements, crate::plist::module_entitlements(packages))
             .map_err(|e| e.to_string())?;
     }
@@ -1062,7 +1067,7 @@ fn build_compiled(
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
-    let plist = packages.apple_sign_in.then_some(entitlements.as_path());
+    let plist = external.then_some(entitlements.as_path());
     let mut product = MacosProduct {
         bundle: stage_bundle,
         executable: stage_exec,
@@ -1200,7 +1205,7 @@ pub fn build_dev_generation_observing(
 
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false).map_err(|e| e.to_string())?;
-    reject_if!(compiled.packages.apple_sign_in => BuildError::AppleSignIn.to_string());
+    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning.to_string());
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {

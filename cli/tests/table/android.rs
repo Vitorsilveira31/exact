@@ -473,6 +473,9 @@ fn android_and_preview_admit_open_url_without_a_reply() {
         "{:?}",
         world.findings
     );
+    // The build looks the package up before it compiles anything.
+    let missing = "\"game\" was not found in app Cargo.toml";
+    assert!(world.findings.iter().any(|f| f.message.contains(missing)));
 }
 
 #[test]
@@ -712,7 +715,7 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
 }
 
 #[test]
-fn native_checks_explain_how_to_omit_picture_in_picture() {
+fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let source = r#"component App:
   state status = "Inline"
   action start:
@@ -732,7 +735,17 @@ fn native_checks_explain_how_to_omit_picture_in_picture() {
       button "Stop" press=stop
       text status
 "#;
-    for host in ["ios", "android", "macos", "linux"] {
+    let floats = br#"{"app":{"id":"org.example.film","name":"Film"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let app: (&str, &[u8]) = ("app.contract", source.as_bytes());
+    let (out, _) = run("exact check ios", &[app, ("app.json", floats)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check ios", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "host.ios.backgroundModes").unwrap();
+    assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
+    let (out, _) = run("exact check macos", &[app]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["android", "linux"] {
         let check = |src: &str| {
             run(
                 &format!("exact check {host}"),
@@ -931,6 +944,33 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     let expected = expected.map(|(line, event)| (line, event.to_owned()));
     assert_eq!(warned("exact check android"), expected);
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn android_check_names_a_keyboard_event_once_with_its_places() {
+    let source = r#"component App:
+  state code = ""
+  action type(v: string):
+    code = v
+  action named(k: string):
+    code = k
+  view:
+    column keyup=named:
+      Field(name="One", value=code, type=type, named=named)
+      Field(name="Two", value=code, type=type, named=named)
+      input value=code input=type keydown=named aria-label="Place"
+component Field(name: string, value: string, type: action(string), named: action(string)):
+  view:
+    input value=value input=type keydown=named aria-label=name
+"#;
+    let out = run_app("exact check android", source);
+    let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {
+        let places = f.range.iter().chain(f.related.iter().map(|loc| &loc.range));
+        places.map(|range| range.line).collect()
+    };
+    let found: Vec<_> = out.findings.iter().map(lines).collect();
+    // A component used twice is written in one place.
+    assert_eq!(found, [vec![8], vec![11, 14]], "{:?}", out.findings);
 }
 
 #[test]

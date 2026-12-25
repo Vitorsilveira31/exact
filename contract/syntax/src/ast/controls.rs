@@ -162,6 +162,13 @@ pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         })
 }
 
+/// The `appearance` that gives a range plus and minus buttons for its track.
+pub fn stepper(attrs: &[Attr]) -> Option<&Attr> {
+    attrs.iter().rev().find(|a| {
+        a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "-exact-stepper")
+    })
+}
+
 /// A plain text field's `select` carries an `InputEvent`. A textarea with
 /// atoms or Markdown supplies a `MarkdownSelection` instead. Its other field
 /// events still report the source text (LLP 1045 D6).

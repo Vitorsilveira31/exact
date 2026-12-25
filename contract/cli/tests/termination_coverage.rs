@@ -680,3 +680,44 @@ component Home:
         "{visits}"
     );
 }
+
+#[test]
+fn a_value_bound_to_an_action_that_a_component_receives_is_visited() {
+    let source = |bound: &str| {
+        format!(
+            r#"component App:
+  state notes: string[] = []
+  state said = ""
+  action tell(what: string):
+    said = what
+  action add:
+    notes = notes.concat(["x"])
+  view:
+    column:
+      text said
+      button "Add" press=add
+      Tools(fill=tell("cover"), name="One")
+      Tools(fill=tell({bound}), name="Two")
+component Tools(fill: action, name: string):
+  view:
+    button name press=fill
+"#
+        )
+    };
+    let check = |bound: &str| {
+        let plan = contract::compile(&source(bound)).unwrap();
+        let check = contract_lower::termination::Check::new(&plan);
+        let missed: Vec<_> = (check.coverage().rows())
+            .filter(|(_, visited, expected)| visited != expected)
+            .collect();
+        let expected = plan.component_use_actions.iter().map(|a| a.curried.len);
+        assert_eq!(expected.sum::<u32>(), 2, "the plan binds both values");
+        assert_eq!(missed, [], "{bound}");
+        let found = warnings(&plan).into_iter();
+        found
+            .filter(|w| w.message.contains("action `tell`"))
+            .count()
+    };
+    assert_eq!(check("\"all\""), 0);
+    assert_eq!(check("notes.map(n => n).join(\" \")"), 1);
+}

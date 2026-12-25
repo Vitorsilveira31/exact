@@ -312,8 +312,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .and_then(|(slot, _)| reader.get(slot))
                 .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
                 .or_else(|| {
+                    let (_, scene) = self.read_scene().ok()?;
                     from.named(name)
-                        .find(|row| !self.covers(row.id, row.number))
+                        .find(|row| !scene.navigation_covered(row.number))
                 })?;
             return self.authored_dialog(
                 &button,

@@ -87,7 +87,9 @@ pub(super) fn select(
         share,
         share_html: captured || exact_core_plan::share_html_required(plan),
         open_url,
-        seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        player: exact_core_plan::any_command(plan, |name, _| {
+            name == "fastSeek" || name.ends_with("PictureInPicture")
+        }),
         ..Default::default()
     })
 }
@@ -160,7 +162,7 @@ pub(super) struct Commands {
     pub reveal: bool,
     pub scheme: bool,
     pub open_url: bool,
-    pub seek: bool,
+    pub player: bool,
 }
 
 impl Commands {
@@ -191,7 +193,7 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
-            || commands.seek)
+            || commands.player)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }

@@ -5,7 +5,8 @@ extension ExactMacAppDelegate {
       let cell = range.slider.cell as? NSSliderCell,
       let refine = scene.order.first(where: { scene.name($0) == "Refine" }),
       let anyStep = scene.order.first(where: { scene.name($0) == "Any step" }),
-      let lock = scene.order.first(where: { scene.name($0) == "Lock" })
+      let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
+      let plain = scene.order.first(where: { scene.name($0) == "Plain" })
     else { fatalError("missing range controls") }
     let slider = range.slider
     func check(_ value: String, _ actions: Int) {
@@ -23,6 +24,13 @@ extension ExactMacAppDelegate {
         charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
       slider.interpretKeyEvents([event])
     }
+    func fills(from neutral: Double) {
+      guard #available(macOS 26, *) else { return }
+      guard abs(slider.neutralValue - neutral) < 1e-3 else {
+        fatalError("filled from \(slider.neutralValue), expected \(neutral)")
+      }
+    }
+    fills(from: 100)
     check("100", 0)
     _ = cell.accessibilityPerformIncrement()
     check("105", 1)
@@ -62,7 +70,11 @@ extension ExactMacAppDelegate {
     check("50.5", 12)
     arrow(NSDownArrowFunctionKey, 125)
     check("50.25", 13)
+    fills(from: 100)
+    precondition(host.performAccessiblePress(plain))
+    fills(from: 50)
     range.resetForRecycle(newId: 42)
+    fills(from: 0)
     precondition(slider.altIncrementValue == 0)
   }
 }

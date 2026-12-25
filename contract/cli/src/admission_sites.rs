@@ -12,6 +12,18 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// Each message of `uses` once, with every place that it is about.
+pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<AdmissionSite>, String)> {
+    let mut messages: Vec<(BTreeSet<_>, String)> = Vec::new();
+    for (site, message) in uses {
+        match messages.iter_mut().find(|(_, known)| *known == message) {
+            Some((sites, _)) => _ = sites.insert(site),
+            None => messages.push(([site].into(), message)),
+        }
+    }
+    messages
+}
+
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
@@ -380,12 +392,6 @@ impl SourceMap {
             errors.push(Self::return_default_error(target, span));
         }
         if let Some(error) = sites
-            .button_role
-            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
-        {
-            errors.push(error);
-        }
-        if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))
         {
@@ -405,14 +411,11 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
+        for only in &crate::module_targets::APPLE_ONLY {
+            errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
+        }
         if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
-        }
-        if let Some(error) = sites
-            .default_focus
-            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
-        {
-            errors.push(error);
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(

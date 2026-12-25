@@ -205,12 +205,31 @@ component App
   `border-radius`, LLP 1104 D2) makes the group your drawn control on every host, keys
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
-- An item checked off (a to-do, a shopping list) is a plain `input type="checkbox"`: on iOS
-  the checklist's circle, as Reminders draws it, never a switch. Several of a fixed set (a
-  recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
+- An item checked off (a to-do, a shopping list) is a `button role="checkbox"` that draws its
+  own circle, as below, never a switch. iOS refuses a plain `input type="checkbox"`; the other
+  hosts draw their own checkbox for it. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
   chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
+
+A checklist every host accepts:
+
+```contract
+component App
+  state items = ["Milk", "Bread"]
+  state done: string[] = []
+  action toggle(item: string)
+    done = done.includes(item) ? done.filter(d => d != item) : done.concat([item])
+  view
+    column padding=16 gap=8
+      for item in items key=item
+        button role="checkbox" aria-checked=done.includes(item) press=toggle(item) aria-label=item appearance="none" display="flex" align-items="center" gap=12 min-height=44 testId=item
+          if done.includes(item)
+            image "symbol:select-fill" width=24 height=24
+          else
+            image "symbol:circle" width=24 height=24
+          text item
+```
 
 More: docs/recipes/persisted-setting.md
 
@@ -744,7 +763,8 @@ component App
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
-  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
+  sends an `ETag` and honors `Prefer: wait=7` answers when the answer changes instead. The source
   only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
@@ -1020,15 +1040,16 @@ component App
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
 ## stepper: an editable count with plus and minus buttons
-names: UIStepper, NSStepper, quantity, spin-button, increment, counter
+names: quantity, spin-button, increment, counter
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
+Their own is a control beside it: `contract vocab native-stepper`.
 Width, `min`, `max` and `step` do not add buttons.
 On the web, browsers may show spin buttons that change the value by `step`
 (default 1). Use `appearance="textfield"` to hide them.
 
-For steps of 5 without opening the keyboard, add buttons. Enable them
-only for multiples of 5 and stop at 5 and 30.
+For steps of 5 on every host, add buttons. Enable them only for multiples
+of 5 and stop at 5 and 30.
 
 ```contract
 component App:
@@ -1046,7 +1067,26 @@ component App:
         text "+"
 ```
 
-In a test, `tap "more"` changes 10 to 15.
+## native-stepper: the platform's plus and minus buttons on iOS and macOS
+names: UIStepper, NSStepper, -exact-stepper
+
+`appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
+`NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
+and holding a button repeats until the last step. VoiceOver reads the name and the
+value, and adjusts it. The control shows no number, so show it beside:
+
+```contract
+component App:
+  state perDay = 10
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text `New cards per day: ${perDay}`
+          input type="range" appearance="-exact-stepper" min=5 max=30 step=5 bind=perDay aria-label="New cards per day" testId="perDay"
+```
+
+The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1737,6 +1777,49 @@ component TypingRow
 ```
 
 More: docs/contract-grammar.md (members files)
+
+## camera: the live camera, and reading a QR code or barcode
+names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
+
+Contract has no camera tag. A camera is a native module in the app.
+
+- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+  `requestCamera()` and the view `camera-preview` as `local/camera`.
+- To read a QR code or barcode from the live picture, copy `modules/camera` from
+  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
+  libraries that the README there names.
+- To read codes from the bytes of a picture on iOS and macOS, run
+  `exact module install scanner` and call `readBarcodes(image=)`.
+- To show a QR code, copy `modules/labels` from `apps/stocktake`.
+
+List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDescription`
+under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
+
+```text
+use { requestCamera, camera-box } from "local/camera"
+
+component App
+  state live = false
+  state code = ""
+  mutation allowed as shape bool then opened
+  action scan
+    send allowed = requestCamera()
+  action opened
+    live = allowed ?? false
+  action scanned(value: string)
+    code = value
+    live = false
+  action unavailable(reason: string)
+    live = false
+  view
+    column
+      button "Scan" press=scan
+      if live
+        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+      text code
+```
+
+More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing

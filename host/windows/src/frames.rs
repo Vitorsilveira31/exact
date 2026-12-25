@@ -4,7 +4,7 @@
 use crate::{Host, Sources};
 use display::{
     frame::Grid,
-    host::pages::{Ask, Page},
+    host::pages::{Ask, Entry, Page},
     Rect,
 };
 use std::{
@@ -59,6 +59,8 @@ pub struct Shown {
     pub document: u64,
     pub content: Content,
     pub scripts: bool,
+    /// How the keyboard came to it, while it has the focus of the page.
+    pub entry: Option<Entry>,
     /// Its box inside the border. It is empty while a dialog or the page hides it.
     pub area: Rect,
     /// The part that scroll ports and the window leave visible.
@@ -74,6 +76,13 @@ pub enum Heard {
     Measured(Measured),
     /// A page of the web has loaded.
     Loaded(u64),
+    /// It has the keyboard.
+    Entered(u64),
+    /// Tab went past its end, or with `back` past its start.
+    Left {
+        document: u64,
+        back: bool,
+    },
     /// A text for the app.
     Said(u64, String),
     /// It says and hears nothing more.
@@ -184,6 +193,7 @@ impl Frames {
                 document: open.document,
                 content: open.content.clone(),
                 scripts: open.scripts(),
+                entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),
                 covers: Vec::new(),
@@ -236,15 +246,22 @@ impl Frames {
         self.read(host);
         let (Heard::Measured(Measured { document, .. })
         | Heard::Loaded(document)
+        | Heard::Entered(document)
+        | Heard::Left { document, .. }
         | Heard::Said(document, _)
         | Heard::Closed(document)) = heard;
         let mut open = self.open.iter_mut();
-        let Some((_, open)) = open.find(|(_, open)| open.document == document) else {
+        let Some((node, open)) = open.find(|(_, open)| open.document == document) else {
             return Ok(());
         };
         let measured = match heard {
             Heard::Measured(measured) => measured,
             Heard::Loaded(_) => return host.page_loaded(&open.page),
+            Heard::Entered(_) => {
+                host.enter_page(*node);
+                return Ok(());
+            }
+            Heard::Left { back, .. } => return host.leave_page(*node, back),
             Heard::Said(_, text) => return host.page_said(&open.page, Some(&text)),
             Heard::Closed(_) => return host.page_said(&open.page, None),
         };

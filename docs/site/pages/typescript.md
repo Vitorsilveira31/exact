@@ -353,7 +353,7 @@ The web refuses each "No" when it builds the app, with `web.static-required`. Th
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app without a collection, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript). Android rejects this import at check time.
 
-`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. On Android, run the build to catch unsupported imports because `exact check android` skips TypeScript compilation.
+`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
 | To | Use |
 | --- | --- |
@@ -424,13 +424,13 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 ## Check your code
 
-`exact check ios` compiles `app.ts` for named sources with the same compiler as a standalone iOS build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
+`exact check ios` and `exact check android` compile `app.ts` for named sources with the same compiler as a standalone build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
 
-`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
+`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. The preview check in `exact check --strict` validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-Without the tools, `exact check ios` still checks the Contract and grants. It warns that it skipped `app.ts` and exits 0 if there are no errors. `exact check ios --strict` fails on that warning. An app with `dataActor` requires the tools even without `--strict`.
+Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. With `--strict`, that warning fails the check. An app with `dataActor` requires the tools even without `--strict`.
 
 Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. `exact check windows` needs the tools when the Contract calls a function of `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
 

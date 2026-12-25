@@ -96,6 +96,7 @@ fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Op
             None => ("text field", false),
             Some("checkbox") => ("checkbox or switch", false),
             Some("radio") => ("radio button", false),
+            Some("range") if contract_syntax::stepper(attrs).is_some() => ("stepper", false),
             Some("range") => ("slider", false),
             Some("file") => ("file picker", false),
             Some(_) => ("date or time picker", false),

@@ -1267,6 +1267,7 @@ fn compile_file_as_shared<'a>(
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
+        in_canvas: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {

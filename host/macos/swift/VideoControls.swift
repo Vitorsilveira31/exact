@@ -45,6 +45,7 @@ extension SceneVideoView {
       addSubview(face)
       controls = face
     }
+    adoptPicture(self, face)
     if face.videoGravity != playerLayer.videoGravity {
       face.videoGravity = playerLayer.videoGravity
     }

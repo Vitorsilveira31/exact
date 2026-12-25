@@ -462,6 +462,21 @@ fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
     );
 }
 
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn a_passkey_ceremony_answers_in_webauthn_json() {
+    let package = modules_root().join("packages/passkeys");
+    mac_probe(
+        "passkeys",
+        &exact_pkg_passkeys::schema(),
+        &[
+            package.join("swift/Passkeys.swift"),
+            package.join("swift/PasskeyOptions.swift"),
+            package.join("tests/Ceremonies.swift"),
+        ],
+    );
+}
+
 /// Builds `sources` with the app-module runtime and the `core` interface, then runs them.
 fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
     let out = scratch().join(name);

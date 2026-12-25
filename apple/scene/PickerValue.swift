@@ -8,6 +8,8 @@ struct PickerValue: Equatable {
   let kind: Kind
   let calendar: Calendar
   let lower: Date?, upper: Date?
+  /// The minutes between two offered times, which count from the hour.
+  let minuteStep: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 
@@ -32,13 +34,27 @@ struct PickerValue: Equatable {
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
   /// An overnight time range ends on the next day, and so do its times after midnight.
-  private static func placed(_ time: Date, until upper: Date?) -> Date {
+  private static func placed(_ time: Date, until upper: Date?, _ minutes: Int) -> Date {
     let next = time.addingTimeInterval(86_400)
-    return upper.map { next <= $0 } == true ? next : time
+    return upper.map { stepped(next, minutes) <= $0 } == true ? next : time
+  }
+
+  private static func stepped(
+    _ time: Date, _ minutes: Int, _ rule: FloatingPointRoundingRule = .down
+  ) -> Date {
+    guard minutes > 1 else { return time }
+    let step = Double(minutes) * 60
+    return Date(timeIntervalSince1970: (time.timeIntervalSince1970 / step).rounded(rule) * step)
+  }
+
+  func stepped(_ time: Date, _ rule: FloatingPointRoundingRule) -> Date {
+    Self.stepped(time, minuteStep, rule)
   }
 
   init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
     self.kind = kind
+    let minuteStep = max(1, Int(bounds?.step ?? 0))
+    self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
     calendar = kind == .day ? local : Self.utc
     let format =
@@ -69,8 +85,9 @@ struct PickerValue: Equatable {
     func bound(_ flag: UInt32, _ raw: Float?, minutes: UInt32) -> Date? {
       guard let raw, let bounds, bounds.flags & flag != 0 else { return nil }
       let minute = kind == .dateTime ? Double(bounds.flags >> minutes & 0x7ff) : 0
-      return Date(
+      let time = Date(
         timeIntervalSince1970: Double(raw) * (kind == .time ? 60 : 86_400) + minute * 60)
+      return Self.stepped(time, minuteStep)
     }
     let first = bound(8, bounds?.min, minutes: 10)
     let last = bound(16, bounds?.max, minutes: 21)
@@ -82,7 +99,7 @@ struct PickerValue: Equatable {
     upper = emptyRange ? lower : (reversed ? next : end)
     let parsed = text.utf8.count == Self.length(kind) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = kind == .time ? Self.placed(date, until: upper) : native(date)
+      let value = kind == .time ? Self.placed(date, until: upper, minuteStep) : native(date)
       initial = value
       valid = !emptyRange && Self.display(value, kind) == text
     } else {
@@ -105,10 +122,10 @@ struct PickerValue: Equatable {
         ? minute
         : Self.placed(
           Date(timeIntervalSince1970: minute.timeIntervalSince(Self.utc.startOfDay(for: minute))),
-          until: upper)
+          until: upper, minuteStep)
     }
     if let lower { value = max(lower, value) }
-    return min(upper ?? value, value)
+    return stepped(min(upper ?? value, value), .down)
   }
 
   var title: String? {

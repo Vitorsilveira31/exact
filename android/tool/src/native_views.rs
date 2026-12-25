@@ -302,6 +302,7 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
+    crate::world_table::check_world(app)?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;

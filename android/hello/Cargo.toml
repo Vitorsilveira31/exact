@@ -22,6 +22,16 @@ exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-plan = { path = "../../engine/core-plan" }
 
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+exact-android-session = { path = "../session" }
+exact-core = { path = "../../engine/core" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-scene = { path = "../../scene" }
+
 [build-dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }

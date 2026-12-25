@@ -316,6 +316,17 @@ fn a_reminder_past_midnight_stays_in_its_limits() {
     );
 }
 
+#[test]
+#[ignore = "turns the wheel of a release app on an iOS Simulator"]
+fn a_time_wheel_offers_only_its_steps() {
+    tap_release_app(
+        "quarter-picker",
+        "component App:\n  state quarter = \"08:07\"\n  view:\n    column padding=80 gap=20:\n      input type=\"time\" min=\"08:00\" max=\"18:00\" step=\"900\" bind=quarter aria-label=\"Quarter\"\n      text `Quarter at ${quarter}`\n",
+        "testQuarter",
+        include_str!("ReminderPicker.swift"),
+    );
+}
+
 fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let dir = tempfile::tempdir().unwrap();

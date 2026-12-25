@@ -176,6 +176,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
+                         "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())

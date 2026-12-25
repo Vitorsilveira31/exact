@@ -26,7 +26,7 @@ pub struct Following {
     ),
 }
 
-static FOLLOWING: Following = Following { resolve, refresh };
+const FOLLOWING: Following = Following { resolve, refresh };
 
 /// The corners of a box that follow the box around.
 #[derive(Clone, Copy, Default)]

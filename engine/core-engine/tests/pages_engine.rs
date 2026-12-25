@@ -252,11 +252,11 @@ component App:
 }
 
 #[test]
-fn page_share_support_survives_a_focus_change() {
+fn page_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool, pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -281,6 +281,7 @@ component App:
         // Android shares no picture.
         let pictures = available && !cfg!(exact_android_share);
         assert_eq!(page[3], Value::Bool(pictures));
+        assert_eq!(page[4], Value::Bool(cfg!(exact_video_picture)));
     }
 }
 

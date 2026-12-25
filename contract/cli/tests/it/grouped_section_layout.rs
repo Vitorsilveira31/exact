@@ -180,7 +180,23 @@ fn grouped_headers_can_stack_text_above_the_card() {
           text "Amount"
 "#;
     contract::compile(source).unwrap();
+    let beside = |other: &str| {
+        let line = format!("row gap=5:\n              text \"Title\"\n              {other}");
+        source.replace("text \"Title\"", &line)
+    };
+    let picture = "image \"symbol:info\" width=14 height=14";
+    let plan = contract::compile(&beside(picture)).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8)
+            .count(),
+        1
+    );
     for other in [
+        beside("button \"Edit\""),
+        beside("text \"Second\""),
+        source.replace("text \"Title\"", &format!("row:\n              {picture}")),
         source.replace("text \"Title\"", "button \"Edit\""),
         source.replace("column:", "row:"),
         source

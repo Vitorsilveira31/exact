@@ -1,6 +1,7 @@
 //! The session's own behaviour on a keypad's display: timers, scrolling, Back and what is
 //! shown.
 mod support;
+use exact_engine_api::ScrollPosition;
 use exact_linux::{After, Direction, Held, Host, Key};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -484,13 +485,22 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
       button "Open" press=open testId="open"
       dialog id="draft" width=160:
         button "Attach" press=lock testId="attach"
+        button "Mute" command="show-modal" commandfor="muted" testId="mute"
         button "Done" press=done testId="done"
+      dialog id="muted" inert=true:
+        text "Muted"
 "#;
     let plan = contract::compile(source).unwrap();
     exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
     let mut host = boot(source);
-    for button in ["open", "attach", "done"] {
+    for (button, name) in [
+        ("open", "Open"),
+        ("attach", "Attach"),
+        ("mute", "Mute"),
+        ("done", "Done"),
+    ] {
         let id = host.find(button).unwrap();
+        assert_eq!(host.snapshot().name(id).as_deref(), Some(name));
         assert!(
             host.presented()
                 .unwrap()
@@ -504,4 +514,81 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
     }
     assert!(host.companion().open_modals.is_empty());
     assert!(host.presented().unwrap().controls.is_empty());
+}
+
+#[test]
+fn a_show_modal_button_reads_its_own_dialog() {
+    let source = r#"component App:
+  state log = ""
+  action tried:
+    log = "tried"
+  view:
+    column:
+      text "First" inert=true testId="draft"
+      text "Second" testId="muted"
+      text log testId="log"
+      button "Mute" press=tried command="show-modal" commandfor="muted" testId="mute"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="muted" inert=true:
+        text "Muted"
+      dialog id="draft":
+        text "Draft"
+"#;
+    let mut host = boot(source);
+    host.press(host.find("mute").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "log"), "tried");
+    assert!(host.companion().open_modals.is_empty(), "it is inert");
+    host.press(host.find("open").unwrap()).unwrap();
+    assert_eq!(host.companion().open_modals, ["draft"]);
+}
+
+#[test]
+fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
+    let source = r#"component App:
+  state offset = 0
+  action open:
+    showModal("draft")
+  action moved(x: number, y: number):
+    offset = y
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        scroll height=20 scroll=moved testId="page":
+          view height=60
+        dialog id="draft" width=160:
+          text `${offset}` testId="offset"
+          scroll height=60 scroll=moved testId="box":
+            view height=300
+"#;
+    // An app with routes judges coverage from its entries.
+    let routed = source
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\ncomponent App:",
+        )
+        .replace(
+            "    column:\n",
+            "    column navigationKey=`${top(nav).id}`:\n",
+        );
+    for source in [source, &routed] {
+        let mut host = boot(source);
+        let page = host.find("page").unwrap();
+        let position = ScrollPosition {
+            offset: 10.,
+            maximum: 40.,
+        };
+        host.report_scroll(page, position).unwrap();
+        assert_eq!(text(&host, "offset"), "0", "the page is inert");
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let id = host.find("box").unwrap();
+        let ports = &host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|s| s.node == id).unwrap().port;
+        let at = ((port.x + 5) as f32, (port.y + 5) as f32);
+        host.wheel(at.0, at.1, 25.).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "offset"), "25");
+    }
 }

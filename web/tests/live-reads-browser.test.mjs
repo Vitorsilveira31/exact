@@ -50,7 +50,8 @@ async function open(body,server=shared){
   await page.route(/rooms\.example|\/api\//,route=>{
     const request=route.request();
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
-    asked.push({path:new URL(request.url()).pathname,body:request.postData(),token:request.headers().authorization,route});
+    asked.push({path:new URL(request.url()).pathname,body:request.postData(),token:request.headers().authorization,
+      tag:request.headers()['if-none-match'],prefer:request.headers().prefer,route});
   });
   await page.route(/static\.example/,route=>route.fulfill({status:404,headers:cors}));
   const app={page,asked,
@@ -60,12 +61,13 @@ async function open(body,server=shared){
       return asked[n];
     },
     answer:(n,title,status=200)=>app.reply(n,JSON.stringify({title}),status),
-    async reply(n,body,status=200){
+    tagged:(n,title,tag)=>app.reply(n,JSON.stringify({title}),200,{ETag:tag}),
+    async reply(n,body,status=200,headers={}){
       for(let i=0;i<400&&asked.length<=n;i++)await Bun.sleep(5);
       const {route}=asked[n];
       const landed=Promise.any(['requestfinished','requestfailed'].map(event=>
         page.waitForEvent(event,request=>request===route.request())));
-      await route.fulfill({status,headers:{...cors,'Exact-Login':signedIn.generation},contentType:'application/json',body});
+      await route.fulfill({status,headers:{...cors,...headers,'Exact-Login':signedIn.generation},contentType:'application/json',body});
       await landed;
       await settle(page);
     },
@@ -111,7 +113,7 @@ async function open(body,server=shared){
     await page.close();
   }
 }
-const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'};
+const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Expose-Headers':'ETag'};
 // The reply's stream, its decode and the turn run in tasks the page's clock does not hold.
 async function settle(page){
   for(let i=0;i<3;i++)await page.evaluate(()=>new Promise(done=>{
@@ -436,6 +438,181 @@ test('an answer the page cannot show backs off',()=>open(async app=>{
   await app.show({title:'two',failed:'fine'});
 }),30000);
 
+// The server holds the ask that follows a tagged answer, for up to 7 s.
+async function holding(app){
+  await app.tagged(0,'one','"1"');
+  await app.wait(1000);
+  const {tag,prefer,token,body}=app.asked[1];
+  expect([tag,prefer,token,body]).toEqual(['"1"','wait=7',app.asked[0].token,app.asked[0].body]);
+}
+const at=async(app,n)=>{
+  await app.page.clock.runFor(0);
+  return app.next(n);
+};
+
+test('a server may hold the ask that follows a tagged answer',()=>open(async app=>{
+  await holding(app);
+  await watch(app.page);
+  await app.quiet(7000);
+  await app.reply(1,'',304);
+  expect((await at(app,2)).tag).toBe('"1"');
+  await app.quiet(7000);
+  // RFC 9110 13.1.2 gives a POST 412 where a GET gets 304.
+  await app.reply(2,'{}',412);
+  await at(app,3);
+  // An answer with the tag asked with. A proxy that compresses weakens a tag.
+  for(const [n,tag] of [[3,'"1"'],[4,'W/"1"']]){
+    await app.quiet(7000);
+    await app.reply(n,'{"kind":"Unchanged"}',200,{ETag:tag});
+    expect((await at(app,n+1)).tag).toBe('"1"');
+  }
+  await app.show({title:'one',pending:'still',failed:'fine'});
+  expect(await app.page.evaluate(()=>[window.read,window.drawn])).toEqual([0,0]);
+  await app.quiet(3000);
+  await app.tagged(5,'two','"2"');
+  await app.show({title:'two',pending:'still'});
+  expect((await at(app,6)).tag).toBe('"2"');
+}),30000);
+
+test('a server that holds nothing is polled as before',()=>open(async app=>{
+  await holding(app);
+  await app.reply(1,'',304);
+  await app.wait(1000);
+  await app.tagged(2,'two','"2"');
+  await app.wait(250);
+  await app.tagged(3,'two','"3"');
+  await app.wait(1000);
+  expect(app.asked[4].tag).toBe('"3"');
+  await app.cut(4);
+  await app.wait(1000);
+  expect(app.asked[5].tag).toBeUndefined();
+  await app.answer(5,'two');
+  await app.wait(1000);
+  expect(app.asked[6].prefer).toBeUndefined();
+  await app.reply(6,'',304);
+  await app.show({title:'two',failed:'failed'});
+}),30000);
+
+// A server that shows its tag can still refuse the two headers of a held ask.
+for(const [name,refuse] of Object.entries({
+  'in the preflight':app=>app.cut(1),
+  'with 400':app=>app.reply(1,'{}',400),
+}))test('a server that refuses a held ask '+name+' is polled for as long as the page lives',()=>open(async app=>{
+  await holding(app);
+  await refuse(app);
+  if(name==='with 400')await at(app,2);
+  else await app.wait(1000);
+  for(const n of [2,3]){
+    expect(app.asked[n].tag).toBeUndefined();
+    await app.tagged(n,'one','"1"');
+    await app.wait(1000);
+  }
+  await app.show({title:'one',failed:'fine'});
+  // Nor does another read of that server try.
+  await app.click('Toggle');
+  await app.tagged(5,'near','"8"');
+  await app.wait(1000);
+  expect([app.asked[6].path,app.asked[6].tag]).toEqual(['/peek',undefined]);
+}),30000);
+
+test('a lost connection does not end the holds',()=>open(async app=>{
+  await holding(app);
+  await app.cut(1);
+  await app.wait(1000);
+  await app.cut(2);
+  await app.wait(2000);
+  await app.tagged(3,'one','"1"');
+  await app.wait(1000);
+  expect(app.asked[4].tag).toBe('"1"');
+  await app.reply(4,'',304);
+  await app.wait(1000);
+  await app.cut(5);
+  await app.wait(1000);
+  await app.tagged(6,'one','"1"');
+  await app.wait(1000);
+  expect(app.asked[7].tag).toBe('"1"');
+  // The question itself is refused.
+  await app.reply(7,'',403);
+  await at(app,8);
+  await app.reply(8,'',403);
+  await app.show({title:'one',failed:'failed'});
+  await app.quiet(60000);
+}),30000);
+
+// A server whose preflight allows neither header, in a browser that enforces it.
+test('a server that allows no condition in its preflight still updates the page',async()=>{
+  let tags=0,asks=0,title='one';
+  const allow={...cors,'Access-Control-Allow-Headers':'authorization, content-type'};
+  const api=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){
+    if(request.method==='OPTIONS'){
+      if(/if-none-match/.test(request.headers.get('access-control-request-headers')))tags++;
+      return new Response(null,{status:204,headers:allow});
+    }
+    asks++;
+    return Response.json({title},{headers:{...allow,ETag:'"'+title+'"'}});
+  }});
+  const app=join(root,'refusing');
+  mkdirSync(app);
+  writeFileSync(join(app,'app.contract'),scalar.replace('https://rooms.example',api.url.origin));
+  writeFileSync(join(app,'app.json'),JSON.stringify({name:'Peek',app:{id:'dev.exact.peek',name:'Peek'}}));
+  const server=publish(app,'refusing-site'),page=await browser.newPage();
+  try{
+    await page.goto(server.url.href);
+    for(let i=0;i<900&&asks<4;i++)await Bun.sleep(10);
+    expect([tags,asks]).toEqual([1,4]);
+    title='two';
+    await page.waitForFunction(()=>document.body.textContent.includes('two'),undefined,{timeout:3000});
+    expect(tags).toBe(1);
+  }finally{
+    await page.close();
+    server.stop(true);
+    api.stop(true);
+  }
+},30000);
+
+test('a write that settles ends a hold within a second',()=>open(async app=>{
+  await holding(app);
+  await app.quiet(3000);
+  await app.click('Note');
+  await app.answer(2,'noted');
+  expect((await at(app,3)).path).toBe('/room');
+  await app.stale(1);
+  await app.tagged(3,'noted','"2"');
+  await app.show({title:'noted',pending:'still'});
+  await app.wait(250);
+  await app.quiet(400);
+  await app.click('Note');
+  await app.answer(5,'again');
+  await app.quiet(500);
+  await app.page.clock.runFor(100);
+  expect((await app.next(6)).tag).toBe('"2"');
+}),30000);
+
+test('a page out of sight holds nothing',()=>open(async app=>{
+  await holding(app);
+  const gone=app.page.waitForEvent('requestfailed');
+  await app.hide(true);
+  await gone;
+  await app.quiet(60000);
+  await app.hide(false);
+  expect((await app.next(2)).tag).toBe('"1"');
+}),30000);
+
+// `peek` and `room` are on one server.
+test('a server holds one read of a page, or each over HTTP/2',()=>open(async app=>{
+  await holding(app);
+  await app.click('Toggle');
+  await app.tagged(2,'near','"8"');
+  await app.wait(1000);
+  expect([app.asked[3].path,app.asked[3].tag]).toEqual(['/peek',undefined]);
+  await app.page.evaluate(()=>{performance.getEntriesByType=()=>[{name:'https://rooms.example/peek',nextHopProtocol:'h2'}];});
+  // A polled answer with the tag of the one on screen changes nothing either.
+  await app.tagged(3,'a new cursor','"8"');
+  expect(await app.page.getByText('a new cursor').count()).toBe(0);
+  await app.wait(1000);
+  expect([app.asked[4].path,app.asked[4].tag]).toEqual(['/peek','"8"']);
+}),30000);
+
 // Each form of page has its own request runtime.
 const scalar=`source peek() -> string:
   url "https://rooms.example/peek"
@@ -506,9 +683,10 @@ for(const [name,source] of Object.entries({scalar,routed,account,unguarded,paged
         await app.show({title:'one'});
         await app.wait(1000);
         expect(app.asked[1].path).toBe(app.asked[0].path);
-        await app.answer(1,'two');
+        await app.tagged(1,'two','"1"');
         await app.show({title:'two'});
         await app.wait(250);
+        expect(app.asked[2].tag).toBe('"1"');
         await app.answer(2,'two');
         await app.wait(1000);
         if(!source.includes('exactAccount'))return;

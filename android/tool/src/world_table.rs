@@ -283,6 +283,17 @@ pub(crate) fn resolve_world(
     })
 }
 
+/// Refuses the declared world that `generate_world_table` would. An installed
+/// toolchain has no `game` workspace to look in, so only a checkout is checked.
+pub(crate) fn check_world(app_dir: &Path) -> Result<()> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = workspace.join("game/Cargo.toml").is_file();
+    let spec = parse_app_worlds(app_dir)?.filter(|_| source);
+    spec.map_or(Ok(()), |spec| {
+        resolve_world(&workspace, Some(app_dir), spec).map(drop)
+    })
+}
+
 /// Generate the per-app surface library for the single declared world.
 pub fn generate_world_table(
     workspace: &Path,

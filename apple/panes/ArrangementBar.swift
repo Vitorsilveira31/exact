@@ -30,10 +30,12 @@ struct ArrangementSettings: Decodable {
     return try? JSONDecoder().decode(Self.self, from: Data(payload.dropFirst(prefix.count).utf8))
   }
 
+  /// `restoration` holds the item's own setting while the page replaces it.
   @available(iOS 27.0, *)
-  @MainActor func apply(to item: UINavigationItem) {
+  @MainActor func apply(to item: UINavigationItem, restoration: inout Int?) {
     var bar = item.navigationBarMinimization
-    switch minimization {
+    let words = minimization?.split(separator: " ") ?? []
+    switch words.first {
     case "never": bar.minimizationBehavior = .never
     case "on-scroll-down": bar.minimizationBehavior = .onScrollDown
     case "on-scroll-up": bar.minimizationBehavior = .onScrollUp
@@ -43,6 +45,13 @@ struct ArrangementSettings: Decodable {
     case "enabled": bar.safeAreaAdjustment = .enabled
     case "disabled": bar.safeAreaAdjustment = .disabled
     default: bar.safeAreaAdjustment = .automatic
+    }
+    if words.contains("at-scroll-edge") {
+      if restoration == nil { restoration = bar.restorationBehavior.rawValue }
+      bar.restorationBehavior = .atScrollEdge
+    } else if let own = restoration {
+      bar.restorationBehavior = .init(rawValue: own) ?? .automatic
+      restoration = nil
     }
     if bar != item.navigationBarMinimization { item.navigationBarMinimization = bar }
   }
@@ -54,6 +63,7 @@ final class ArrangementBar {
   private(set) var settings: ArrangementSettings?
   private weak var selected: UIScrollView?
   private var original: (UINavigationItem.LargeTitleDisplayMode, UIBarMinimization)?
+  private var restoration: Int?
 
   func apply(
     _ next: ArrangementSettings, to owner: UIViewController,
@@ -76,7 +86,7 @@ final class ArrangementBar {
       }
     }
     if next.minimization != settings?.minimization || next.adjustment != settings?.adjustment {
-      next.apply(to: item)
+      next.apply(to: item, restoration: &restoration)
     }
     let scroll: UIScrollView?
     switch next.scroll {
@@ -97,6 +107,7 @@ final class ArrangementBar {
     if selected != nil { owner.setContentScrollView(nil, for: .top) }
     selected = nil
     self.original = nil
+    restoration = nil
     settings = nil
   }
 }

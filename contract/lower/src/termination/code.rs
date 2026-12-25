@@ -9,6 +9,8 @@ use exact_plan::{
 use std::collections::HashMap;
 
 pub(super) const MAX_SNAPSHOT: usize = 256;
+/// More characters than a printed number or boolean has.
+const PRINTED_SCALAR: u64 = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
@@ -689,7 +691,7 @@ impl Pass<'_> {
                 let text = if self.kind(item) == Some(exact_plan::TypeKind::String) {
                     item.size
                 } else {
-                    let printed_scalar = self.graph.number(32);
+                    let printed_scalar = self.graph.number(PRINTED_SCALAR);
                     self.graph.pair(Op::Maximum, item.size, printed_scalar)
                 };
                 let per_item = self.graph.pair(Op::Sum, text, second.size);
@@ -831,6 +833,29 @@ impl Pass<'_> {
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
             Trim | FirstGraphemes => Value::measured(first.size, Form::Text, input),
+            // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
+            ToLowerCase | ToUpperCase => {
+                let three = self.graph.number(3);
+                let size = self.graph.pair(Op::Product, first.size, three);
+                Value::measured(size, Form::Text, input)
+            }
+            ReplaceAll => {
+                let with = args.get(2).copied().unwrap_or_else(|| self.other());
+                let units = |id| self.plan.str(id).encode_utf16().count() as u64;
+                let size = match (second.literal, with.literal) {
+                    (Literal::Text(old), Literal::Text(new)) if units(old) > 0 => {
+                        let growth = self.graph.number(units(new).div_ceil(units(old)).max(1));
+                        self.graph.pair(Op::Product, first.size, growth)
+                    }
+                    // An empty pattern matches at both ends and between any two units.
+                    _ => {
+                        let gaps = self.graph.pair(Op::Sum, first.size, ONE);
+                        let each = self.graph.pair(Op::Sum, with.size, ONE);
+                        self.graph.pair(Op::Product, gaps, each)
+                    }
+                };
+                Value::measured(size, Form::Text, input)
+            }
             Stack => {
                 let size = self.graph.input(Input::RouteStack);
                 let entry = self.opaque(Input::Route);
@@ -857,10 +882,14 @@ impl Pass<'_> {
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
             IsEmpty | StartsWith | EndsWith => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
+            ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
+                Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
+            }
             ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
             | FormatNumber | FormatDecimal | FormatDay | FormatShortcut | ToFixed | T
-            | EncodeURIComponent | EncodeRouteSegment | ReplaceAll | EscapeHtml | ToLowerCase
-            | ToUpperCase => self.unknown_call(Form::Text, args, input),
+            | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),

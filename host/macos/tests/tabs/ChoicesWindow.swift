@@ -72,8 +72,23 @@
     wheel(.ended)
     spin()
     state(2, refreshing: false, "an action that never set refreshing")
+    let page = rows.superview!
+    let ways: [(String, () -> Void, () -> Void)] = [
+      ("hides", { rows.isHidden = true }, { rows.isHidden = false }),
+      ("leaves its window", { rows.removeFromSuperview() }, { page.addSubview(rows) }),
+    ]
+    for (count, (way, leave, back)) in zip(3..., ways) {
+      pull(40, 30)
+      state(count, refreshing: true, "a pull in a list that \(way)")
+      leave()
+      state(count, refreshing: false, "a list that \(way)")
+      back()
+      wheel(.ended)
+      spin()
+      state(count, refreshing: false, "a list that came back")
+    }
     press("Start")
-    state(2, refreshing: true, "a refresh that the app started")
+    state(4, refreshing: true, "a refresh that the app started")
     expect(clip.bounds.minY < 0, "the indicator stayed above the rows")
     clip.scrollToPosition(CGPoint(x: 0, y: 300))
     rows.reflectScrolledClipView(clip)
@@ -92,7 +107,7 @@
     expect(rows.window == nil)
     rows.resetForRecycle(oldId: rows.nodeId, newId: 0, host: nil)
     expect(rows.refreshController == nil && !control.isRefreshing && clip.contentInsets.top == 0)
-    expect(reloads() == "reloads 2")
+    expect(reloads() == "reloads 4")
   }
 #endif
 

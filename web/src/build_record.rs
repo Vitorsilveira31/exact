@@ -1,6 +1,7 @@
-//! An accepted standalone bake's receipt is beside its served directory. A person may publish
-//! that parent directory, so the receipt holds no source text and no absolute path. The text a
-//! later build compares with is kept in the app's `.exact/web-sources`, named by its SHA-256.
+//! An accepted standalone bake's receipt is in `.exact/web-builds` beside its served directory, so
+//! `why DIR` finds it without the app. A person may publish that parent directory, so the receipt
+//! holds no source text and no absolute path. The text a later build compares with is kept in the
+//! app's `.exact/web-sources`, named by its SHA-256.
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_session_host::{BuildInput, BuildRecord, BuildStatus, BuildStep};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,9 @@ pub(crate) struct Receipt {
     files: BTreeMap<String, String>,
     #[serde(skip)]
     root: PathBuf,
+    /// The file this record was read from.
+    #[serde(skip)]
+    path: PathBuf,
     /// Texts to keep in the app, by digest.
     #[serde(skip)]
     sources: BTreeMap<String, String>,
@@ -66,19 +70,24 @@ pub(crate) struct Receipt {
 
 type Directory = crate::assets::FileKey;
 
-fn sidecar(out: &Path, (device, inode, seconds, nanos): Directory) -> PathBuf {
-    out.with_file_name(format!(
-        ".exact-build-{device:x}-{inode:x}-{seconds:x}-{nanos:x}.json"
-    ))
+fn record_name((device, inode, seconds, nanos): Directory) -> String {
+    format!(".exact-build-{device:x}-{inode:x}-{seconds:x}-{nanos:x}.json")
+}
+
+/// The folder for the record of a build to `out`. Earlier toolchains wrote it beside `out`.
+fn records(out: &Path) -> PathBuf {
+    out.with_file_name(".exact").join("web-builds")
 }
 
 /// The newest record of a build that made this directory. A record's name ends in the time of the
 /// directory's last change, so one from before a file was added or removed has an older name.
 fn latest(out: &Path, (device, inode, ..): Directory) -> Option<PathBuf> {
     let made = format!(".exact-build-{device:x}-{inode:x}-");
-    let beside = fs::read_dir(out.parent()?).ok()?.flatten();
-    let own = beside.filter(|entry| entry.file_name().to_string_lossy().starts_with(&made));
-    own.map(|entry| entry.path()).max()
+    let entries = [&records(out), out.parent()?].map(fs::read_dir);
+    let own = (entries.into_iter().flatten().flatten().flatten())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&made));
+    own.max_by_key(fs::DirEntry::file_name)
+        .map(|entry| entry.path())
 }
 
 fn directory(path: &Path) -> io::Result<Directory> {
@@ -108,7 +117,7 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
     // Only a build that replaces the output compares each file with the record.
     let replacing = toolchain.is_none();
     let earlier = replacing.then(|| latest(&out, actual)).flatten();
-    let record = earlier.unwrap_or_else(|| sidecar(&out, actual));
+    let record = earlier.unwrap_or_else(|| records(&out).join(record_name(actual)));
     let bytes = fs::read(&record).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => match unpublished(&out, "", &BTreeMap::new()) {
             Ok(Some(name)) if replacing => format!("The output holds {name} but has no record"),
@@ -130,12 +139,13 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
             return Err("The build record belongs to a different app".into());
         }
     }
-    if sidecar(&out, receipt.directory) != record
+    if record.file_name() != Some(record_name(receipt.directory).as_ref())
         || Path::new(&receipt.build.target).file_name() != out.file_name()
     {
         return Err("The build record belongs to a different output directory".into());
     }
     receipt.build.target = out.to_string_lossy().into();
+    receipt.path = record;
     match receipt.build.steps.as_slice() {
         [step] if step.name == "publication" && step.status == BuildStatus::Rebuilt => {}
         _ => {
@@ -250,6 +260,7 @@ impl Receipt {
             toolchain: recording.toolchain.into(),
             app: app_digest(&app),
             root: app,
+            path: PathBuf::new(),
             sources,
             directory: (0, 0, 0, 0),
             build: BuildRecord {
@@ -278,7 +289,7 @@ impl Receipt {
     }
 
     /// Checks that `out` holds only what an earlier build of this app published there, from any
-    /// toolchain. Returns that build's sidecar.
+    /// toolchain. Returns that build's record.
     pub(crate) fn check_replaceable(&self, out: &Path) -> Result<PathBuf, String> {
         // Collecting the components drops a trailing slash, which would follow the link.
         let entry: PathBuf = out.components().collect();
@@ -287,7 +298,7 @@ impl Receipt {
         }
         let before = read(out, Some(&self.root), None)?;
         match unpublished(out, "", &before.files) {
-            Ok(None) => Ok(sidecar(Path::new(&before.build.target), before.directory)),
+            Ok(None) => Ok(before.path),
             Ok(Some(name)) => Err(format!(
                 "The last build did not write {name} as it is now. Move that file elsewhere and build again"
             )),
@@ -333,7 +344,10 @@ impl Receipt {
         self.directory = directory(stage).map_err(write_refusal)?;
         self.files = files;
         self.keep_sources();
-        let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(write_refusal)?;
+        let records = records(&out);
+        fs::create_dir_all(&records).map_err(write_refusal)?;
+        fs::write(records.join(".gitignore"), "*\n").map_err(write_refusal)?;
+        let mut staged = tempfile::NamedTempFile::new_in(&records).map_err(write_refusal)?;
         let mut writer = BufWriter::new(&mut staged);
         serde_json::to_writer(&mut writer, &self).map_err(write_refusal)?;
         writer
@@ -341,9 +355,9 @@ impl Receipt {
             .map_err(write_refusal)?
             .flush()
             .map_err(write_refusal)?;
-        let sidecar = sidecar(&out, self.directory);
-        staged.persist_noclobber(&sidecar).map_err(write_refusal)?;
-        tempfile::TempPath::try_from_path(sidecar).map_err(write_refusal)
+        let record = records.join(record_name(self.directory));
+        staged.persist_noclobber(&record).map_err(write_refusal)?;
+        tempfile::TempPath::try_from_path(record).map_err(write_refusal)
     }
 }
 

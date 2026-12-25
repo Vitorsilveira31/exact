@@ -1,0 +1,342 @@
+//! Where an import is found: beside its file, in a package, or in a mounted folder.
+
+use super::*;
+
+#[test]
+fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
+    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
+    use std::fs;
+    let Some(_) = resolve_tools_or_skip("hoisted_local_imports") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let module = app.join("modules/one");
+    let installed = workspace.join("node_modules/local");
+    fs::create_dir_all(&module).unwrap();
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(
+        installed.join("one.ts"),
+        "export function read(){throw new Error('wrong')}",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.count","name":"Count"},"packages":["local/one"]}"#,
+    )
+    .unwrap();
+    let declaration = module.join("module.contract");
+    fs::write(
+        &declaration,
+        "type Code = { value: string }
+module:
+  async import(label: string) -> string
+  async read(value: string) -> number
+  async default() -> string
+",
+    )
+    .unwrap();
+    fs::write(
+        app.join("helper.ts"),
+        r#"
+import {read, import as importWord, type Code} from "local/one";
+export type Shared = Code;
+export async function forwarded(label:string) {
+  const value = await importWord({label});
+  return read({value});
+}
+"#,
+    )
+    .unwrap();
+    with_source(
+        &app,
+        r#"
+import type { Shared } from "./helper";
+export function countLetters(text:string) {
+  const local: Shared = {value:text};
+  return local.value.length;
+}
+"#,
+        |req| {
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert_eq!(bundle.manifest.exports, ["countLetters"]);
+            assert!(bundle
+                .manifest
+                .modules
+                .iter()
+                .all(|m| !m.path.contains("local/")));
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&declaration));
+            assert!(!inputs.contains(&installed.join("one.ts")));
+        },
+    );
+    with_source(
+        &app,
+        r#"
+import { forwarded } from "./helper";
+export async function countLetters(text:string) {
+  const top = Math.round(text.length);
+  return top > 0 ? top : forwarded(text);
+}
+"#,
+        |req| {
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle
+                .manifest
+                .exports
+                .iter()
+                .any(|n| n == "__exactLocalPump"));
+            assert!(bundle.bundle_mjs.contains("local/one#import"));
+            assert!(bundle.bundle_mjs.contains("local/one#read"));
+            assert!(!bundle.bundle_mjs.contains("local/one#default"));
+            exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
+            let source = fs::read_to_string(&declaration).unwrap();
+            fs::write(&declaration, source.replace("async read(", "read read(")).unwrap();
+            let error = build_with_hoisted_packages(&req)
+                .err()
+                .expect("Contract-only read");
+            assert!(error.message.contains("read"), "{error}");
+            fs::remove_file(&declaration).unwrap();
+            assert!(build_with_hoisted_packages(&req).is_err());
+        },
+    );
+}
+
+#[test]
+fn standard_package_imports_are_typed_and_leave_types_out_of_the_bundle() {
+    use exact_js_ts_build::build_with_hoisted_packages;
+    use std::fs;
+    if resolve_tools_or_skip("standard_package_imports").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // The toolchain's declaration wins over an installed copy.
+    let installed = dir.path().join("node_modules/@exact/location");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(
+        installed.join("index.ts"),
+        "export function getCurrentPosition(){throw new Error('wrong')}",
+    )
+    .unwrap();
+    let source = |body: &str| {
+        format!(
+            r#"
+import {{ getCurrentPosition, type GeolocationResult }} from "@exact/location";
+export async function countLetters(text: string): Promise<number> {{
+  {body}
+}}
+"#
+        )
+    };
+    let call = "const p: GeolocationResult = await getCurrentPosition();
+  return p.status === \"located\" && p.coords ? p.coords.latitude : text.length;";
+    with_source(dir.path(), &source(call), |req| {
+        let bundle = build_with_hoisted_packages(&req).unwrap();
+        assert!(bundle
+            .bundle_mjs
+            .contains("@exact/location#getCurrentPosition"));
+        assert!(!bundle.bundle_mjs.contains("geolocationPermission"));
+        exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
+    });
+    let types = "const p: GeolocationResult | null = null; return p ? 1 : text.length;";
+    with_source(dir.path(), &source(types), |req| {
+        let bundle = build_with_hoisted_packages(&req).unwrap();
+        assert_eq!(bundle.manifest.exports, ["countLetters"]);
+    });
+    let wrong = "return (await getCurrentPosition()).status === \"nearby\" ? 1 : text.length;";
+    with_source(dir.path(), &source(wrong), |req| {
+        let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
+        assert!(error.contains("TS2367"), "{error}");
+    });
+    // Only a Contract call can pass this option.
+    let tap = r#"import { scheduleLocal } from "@exact/notifications";
+export async function countLetters(text: string): Promise<number> {
+  await scheduleLocal({ id: text, title: text, tapUrl: "/" });
+  return text.length;
+}
+"#;
+    with_source(dir.path(), tap, |req| {
+        let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
+        assert!(error.contains("TS2353"), "{error}");
+    });
+    with_source(dir.path(), &tap.replace(", tapUrl: \"/\"", ""), |req| {
+        let bundle = build_with_hoisted_packages(&req).unwrap();
+        assert!(bundle.bundle_mjs.contains("tapUrl"));
+    });
+}
+
+/// A `typescript.sources` mount whose target is missing still names where the target will
+/// appear, and `app.json` is watched, so creating or retargeting the mount rebuilds.
+#[test]
+fn watch_follows_a_missing_and_retargeted_source_mount() {
+    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
+    use std::fs;
+    let Some(_) = resolve_tools_or_skip("source_mount_watch") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let shared = workspace.join("shared");
+    let other = workspace.join("other");
+    fs::create_dir_all(&app).unwrap();
+    let mount = |target: &str| {
+        let json = format!(
+            r#"{{"app":{{"id":"example.count","name":"Count"}},"typescript":{{"sources":{{"core":"{target}"}}}}}}"#
+        );
+        fs::write(app.join("app.json"), json).unwrap();
+    };
+    let value = |dir: &Path, word: &str| {
+        fs::create_dir_all(dir).unwrap();
+        let text = format!("export const word = \"{word}\";\n");
+        fs::write(dir.join("value.ts"), text).unwrap();
+    };
+    mount("../shared");
+    with_source(
+        &app,
+        r#"
+import { word } from "./core/value";
+export function countLetters(text: string) { return text.length + word.length }
+"#,
+        |req| {
+            assert!(build_with_hoisted_packages(&req).is_err());
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&app.join("app.json")));
+            assert!(inputs.contains(&shared.join("value.ts")));
+
+            value(&shared, "shared-word");
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle.bundle_mjs.contains("shared-word"));
+
+            value(&other, "other-word");
+            mount("../other");
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&other.join("value.ts")));
+            assert!(!inputs.contains(&shared.join("value.ts")));
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle.bundle_mjs.contains("other-word"));
+        },
+    );
+}
+
+#[test]
+fn mounted_source_errors_name_the_authored_file() {
+    let Some(tools) = resolve_tools_or_skip("mounted_source_errors") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let shared = workspace.join("shared");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"typescript":{"sources":{"core":"../shared"}}}"#,
+    )
+    .unwrap();
+    let file = shared.join("value.ts");
+    with_source(
+        &app,
+        concat!(
+            "import { value } from './core/value';\n",
+            "export function countLetters(text: string) { return text.length + value; }\n",
+        ),
+        |req| {
+            for (value, code) in [
+                ("'bad'", "contract-ts-typecheck"),
+                ("window.innerWidth", "contract-ts-admission"),
+            ] {
+                std::fs::write(&file, format!("export const value: number = {value};")).unwrap();
+                let err = build(&tools, &req).unwrap_err();
+                assert_eq!(err.code(), code);
+                assert_eq!(err.location.unwrap().file, file);
+                assert!(err.message.contains(file.to_str().unwrap()));
+            }
+        },
+    );
+}
+
+#[test]
+fn driver_and_web_sources_resolve_workspace_packages() {
+    use std::fs;
+
+    let Some(tools) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages")
+    else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let workspace = dir.as_path();
+    let app = workspace.join("apps/demo");
+    for (root, name, word) in [
+        (workspace, "shared-word", "workspace-word"),
+        (workspace, "suffix", "workspace-suffix"),
+        (app.as_path(), "suffix", "app-suffix"),
+    ] {
+        let package = root.join("node_modules").join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("index.ts"),
+            format!("export const word = '{word}';\n"),
+        )
+        .unwrap();
+    }
+    with_source(
+        &app,
+        r#"
+import { word } from "shared-word";
+import { word as suffix } from "suffix";
+export function countLetters(text: string) { return text.length + word.length + suffix.length }
+"#,
+        |req| {
+            for (root, expected) in [(None, "app-suffix"), (Some(workspace), "workspace-suffix")] {
+                let [module, ..] =
+                    run_release_driver(&app, req.contract_dts, req.expected_sources, root);
+                assert!(module.contains("workspace-word"), "{module}");
+                assert!(module.contains(expected), "{module}");
+            }
+
+            let mut observed = std::collections::BTreeSet::new();
+            let files = exact_js_ts_build::bundle_app_sources(
+                &tools,
+                &app,
+                "org.exact.fixture",
+                &Default::default(),
+                &Default::default(),
+                req.contract_dts,
+                req.expected_sources,
+                false,
+                false,
+                false,
+                None,
+                |path| {
+                    observed.insert(path.to_owned());
+                },
+            )
+            .unwrap();
+            let index = std::str::from_utf8(&files["index.mjs"]).unwrap();
+            assert!(
+                index.contains("workspace-word") && index.contains("app-suffix"),
+                "{index}"
+            );
+            assert!(observed.contains(&workspace.join("node_modules/shared-word/index.ts")));
+            assert!(observed.contains(&app.join("node_modules/shared-word")));
+
+            // An explicit root selects the workspace suffix even when the app has a copy.
+            let suffix = "node_modules/suffix/index.ts";
+            for root in [workspace, app.as_path()] {
+                fs::write(root.join(suffix), "export const word: string = 42;").unwrap();
+            }
+            let explicit = BuildRequest {
+                dep_root: Some(workspace),
+                ..req
+            };
+            let err =
+                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
+            assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
+            assert_eq!(err.location.unwrap().file, workspace.join(suffix));
+        },
+    );
+}

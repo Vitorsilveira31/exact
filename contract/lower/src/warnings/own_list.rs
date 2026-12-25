@@ -5,13 +5,17 @@
 //! step bound is per evaluation: such a binding passes every list the app
 //! was tried with and is unset on a longer one. `lower-row-lookup` names a
 //! row that searches another list. As there, only a list of the file's records
-//! is named: a list of strings is most often a short set of choices.
+//! is named: a list of strings is most often a short set of choices. Nor is a
+//! list whose type holds it to [`SHORT`] items.
 
 use super::{path, WALKS};
 use crate::LowerError;
 use contract_syntax::{Expr, FnDecl, Node, Span};
 use contract_types::{infer, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The longest list whose rows can each walk it within 65,536 steps in all.
+const SHORT: u32 = 256;
 
 /// How deep a `fn` calling a `fn` is followed to a walk of its parameter.
 const DEPTH: usize = 4;
@@ -118,12 +122,13 @@ impl Own<'_> {
                     ..
                 } => {
                     self.expr(list, rows);
-                    let item = match infer(list, scope, self.shapes) {
-                        Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
-                        _ => Ty::Unknown,
+                    let (item, short) = match infer(list, scope, self.shapes) {
+                        Ok(Ty::List(t)) => (*t, false),
+                        Ok(Ty::BoundedList(t, most)) => (*t, most <= SHORT),
+                        _ => (Ty::Unknown, false),
                     };
-                    let records =
-                        matches!(&item, Ty::Record(n) if self.declared.contains(n.as_str()));
+                    let records = !short
+                        && matches!(&item, Ty::Record(n) if self.declared.contains(n.as_str()));
                     let mut binds = vec![var.as_str()];
                     binds.extend(index.as_deref());
                     let mut inner = without(rows, &binds);

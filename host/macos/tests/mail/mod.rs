@@ -921,7 +921,7 @@ pub(super) fn exercise_list_fixture(
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        case == "Protocol",
+        matches!(case, "Protocol" | "VideoPicture"),
     )
 }
 

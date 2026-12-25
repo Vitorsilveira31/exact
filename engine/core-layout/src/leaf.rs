@@ -280,6 +280,12 @@ impl CoreLeaf {
                 // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
                 #[cfg(exact_android_slider)]
                 let h = if k == LayoutKind::Range { 48 * 64 } else { h };
+                // A regular `NSStepper` is a narrow pair of arrows.
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
                 let [w, h] = match self.measurer.borrow().switch_size {
                     size if k == LayoutKind::Switch && size != [0; 2] => size,

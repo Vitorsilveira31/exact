@@ -1,0 +1,6 @@
+{
+  "app": {"id": "dev.exact.account", "name": "Account"},
+  "packages": ["@exact/passkeys"],
+  "grants": ["passkeys"],
+  "config": {"@exact/passkeys": {"passkeys.rpId": "example.org"}}
+}

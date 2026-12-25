@@ -7,30 +7,11 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/program.rs"]
+mod program;
 #[path = "../../../cli/tests/support/mod.rs"]
 mod schema;
-
-fn exact() -> PathBuf {
-    if let Some(binary) = std::env::var_os("EXACT_VERIFY_TEST_BINARY") {
-        return binary.into();
-    }
-    if std::env::var_os("EXACT_SESSION_TEST_PREBUILT").is_none() {
-        let built = Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-            .status()
-            .expect("cargo runs");
-        assert!(built.success(), "`cargo build -p exact-cli --bins` failed");
-    }
-    let deps = std::env::current_exe().unwrap();
-    let dir = deps.parent().unwrap();
-    let profile =
-        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
-            dir.ancestors().nth(4).unwrap()
-        } else {
-            dir.parent().unwrap()
-        };
-    profile.join("exact")
-}
+use program::{envelope, exact};
 
 fn run(dir: &Path, words: &[&str]) -> Value {
     run_seeded(dir, words, None)
@@ -46,7 +27,7 @@ fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
         command.env(exact_session_verify::SEED, seed);
     }
     let out = command.args(words).arg("--json").current_dir(dir).output().unwrap();
-    let envelope: Value = serde_json::from_slice(&out.stdout).expect("an envelope");
+    let envelope = envelope(&out);
     assert_eq!(out.status.code(), envelope["exit_code"].as_i64().map(|c| c as i32));
     let mut ops = run_any(dir, &["ops", words[0]]);
     let schema = ops["result"]["operations"][0]["output_schema"].take();
@@ -263,8 +244,7 @@ fn a_handle_answers_at_once_and_wait_takes_the_receipt() {
 }
 
 fn run_any(dir: &Path, words: &[&str]) -> Value {
-    let out = Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap();
-    serde_json::from_slice(&out.stdout).expect("an envelope")
+    envelope(&Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap())
 }
 
 #[test]

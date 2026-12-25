@@ -184,6 +184,9 @@ pub(crate) fn module_entitlements(packages: &Packages) -> String {
             "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>",
         );
     }
+    if let Some(domain) = &packages.passkey_domain {
+        write!(xml, "<key>com.apple.developer.associated-domains</key><array><string>webcredentials:{domain}</string></array>").unwrap();
+    }
     xml.push_str("</dict></plist>");
     xml
 }

@@ -13,7 +13,7 @@ use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdic
 use exact_plan::Plan;
 use exact_scene::{Acknowledgement, Kind, Metrics, NativeEvent, NativeViewData, Snapshot, Target};
 
-struct FixedMeasure;
+pub(crate) struct FixedMeasure;
 impl StyledPlatform for FixedMeasure {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
@@ -21,7 +21,7 @@ impl StyledPlatform for FixedMeasure {
     }
 }
 
-fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
+pub(crate) fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -32,7 +32,7 @@ fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> 
     Ok(Plan::decode(&plan.encode()).unwrap())
 }
 
-fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
+pub(crate) fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
     let Some(rev) = engine.take_revision().unwrap() else {
         return;
     };

@@ -154,11 +154,11 @@ enum Placed {
 }
 
 // A later header can be first only if the preceding siblings can all be empty.
-fn always_has_content(node: &Node) -> bool {
-    let content = |nodes: &[Node]| nodes.iter().any(always_has_content);
+fn always_has_content(node: &Node, components: &crate::components::Compiled<'_>) -> bool {
+    let content = |nodes: &[Node]| nodes.iter().any(|n| always_has_content(n, components));
     match node {
         Node::Element { .. } => !crate::warnings::metadata(node),
-        Node::Use { .. } => true,
+        Node::Use { name, .. } => components.view(name).is_none_or(content),
         Node::WithStyle { body, .. } | Node::Let { body, .. } => content(body),
         Node::When {
             then, otherwise, ..
@@ -252,7 +252,7 @@ impl Lowerer<'_> {
     fn pass_bar(&mut self, previous: &Node) -> bool {
         match &mut self.nav_place {
             crate::routes::NavPlace::InRoute { bar_child, .. }
-                if *bar_child && always_has_content(previous) =>
+                if *bar_child && always_has_content(previous, &self.components) =>
             {
                 *bar_child = false;
                 true

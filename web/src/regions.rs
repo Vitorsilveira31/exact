@@ -177,6 +177,8 @@ struct Handoff<'a> {
     covering: String,
     keep_covering: bool,
     route_url: &'a str,
+    /// A scalar script left the published keys, which rows and component calls share.
+    published_keys: bool,
     /// The route-to-template manifest, the module's first statement: the host reads it
     /// there and the continuation opens each later route's template by it.
     paths: &'a str,
@@ -232,6 +234,7 @@ fn continuation(
         covering,
         keep_covering: _,
         route_url,
+        published_keys,
         paths,
     } = handoff;
     let mut js = String::new();
@@ -295,8 +298,14 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
         "regionState.depart=null;",
-        "patch(r,source);",
     ));
+    // Adoption goes by position, and a scalar script never moves a row. Without the row keys, the
+    // patch would replace the rows and lose what a person typed.
+    js.push_if(
+        published_keys,
+        "if(regionState.publishedKeys){for(const n of r.querySelectorAll(':scope>script'))n.remove();adopt(r,source);}",
+    );
+    js.push_str("patch(r,source);");
     js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");

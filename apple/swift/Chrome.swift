@@ -155,7 +155,10 @@ private final class ChromeTitle {
   weak var controller: UIViewController?
   private let saved: [UINavigationBarAppearance?]
   private var weight: UInt32 = 0
-  private var transparent = false
+  // 2 clears the background at the top of the page only, 3 always. 4 never lets the page through.
+  private var mode: UInt32 = 0
+  private var large = false
+  private weak var edge: UIScrollView?
   private(set) var subtitle: UInt32 = 0
   var projected = false
   var needsAppearance = false
@@ -176,12 +179,22 @@ private final class ChromeTitle {
     subtitle = row?.subtitle ?? 0
     if subtitle != 0 || previous != 0 { updateSubtitle(in: scene) }
     let next = row?.title_weight ?? 0
-    let clear = row?.mode == 2
-    if next != weight || clear != transparent || needsAppearance {
+    let look = row?.mode ?? 0
+    let big = row?.title_mode == 1
+    if look != 3 { clearEdge(nil) }
+    if next != weight || look != mode || big != large || needsAppearance {
       weight = next
-      transparent = clear
+      mode = look
+      large = big
       updateAppearance(traits, on: bar)
     }
+  }
+
+  func clearEdge(_ scroll: UIScrollView?) {
+    guard mode == 3 || scroll == nil, edge !== scroll else { return }
+    dimTop(edge, true)
+    dimTop(scroll, false)
+    edge = scroll
   }
 
   func updateSubtitle(in scene: Snapshot) {
@@ -203,14 +216,18 @@ private final class ChromeTitle {
     guard let item = controller?.navigationItem else { return }
     needsAppearance = false
     func face(_ index: Int, _ base: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
-      let clear = index >= 2 && transparent
-      if !clear && weight == 0 { return saved[index] }
+      let clear = mode == 3 || mode == 2 && index >= 2
+      var opaque = mode == 4
+      // From iOS 26 UIKit draws this background over a large title.
+      if #available(iOS 26.0, tvOS 26.0, *), large, index == 2 { opaque = false }
+      if !clear && !opaque && weight == 0 { return saved[index] }
       let appearance: UINavigationBarAppearance
       if clear {
         appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
       } else {
         appearance = (saved[index] ?? base ?? bar.standardAppearance).copy()
+        if opaque { appearance.configureWithOpaqueBackground() }
       }
       #if TEXT_STYLES
         if weight != 0 {
@@ -759,7 +776,7 @@ extension SessionView {
     prepareLeadingTitle(c, arranged ? nil : row)
     let key = ObjectIdentifier(c)
     let prior = ChromeBarCache.attached(to: self)?.titles[key]
-    let styled = row.map { $0.mode == 2 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
+    let styled = row.map { $0.mode > 1 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
     guard styled || prior != nil else { return row }
     let title = prior.flatMap { $0.controller === c ? $0 : nil } ?? ChromeTitle(c)
     title.projected = true
@@ -842,7 +859,10 @@ extension SessionView {
       if column { worked("chrome", entry.node) }
       let r = projectChromeTitle(c, entry.node, in: s, on: nav.navigationBar)
       let scroll = (r?.scroll).flatMap { $0 != 0 || zeroIsView ? views[$0] as? UIScrollView : nil }
-      if !arrangementOwnsBar(self, c) {
+      let title = ChromeBarCache.attached(to: self)?.titles[ObjectIdentifier(c)]
+      if arrangementOwnsBar(self, c) {
+        title?.clearEdge(nil)
+      } else {
         let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
         // UIKit can pin a fitting page to the new end, then shift that
         // offset by the height released as the large title collapses.
@@ -851,6 +871,7 @@ extension SessionView {
         let fitted = atTop && reader.map { scrollEnd($0) <= $0.contentOffset.y } == true
         let height = fitted ? nav.navigationBar.bounds.height : 0
         c.setContentScrollView(reader, for: .top)
+        title?.clearEdge(reader)
         if atTop, let reader, !reader.isTracking, !reader.isDragging, !reader.isDecelerating {
           let adjusted = -reader.adjustedContentInset.top
           let collapse = fitted ? max(0, height - nav.navigationBar.bounds.height) : 0
@@ -936,6 +957,7 @@ extension SessionView {
 }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
+private func dimTop<T: UIView>(_: T?, _: Bool) {}
 private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}

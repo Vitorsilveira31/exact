@@ -183,3 +183,51 @@ component App:
     assert_eq!(mac.url_schemes(), ios.url_schemes());
     assert_eq!(mac.routes, ios.routes);
 }
+
+#[test]
+fn passkeys_name_their_domain_in_the_entitlements_and_pin_it() {
+    use exact_module_schema::local::passkeys;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let account = root().join("modules/packages/passkeys/tests/account");
+    let entry = app.join("app.contract");
+    fs::copy(account.join("app.contract"), &entry).unwrap();
+    let written = fs::read_to_string(account.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&written).unwrap();
+    fs::write(app.join("app.json"), &written).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let build = |manifest: &serde_json::Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        ios(&plan, app)
+    };
+    let domains = |manifest: &serde_json::Value| {
+        let packages = build(manifest).unwrap();
+        let app = contract::Manifest::read(app).unwrap();
+        [SdkTarget::Device, SdkTarget::Simulator].map(|sdk| {
+            packages
+                .ios_entitlements(&app, "test.account", sdk, true, false)
+                .associated_domains
+        })
+    };
+    let own = "webcredentials:example.org".to_string();
+    assert_eq!(domains(&manifest), [[own.clone()], [own.clone()]]);
+    let first = build(&manifest).unwrap().receipt;
+
+    let link = "applinks:example.org".to_string();
+    manifest["host"]["ios"]["associatedDomains"] = serde_json::json!([own, link]);
+    assert_eq!(domains(&manifest)[0], [own, link]);
+
+    let domain = |value: &str| {
+        let mut manifest = manifest.clone();
+        manifest["config"][passkeys::PACKAGE_ID][passkeys::RP_ID] = value.into();
+        manifest
+    };
+    let moved = build(&domain("example.com")).unwrap().receipt;
+    assert!(first.is_some() && first != moved, "an update could move it");
+    let refusal = build(&domain("https://example.org")).err().unwrap();
+    assert!(refusal.contains("passkeys.rpId"));
+}

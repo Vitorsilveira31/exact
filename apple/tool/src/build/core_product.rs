@@ -287,9 +287,7 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.playback.audio
-            && !self.config.playback.video_policy
-            && !self.config.playback.drives_video()
+        if !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
@@ -330,6 +328,8 @@ impl Selected {
         }
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.text_popover =
+            resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -426,7 +426,7 @@ impl Selected {
 
     pub(super) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
         self.packages.apply_plist(opts);
-        if self.config.playback.background {
+        if self.config.playback.background || self.config.playback.picture {
             opts.add_background_modes(["audio".into()]);
         }
     }

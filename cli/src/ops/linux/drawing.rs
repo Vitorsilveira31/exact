@@ -1,5 +1,6 @@
 //! Build the declared GTK drawing profile (LLP 1231.000 D30).
 use super::*;
+use exact_engine_carrier::{app_patches, construct, environment, Inputs, Supply};
 
 const HOST: &str = r#"[workspace]
 members=["data","projector"]
@@ -114,15 +115,24 @@ impl Setting {
             )?,
             None => roles.product(root, plan, name, release)?,
         };
-        sources(root, roles.needs_projector_crate())?;
+        files(root, &selected, roles.needs_projector_crate())?;
         Ok(app)
     }
 }
 
-type Sources = std::collections::BTreeMap<PathBuf, Vec<u8>>;
+type Files = std::collections::BTreeMap<PathBuf, Vec<u8>>;
 
-fn sources(root: &Path, projector: bool) -> Result<Sources, String> {
-    fn collect(root: &Path, dir: &Path, files: &mut Sources) -> std::io::Result<()> {
+#[derive(PartialEq, Eq)]
+struct Sources {
+    /// What the build copies.
+    files: Files,
+    /// The digest of a data crate that stays in its place.
+    data: Option<[u8; 32]>,
+}
+
+/// The Rust files that the build copies. A data crate with inputs of its own stays in its place.
+fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Files, String> {
+    fn collect(root: &Path, dir: &Path, files: &mut Files) -> std::io::Result<()> {
         for entry in fs::read_dir(root.join(dir))? {
             let entry = entry?;
             let rel = dir.join(entry.file_name());
@@ -141,9 +151,11 @@ fn sources(root: &Path, projector: bool) -> Result<Sources, String> {
         Ok(())
     }
     let root = root.canonicalize().map_err(io)?;
-    let mut files = Sources::new();
+    let mut files = Files::new();
     for part in ["data", "projector"] {
-        if part == "projector" && !projector {
+        if (part == "projector" && !projector)
+            || (part == "data" && selected.supply == Supply::SdkAndApp)
+        {
             continue;
         }
         let dir = Path::new(part).join("src");
@@ -164,13 +176,58 @@ fn sources(root: &Path, projector: bool) -> Result<Sources, String> {
     Ok(files)
 }
 
+fn sources(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sources, String> {
+    let own = selected.supply == Supply::SdkAndApp;
+    let data = own.then(|| data_inputs(selected)?.sources()).transpose()?;
+    Ok(Sources {
+        files: files(root, selected, projector)?,
+        data,
+    })
+}
+
+/// What the data crate alone brings, without the crates that the build generates.
+fn data_inputs(selected: &live::Selection) -> Result<Inputs, String> {
+    let sdk = selected.sdk.canonicalize().map_err(io)?;
+    let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
+    brought(selected, &sdk, manifest, String::new())
+}
+
+/// The dependency on the data crate in its own folder, under the name that the build uses.
+fn app_data(selected: &live::Selection) -> Result<toml::Value, String> {
+    let dependency = std::collections::BTreeMap::from([
+        ("path", toml::Value::try_from(&selected.data).map_err(io)?),
+        ("package", selected.package.as_str().into()),
+    ]);
+    toml::Value::try_from(dependency).map_err(io)
+}
+
+fn brought(
+    selected: &live::Selection,
+    sdk: &Path,
+    manifest: String,
+    lock: String,
+) -> Result<Inputs, String> {
+    let supply = selected.supply;
+    Inputs::read(
+        &selected.data,
+        sdk,
+        environment(supply),
+        supply,
+        manifest,
+        lock,
+    )
+}
+
 fn source_digest(inputs: &Sources, unit: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(Sha256::digest(unit.as_bytes()));
-    for (path, bytes) in inputs {
+    for (path, bytes) in &inputs.files {
         hash.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
         hash.update(Sha256::digest(bytes));
+    }
+    if let Some(data) = inputs.data {
+        hash.update(data);
     }
     hash.finalize().into()
 }
@@ -183,7 +240,7 @@ pub(super) fn check_sources(
     let receipt = api::live::receipt(app).ok_or("Missing drawing worker")?;
     let (roles, _) = api::live::drawing(app).ok_or("Missing drawing roles")?;
     let selection = live::selection(root, &receipt.package)?;
-    let inputs = sources(root, roles.needs_projector_crate())?;
+    let inputs = sources(root, &selection, roles.needs_projector_crate())?;
     if source_digest(&inputs, &selection.constructor) != native.sources {
         return Err(
             "The Linux data or projector sources changed. Make a new native release.".into(),
@@ -199,16 +256,18 @@ fn io(error: impl std::fmt::Display) -> String {
 fn workspace(
     dir: &Path,
     sdk: &Path,
-    inputs: &Sources,
+    selected: &live::Selection,
+    files: &Files,
     feature: &str,
     projector: bool,
 ) -> Result<(), String> {
+    let own = selected.supply == Supply::SdkAndApp;
     let write = |path: &Path, bytes: &[u8]| {
         let file = dir.join(path);
         fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
         fs::write(file, bytes).map_err(io)
     };
-    for (path, bytes) in inputs {
+    for (path, bytes) in files {
         write(path, bytes)?;
     }
     if !projector {
@@ -219,6 +278,9 @@ fn workspace(
         ("data/Cargo.toml", DATA),
         ("projector/Cargo.toml", PROJECTOR),
     ] {
+        if own && name == "data/Cargo.toml" {
+            continue;
+        }
         let mut manifest = template
             .replace("FEATURE", feature)
             .parse::<toml::Table>()
@@ -228,10 +290,17 @@ fn workspace(
                 dep["path"] = toml::Value::try_from(sdk.join(path)).map_err(io)?;
             }
         }
-        write(
-            Path::new(name),
-            toml::to_string(&manifest).map_err(io)?.as_bytes(),
-        )?;
+        let mut patches = String::new();
+        if own && name == "Cargo.toml" {
+            manifest["workspace"]["members"] = toml::Value::Array(vec!["projector".into()]);
+            let dependencies = manifest["dependencies"].as_table_mut().unwrap();
+            dependencies["app-data"] = app_data(selected)?;
+            dependencies["projector"]["path"] =
+                toml::Value::try_from(dir.join("projector")).map_err(io)?;
+            patches = app_patches(&selected.data, sdk)?;
+        }
+        let manifest = toml::to_string(&manifest).map_err(io)?;
+        write(Path::new(name), format!("{manifest}{patches}").as_bytes())?;
     }
     Ok(())
 }
@@ -242,9 +311,47 @@ struct Build<'a> {
     target: &'a Path,
     release: bool,
     projector: bool,
+    /// What a data crate that stays in its place brings.
+    app: Option<&'a Inputs>,
 }
 
 impl Build<'_> {
+    /// Cargo on the generated package, with the SDK's crates alone.
+    fn sdk_cargo(&self) -> Result<Command, String> {
+        let mut cmd = Command::new("cargo");
+        let compiler = include_str!("../../../../rust-toolchain.toml")
+            .parse::<toml::Table>()
+            .map_err(io)?;
+        cmd.current_dir("/")
+            .env_clear()
+            .env("RUSTFLAGS", "--cfg exact_canvas_draw --cfg exact_app_calls")
+            .env("CARGO_HOME", self.dir.join("cargo-home"))
+            .arg(format!(
+                "+{}",
+                compiler["toolchain"]["channel"].as_str().unwrap()
+            ))
+            .args([
+                "build",
+                "--frozen",
+                "--quiet",
+                "--config",
+                "source.crates-io.replace-with='sdk'",
+                "--config",
+            ])
+            .arg(format!(
+                "source.sdk.directory={}",
+                toml::Value::try_from(self.sdk.join("vendor")).map_err(io)?
+            ))
+            .arg("--manifest-path")
+            .arg(self.dir.join("Cargo.toml"));
+        Ok(cmd)
+    }
+
+    fn product(&self, bin: &str) -> PathBuf {
+        let profile = if self.release { "release" } else { "debug" };
+        self.target.join(profile).join(bin)
+    }
+
     fn compile(&self, bin: &str, output_path: PathBuf) -> Result<(), String> {
         let Self {
             sdk,
@@ -252,12 +359,16 @@ impl Build<'_> {
             target,
             release,
             projector,
+            app,
         } = *self;
-        let mut cmd = Command::new("cargo");
-        let compiler = include_str!("../../../../rust-toolchain.toml")
-            .parse::<toml::Table>()
-            .map_err(io)?;
-        cmd.current_dir("/").env_clear();
+        let mut cmd = match app {
+            Some(inputs) => {
+                let mut cmd = inputs.cargo("build", dir, target)?;
+                inputs.configure(&mut cmd, &["exact_canvas_draw", "exact_app_calls"])?;
+                cmd
+            }
+            None => self.sdk_cargo()?,
+        };
         for key in [
             "HOME",
             "PATH",
@@ -274,35 +385,15 @@ impl Build<'_> {
                 cmd.env(key, value);
             }
         }
-        cmd.env("RUSTFLAGS", "--cfg exact_canvas_draw --cfg exact_app_calls")
-            .env(
-                "EXACT_VULKAN_MANIFEST_SHA256",
-                fs::read_to_string(sdk.join("canvas.sha256"))
-                    .map_err(io)?
-                    .trim(),
-            )
-            .env("CARGO_HOME", dir.join("cargo-home"))
-            .arg(format!(
-                "+{}",
-                compiler["toolchain"]["channel"].as_str().unwrap()
-            ))
-            .args([
-                "build",
-                "--frozen",
-                "--quiet",
-                "--config",
-                "source.crates-io.replace-with='sdk'",
-                "--config",
-            ])
-            .arg(format!(
-                "source.sdk.directory={}",
-                toml::Value::try_from(sdk.join("vendor")).map_err(io)?
-            ))
-            .arg("--manifest-path")
-            .arg(dir.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(target)
-            .args(["--bin", bin]);
+        cmd.env(
+            "EXACT_VULKAN_MANIFEST_SHA256",
+            fs::read_to_string(sdk.join("canvas.sha256"))
+                .map_err(io)?
+                .trim(),
+        )
+        .arg("--target-dir")
+        .arg(target)
+        .args(["--bin", bin]);
         if release {
             cmd.arg("--release");
         }
@@ -313,13 +404,7 @@ impl Build<'_> {
         if !output.status.success() {
             return Err(io(String::from_utf8_lossy(&output.stderr)));
         }
-        fs::copy(
-            target
-                .join(if release { "release" } else { "debug" })
-                .join(bin),
-            output_path,
-        )
-        .map_err(io)?;
+        fs::copy(self.product(bin), output_path).map_err(io)?;
         Ok(())
     }
 }
@@ -341,7 +426,7 @@ pub(super) fn link(
         return Err("Restore the declared drawing export.".into());
     }
     let projector = roles.needs_projector_crate();
-    let inputs = sources(root, projector)?;
+    let inputs = sources(root, &selected, projector)?;
     let sdk = selected.sdk.canonicalize().map_err(io)?;
     let (lock, feature, launch) = if page {
         (
@@ -383,10 +468,28 @@ pub(super) fn link(
     guard.lock().map_err(io)?;
     let tmp = tempfile::tempdir().map_err(io)?;
     let dir = tmp.path();
-    workspace(dir, &sdk, &inputs, &feature, projector)?;
-    fs::write(dir.join("Cargo.lock"), lock).map_err(io)?;
+    workspace(dir, &sdk, &selected, &inputs.files, &feature, projector)?;
+    let own = if selected.supply == Supply::SdkAndApp {
+        let manifest = fs::read_to_string(dir.join("Cargo.toml")).map_err(io)?;
+        let own = brought(
+            &selected,
+            &sdk,
+            manifest,
+            String::from_utf8(lock).map_err(io)?,
+        )?;
+        own.lock(dir, &target)?;
+        Some(own)
+    } else {
+        fs::write(dir.join("Cargo.lock"), lock).map_err(io)?;
+        None
+    };
     let unit = &selected.constructor;
-    let queries = format!("fn main() {{ exact_engine_carrier::serve(app_data::{unit}); }}");
+    let source = if selected.stateful {
+        construct(unit)
+    } else {
+        format!("app_data::{unit}")
+    };
+    let queries = format!("fn main() {{ exact_engine_carrier::serve({source}); }}");
     fs::write(dir.join("queries.rs"), queries).map_err(io)?;
     let projection = if roles.projector.is_some() {
         "Some(Box::new(projector::Projection))"
@@ -411,7 +514,7 @@ pub(super) fn link(
 use exact_linux::desktop::canvas;
 fn main()->Result<(),String>{{
     canvas::{launch}::<_,canvas::Motion>({checksum}canvas::BackingScale::Window,||{{
-        (app_data::{unit},{hosts})
+        ({source},{hosts})
     }})
 }}
 "#
@@ -424,6 +527,7 @@ fn main()->Result<(),String>{{
         target: &target,
         release,
         projector,
+        app: own.as_ref(),
     };
     build.compile("queries", out.join(api::live::FILE))?;
     if updates.is_none() {
@@ -434,6 +538,23 @@ fn main()->Result<(),String>{{
         fs::write(out.join("app.exact"), bytes).map_err(io)?;
     }
     build.compile("presenter", out.join("app"))?;
+    if own.is_some() && updates.is_some() {
+        // A later content build compares the sources without building them.
+        let data = data_inputs(&selected)?;
+        for bin in ["queries", "presenter"] {
+            let mut uncovered = data.uncovered(&build.product(bin), [dir, &target])?;
+            // The SDK's shader build reads this tool.
+            if let Some(tool) = std::env::var_os("EXACT_SPIRV_VAL") {
+                uncovered.remove(Path::new(&tool));
+            }
+            if let Some(file) = uncovered.first() {
+                return Err(format!(
+                    "The data crate reads {}. An app with signed updates needs that file inside data/ or another local crate.",
+                    file.display()
+                ));
+            }
+        }
+    }
     if let Some((package, version)) = updates {
         use api::delivery::linked::{measure, Native};
         package.bind(
@@ -449,11 +570,12 @@ fn main()->Result<(),String>{{
         )?;
     }
     if live::selection(root, &receipt.package)? != selected
-        || sources(root, projector)? != inputs
+        || sources(root, &selected, projector)? != inputs
         || crate::ops::providers::sdk_identity(&sdk).map_err(io)? != sdk_id
     {
         return Err("Drawing inputs changed during the build. Build again.".into());
     }
+    live::check_lock(root, app)?;
     let probe = Command::new(out.join("app"))
         .arg("--protocol")
         .output()

@@ -148,6 +148,18 @@ component Card:
 }
 
 #[test]
+fn a_passkey_app_links_with_its_domain() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/passkeys/tests/account");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let entry = "<string>webcredentials:example.org</string>";
+        assert!(plan.entitlements.contains(entry), "{}", plan.entitlements);
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(

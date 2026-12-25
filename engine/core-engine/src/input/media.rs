@@ -11,6 +11,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
+    /// A floating window outlives a change of the source, so its events carry an error's name.
     /// `seconds` holds the bits of a time or a length.
     pub(super) fn dispatch_media(
         &mut self,
@@ -27,15 +28,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         else {
             return Verdict::Dropped;
         };
+        let picture = matches!(
+            event,
+            EventKind::Enterpictureinpicture
+                | EventKind::Leavepictureinpicture
+                | EventKind::Pictureinpictureerror
+        );
         if !matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Video, _))
-        ) || self.document_source(id).as_deref() != Some(source)
+        ) || !picture && self.document_source(id).as_deref() != Some(source)
         {
             return Verdict::Dropped;
         }
         let payload = match event {
             EventKind::Error => Some(Value::str("error")),
+            EventKind::Pictureinpictureerror => Some(Value::str(source)),
             EventKind::Timeupdate | EventKind::Durationchange => {
                 let seconds = f64::from_bits(seconds);
                 if !seconds.is_finite() || seconds < 0. {

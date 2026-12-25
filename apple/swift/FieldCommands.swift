@@ -10,6 +10,7 @@ extension SessionView {
   @inline(__always) private func revealElement<T>(_ batch: T) {}
   @inline(__always) private func seekAudio<T>(_ batch: T) {}
   @inline(__always) private func seekVideo<T>(_ batch: T) {}
+  @inline(__always) private func floatVideo<T>(_: T?) {}
 
   @discardableResult
   func applyFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
@@ -56,6 +57,7 @@ extension SessionView {
       case 73: selectRange(batch.suffix(7))
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81: continue
       case 59: openURLCommand(batch)
+      case 84, 85: floatVideo(kind == 84 ? argument : nil)
       case 82:
         seekAudio(batch)
         seekVideo(batch)

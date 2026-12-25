@@ -46,6 +46,75 @@ component App:
 }
 
 #[test]
+fn a_text_with_an_end_keeps_it_through_replace_case_and_a_shortcut() {
+    let app = |text: &str, key: &str| {
+        format!(
+            r#"type Tool = {{ id: string, key: string }}
+component App:
+  state log = ""
+  state tool = "place"
+  state at = 0
+  derive words = {text}.split(" ").length
+  action pick(id: string):
+    tool = id
+  view:
+    column:
+      text `${{words}}`
+      for t in [Tool(id="place", key="P"), Tool(id="brush", key="Mod+B")] key=t.id:
+        button t.id press=pick(t.id) aria-keyshortcuts={key}
+"#
+        )
+    };
+    for text in [
+        "log.slice(0, 1024).toLowerCase()",
+        "log.slice(0, 1024).toUpperCase()",
+        "log.slice(0, 1024).replaceAll(\"/\", \" \").replaceAll(\":\", \" \")",
+        "log.slice(0, 1024).replaceAll(\"/\", \" and \")",
+        "`${at} ${log.slice(0, 1024)}`",
+    ] {
+        assert_eq!(warnings(&app(text, "t.key")), [""; 0], "{text}");
+    }
+    // An empty pattern puts the replacement beside every character, and an open text has no end.
+    for text in [
+        "log.slice(0, 1024).replaceAll(\"\", log.slice(0, 1024))",
+        "log.replaceAll(\"/\", \" \")",
+        "log.toLowerCase()",
+        "log.slice(0, 1024).replaceAll(\"/\", log)",
+    ] {
+        assert_eq!(warnings(&app(text, "t.key")).len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn a_declared_maximum_holds_beside_a_written_out_fallback() {
+    let app = |entries: &str| {
+        format!(
+            r#"type Clue = {{ id: string, cells: number[15] }}
+type Puzzle = {{ id: string, entries: {entries} }}
+source puzzles() -> Puzzle[60]:
+  url "https://puzzles.example/all"
+component App:
+  resource all = puzzles() as shape Puzzle[60] else empty()
+  state id = ""
+  derive puzzle = all.find(p => p.id == id) ?? Puzzle(id="", entries=[])
+  derive cells = sum(puzzle.entries.map(c => c.cells.length))
+  derive found = puzzle.entries.filter(c => c.cells.some(n => n == cells)).length
+  action open:
+    id = "a"
+  view:
+    button `${{found}}` press=open
+"#
+        )
+    };
+    assert_eq!(warnings(&app("Clue[90]")), [""; 0]);
+    let open = warnings(&app("Clue[]"));
+    assert!(
+        !open.is_empty() && open.iter().all(|w| w.contains("The reply to `all`")),
+        "{open:#?}"
+    );
+}
+
+#[test]
 fn a_queue_or_a_task_replaces_a_then_that_sends_its_own_mutation() {
     let app = |mutation: &str, body: &str| {
         format!(

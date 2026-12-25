@@ -85,6 +85,19 @@ fn a_disabled_or_inert_view_drops_its_event() {
 }
 
 #[test]
+fn a_view_under_another_page_sends_its_event() {
+    let covered = |source: String| {
+        let routes = "routes nav:\n  home \"/\" Home:\n    list \"/list\" List\n\n\
+            component App:\n  view:\n    main:\n      outlet\n\ncomponent List:\n  view:\n    text \"List\"\n\n";
+        source
+            .replace("component App:\n", &format!("{routes}component Home:\n"))
+            .replace("    open = !open\n", "    nav = push(nav, \"/list\")\n")
+    };
+    let steps = "  tap \"toggle\"\n  emit \"pad\" strokes with 2\n  back\n  expect text \"count\" == \"2\"\n";
+    passes(drawn(covered, steps));
+}
+
+#[test]
 fn a_reload_drops_the_events_kept_before_it() {
     let reload = r#"  defer emit "pad" strokes with 2 as ink
   reload

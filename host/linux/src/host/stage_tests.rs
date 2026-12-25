@@ -304,3 +304,41 @@ component Page:
     let host = boot(&source.replace("signedIn = true", "signedIn = false"));
     assert!(!inert(&host, "side"));
 }
+
+#[test]
+fn a_box_around_a_modal_route_stays_enabled_in_a_dialog_over_an_inert_page() {
+    let source = r#"routes nav:
+  home "/":
+    edit "/edit" modal
+component App:
+  state locked = false
+  action open:
+    showModal("card")
+  action edit:
+    locked = true
+    nav = push(nav, "/edit")
+  view:
+    column inert=locked testId="page":
+      button "Open" press=open testId="open"
+      dialog id="card" width=200:
+        column testId="box":
+          for entry in stack(nav) key=entry.id:
+            column navigationKey=`${entry.id}`:
+              button "Edit" press=edit testId=entry.name
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), (300, 200)).unwrap();
+    host.frame().unwrap();
+    for button in ["open", "home"] {
+        host.press(host.find(button).unwrap()).unwrap();
+        host.frame().unwrap();
+    }
+    let holds = |id| {
+        let node = host.find(id).unwrap();
+        host.navigation
+            .holds_modal(&host.snapshot, &host.companion, node)
+    };
+    assert!(holds("box"));
+    assert!(!holds("page"), "the page is inert");
+    assert!(!host.inert(host.find("edit").unwrap()));
+}

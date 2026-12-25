@@ -352,3 +352,44 @@ component App:
     let covered = h.scene.row::<exact_scene::Covered>(header).is_some();
     assert_eq!(covered, cfg!(exact_host_appkit));
 }
+
+#[test]
+fn every_look_of_the_bar_reaches_the_scene_and_can_change() {
+    use exact_scene::Chrome;
+    let source = r#"routes nav:
+  home "/"
+
+component App:
+  state look = "auto"
+  action to(value: string):
+    look = value
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      column navigationKey="1" navigationBar=look:
+        header:
+          text "Home" role="heading"
+        for word in ["none", "transparent", "clear", "opaque", "auto"] key=word:
+          button word press=to(word) testId=word
+"#;
+    let (mut h, _) = host(&contract::compile(source).unwrap());
+    let read = |h: &Host| {
+        let ids = h.scene.all_reading_order();
+        ids.into_iter()
+            .find_map(|id| h.scene.row::<Chrome>(id))
+            .map(|(bar, _)| (bar.bar == 2, bar.mode))
+            .unwrap()
+    };
+    let first = read(&h);
+    assert_eq!(first.1, 0);
+    for (word, mode) in [
+        ("none", 1),
+        ("transparent", 2),
+        ("clear", 3),
+        ("opaque", 4),
+        ("auto", 0),
+    ] {
+        h.apply(&Op::Press(word));
+        h.apply(&Op::Present);
+        assert_eq!(read(&h), (mode == 1 || first.0, mode), "{word}");
+    }
+}

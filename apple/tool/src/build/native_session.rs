@@ -252,7 +252,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.share
             || commands.open_url
-            || commands.seek
+            || commands.player
             || owner.element_scroll
             || scheme;
 
@@ -385,7 +385,7 @@ impl Host {
         let commands = Commands {
             field_drain: hooks.field,
             // The declared drain links even before the plan has a command.
-            seek: self.command_drain,
+            player: self.command_drain,
             ..commands
         };
         sharing::emit(Some(carrier), commands, files, header, swift);

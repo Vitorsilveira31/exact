@@ -499,6 +499,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "../confirmation/BarConfirmation.swift",
+        "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -1027,6 +1028,22 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "safe area",
         ),
         ("scroll = secondary", "scroll = primary", "secondary scroll"),
+        ("words.first", "words.last", "lost its first word"),
+        (
+            "bar.restorationBehavior = .atScrollEdge",
+            "",
+            "on-scroll-down at-scroll-edge over",
+        ),
+        (
+            "if restoration == nil { restoration = bar.restorationBehavior.rawValue }",
+            "restoration = bar.restorationBehavior.rawValue",
+            "on-scroll-down over",
+        ),
+        (
+            "bar.restorationBehavior = .init(rawValue: own) ?? .automatic",
+            "",
+            "on-scroll-down over",
+        ),
     ] {
         assert_eq!(text.matches(from).count(), 1, "{from}");
         fs::write(&seed, text.replace(from, to)).unwrap();

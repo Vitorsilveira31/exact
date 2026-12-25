@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 17 standard packages, named `@exact/<name>`. Their
+Exact includes 18 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -29,6 +29,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
+- Standalone iOS and macOS apps without collections can use
+  [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal`.
 - On Linux, ordinary apps and device-local collections can call
@@ -71,6 +74,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -104,9 +108,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
 | Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording` and `scheduleLocal` |
-| macOS | `getInfo`, `getNetwork`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `openBrowser`, `readText` or `pickMedia`, reports
@@ -936,6 +940,147 @@ All six targets refuse the OAuth sign-in and refresh operations.
 to an origin. For an app that signs in to its own backend, see the
 [account sign-in](BUILTINS.md#sign-in-to-an-account) built-ins.
 
+### `@exact/passkeys`
+
+Create a passkey for an account on your server, and sign in with it.
+Standalone iOS and macOS apps can use this package. `exact check` refuses
+it for other targets.
+
+Set `passkeys.rpId` to the domain that the passkeys belong to. WebAuthn
+calls it the relying party ID.
+
+```json
+{
+  "app": { "id": "com.example.notes", "name": "Notes" },
+  "packages": ["@exact/passkeys"],
+  "grants": ["passkeys"],
+  "config": { "@exact/passkeys": { "passkeys.rpId": "example.com" } }
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `create` | `options: string` | `PasskeyResult` | `passkeys` |
+| `get` | `options: string` | `PasskeyResult` | `passkeys` |
+| `isSupported` | none | `bool` | `passkeys` |
+
+A WebAuthn library on your server makes the `options` and checks the
+answer. Both travel as the JSON text that
+[WebAuthn defines](https://www.w3.org/TR/webauthn-3/#sctn-parseCreationOptionsFromJSON),
+so the library needs no changes for Exact. Pass its creation options to
+`create` and its request options to `get`. The challenge in them must come
+from the server, which accepts it once. A challenge made in the app proves
+nothing.
+
+`PasskeyResult` is `{ status, credential?, prf?, message? }`. Send
+`credential` to the server when `status` is `"completed"`.
+
+| `status` | Meaning |
+|---|---|
+| `"completed"` | `credential` holds the response for the server. |
+| `"cancelled"` | The person closed the sheet, or the device has no passkey for the account. Apple does not tell the two apart. |
+| `"missing"` | The device has no passkey for the account. Apple's systems answer `"cancelled"` instead. |
+| `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
+| `"unsupported"` | This app or device cannot make a passkey that fits the options. |
+| `"refused"` | The system refused the app, most often because the domain does not name it. `message` says why. |
+
+These outcomes are replies, so the mutation succeeds. Options that the
+package cannot read fail the call with the code `invalidArgument`.
+
+`create` and `get` need a press and show the system's sheet. Load the
+options before the press, so that the button can pass them on. Load new ones
+after each attempt.
+
+```contract
+use get, PasskeyResult from "@exact/passkeys"
+
+type Challenge = { options: string }
+
+type Session = { name: string }
+
+source signInOptions() -> Challenge:
+  url "https://example.com/passkeys/options"
+
+source signIn(credential: string) -> Session:
+  url "https://example.com/session"
+  method "POST"
+  body json
+
+component App:
+  resource challenge = signInOptions() as shape Challenge else empty()
+  mutation signed as shape PasskeyResult then finish
+  mutation session as shape Session
+  derive credential = match signed { case some(s) => s.credential ?? "", case none => "" }
+  action enter:
+    send signed = get(options=challenge.options)
+  action finish:
+    refresh challenge
+    if credential != "":
+      send session = signIn(credential)
+  view:
+    column:
+      button "Sign in with a passkey" press=enter disabled=(challenge.options == "")
+      if failed(signed) || failed(session):
+        text "Could not sign in. Try again." role="status"
+      text (match session { case some(s) => `Hello, ${s.name}`, case none => "" })
+```
+
+Here the server answers `{"options": "…"}` with the library's options as
+JSON text in the string. It receives `{"credential": "…"}` and parses that
+string before it calls the library.
+
+Options need `rp.id` for `create` and `rpId` for `get`, because an app has
+no page address to take them from. Apple's passkeys use ES256 (`-7`). The
+package does not use security keys, so `create` answers `"unsupported"` for
+`authenticatorAttachment: "cross-platform"` or when `pubKeyCredParams` leaves
+out ES256.
+
+#### Derive a secret from a passkey
+
+Add the WebAuthn
+[`prf` extension](https://www.w3.org/TR/webauthn-3/#prf-extension) to the
+options to derive 32 bytes that only this passkey can produce, such as a key
+that encrypts the person's notes. This needs iOS 18 or macOS 15.
+
+```json
+{ "extensions": { "prf": { "eval": { "first": "bm90ZXMta2V5LXYx" } } } }
+```
+
+`result.prf` is `{ enabled, first?, second? }`. `enabled` is false on an older
+system or for a passkey that cannot derive values. `first` and `second` are
+base64url. They stand beside `credential` and not inside it, because
+`credential` goes to your server and the derived values must not
+([WebAuthn 10.1.4](https://www.w3.org/TR/webauthn-3/#prf-extension)). Some
+devices derive values only in `get`, so call it if `create` answers `enabled`
+without `first`. `evalByCredential` works in `get`, for credentials that
+`allowCredentials` names. Do not log the values or keep them outside
+[`secret.keep`](../contract/reference/APP-JSON.md#grant-lines).
+
+#### Connect your domain
+
+Serve this file at
+`https://example.com/.well-known/apple-app-site-association` with your team
+and app ID.
+
+```json
+{ "webcredentials": { "apps": ["A1B2C3D4E5.com.example.notes"] } }
+```
+
+Enable
+[Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+for the app ID. The iOS build writes `webcredentials:example.com` into the
+app's entitlements. Changing `passkeys.rpId` needs a new build.
+
+Try `create` and `get` in an app signed by your team. The file names an app
+by its team, which a Simulator build does not have, so the Simulator answers
+`"refused"`.
+
+A Mac app needs a provisioning profile for this entitlement. Run
+`exact build macos --unsigned`, embed the profile and sign with the
+entitlements file that the build writes beside the app. Without the
+entitlement, as in `exact dev macos`, `isSupported` answers false and the
+other operations answer `"unsupported"`.
+
 ### `@exact/photos`
 
 On the web, use `pickMedia` to let the user choose photos and videos.
@@ -1124,7 +1269,7 @@ view cannot be imported from Contract.
 
 The Exact 2 docs name packages that are not in this list, such as
 `@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
-`@exact/health`, `@exact/nfc`, `@exact/passkeys`, `@exact/payments`,
+`@exact/health`, `@exact/nfc`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on

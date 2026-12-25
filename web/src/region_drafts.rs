@@ -190,6 +190,7 @@ pub(super) fn split_drafts(
     let mut exact_rows = Vec::new();
     let prelude = cold::Prelude::default();
     let mut carries_timers = false;
+    let mut published_keys = false;
     let joined = crate::routes::joined(plan);
     for (url, file) in documents {
         let Some(document) = scripts.get(file) else {
@@ -303,13 +304,14 @@ pub(super) fn split_drafts(
         }
         let script = match cold {
             Some(js) if js.is_empty() && (stack_views.is_empty() || !press) => None,
-            Some(js) => Some(super::scalar_cold_script(
-                &selected_plan,
-                timers,
-                document,
-                press,
-                &js,
-            )),
+            Some(js) => {
+                let mut script =
+                    super::scalar_cold_script(&selected_plan, timers, document, press, &js);
+                let keys = "regionState.publishedKeys=true;";
+                script.code.push_if(document.stamp_keys, keys);
+                published_keys |= document.stamp_keys;
+                Some(script)
+            }
             None => Some(emit_dynamic(dynamic_url)?),
         };
         if !literal_build
@@ -407,6 +409,7 @@ pub(super) fn split_drafts(
                 covering: crate::output::covering_script_if(plan, covering),
                 keep_covering,
                 route_url: shared_url.unwrap_or_default(),
+                published_keys,
                 paths: &paths,
             },
             plan.fetches.is_empty(),

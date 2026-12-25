@@ -18,6 +18,9 @@ pub fn receipt(app: &App) -> Option<&Receipt> {
 pub struct Receipt {
     pub package: String,
     digest: Option<[u8; 32]>,
+    /// The SHA-256 of the app's `Cargo.lock`. Absent when the SDK pins every crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_lock: Option<String>,
     #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) native: Option<Box<delivery::linked::Native>>,
@@ -32,6 +35,16 @@ pub struct Receipt {
     #[cfg(feature = "page-activities")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) page: Option<Box<page::Files>>,
+}
+
+/// Name the lock before the worker is sealed.
+pub fn pin(app: &mut App, lock: Option<String>) {
+    match &mut app.payload {
+        Some(Payload::Queries(r)) => r.app_lock = lock,
+        #[cfg(feature = "activity-queries")]
+        Some(Payload::ActivityQueries(_, r)) => r.app_lock = lock,
+        _ => {}
+    }
 }
 
 #[cfg(feature = "page-activities")]
@@ -175,6 +188,10 @@ fn fingerprint(
     let mut hash = Sha256::new();
     hash.update(provider.protocol());
     hash.update(Sha256::digest(receipt.package.as_bytes()));
+    if let Some(lock) = &receipt.app_lock {
+        hash.update(b"app-lock-v1");
+        hash.update(Sha256::digest(lock));
+    }
     if let Some(identity) = &receipt.installed {
         hash.update(Sha256::digest(
             serde_json::to_vec(identity).map_err(|e| e.to_string())?,
@@ -206,6 +223,7 @@ impl Receipt {
         Self {
             package: package.to_owned(),
             digest: None,
+            app_lock: None,
             #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
             native: None,
             #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]

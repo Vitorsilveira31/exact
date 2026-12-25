@@ -887,8 +887,26 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
 #[test]
 fn the_grammars_words_each_answer_in_under_a_kilobyte() {
     for word in [
-        "task", "every", "after", "send", "match", "for", "if", "let", "fn", "shape", "persist",
-        "props", "inject", "derive", "action", "resource", "mutation", "stepper", "notfound",
+        "task",
+        "every",
+        "after",
+        "send",
+        "match",
+        "for",
+        "if",
+        "let",
+        "fn",
+        "shape",
+        "persist",
+        "props",
+        "inject",
+        "derive",
+        "action",
+        "resource",
+        "mutation",
+        "stepper",
+        "native-stepper",
+        "notfound",
         "members",
     ] {
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", word]))).unwrap();

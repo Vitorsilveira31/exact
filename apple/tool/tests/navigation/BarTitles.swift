@@ -188,6 +188,52 @@ extension ChromeBarItemsMain {
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 
+  static func checkBackground(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let scroll = UIScrollView()
+    let own = snap.chromes[20]!
+    session.views[77] = scroll
+    snap.chromes[20]?.scroll = 77
+    func faces(_ mode: UInt32) -> [UINavigationBarAppearance?] {
+      snap.chromes[20]?.mode = mode
+      session.applyNavigationChrome(changed: true, coverage: [])
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func dimmed() -> Bool {
+      if #available(iOS 26, *) { return !scroll.topEdgeEffect.isHidden }
+      return true
+    }
+    check(
+      faces(3).allSatisfy {
+        $0 != nil && $0?.backgroundEffect == nil && $0?.backgroundColor == nil
+      },
+      "a clear bar must keep no background")
+    if #available(iOS 26, *) { check(!dimmed(), "a clear bar must not dim the page") }
+    snap.chromes[20]?.title_mode = 0
+    check(
+      faces(4).allSatisfy { $0?.backgroundColor == .systemBackground },
+      "an opaque bar must cover the page at every position")
+    if #available(iOS 26, *) {
+      snap.chromes[20]?.title_mode = 1
+      let large = faces(4)
+      check(
+        large[0]?.backgroundColor == .systemBackground && large[2] == nil,
+        "an opaque bar must not cover a large title")
+    }
+    check(dimmed(), "another bar must dim the page again")
+    _ = faces(3)
+    let transparent = faces(2)
+    check(
+      transparent[0] == nil && transparent[2]?.backgroundEffect == nil && dimmed(),
+      "a transparent bar must be clear at the top only")
+    check(faces(0).allSatisfy { $0 == nil }, "an automatic bar must keep no appearance of its own")
+    snap.chromes[20] = own
+    session.views[77] = nil
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
   static func checkButtonOwners() {
     let session = SessionView()
     let scene = Snapshot()
@@ -611,6 +657,7 @@ extension ChromeBarItemsMain {
       item.standardAppearance == nil && item.compactAppearance == nil
         && item.scrollEdgeAppearance == nil && item.compactScrollEdgeAppearance == nil,
       "clearing heading weight kept a styled appearance")
+    checkBackground(session, snap, item)
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
   }

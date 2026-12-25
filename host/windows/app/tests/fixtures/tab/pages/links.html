@@ -1,0 +1,8 @@
+<title>Two links</title>
+<a id="first" href="#first">First</a> <a id="second" href="#second">Second</a>
+<script>
+  const say = text => parent.postMessage(text, "*");
+  addEventListener("focusin", event => say("focus " + event.target.id));
+  addEventListener("blur", event => event.target === window && say("left"));
+  say("ready");
+</script>

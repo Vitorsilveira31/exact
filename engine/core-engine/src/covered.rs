@@ -197,8 +197,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let inert = PropId::Inert as u16;
-        #[cfg(not(exact_core_product))]
-        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
         let mut cur = Some(slot);
         while let Some(id) = cur {
             let Some(row) = reader.get(id) else {
@@ -221,12 +219,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return false;
             }
             #[cfg(not(exact_core_product))]
-            if top.is_some()
-                && matches!(
-                    crate::screen::dialog(&row, top.map(String::as_str)),
-                    Some((_, true))
-                )
-            {
+            if self.owns_input(&row) {
                 return false;
             }
             cur = row.layout.and_then(|l| l.parent);
@@ -234,9 +227,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         false
     }
 
+    /// Whether this row is the open dialog that owns input.
+    #[cfg(not(exact_core_product))]
+    fn owns_input(&self, row: &TextNode) -> bool {
+        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
+        top.is_some_and(|top| matches!(crate::screen::dialog(row, Some(top)), Some((_, true))))
+    }
+
+    /// Whether a cover or authored inertness keeps `node` from input. A scene without native
+    /// dialogs does not say which one is open, so the session does.
+    pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
+        #[cfg(not(any(exact_native, exact_core_product)))]
+        if scene.inert(node) && !scene.navigation_covered(node) {
+            let reader = self.session.as_ref().map(|s| s.reader());
+            return scene.authored_inert_with(node, |at| {
+                let row = reader.as_ref().and_then(|r| r.get(r.resolve(at)?));
+                row.is_some_and(|row| self.owns_input(&row))
+            });
+        }
+        scene.inert(node)
+    }
+
     fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
-            return self.view.scene.snapshot().inert(node);
+            return self.scene_inert(&self.view.scene.snapshot(), node);
         }
         if self.view.last.is_some()
             && self
@@ -321,7 +335,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let scene = &self.view.scene.snapshot();
         let target = self.published_node(scene, id, node);
         match authored {
-            true => scene.inert(target),
+            true => self.scene_inert(scene, target),
             false => scene.navigation_covered(target),
         }
     }

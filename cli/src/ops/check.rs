@@ -977,12 +977,12 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
-            let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
-            for (site, message) in warned.chain(sources.map(|why| (None, why))) {
+            let warned = contract::by_message(warned).into_iter();
+            for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {
+                let mut ranges = admit::refusal_ranges(&ctx, None, &sites).into_iter();
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                let sites = site.into_iter().collect();
-                warning.range = admit::refusal_ranges(&ctx, None, &sites).pop();
-                findings.push(warning);
+                warning.range = ranges.next();
+                findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
             }
         }
     }

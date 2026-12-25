@@ -141,6 +141,78 @@ fn reorder_drop_validates_payload_single_and_cross_list_in_core_engine() {
 }
 
 #[test]
+fn a_grouped_section_of_records_reorders_by_the_records_key() {
+    let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract")
+        .replace(
+            "component App:",
+            "type Agent = { id: string }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r))\n\ncomponent App:",
+        )
+        .replace("list id=\"items\"", "list id=\"items\" testId=\"items\"")
+        .replace("name, i in rows key=name", "a, i in agents(rows) key=a.id")
+        .replace("${name}", "${a.id}")
+        .replace("text name", "text a.id");
+    let written = " aria-label=`Reorder ${a.id}`";
+    assert_eq!(source.matches(written).count(), 1);
+    for label in [written, " aria-label=\" \"", ""] {
+        reorders_agents(&source.replace(written, label));
+    }
+}
+
+fn reorders_agents(source: &str) {
+    let plan = alloc::rc::Rc::new(contract::compile(source).unwrap());
+    let mut engine = CoreEngine::new(&plan, 1, host()).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = exact_scene::Snapshot::default();
+    let mut read = |engine: &mut CoreEngine| {
+        let revision = engine.take_revision().unwrap().unwrap();
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            revision.header.revision,
+            revision.header.generation,
+        ));
+        snap.apply(&revision).unwrap();
+        snap.clone()
+    };
+    let find = |engine: &CoreEngine, wanted: &str| {
+        let mut found = None;
+        engine.test_identifiers(None, |_, id, name| {
+            if name == wanted {
+                found = Some(id);
+            }
+        });
+        found.expect(wanted)
+    };
+    let shown = read(&mut engine);
+    let list = find(&engine, "items");
+    let grip = find(&engine, "grip-2");
+    let labels = &shown.tables().sides.labels;
+    assert_eq!(labels[&u64::from(grip)].1, "Reorder Gamma");
+    let verdict = engine.post(Event::Native {
+        target: Target::new(
+            shown.header.revision,
+            list,
+            shown.item(list).unwrap().node.generation,
+        ),
+        kind: NativeEvent::ReorderDrop,
+        request: 0,
+        value: r#"["Gamma","Alpha","items","items"]"#.into(),
+    });
+    assert_eq!(verdict, Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let shown = read(&mut engine);
+    let result = find(&engine, "result");
+    assert_eq!(
+        shown
+            .tables()
+            .sides
+            .texts
+            .get(&u64::from(result))
+            .map(|(_, s)| s.as_str()),
+        Some("Gamma/Alpha/items/items")
+    );
+}
+
+#[test]
 fn grouped_reorder_admission_requires_section_measurement() {
     use exact_core_plan::{AdmissionHost as Host, StyleColumn};
     let plan = contract::compile(include_str!(

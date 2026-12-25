@@ -143,14 +143,15 @@ fn check_picker(
 }
 
 #[test]
-fn a_displayed_date_time_is_held_to_the_minutes_of_its_bounds() {
-    let accepts = |min: Option<&str>, max: Option<&str>, text: &str| {
-        let bound = |name: &str, value: Option<&str>| {
-            value.map_or_else(String::new, |v| format!(" {name}=\"{v}\""))
+fn a_displayed_picker_is_held_to_its_bounds_and_step() {
+    let accepts = |kind: Kind, attrs: &str, text: &str| {
+        let control = match kind {
+            Kind::Time => "time",
+            Kind::Date => "date",
+            _ => "datetime-local",
         };
-        let (min, max) = (bound("min", min), bound("max", max));
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    input type=\"datetime-local\"{min}{max} aria-label=\"At\" testId=\"at\"\n"
+            "component App:\n  view:\n    input type=\"{control}\" {attrs} aria-label=\"At\" testId=\"at\"\n"
         ))
         .unwrap();
         let mut engine = CoreEngine::new(
@@ -172,26 +173,78 @@ fn a_displayed_date_time_is_held_to_the_minutes_of_its_bounds() {
             panic!("missing at")
         };
         let bounds = scene.row::<exact_scene::FormControl>(id).unwrap().0;
-        <CoreEngine>::picker_accepts(Kind::DateTimeLocal, text, &bounds)
+        (
+            <CoreEngine>::picker_accepts(kind, text, &bounds),
+            bounds.step,
+        )
     };
-    for (text, inside) in [
-        ("2027-01-08T23:29", false),
-        ("2027-01-08T23:30", true),
-        ("2027-01-08T00:30", false),
-        ("2027-01-09T00:30", true),
-        ("2027-01-09T01:00", true),
-        ("2027-01-09T01:01", false),
-        ("2027-01-09", false),
-        ("", true),
+    let night = r#"min="2027-01-08T23:30" max="2027-01-09T01:00""#;
+    let quarters = r#"min="08:00" step="900""#;
+    let half_hours = r#"min="1969-12-31T22:30" step="1800""#;
+    for (kind, attrs, step, texts) in [
+        (
+            Kind::DateTimeLocal,
+            night,
+            0.,
+            &[
+                ("2027-01-08T23:29", false),
+                ("2027-01-08T23:30", true),
+                ("2027-01-08T00:30", false),
+                ("2027-01-09T00:30", true),
+                ("2027-01-09T01:00", true),
+                ("2027-01-09T01:01", false),
+                ("2027-01-09", false),
+                ("", true),
+            ][..],
+        ),
+        (
+            Kind::DateTimeLocal,
+            r#"min="1970-01-01T00:00""#,
+            0.,
+            &[("1969-12-31T23:59", false), ("1970-01-01T00:00", true)],
+        ),
+        (
+            Kind::DateTimeLocal,
+            r#"max="1969-12-31T23:58""#,
+            0.,
+            &[("1969-12-31T23:58", true), ("1969-12-31T23:59", false)],
+        ),
+        (
+            Kind::Time,
+            quarters,
+            15.,
+            &[
+                ("08:00", true),
+                ("08:07", false),
+                ("08:15", true),
+                ("07:45", false),
+                ("", true),
+            ],
+        ),
+        (
+            Kind::Time,
+            r#"step="600""#,
+            10.,
+            &[("08:10", true), ("08:15", false)],
+        ),
+        (
+            Kind::DateTimeLocal,
+            half_hours,
+            30.,
+            &[
+                ("1969-12-31T23:00", true),
+                ("1969-12-31T23:15", false),
+                ("1970-01-01T00:30", true),
+            ],
+        ),
     ] {
-        let (min, max) = ("2027-01-08T23:30", "2027-01-09T01:00");
-        assert_eq!(accepts(Some(min), Some(max), text), inside, "{text}");
-    }
-    for (text, inside) in [("1969-12-31T23:59", false), ("1970-01-01T00:00", true)] {
-        assert_eq!(accepts(Some("1970-01-01T00:00"), None, text), inside);
-    }
-    for (text, inside) in [("1969-12-31T23:58", true), ("1969-12-31T23:59", false)] {
-        assert_eq!(accepts(None, Some("1969-12-31T23:58"), text), inside);
+        for &(text, inside) in texts {
+            assert_eq!(
+                accepts(kind, attrs, text),
+                (inside, step),
+                "{attrs}: {text}"
+            );
+        }
     }
 }
 

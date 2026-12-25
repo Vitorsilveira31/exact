@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Read the scene's name even when a control is disabled or has no press action.
     pub fn control_name(&self, node: u32) -> Result<Option<String>, String> {
         let (session, scene) = self.read_scene()?;
-        if hidden(&scene, node) || scene.inert(node) {
+        if hidden(&scene, node) || self.scene_inert(&scene, node) {
             return Ok(None);
         }
         let reader = session.reader();
@@ -44,9 +44,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (session, scene) = self.read_scene()?;
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
-        let order = scene.reading_order().into_iter();
+        let order = scene.all_reading_order().into_iter();
         let named = order.filter_map(|node| {
-            if name.is_empty() || scene.inert(node) {
+            if name.is_empty() || self.scene_inert(&scene, node) {
                 return None;
             }
             let id = reader.resolve(node)?;

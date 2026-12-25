@@ -22,11 +22,11 @@ func presentVideoControls(
 
   let controller = existing ?? AVPlayerViewController()
   if controller.updatesNowPlayingInfoCenter { controller.updatesNowPlayingInfoCenter = false }
-  if existing == nil { controller.allowsPictureInPicturePlayback = false }
+  if existing == nil { adoptPicture(host, controller) }
   // Attaching another video output before the first seek can reset a paused
   // item to time zero. Preserve only that jump, leaving normal playback alone.
-  let attaching =
-    controller.player !== player || (picture.frame != host.bounds && picture.player !== player)
+  let layered = picture.frame != host.bounds || pictureNeedsLayer(host)
+  let attaching = controller.player !== player || (layered && picture.player !== player)
   let pausedAt = attaching && player.timeControlStatus == .paused ? player.currentTime() : .invalid
   let moving = controller.parent !== parent
   if moving {
@@ -49,7 +49,7 @@ func presentVideoControls(
 
   // Intrinsic sizing can put the picture outside the box. Keep the transport bar
   // inside it by positioning only the picture below AVKit's controls.
-  if picture.frame != host.bounds, let overlay = controller.contentOverlayView {
+  if layered, let overlay = controller.contentOverlayView {
     overlay.clipsToBounds = true
     overlay.backgroundColor = .black
     if picture.superlayer !== overlay.layer { overlay.layer.addSublayer(picture) }
@@ -64,3 +64,9 @@ func presentVideoControls(
   }
   return controller
 }
+
+// VideoPicture.swift replaces these in an app that can float a video.
+@MainActor private func adoptPicture<T: UIView>(_: T, _ controls: AVPlayerViewController) {
+  controls.allowsPictureInPicturePlayback = false
+}
+@MainActor private func pictureNeedsLayer<T: UIView>(_: T) -> Bool { false }

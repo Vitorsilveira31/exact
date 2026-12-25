@@ -18,20 +18,20 @@ const FIX: &str = "an app's sources are answered by its data crate: a Cargo pack
 /// runner in `sdk`, the exact3 checkout the crate is written against.
 pub fn built(app: &Path, sdk: &Path) -> Result<PathBuf, String> {
     let root = app.join(".exact/carrier");
-    compile(drawing_module(app)?, false, &root, sdk, false)
+    compile(drawing_module(app)?, false, &root, sdk, Supply::Checkout)
 }
 
 /// Build the worker selected by a plan that declares Canvas 2D surfaces.
 pub fn built_drawing(app: &Path, sdk: &Path) -> Result<PathBuf, String> {
     let root = app.join(".exact/drawing");
-    compile(drawing_module(app)?, true, &root, sdk, false)
+    compile(drawing_module(app)?, true, &root, sdk, Supply::Checkout)
 }
 
 /// Build a Canvas worker from the app's data, keeping its outputs under a private target.
 pub fn built_drawing_in(app: &Path, sdk: &Path, target: &Path) -> Result<PathBuf, String> {
     let module = drawing_module(app)?;
     let root = private_drawing_cache(app, &module.0, target)?;
-    compile(module, true, &root, sdk, false)
+    compile(module, true, &root, sdk, Supply::Checkout)
 }
 
 fn private_drawing_cache(app: &Path, data: &Path, target: &Path) -> Result<PathBuf, String> {
@@ -47,27 +47,32 @@ fn private_drawing_cache(app: &Path, data: &Path, target: &Path) -> Result<PathB
         .join(".exact/drawing"))
 }
 
-/// Build the unit constructor selected by the app's declaration against
+/// Where the crates and the settings of a build come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Supply {
+    /// Exact's checkout, the app and the developer's shell.
+    Checkout,
+    /// An installed SDK alone.
+    Sdk,
+    /// An installed SDK, and the app's lock and Cargo configuration.
+    SdkAndApp,
+}
+
+/// Build the data source selected by the app's declaration against
 /// a relocatable SDK. The SDK and application are trusted build inputs.
 pub fn built_queries(
     data: &Path,
     package: &str,
-    unit: &str,
+    source: &str,
     sdk: &Path,
     root: &Path,
+    supply: Supply,
 ) -> Result<PathBuf, String> {
-    if !unit.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !unit.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err("expected a data constructor identifier".into());
+    if !type_path(source) {
+        return Err("expected the path of a data source".into());
     }
-    compile(
-        (data.to_owned(), package.into(), unit.into()),
-        false,
-        root,
-        sdk,
-        true,
-    )
+    let module = (data.to_owned(), package.into(), source.into());
+    compile(module, false, root, sdk, supply)
 }
 
 fn compile(
@@ -75,28 +80,26 @@ fn compile(
     drawing: bool,
     root: &Path,
     tree: &Path,
-    installed: bool,
+    supply: Supply,
 ) -> Result<PathBuf, String> {
+    let installed = supply != Supply::Checkout;
     let toolchain = std::env::current_exe().and_then(std::fs::metadata);
     let toolchain = toolchain.map_err(|e| format!("the session's own executable: {e}"))?;
     let tree = tree
         .canonicalize()
         .map_err(|e| format!("Rust SDK {}: {e}", tree.display()))?;
-    let vars = std::env::vars_os();
-    #[cfg(windows)]
-    let vars = vars.map(|(name, value)| (name.to_ascii_uppercase(), value));
-    let env: BTreeMap<OsString, OsString> = vars.collect();
-    let inputs = Inputs::read(&data, &package, &tree, &env, installed)?;
+    let inputs = Inputs::carrier(&data, &package, &tree, environment(supply), supply)?;
     let digest = carrier_digest(
         &inputs,
         &source,
         drawing,
-        &tree,
-        &env,
         Some((toolchain.len(), toolchain.modified().ok())),
     )?;
+    // Cargo runs in another folder than the session.
+    let root = &std::path::absolute(root).map_err(|e| e.to_string())?;
     let digest = if installed {
-        let version = isolated("rustc", &tree, root)?
+        let version = inputs
+            .program("rustc", root)?
             .arg("-vV")
             .output()
             .map_err(|e| e.to_string())?;
@@ -114,8 +117,6 @@ fn compile(
     } else {
         digest
     };
-    // Cargo runs in another folder than the session.
-    let root = &std::path::absolute(root).map_err(|e| e.to_string())?;
     let dir = root.join(&digest);
     build_cached(root, &dir, |dir, target| {
         let write = |name: &str, text: &str| {
@@ -131,69 +132,13 @@ fn compile(
                 construct(&source)
             ),
         )?;
-        let tool = |command: &str| -> Result<Command, String> {
-            let mut cargo = if installed {
-                isolated("cargo", &tree, root)?
-            } else {
-                // As in `modules/<slug>/rust/`, the app's configuration and toolchain file apply.
-                let mut cargo = Command::new("cargo");
-                cargo
-                    .current_dir(plain(&data))
-                    .env_remove("RUSTUP_TOOLCHAIN");
-                if !inputs.own_toolchain {
-                    cargo.env("RUSTUP_TOOLCHAIN", channel(&tree)?);
-                }
-                cargo
-            };
-            cargo
-                .args([command, "--quiet", "--manifest-path"])
-                .arg(dir.join("Cargo.toml"));
-            Ok(cargo)
-        };
-        let run = |cargo: &mut Command| -> Result<String, String> {
-            let output = cargo
-                .output()
-                .map_err(|e| format!("cargo did not run: {e}"))?;
-            if output.status.success() {
-                return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-            }
-            let said = String::from_utf8_lossy(&output.stderr);
-            let tail: Vec<&str> = said.lines().rev().take(20).collect();
-            let tail: Vec<&str> = tail.into_iter().rev().collect();
-            Err(tail.join("\n"))
-        };
-        let mut cargo;
+        inputs.lock(dir, root)?;
+        let mut cargo = inputs.cargo("build", dir, root)?;
         if installed {
-            write("Cargo.lock", &inputs.exact_lock)?;
-            cargo = tool("build")?;
-            cargo.arg("--offline").env("CARGO_PROFILE_DEV_DEBUG", "0");
-            let vendor = tree.join("vendor");
-            if vendor.is_dir() {
-                cargo
-                    .args([
-                        "--config",
-                        "source.crates-io.replace-with='sdk'",
-                        "--config",
-                    ])
-                    .arg(format!("source.sdk.directory={}", toml_path(&vendor)?));
-            }
-        } else {
-            inputs.complete_lock(dir, |offline| {
-                let mut cargo = tool("update")?;
-                cargo.arg("--workspace");
-                if offline {
-                    cargo.arg("--offline");
-                }
-                run(&mut cargo).map(drop)
-            })?;
-            cargo = tool("build")?;
-            cargo.arg("--locked");
-            if inputs.app_lock.is_none() {
-                cargo.arg("--offline");
-            }
+            cargo.env("CARGO_PROFILE_DEV_DEBUG", "0");
         }
         if drawing {
-            cargo.args(["--config", "build.rustflags=['--cfg','exact_canvas_draw']"]);
+            inputs.configure(&mut cargo, &["exact_canvas_draw"])?;
         }
         cargo
             .args(["--message-format=json-render-diagnostics", "--target-dir"])
@@ -210,24 +155,46 @@ fn compile(
             })
             .find_map(|artifact| artifact["executable"].as_str().map(PathBuf::from))
             .ok_or("Cargo did not report the exact-carrier executable")?;
-        let record = product.with_extension("d");
-        let record =
-            std::fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let built = [dir, target].map(|path| path.canonicalize().unwrap_or(path.to_owned()));
-        let others = rust::build::recorded(&record)
-            .filter(|path| !path.starts_with(dir) && !path.starts_with(target))
-            .filter(|path| !built.iter().any(|folder| path.starts_with(folder)))
-            .filter(|path| !inputs.cover(path))
-            .collect();
+        let others = inputs.others(&product, [dir, target])?;
         Ok((product, others))
     })
 }
 
-/// What decides the generated package, but for the sources of its local crates.
-struct Inputs {
+/// Run Cargo or the compiler for what it prints, or for the end of its complaint.
+fn run(command: &mut Command) -> Result<String, String> {
+    let output = command
+        .output()
+        .map_err(|e| format!("cargo did not run: {e}"))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let tail: Vec<&str> = said.lines().rev().take(20).collect();
+    let tail: Vec<&str> = tail.into_iter().rev().collect();
+    Err(tail.join("\n"))
+}
+
+/// The variables that decide a build. A package leaves out the developer's own.
+pub fn environment(supply: Supply) -> BTreeMap<OsString, OsString> {
+    let vars = std::env::vars_os();
+    if supply == Supply::SdkAndApp {
+        return rust::build::variables(vars, cfg!(windows));
+    }
+    #[cfg(windows)]
+    let vars = vars.map(|(name, value)| (name.to_ascii_uppercase(), value));
+    vars.collect()
+}
+
+/// What decides a generated package that links an app's data crate, but for the sources of its
+/// local crates.
+pub struct Inputs {
+    data: PathBuf,
+    tree: PathBuf,
+    env: BTreeMap<OsString, OsString>,
+    supply: Supply,
     manifest: String,
     exact_lock: String,
-    /// The app's own lock, unless its data crate is in Exact's workspace or the SDK builds it.
+    /// The app's own lock, unless its data crate is in Exact's workspace or the SDK alone builds it.
     app_lock: Option<String>,
     /// The folder of `app_lock`, or where it is missing.
     lock_folder: PathBuf,
@@ -238,37 +205,86 @@ struct Inputs {
     own_toolchain: bool,
 }
 
+/// The file that pins what the data crate in `data` uses, there or missing, unless that is the lock
+/// of Exact's own workspace in `tree`.
+pub fn app_lock(data: &Path, tree: &Path) -> Result<Option<PathBuf>, String> {
+    let folder = rust::lock_folder(data)?;
+    Ok((folder != tree).then(|| folder.join("Cargo.lock")))
+}
+
+/// The patches of the workspace of the data crate in `data`, which apply only in a root package.
+pub fn app_patches(data: &Path, tree: &Path) -> Result<String, String> {
+    let folder = rust::lock_folder(data)?;
+    if folder == tree {
+        return Ok(String::new());
+    }
+    patches(&read(&folder.join("Cargo.toml"))?, &folder)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The folder that the variable `name` gives a tool, or `folder` in the home of the user.
+fn tool_home(
+    data: &Path,
+    env: &BTreeMap<OsString, OsString>,
+    name: &str,
+    folder: &str,
+) -> Option<PathBuf> {
+    env.get(OsStr::new(name))
+        .filter(|path| !path.is_empty())
+        .map(|path| data.join(path))
+        .or_else(|| std::env::home_dir().map(|home| home.join(folder)))
+}
+
+/// Where `path` is without its links and `..`, also if nothing is there.
+fn real(path: &Path) -> PathBuf {
+    let above = || Some(real(path.parent()?).join(path.file_name()?));
+    let found = path.canonicalize().ok();
+    found.or_else(above).unwrap_or_else(|| path.to_owned())
+}
+
 impl Inputs {
-    fn read(
+    fn carrier(
         data: &Path,
         package: &str,
         tree: &Path,
-        env: &BTreeMap<OsString, OsString>,
-        installed: bool,
+        env: BTreeMap<OsString, OsString>,
+        supply: Supply,
     ) -> Result<Self, String> {
-        let read = |path: PathBuf| {
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
-        };
-        let lock_folder = rust::lock_folder(data)?;
-        let owned = !installed && lock_folder != tree;
-        let mut patched = vec![(read(tree.join("Cargo.toml"))?, tree)];
-        if owned {
-            patched.push((read(lock_folder.join("Cargo.toml"))?, &lock_folder));
+        let folder = rust::lock_folder(data)?;
+        let mut patched = vec![(read(&tree.join("Cargo.toml"))?, tree)];
+        if supply != Supply::Sdk && folder != tree {
+            patched.push((read(&folder.join("Cargo.toml"))?, &folder));
         }
         let manifest = carrier_manifest(data, package, tree, &patched)?;
-        let app_lock = lock_folder.join("Cargo.lock");
-        let app_lock = (owned && app_lock.exists())
-            .then(|| read(app_lock))
+        let lock = read(&tree.join("Cargo.lock"))?;
+        Self::read(data, tree, env, supply, manifest, lock)
+    }
+
+    /// The inputs of the package with `manifest`, whose crates of Exact in `tree` are pinned by
+    /// `exact_lock`.
+    pub fn read(
+        data: &Path,
+        tree: &Path,
+        env: BTreeMap<OsString, OsString>,
+        supply: Supply,
+        manifest: String,
+        exact_lock: String,
+    ) -> Result<Self, String> {
+        // The crates are named without links, and they are compared with these folders.
+        let (data, tree) = (&real(data), &real(tree));
+        let lock_folder = rust::lock_folder(data)?;
+        let app_lock = app_lock(data, tree)?
+            .filter(|file| supply != Supply::Sdk && file.exists())
+            .map(|file| read(&file))
             .transpose()?;
         let mut files = rust::settings(data, Path::new(""))?;
         let own_toolchain = files
             .iter()
             .any(|file| rust::TOOLCHAINS.iter().any(|name| file.ends_with(name)));
-        let cargo_home = env
-            .get(OsStr::new("CARGO_HOME"))
-            .filter(|path| !path.is_empty())
-            .map(|path| data.join(path))
-            .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")));
+        let cargo_home = tool_home(data, &env, "CARGO_HOME", ".cargo");
         for file in ["config.toml", "config"] {
             if let Some(home) = &cargo_home {
                 rust::configuration(&home.join(file), &mut files)?;
@@ -276,8 +292,12 @@ impl Inputs {
         }
         let crates = rust::crates(data, &manifest, &mut files)?;
         Ok(Self {
-            exact_lock: read(tree.join("Cargo.lock"))?,
+            data: data.to_owned(),
+            tree: tree.to_owned(),
+            env,
+            supply,
             manifest,
+            exact_lock,
             app_lock,
             lock_folder,
             crates,
@@ -286,13 +306,182 @@ impl Inputs {
         })
     }
 
+    /// `program` in the folder where the app's configuration and toolchain file apply, as in
+    /// `modules/<slug>/rust/`. `root` keeps Cargo's own files when the SDK builds alone.
+    fn program(&self, program: &str, root: &Path) -> Result<Command, String> {
+        if self.supply == Supply::Sdk {
+            return isolated(program, &self.tree, root);
+        }
+        let mut command = Command::new(program);
+        if self.supply == Supply::SdkAndApp {
+            command.env_clear().envs(&self.env);
+        }
+        command
+            .current_dir(plain(&self.data))
+            .env_remove("RUSTUP_TOOLCHAIN");
+        if !self.own_toolchain {
+            command.env("RUSTUP_TOOLCHAIN", channel(&self.tree)?);
+        }
+        Ok(command)
+    }
+
+    fn tool(&self, command: &str, dir: &Path, root: &Path) -> Result<Command, String> {
+        let mut cargo = self.program("cargo", root)?;
+        cargo
+            .args([command, "--quiet", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"));
+        let vendor = self.tree.join("vendor");
+        // The crates of the SDK are not enough for a lock of the app.
+        if self.supply != Supply::Checkout && self.app_lock.is_none() && vendor.is_dir() {
+            cargo
+                .args([
+                    "--config",
+                    "source.crates-io.replace-with='sdk'",
+                    "--config",
+                ])
+                .arg(format!("source.sdk.directory={}", toml_path(&vendor)?));
+        }
+        Ok(cargo)
+    }
+
+    /// Cargo's `command` on the package in `dir`, with the crates that [`Inputs::lock`] pinned.
+    pub fn cargo(&self, command: &str, dir: &Path, root: &Path) -> Result<Command, String> {
+        let mut cargo = self.tool(command, dir, root)?;
+        if self.supply != Supply::Sdk {
+            cargo.arg("--locked");
+        }
+        if self.app_lock.is_none() {
+            cargo.arg("--offline");
+        }
+        Ok(cargo)
+    }
+
+    /// Compile every crate with `cfgs` and with the flags of the app's Cargo configuration.
+    pub fn configure(&self, cargo: &mut Command, cfgs: &[&str]) -> Result<(), String> {
+        let name = "CARGO_BUILD_RUSTFLAGS";
+        let ours: Vec<&str> = cfgs.iter().flat_map(|cfg| ["--cfg", cfg]).collect();
+        let text = ours.join(" ");
+        let mut all = self.env.get(OsStr::new(name)).cloned().unwrap_or_default();
+        all.push(" ");
+        all.push(&text);
+        cargo.env(name, all);
+        // Cargo leaves out `build.rustflags` where a table for the target has flags.
+        for file in &self.files {
+            let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
+            let targets = settings.get("target").and_then(|t| t.as_table());
+            for (target, table) in targets.into_iter().flatten() {
+                let Some(theirs) = table.get("rustflags") else {
+                    continue;
+                };
+                // Cargo joins two lists, and takes the last of two strings.
+                let flags = match theirs.as_str() {
+                    Some(theirs) => toml::Value::from(format!("{theirs} {text}")),
+                    None => toml::Value::from(ours.clone()),
+                };
+                let target = toml::Value::from(target.as_str());
+                cargo.args(["--config", &format!("target.{target}.rustflags={flags}")]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the lock of the package in `dir`.
+    pub fn lock(&self, dir: &Path, root: &Path) -> Result<(), String> {
+        if self.supply == Supply::Sdk {
+            let file = dir.join("Cargo.lock");
+            return std::fs::write(&file, &self.exact_lock)
+                .map_err(|e| format!("{}: {e}", file.display()));
+        }
+        self.complete_lock(dir, |offline| {
+            let mut cargo = self.tool("update", dir, root)?;
+            cargo.arg("--workspace");
+            if offline {
+                cargo.arg("--offline");
+            }
+            run(&mut cargo).map(drop)
+        })
+    }
+
+    /// The files outside the local crates that the build of `product` in the `built` folders read.
+    fn others(&self, product: &Path, built: [&Path; 2]) -> Result<BTreeSet<PathBuf>, String> {
+        let record = read(&product.with_extension("d"))?;
+        let real = built.map(|path| path.canonicalize().unwrap_or(path.to_owned()));
+        Ok(rust::build::recorded(&record)
+            .filter(|path| !built.iter().any(|folder| path.starts_with(folder)))
+            .filter(|path| !real.iter().any(|folder| path.starts_with(folder)))
+            .filter(|path| !self.cover(path))
+            .collect())
+    }
+
+    /// The files that the build of `product` in the `built` folders read and that can change while
+    /// [`Inputs::sources`] stays the same. Exact, the toolchain and the locks pin the others.
+    pub fn uncovered(
+        &self,
+        product: &Path,
+        built: [&Path; 2],
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let home = self.home()?;
+        let folder = |name, folder| tool_home(&self.data, &self.env, name, folder);
+        let cargo = folder("CARGO_HOME", ".cargo");
+        let cargo = cargo.map(|cargo| [cargo.join("registry"), cargo.join("git")]);
+        let mut pinned = vec![self.tree.clone()];
+        pinned.extend(built.map(Path::to_owned));
+        pinned.extend(cargo.into_iter().flatten());
+        pinned.extend(folder("RUSTUP_HOME", ".rustup").map(|home| home.join("toolchains")));
+        let pinned: Vec<_> = pinned.iter().map(|folder| real(folder)).collect();
+        let record = read(&product.with_extension("d"))?;
+        Ok(rust::build::recorded(&record)
+            .filter(|path| {
+                let real = real(path);
+                let compared = self.files.contains(&real) && real.starts_with(home);
+                let inside = self.inside(path) || self.inside(&real);
+                !compared && !inside && !pinned.iter().any(|folder| real.starts_with(folder))
+            })
+            .collect())
+    }
+
+    /// The data crate, which can be in Exact's checkout, and the local crates that are not Exact's.
+    fn own_crates(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+        let crates = self.crates.iter();
+        crates.filter(|folder| **folder == self.data || !folder.starts_with(&self.tree))
+    }
+
+    /// The nearest folder that holds the app and its crates. What is above it belongs to the
+    /// computer.
+    fn home(&self) -> Result<&Path, String> {
+        let mut above = self.data.ancestors().skip(1);
+        let holds = |folder: &&Path| {
+            let mut inside = self.own_crates().chain([&self.lock_folder]);
+            folder.parent().is_some() && inside.all(|path| path.starts_with(folder))
+        };
+        above
+            .find(holds)
+            .ok_or_else(|| format!("{} and its crates share no folder", self.data.display()))
+    }
+
+    /// The digest of what the app brings: its lock, its local crates and Cargo's files beside
+    /// them. A copy of the app in another folder has the same one.
+    pub fn sources(&self) -> Result<[u8; 32], String> {
+        let home = self.home()?;
+        let files = self.files.iter();
+        let files = files.filter(|file| file.starts_with(home) && !file.starts_with(&self.tree));
+        let mut hash = CacheKey::default();
+        hash.frame(self.app_lock.as_deref().unwrap_or_default().as_bytes());
+        hash_inputs(files, self.own_crates(), home, &mut hash)?;
+        Ok(hash.0.finalize().into())
+    }
+
     /// Whether the key of the cache has the file or folder at `path`.
     fn cover(&self, path: &Path) -> bool {
-        self.files.contains(path)
-            || self.crates.iter().any(|folder| {
-                path.strip_prefix(folder)
-                    .is_ok_and(|inner| inner.iter().all(|name| !unread(&name.to_string_lossy())))
-            })
+        self.files.contains(path) || self.inside(path)
+    }
+
+    /// Whether [`hash_dir`] reads `path` in a local crate.
+    fn inside(&self, path: &Path) -> bool {
+        self.crates.iter().any(|folder| {
+            path.strip_prefix(folder)
+                .is_ok_and(|inner| inner.iter().all(|name| !unread(&name.to_string_lossy())))
+        })
     }
 
     /// Write the lock of the package in `dir`, which `cargo` completes, offline or not. Each
@@ -381,7 +570,7 @@ fn channel(tree: &Path) -> Result<String, String> {
 
 /// The expression that makes the data source at the path `source` of the crate. The glob brings
 /// in the value of a unit struct, which comes before the outer `()` of the same name.
-fn construct(source: &str) -> String {
+pub fn construct(source: &str) -> String {
     let path = format!("app_data::{source}");
     let (folder, name) = path.rsplit_once("::").unwrap_or(("app_data", source));
     format!(
@@ -534,7 +723,7 @@ pub fn drawing_module(app: &Path) -> Result<(PathBuf, String, String), String> {
 }
 
 /// The path of the data source in its crate, if the manifest gives it.
-fn named_source(manifest: &str) -> Result<Option<String>, String> {
+pub fn named_source(manifest: &str) -> Result<Option<String>, String> {
     let manifest = manifest.parse::<toml::Table>().map_err(|e| e.to_string())?;
     let steps = ["package", "metadata", "exact"];
     let table = steps
@@ -543,17 +732,21 @@ fn named_source(manifest: &str) -> Result<Option<String>, String> {
     let Some(source) = table.and_then(|table| table.get("data-source")) else {
         return Ok(None);
     };
-    let word = |step: &str| {
-        !step.starts_with(|c: char| c.is_ascii_digit())
-            && !step.is_empty()
-            && step.chars().all(|c| c.is_alphanumeric() || c == '_')
-    };
     match source.as_str() {
-        Some(path) if path.split("::").all(word) => Ok(Some(path.to_owned())),
+        Some(path) if type_path(path) => Ok(Some(path.to_owned())),
         _ => Err(format!(
             "data/Cargo.toml: data-source = {source} is not the path of a type in the crate, such as \"feeds::Feeds\""
         )),
     }
+}
+
+/// Whether `path` can be the path of a type in its crate.
+fn type_path(path: &str) -> bool {
+    path.split("::").all(|step| {
+        !step.starts_with(|c: char| c.is_ascii_digit())
+            && !step.is_empty()
+            && step.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// The package a manifest names.
@@ -621,8 +814,6 @@ fn carrier_digest(
     inputs: &Inputs,
     source: &str,
     drawing: bool,
-    tree: &Path,
-    env: &BTreeMap<OsString, OsString>,
     toolchain: Option<(u64, Option<std::time::SystemTime>)>,
 ) -> Result<String, String> {
     let mut hash = CacheKey::default();
@@ -636,25 +827,42 @@ fn carrier_digest(
     hash.frame(inputs.manifest.as_bytes());
     hash.frame(inputs.exact_lock.as_bytes());
     hash.frame(inputs.app_lock.as_deref().unwrap_or_default().as_bytes());
-    let toolchain = tree.join("rust-toolchain.toml");
-    for file in inputs.files.iter().chain([&toolchain]) {
-        hash.frame(file.as_os_str().as_encoded_bytes());
-        hash.frame(&std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?);
-    }
-    for folder in &inputs.crates {
-        hash.frame(b"crate");
-        hash.frame(folder.as_os_str().as_encoded_bytes());
-        let mut ancestors = BTreeSet::from([folder.clone()]);
-        hash_dir(folder, folder, &mut hash, &mut ancestors)?;
-    }
+    let toolchain = inputs.tree.join("rust-toolchain.toml");
+    hash_inputs(
+        inputs.files.iter().chain([&toolchain]),
+        inputs.crates.iter(),
+        Path::new(""),
+        &mut hash,
+    )?;
     hash.frame(b"carrier-env");
-    for (name, value) in env {
+    for (name, value) in &inputs.env {
         if carrier_build_environment(name) {
             hash.frame(name.as_encoded_bytes());
             hash.frame(value.as_encoded_bytes());
         }
     }
     Ok(hash.finish())
+}
+
+/// Add the `files` and `crates`, each named by its path below `top`.
+fn hash_inputs<'a>(
+    files: impl Iterator<Item = &'a PathBuf>,
+    crates: impl Iterator<Item = &'a PathBuf>,
+    top: &Path,
+    hash: &mut CacheKey,
+) -> Result<(), String> {
+    let name = |path: &'a PathBuf| path.strip_prefix(top).unwrap_or(path).as_os_str();
+    for file in files {
+        hash.frame(name(file).as_encoded_bytes());
+        hash.frame(&std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
+    for folder in crates {
+        hash.frame(b"crate");
+        hash.frame(name(folder).as_encoded_bytes());
+        let mut ancestors = BTreeSet::from([folder.clone()]);
+        hash_dir(folder, folder, hash, &mut ancestors)?;
+    }
+    Ok(())
 }
 
 fn carrier_build_environment(name: &OsStr) -> bool {

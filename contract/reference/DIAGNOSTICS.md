@@ -5980,6 +5980,7 @@ component A:
 ### `lower-appearance`
 
 ```text
+`appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -7686,6 +7687,12 @@ component App:
 ```text
 missing action prop `…` on `…`
 missing prop `…` on `…`
+```
+
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `lower-named-argument`
@@ -10458,7 +10465,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`

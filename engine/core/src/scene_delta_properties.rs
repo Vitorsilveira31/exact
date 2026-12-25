@@ -171,6 +171,8 @@ impl Properties {
             "auto" => Ok(0),
             "none" => Ok(1),
             "transparent" => Ok(2),
+            "clear" => Ok(3),
+            "opaque" => Ok(4),
             _ => Err(CoreFault::TypeMismatch),
         }
     }

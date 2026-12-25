@@ -79,6 +79,7 @@ Keep `exact dev ios` open to share that work across saves.
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root, or [link to a shared
 one](#use-one-module-in-several-apps). Provider files must be regular files.
+Swift files in other folders, such as `tools/`, are not part of the app.
 
 Then read the part you need:
 
@@ -545,6 +546,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
+- A view can send its events while another page covers it, for example to
+  report a count after a prop changed there. The standard input events, such as
+  `press` and `change`, are dropped on a covered page. All events are dropped
+  when the view is `disabled` or the app sets `inert` on it or around it.
 - A command cannot target a view inside a `for`, including
   `for e in stack(nav)`. The check says that the ID `must identify exactly one`
   view. Pass the request as a prop instead: declare `prop zoomed: number = 0`, add
@@ -2115,8 +2120,8 @@ and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
-column. `exact dev macos --once` compiles Swift providers before the rest of
-its first build, so it finds one in seconds. Exercise the widget in the built app to check mounting,
+column. `exact dev macos --once` and `exact dev ios --once` compile Swift
+providers before the rest of the first build, so they find one in seconds. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 

@@ -305,6 +305,9 @@ Here `toggle` closes the pad and opens it again. The
 also runs in `exact verify`. Neither command runs the recognizer. Test that on
 the device.
 
+A `disabled` or `inert` view also drops its events. A view on a page that another
+page covers still sends them, in the test and on a device.
+
 ### Test an account collection
 
 For an app with `partition account keep-sealed`, set the account before

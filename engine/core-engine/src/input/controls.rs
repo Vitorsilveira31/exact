@@ -33,7 +33,7 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             .string(StringProperty::Value)
             .zip(payload.as_str())
             .is_some_and(|(value, text)| value == text),
-        Kind::Range => props.string(StringProperty::Value).is_some_and(|text| {
+        Kind::Range | Kind::Stepper => props.string(StringProperty::Value).is_some_and(|text| {
             let (min, max, step) = crate::carried::range_bounds_from_props(props);
             let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
             Value::Number(shown) == *payload
@@ -66,12 +66,11 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            // UIKit's open picker holds the count. The input can turn single before the files
-            // arrive. The desktop entries compare the count with the input themselves.
+            // The open picker holds the count. The input can turn single before the files arrive.
             let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
-        Some(Kind::Range) => {
+        Some(Kind::Range | Kind::Stepper) => {
             let parsed = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
             let sanitized = properties()
                 .map(|row| {
@@ -195,13 +194,26 @@ pub(super) fn clipboard_html_event(
 
 #[cfg(any(not(exact_core_product), exact_date_input))]
 fn valid_date_or_time(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
-    use exact_core::scene_delta::columns::Value as ColumnValue;
     let carried = properties.and_then(|p| p.carried());
-    accepts_time(kind, text, |id| {
-        let ColumnValue::Str(s) = carried.as_ref()?.get(id as u16)? else {
-            return None;
-        };
-        s.with_str(|value| time_units(kind, value))
+    accepts_time(kind, text, |id| limit(kind, carried.as_deref()?, id))
+}
+
+/// A `min` or `max` in its kind's unit, or the minutes between the times an Apple picker offers.
+/// Linux offers every minute.
+#[cfg(any(not(exact_core_product), exact_date_input))]
+pub(crate) fn limit(
+    kind: Kind,
+    set: &dyn exact_core::scene_delta::columns::Set,
+    id: PropId,
+) -> Option<i64> {
+    let text = crate::carried::column_text(set, id)?;
+    text.with_str(|text| match id {
+        PropId::Step if cfg!(exact_native) && kind != Kind::Date => {
+            let seconds = text.parse::<u16>().ok()?;
+            (seconds > 60 && seconds % 60 == 0).then_some(i64::from(seconds / 60))
+        }
+        PropId::Step => None,
+        _ => time_units(kind, text),
     })
 }
 
@@ -239,13 +251,17 @@ pub(crate) fn time_units(kind: Kind, value: &str) -> Option<i64> {
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
 pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Option<i64>) -> bool {
-    use PropId::{Max, Min};
+    use PropId::{Max, Min, Step};
     if text.is_empty() {
         return true;
     }
     let Some(value) = time_units(kind, text) else {
         return false;
     };
+    // A native picker counts its steps from the hour, and so from zero.
+    if bound(Step).is_some_and(|step| value % step != 0) {
+        return false;
+    }
     match (bound(Min), bound(Max)) {
         // Only a wall time can wrap through midnight.
         (Some(lo), Some(hi)) if lo > hi => value >= lo || kind == Kind::Time && value <= hi,
@@ -253,8 +269,9 @@ pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Opt
     }
 }
 
-/// The bounds of a date or time control as its scene row, whose floats count days exactly but
-/// not the minutes since 1970. A local date and time puts its minute of the day into the flags.
+/// The bounds of a date or time control and its step in minutes as its scene row, whose floats
+/// count days exactly but not the minutes since 1970. A local date and time puts its minute of
+/// the day into the flags.
 #[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
 pub(crate) fn bounds_row(
     node: u32,
@@ -277,7 +294,8 @@ pub(crate) fn bounds_row(
             &mut row.max
         }) = units as f32;
     }
-    (row.flags != 0).then_some(row)
+    row.step = bound(PropId::Step).unwrap_or(0) as f32;
+    (row.flags != 0 || row.step != 0.).then_some(row)
 }
 
 /// Each bound's flag, and the first of the eleven flag bits that hold its minute of the day.
@@ -287,6 +305,9 @@ const BOUNDS: [(PropId, u32, u32); 2] = [(PropId::Min, 3, 10), (PropId::Max, 4, 
 /// The inverse of [`bounds_row`].
 #[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
 fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<i64> {
+    if id == PropId::Step {
+        return (row.step != 0.).then_some(row.step as i64);
+    }
     let (_, flag, minutes) = BOUNDS.into_iter().find(|bound| bound.0 == id)?;
     let units = (if id == PropId::Min { row.min } else { row.max }) as i64;
     (row.flags & (1 << flag) != 0).then(|| {
@@ -561,6 +582,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if show {
+            // A dialog that is inert itself stays closed. The button's own handler still runs.
+            let session = self.session.as_ref().unwrap();
+            let row = session.reader().get(dialog);
+            if row.is_some_and(|r| r.properties.flag(PropId::Inert as u16) == Some(true)) {
+                return if committed { Accepted } else { Dropped };
+            }
             self.show_terminal_modal(&input.name);
         }
         Accepted
@@ -714,19 +741,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Choose(choice) if self.choice_target(node, choice) == Ok(Some(target)) => {
                 (choice.value.clone(), true)
             }
-            Files(selection) => {
-                picker = self.picker(node);
-                if !picker.as_ref().is_some_and(|p| {
-                    !p.read_only
-                        && p.file.as_ref().is_some_and(|file| {
-                            file.accept == selection.accept
-                                && file.multiple == selection.multiple
-                                && file.admits(&selection.wire)
-                        })
-                }) {
+            Files(wire) => {
+                picker = self
+                    .picker(node)
+                    .filter(|p| !p.read_only && p.kind == Kind::File);
+                if picker.is_none() {
                     return Verdict::Dropped;
                 }
-                (selection.wire.clone(), true)
+                (wire.clone(), true)
             }
             _ => return Verdict::Dropped,
         };
@@ -845,7 +867,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         match kind {
             Kind::Checkbox | Kind::Switch | Kind::Radio => {}
-            Kind::Select | Kind::Range if text.is_some() => {}
+            Kind::Select | Kind::Range | Kind::Stepper if text.is_some() => {}
             _ => return None,
         }
         let events = self.control_events(id, true);
@@ -892,7 +914,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range => (parse(text?), "a range takes a finite number"),
+            Kind::Range | Kind::Stepper => (parse(text?), "a range takes a finite number"),
             _ => return None,
         };
         let Some((payload, record)) = args else {

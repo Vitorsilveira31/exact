@@ -102,6 +102,10 @@ const AUDIO_REPORTS: bool = cfg!(any(
     exact_audio_reports,
     not(any(exact_core_product, target_os = "android"))
 ));
+const VIDEO_PICTURE: bool = cfg!(any(
+    exact_video_picture,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -128,7 +132,6 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
-pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
     enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
@@ -141,6 +144,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
+pub use sites::{needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -439,6 +443,11 @@ pub fn button_role(plan: &Plan) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether a slider's fill starts at a neutral value.
+pub fn slider_neutral(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -761,6 +770,8 @@ impl Links {
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
+                .or_else(|| metadata(apple && VIDEO_PICTURE
+                    && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
@@ -769,6 +780,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => apple && AUDIO_REPORTS,
+                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

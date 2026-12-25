@@ -320,9 +320,9 @@ const WINDOWS: [&str; 26] = [
 ];
 
 /// The developer's variables that Cargo gets: those that find its programs, its caches or the
-/// network, or that style its output. The release covers files alone, so the provider and its
-/// crates see no other.
-pub(in crate::local) fn variables(
+/// network, or that style its output. The release covers files alone, so the app's crates see no
+/// other.
+pub fn variables(
     all: impl Iterator<Item = (OsString, OsString)>,
     windows: bool,
 ) -> BTreeMap<OsString, OsString> {

@@ -1129,6 +1129,7 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
         let selected = super::select_for_plan(&plan, &config, true);
         let (_, swift) = super::emit_links(&selected);
         assert_eq!(selected.archive_plan.interest, expected);
+        assert!(selected.archive_plan.text_popover);
         for token in [
             "NSInitialToolTipDelay",
             "macHoverDelay: Int? = 475",

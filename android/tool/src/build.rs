@@ -313,7 +313,8 @@ pub(crate) fn link_hello(
     plan: &Path,
     delivery: bool,
 ) -> Result<(PathBuf, String)> {
-    let mut command = staged_hello_command(|| cargo(workspace, sdk), workspace, &sdk.clang, plan)?;
+    let cargo = || cargo(workspace, sdk);
+    let mut command = staged_hello_command(cargo, workspace, &sdk.clang, plan, delivery)?;
     if delivery {
         command
             .env("CC_aarch64_linux_android", &sdk.clang)
@@ -349,18 +350,22 @@ pub(crate) fn only<T>(items: Vec<T>, error: &str) -> Result<T> {
     }
 }
 
+/// The command that links the staged `plan`. An app with `delivery` can receive another plan,
+/// so it keeps the general session even when its own plan is one fixed text.
 pub(crate) fn staged_hello_command(
     cargo: impl Fn() -> Command,
     workspace: &Path,
     clang: &Path,
     plan: &Path,
+    delivery: bool,
 ) -> Result<Command> {
     let bytes = io(fs::read(plan), "read the compiled Hello plan")?;
     let cache = link_cache(cargo())?;
     let cached = link_input(&cache, "hello-plan", &bytes, 0o444)?;
     let plan = exact_plan::Plan::decode(&bytes)
         .map_err(|e| format!("decode the staged Android plan: {e}"))?;
-    let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached)?;
+    let fixed_text = !delivery && crate::plan::is_fixed_text(&plan);
+    let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached, fixed_text)?;
     // Hello uses paged code and generates its registry inside the Cargo build.
     let mut code = exact_core_link::archive_code(&plan);
     code.paged = true;
@@ -462,12 +467,16 @@ pub(crate) fn export_hello(
         .map_err(|error| error.to_string())
 }
 
+/// Settings of the session that reads one fixed text and nothing else.
+pub(crate) const FIXED_TEXT: [&str; 2] = ["--cfg=exact_core_product", "--cfg=exact_text_root"];
+
 pub(crate) fn hello_link_command(
     cargo: impl Fn() -> Command,
     workspace: &Path,
     cache: &Path,
     clang: &Path,
     plan: &Path,
+    fixed_text: bool,
 ) -> Result<Command> {
     #[derive(serde::Deserialize)]
     struct Release {
@@ -519,6 +528,9 @@ pub(crate) fn hello_link_command(
             "-Clink-arg=-Wl,--gc-sections,--icf=all,--pack-dyn-relocs=android+relr,-z,max-page-size={PAGE}"
         ),
     ]);
+    if fixed_text {
+        flags.extend(FIXED_TEXT.map(String::from));
+    }
     let mut command = cargo();
     command
         .env("RUSTC_WRAPPER", wrapper)

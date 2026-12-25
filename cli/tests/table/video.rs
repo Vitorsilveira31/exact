@@ -76,6 +76,8 @@ fn refused(host: &str, options: &[&str]) {
 fn native_video_checks_every_unsupported_binding() {
     let options = [BROWSER, PLAYER].concat();
     for host in ["ios", "macos", "android"] {
+        let mut options = options.clone();
+        options.retain(|option| host == "android" || !option.starts_with("disablepicture"));
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
@@ -84,11 +86,12 @@ fn native_video_checks_every_unsupported_binding() {
 }
 
 #[test]
-fn apple_video_accepts_only_a_fixed_picture_in_picture_opt_out() {
+fn a_video_can_keep_the_system_from_floating_it() {
     for host in ["ios", "macos"] {
-        let out = check(host, &["disablepictureinpicture=true"]);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        refused(host, &["disablepictureinpicture=false"]);
+        for value in ["true", "false", "off"] {
+            let out = check(host, &[&format!("disablepictureinpicture={value}")]);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
     }
 }
 
@@ -118,7 +121,7 @@ fn ios_video_stamp_separates_player_settings_from_host_support() {
         for (option, repair) in [
             ("", None),
             ("disablepictureinpicture=true", None),
-            ("disablepictureinpicture=false", Some("or set it to `true`")),
+            ("disablepictureinpicture=false", None),
             (BROWSER[0], Some("Remove `poster`")),
         ] {
             let video = source.replace(BROWSER[0], option);

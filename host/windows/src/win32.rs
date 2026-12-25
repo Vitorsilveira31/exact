@@ -686,7 +686,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         return 0;
     }
     #[cfg(feature = "web")]
-    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message) {
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message, wparam) {
         return 0;
     }
     #[cfg(feature = "fields")]

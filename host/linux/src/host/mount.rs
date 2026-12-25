@@ -163,6 +163,8 @@ impl<
             replacement: None,
             #[cfg(feature = "pages")]
             asks: Vec::new(),
+            #[cfg(feature = "pages")]
+            entry: Default::default(),
             editor: None,
             blur: None,
             closed: false,

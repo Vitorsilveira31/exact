@@ -10,6 +10,8 @@ pub struct AppleAccess {
     pub background_modes: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub live_activities: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passkey_domain: Option<String>,
 }
 
 #[derive(Debug)]
@@ -269,6 +271,10 @@ pub fn apple_access(
                     .extend(device("calls").ios_modes.iter().copied().map(String::from));
                 continue;
             }
+            passkeys::GRANT => {
+                result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
+                continue;
+            }
             LIVE_ACTIVITIES => {
                 result.live_activities = target == Target::Ios;
                 continue;
@@ -322,7 +328,15 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema, device_schema, location_schema): (
+    (
+        media_schema,
+        notification_schema,
+        browser_schema,
+        device_schema,
+        location_schema,
+        passkeys_schema,
+    ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -376,10 +390,13 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (device::PACKAGE_ID | location::PACKAGE_ID) = provider_interface(id) {
+    } else if let package @ (device::PACKAGE_ID | location::PACKAGE_ID | passkeys::PACKAGE_ID) =
+        provider_interface(id)
+    {
         let schema = match package {
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
-            _ => location_provider(plan, id, location_schema()),
+            location::PACKAGE_ID => location_provider(plan, id, location_schema()),
+            _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];
         let folder = root.join("modules/packages").join(name);
@@ -489,8 +506,13 @@ pub fn apple_provider(
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
         let package = &schema.package_id;
-        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
-        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // An update can change neither: the binary holds the purposes and the domain.
+        let fixed = match &access.passkey_domain {
+            Some(domain) => serde_json::to_vec(domain),
+            None => serde_json::to_vec(&access.purposes),
+        }
+        .map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&fixed));
         // Pin files separately so an update can drop a slice and its sources.
         for file in &sources {
             let name = file

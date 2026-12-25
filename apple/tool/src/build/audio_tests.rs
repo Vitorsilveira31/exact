@@ -252,7 +252,7 @@ fn fast_seek_moves_an_audio_and_a_video() {
 }
 
 #[test]
-fn a_resident_host_refuses_to_move_a_video_or_report_its_playback() {
+fn a_resident_host_refuses_to_move_or_float_a_video_or_report_its_playback() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -268,6 +268,11 @@ fn a_resident_host_refuses_to_move_a_video_or_report_its_playback() {
             "pause=back",
             "to receive playback events from a video",
         ),
+        (
+            "exitPictureInPicture()",
+            "",
+            "to float a video above other apps",
+        ),
         ("paused = false", "", ""),
     ] {
         let text = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
@@ -277,6 +282,79 @@ fn a_resident_host_refuses_to_move_a_video_or_report_its_playback() {
         let error = result.err().map(|error| error.to_string());
         assert_eq!(error.is_some(), !refusal.is_empty(), "{error:?}");
         assert!(error.is_none_or(|e| e.contains(refusal)), "{refusal}");
+    }
+}
+
+#[test]
+fn a_video_floats_with_the_audio_mode_and_only_then_links_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = serde_json::json!({"id":"org.exact.film","name":"Film"});
+    let plain = serde_json::json!({ "app": id });
+    let audio = serde_json::json!({"app":id,"host":{"ios":{"backgroundModes":["audio"]}}});
+    let check = |manifest: &serde_json::Value, command: &str, video: &str| {
+        let plan = contract::compile(&format!("component App\n  state off = true\n  action go\n    {command}\n  action entered\n    off = true\n  view\n    column\n      {video}\n      button \"Go\" press=go\n")).unwrap();
+        fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+        crate::admit_ios_plan(&plan, dir.path(), false).map_err(|errors| {
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            format!("{:?}: {}", errors[0].key, errors[0].message)
+        })?;
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, manifest, true).unwrap();
+        let (mut sources, mut plist) = (Vec::new(), Default::default());
+        swift_link::select_opt_in_hosts(&plan, dir.path(), false, false, false, &mut sources, &own)
+            .unwrap();
+        own.apply_plist(&mut plist);
+        let picture = own.config.playback.picture;
+        let linked = sources
+            .iter()
+            .any(|s| s.ends_with("video/VideoPicture.swift"));
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let engine = args.iter().any(|a| a.contains("exact_video_picture"));
+        assert_eq!([linked, engine], [picture; 2]);
+        assert_eq!(!plist.background_modes.is_empty(), picture);
+        Ok::<bool, String>(picture)
+    };
+    let video = r#"video "clip.mp4" id="clip""#;
+    let request = r#"requestPictureInPicture("clip")"#;
+    let entered = format!("{video} enterpictureinpicture=entered");
+    for (command, leaf) in [
+        (request, video),
+        ("exitPictureInPicture()", video),
+        ("off = false", &entered),
+    ] {
+        assert_eq!(check(&audio, command, leaf), Ok(true), "{command}");
+        let refused = check(&plain, command, leaf).unwrap_err();
+        assert!(
+            refused.contains("host.ios.backgroundModes")
+                && refused.contains(r#""backgroundModes": ["audio"]"#),
+            "{refused}"
+        );
+    }
+    for (attributes, button) in [
+        ("controls=true", true),
+        ("controls=true disablepictureinpicture=false", true),
+        ("controls=true disablepictureinpicture=off", true),
+    ] {
+        let leaf = format!("{video} {attributes}");
+        assert_eq!(check(&audio, "off = false", &leaf), Ok(button));
+        assert_eq!(check(&plain, "off = false", &leaf), Ok(false));
+    }
+    let silent = format!("{video} controls=true disablepictureinpicture=true");
+    assert_eq!(check(&plain, "off = false", &silent), Ok(false));
+    assert!(check(&audio, "off = false", &silent).is_err());
+    let window = r#"requestPictureInPicture("clip", presentation="window")"#;
+    for (command, leaf, repair) in [
+        (request, r#"text "Film""#, "the id of a video"),
+        (window, video, "Remove the image window options"),
+        (
+            "off = false",
+            r#"image "a.png" enterpictureinpicture=entered"#,
+            "handlers.picture-target",
+        ),
+    ] {
+        let refused = check(&audio, command, leaf).unwrap_err();
+        assert!(refused.contains(repair), "{refused}");
     }
 }
 

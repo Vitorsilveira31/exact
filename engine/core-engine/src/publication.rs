@@ -1157,7 +1157,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let fields = {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
-            if kind == Kind::Range {
+            if matches!(kind, Kind::Range | Kind::Stepper) {
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
                 if let Some(text) = carried_ref

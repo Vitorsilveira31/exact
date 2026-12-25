@@ -212,7 +212,7 @@ impl Navigation {
         let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
-                format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
+                format!("navigationBar `{mode}` is unknown; use auto, none, transparent, clear or opaque")
             })?;
             let back = owned(StringProperty::NavigationBack)?;
             Some(NavRoute {

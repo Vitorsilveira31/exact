@@ -1,7 +1,11 @@
 //! Read the receipts of two standalone bakes without starting a session.
 mod support;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const BEFORE: &str = "component App\n  view\n    text \"Before\"\n";
 const AFTER: &str = "component App\n  view\n    text \"After\"\n";
@@ -132,14 +136,14 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
             "the edit reached no artifact"
         );
 
-        let sidecar = fs::read_dir(&scratch.0)
+        let sidecar = fs::read_dir(scratch.0.join(".exact/web-builds"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .find(|path| {
                 path.file_name()
                     .unwrap()
                     .to_string_lossy()
-                    .contains("exact-build")
+                    .starts_with(".exact-build-")
                     && serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["build"]
                         ["target"]
                         .as_str()
@@ -240,13 +244,20 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
     accepts(&why(&app, &out)).unwrap();
     assert_ne!(snapshot(&out), old, "the edit reached no artifact");
     let records = || {
-        let entries = fs::read_dir(&scratch.0).unwrap();
-        let mut hidden = entries
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.file_name().unwrap().as_encoded_bytes()[0] == b'.');
-        let record = hidden.next().unwrap();
-        assert_eq!(hidden.next(), None, "a replaced build left files behind");
-        record
+        let hidden = |dir: &Path| {
+            let entries = fs::read_dir(dir).unwrap();
+            let paths = entries.map(|entry| entry.unwrap().path());
+            let hidden = |path: &PathBuf| path.file_name().unwrap().as_encoded_bytes()[0] == b'.';
+            paths.filter(hidden).collect::<Vec<_>>()
+        };
+        let kept = scratch.0.join(".exact");
+        assert_eq!(hidden(&scratch.0), [kept.clone()], "a build left files");
+        let mut records = hidden(&kept.join("web-builds"));
+        records.retain(|path| !path.ends_with(".gitignore"));
+        let [record] = &records[..] else {
+            panic!("a replaced build left its record: {records:?}");
+        };
+        record.clone()
     };
     // An upgraded toolchain still replaces its predecessor's output. Earlier ones recorded
     // absolute paths and the source text.
@@ -256,6 +267,10 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
     record["build"]["target"] = out.canonicalize().unwrap().to_str().into();
     record["inputs"]["app.contract"] = serde_json::json!({"text": AFTER});
     fs::write(records(), serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    // Earlier ones also wrote the record beside the output. A rebuild removes it.
+    let record = records();
+    fs::rename(&record, scratch.0.join(record.file_name().unwrap())).unwrap();
     assert!(bake(&app, &out, &[]).status.success());
     records();
 

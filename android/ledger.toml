@@ -1,26 +1,29 @@
 # Release APK bytes on arm64. Entry sizes are their stored ZIP payloads.
 # Signature is the APK signing block. ZIP overhead includes alignment and directory records.
-# Each ceiling rounds the measured part independently to a multiple of 4096 bytes.
-# Hello uses the shared size profile, relr dynamic relocation packing, and a size-built Android standard library, meeting the 4613734 byte native library target.
-# The scene catalogue export adds 80 library bytes and uses 80 fewer alignment bytes.
+# The hourly test compares an APK with its measured row. A library may differ from it by less than 1024
+# bytes (LLP 1172.006 E9), and every other part equals it. Up to 16384 bytes put a library on its page and
+# up to 4095 align the signing block after it, so the test computes the APK and the ZIP overhead that
+# follow from the library's size. A build is held by the ceilings, which are multiples of 4096 bytes.
+# Hello links the session of one fixed text, with the shared size profile, relr relocation packing and
+# a standard library built for size.
 
 [hello.measured]
-apk = 1208666
-library = 1186400
+apk = 807258
+library = 782488
 dex = 892
 resources = 1231
 plan = 257
 signature = 4096
-zip_overhead = 15790
+zip_overhead = 18294
 
 [hello.ceiling]
-apk = 1462272
-library = 1437696
+apk = 811008
+library = 786432
 dex = 4096
 resources = 4096
 plan = 4096
 signature = 4096
-zip_overhead = 16384
+zip_overhead = 20480
 
 [reference.measured]
 apk = 8396
@@ -47,19 +50,19 @@ zip_overhead = 4096
 # plain Hello's ceiling.
 
 [hello_delivery.measured]
-apk = 1810844
-library = 1786344
-dex = 5236
+apk = 1585564
+library = 1563848
+dex = 5672
 resources = 1231
-plan = 1625
+plan = 1440
 signature = 4096
-zip_overhead = 12312
+zip_overhead = 9277
 
 [hello_delivery.ceiling]
-apk = 1822720
-library = 1789952
+apk = 1597440
+library = 1568768
 dex = 8192
 resources = 4096
 plan = 12288
 signature = 4096
-zip_overhead = 16384
+zip_overhead = 20480

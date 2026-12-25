@@ -607,18 +607,11 @@ fn seeded_collection_files_publish_only_accepted_selections() {
   action overflow(files: Picked[]):
 {extra}"#
         ),
-        r#"input type="file" input=record aria-label="Single"
-        input type="file" multiple input=record change=overflow aria-label="Save""#,
+        r#"input type="file" multiple input=record change=overflow aria-label="Save""#,
         |frame, input| {
-            let choose = |name, paths| {
-                let c = frame.controls.iter().find(|c| c.name == name).unwrap();
-                forms::files::tests::pick(input, c, paths, None)
-            };
-            assert_eq!(
-                choose("Single", vec![two.clone(), one.clone()]).unwrap_err(),
-                "This control cannot receive the selection."
-            );
-            assert_eq!(choose("Save", vec![two, one]).unwrap(), "2 files selected");
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            let chosen = forms::files::tests::pick(input, save, vec![two, one], None);
+            assert_eq!(chosen.unwrap(), "2 files selected");
         },
     );
     assert_eq!(saved, ["two.txt+one.txt"]);

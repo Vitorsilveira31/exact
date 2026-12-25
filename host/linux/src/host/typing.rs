@@ -486,7 +486,7 @@ impl<
     /// Tab: the focus moves to the next stop in the page's order, or with `back` to the
     /// one before, and from the last around to the first. From a focus that is no stop it
     /// goes on from that node's place in the page.
-    fn tab(&mut self, back: bool) {
+    pub(super) fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
         let place = |node: u32| order.iter().position(|&other| other == node);
         let mut stops: Vec<(usize, u32)> = self
@@ -504,6 +504,12 @@ impl<
         };
         if let Some(&(_, next)) = next {
             self.focus_by_key(next);
+            #[cfg(feature = "pages")]
+            self.focus_moved(if back {
+                super::pages::At::End
+            } else {
+                super::pages::At::Start
+            });
         }
     }
 

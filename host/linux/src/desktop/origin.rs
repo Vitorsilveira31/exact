@@ -640,16 +640,8 @@ impl Display {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
-        let Some(file) = engine.engine().picker(target.node).and_then(|p| p.file) else {
-            return Ok(false);
-        };
-        let selection = exact_engine_api::FileSelection {
-            accept: file.accept,
-            multiple: file.multiple,
-            wire: wire.to_owned(),
-        };
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(Box::new(selection)))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();

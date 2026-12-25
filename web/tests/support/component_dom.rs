@@ -72,6 +72,8 @@ class Elem {
   }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === root && !root.detached; }
   closest() { return null; }
+  addEventListener(type, f) { ((this.listeners ??= {})[type] ??= []).push(f); }
+  emit(type) { for (const f of this.listeners?.[type] || []) f({ ...ev(), type, target: this }); }
   replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n); }
 }
 const root = new Elem('div');

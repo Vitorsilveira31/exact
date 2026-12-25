@@ -17,6 +17,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
         HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
+        HostCommand::FloatVideo(Some(8)),
+        HostCommand::FloatVideo(None),
         HostCommand::Blur,
         HostCommand::BlurBeforeModal(14),
     ];
@@ -39,6 +41,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (80, 8),
         (81, 0x9999_999a),
         (82, 0x3ff1_9999),
+        (84, 8),
+        (85, 0),
         (3, 0),
         (3, 14),
     ]));

@@ -258,7 +258,8 @@ fn multicol_exemptions_follow_the_winning_count_and_width() {
 fn twenty_lower_warnings_before_it_do_not_crowd_it_out() {
     let images = "      image \"symbol:sf/plus\"\n".repeat(21);
     let src = format!("component App\n  view\n    column\n{images}      view align-items=\"center\"\n        text \"a\"\n");
-    let ids: Vec<String> = warned(&src).into_iter().map(|(id, _)| id).collect();
+    let mut ids: Vec<String> = warned(&src).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids.pop().as_deref(), Some("lower-more-warnings"));
     assert_eq!(ids.len(), contract_lower::MAX_WARNINGS, "{ids:?}");
     assert_eq!(ids[0], ID, "{ids:?}");
     assert!(

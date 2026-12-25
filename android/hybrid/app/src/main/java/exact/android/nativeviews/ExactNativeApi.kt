@@ -656,6 +656,9 @@ class ExactNativeEvents internal constructor(
         const val WIRE_LOAD = 21
         const val WIRE_MESSAGE = 22
         const val WIRE_SUBMIT = 23
+
+        /** What a view sends on its own, also while another page covers it. */
+        val REPORTS = WIRE_LOAD..WIRE_MESSAGE
     }
 }
 

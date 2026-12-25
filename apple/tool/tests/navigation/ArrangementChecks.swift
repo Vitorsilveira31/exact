@@ -129,17 +129,38 @@ struct ArrangementChecks {
     custom.restorationBehavior = .atScrollEdge
     item.navigationBarMinimization = custom
     page.setContentScrollView(primary, for: .top)
+    var saved: Int?
     for (mode, adjusts) in [("disabled", false), ("enabled", true)] {
       let data = Data(
         #"{"bar-minimization":"on-scroll-down","safe-area-adjustment":"\#(mode)"}"#.utf8)
       let options = try! JSONDecoder().decode(ArrangementSettings.self, from: data)
-      options.apply(to: item)
+      options.apply(to: item, restoration: &saved)
       let native = item.navigationBarMinimization
       precondition(native.minimizationBehavior == .onScrollDown)
       precondition(native.safeAreaAdjustment == (adjusts ? .enabled : .disabled))
       precondition(native.restorationBehavior == .atScrollEdge)
       precondition(page.contentScrollView(for: .top) === primary)
       precondition(item.largeTitleDisplayMode == .never)
+    }
+    for own in [UIBarMinimizationRestorationBehavior.automatic, .atScrollEdge] {
+      custom.restorationBehavior = own
+      item.navigationBarMinimization = custom
+      for (words, expected) in [
+        ("on-scroll-down at-scroll-edge", UIBarMinimizationRestorationBehavior.atScrollEdge),
+        ("on-scroll-down", own),
+        ("on-scroll-down at-scroll-edge", .atScrollEdge),
+      ] {
+        let options = ArrangementSettings(minimization: words)
+        // A later change of the page must not take the replaced setting for the item's own.
+        for _ in 0..<2 { options.apply(to: item, restoration: &saved) }
+        let native = item.navigationBarMinimization
+        precondition(native.minimizationBehavior == .onScrollDown, "\(words) lost its first word")
+        precondition(native.restorationBehavior == expected, "\(words) over \(own)")
+      }
+      // What a page applies when it stops using the hatch.
+      ArrangementSettings().apply(to: item, restoration: &saved)
+      precondition(
+        item.navigationBarMinimization.restorationBehavior == own, "no settings over \(own)")
     }
 
     // A retained arrangement controller joins UIKit's animation; initial and reparented mounts snap.

@@ -20,13 +20,14 @@ fn only_a_collection_on_the_device_gets_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 6] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 7] = [
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
         (|p| p.mac_focus = true, "exact_mac_focus"),
         (|p| p.mac_characters = true, "exact_mac_characters"),
         (|p| p.select_control = true, "exact_select_control"),
         (|p| p.list_selection = true, "exact_list_selection"),
+        (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
     for (select, flag) in parts {
         let mut plan = CoreArchivePlan {
@@ -85,6 +86,7 @@ fn origin_archive_matches_the_swift_readers() {
             list_selection: false,
             code: Default::default(),
             localized: false,
+            bundle_version: false,
             system_spacing: false,
         };
         let native = press_detail || context_events;

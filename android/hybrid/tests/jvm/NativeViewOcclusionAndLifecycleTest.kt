@@ -5,6 +5,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
@@ -71,6 +72,57 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testCanvasHitTestTinyScaleAndZeroWidthNativeView()
         testHiddenBindingAccessibilityModeStaysHidden()
         testWheelReachesCanvasOnlyWhenViewLeavesIt()
+        testCoveredViewReportsAndTakesNoInput()
+    }
+
+    private fun testCoveredViewReportsAndTakesNoInput() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        root.addView(canvas)
+        val scene = SceneState()
+        val page = addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(2))
+        val view = addNode(scene, 2, parentId = 1, kind = KIND_NATIVE_VIEW, h = 80f)
+        scene.roots = intArrayOf(1)
+        scene.nativeViewIds = hashSetOf(2)
+        val sent = ArrayList<Int>()
+        lateinit var events: ExactNativeEvents
+        val module = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() })
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, kind, _ -> sent.add(kind) },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf("tile" to ExactNativeFactory { _, _, sender ->
+                        events = sender
+                        object : ExactNativeInstance(sender) {
+                            override val view = View(ctx)
+                            override fun setProps(props: Map<String, String>) {}
+                        }
+                    })
+                }
+            },
+            moduleContext = module,
+        )
+        host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, listOf(Triple(2, "tile", "{}"))), deltaWhole = true)
+        host.sync(failClosed = true)
+        fun sentWith(pageFlags: Int, viewFlags: Int): List<Int> {
+            page.flags = pageFlags
+            view.flags = viewFlags
+            scene.nativeViewLayoutSeq++
+            host.sync()
+            sent.clear()
+            events.press()
+            events.change("x")
+            events.load()
+            events.message("x")
+            return sent.toList()
+        }
+        val reports = listOf(ExactNativeEvents.WIRE_LOAD, ExactNativeEvents.WIRE_MESSAGE)
+        requireEquals(4, sentWith(0, 0).size, "a shown view sends everything")
+        requireEquals(reports, sentWith(FLAG_COVERED, 0), "a covered view sends its reports")
+        requireEquals(emptyList<Int>(), sentWith(FLAG_COVERED, FLAG_DISABLED), "a disabled view sends nothing")
+        host.onDestroy()
     }
 
     private fun testWheelReachesCanvasOnlyWhenViewLeavesIt() {

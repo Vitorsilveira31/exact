@@ -1042,7 +1042,7 @@ fn android_plan(app: &std::path::Path) -> exact_plan::Plan {
     compile.compiled.0.unwrap().0
 }
 
-pub(crate) fn stage_package(app: &std::path::Path, out: &std::path::Path) {
+fn stage_package(app: &std::path::Path, out: &std::path::Path) {
     stage_android_native_views(&android_plan(app), app, out).unwrap();
 }
 

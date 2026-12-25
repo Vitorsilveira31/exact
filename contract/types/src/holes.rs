@@ -798,7 +798,14 @@ impl<'a> HoleWalker<'a, '_> {
         }
         if matches!(
             attr,
-            "min" | "max" | "step" | "tabindex" | "columns" | "rows" | "line-clamp"
+            "min"
+                | "max"
+                | "step"
+                | "-exact-neutral-value"
+                | "tabindex"
+                | "columns"
+                | "rows"
+                | "line-clamp"
         ) || (attr == "value" && matches!(tag, "meter" | "progress"))
         {
             return Expected::Ty(Ty::Number);

@@ -236,13 +236,13 @@ component App:
   view:
     column:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
-      input(type="checkbox", checked=on, change=setOn, aria-label="On")
+      input(type="checkbox", switch, checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
-idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search keyboard menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
+idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper gradients menu search keyboard menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

@@ -6,10 +6,12 @@
 //! The number is the type checker's: a string (`${name} votes`) is never
 //! named, nor anything it cannot type. A template under a choice made on
 //! the count (`n == 1 ? … : …`, `if n == 1` in a view or an action) is the
-//! author's choice already; a unit's abbreviation (`lbs`, `mins`) is the
-//! same for one, and `%` is no word. Counts after `of` (`${done} of
-//! ${total} cards`) are checked too, since the total can be 1.
+//! author's choice already, and under `if n > 12` the count `n` is never one.
+//! A unit's abbreviation (`lbs`, `mins`) is the same for one, and `%` is no
+//! word. Counts after `of` (`${done} of ${total} cards`) are checked too,
+//! since the total can be 1.
 
+use super::screens::same;
 use crate::LowerError;
 use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
@@ -136,7 +138,22 @@ fn on_one(cond: &Expr) -> bool {
                 || (matches!(op, BinOp::Gt | BinOp::Le) && is(a, 2.0))
         }
         Expr::Unary(UnOp::Not, inner, _) | Expr::Typed(inner, _, _) => on_one(inner),
+        Expr::Let { body, .. } => on_one(body),
         _ => false,
+    }
+}
+
+/// The counts that are more than one where `cond` holds: `n` for `n > 12` and `12 <= n`.
+fn past_one(cond: &Expr) -> Vec<Expr> {
+    let (count, least, limit) = match cond {
+        Expr::Binary(BinOp::And, a, b, _) => return [past_one(a), past_one(b)].concat(),
+        Expr::Binary(BinOp::Gt, n, k, _) | Expr::Binary(BinOp::Lt, k, n, _) => (n, k, 1.0),
+        Expr::Binary(BinOp::Ge, n, k, _) | Expr::Binary(BinOp::Le, k, n, _) => (n, k, 2.0),
+        _ => return Vec::new(),
+    };
+    match &**least {
+        Expr::Number(least, _) if *least >= limit => vec![(**count).clone()],
+        _ => Vec::new(),
     }
 }
 
@@ -144,10 +161,20 @@ struct Counts<'a> {
     shapes: &'a Shapes,
     /// A component used twice is inlined twice: one line for its source.
     seen: BTreeSet<(u32, u32, u32, u32)>,
+    /// The counts that the conditions around this place hold above one.
+    past: Vec<Expr>,
     out: Vec<LowerError>,
 }
 
 impl Counts<'_> {
+    /// Visit what `cond` holds for.
+    fn under(&mut self, cond: &Expr, visit: impl FnOnce(&mut Self)) {
+        let outside = self.past.len();
+        self.past.extend(past_one(cond));
+        visit(self);
+        self.past.truncate(outside);
+    }
+
     fn number(&self, e: &Expr, scope: &Scope) -> bool {
         matches!(infer(e, scope, self.shapes), Ok(Ty::Number))
     }
@@ -158,6 +185,10 @@ impl Counts<'_> {
                 continue;
             };
             if let Some(TemplatePart::Text(before)) = i.checked_sub(1).map(|i| &parts[i]) {
+                // In `${wide} × ${tall} patches` the noun counts the product.
+                if i > 1 && ["×", "x", "by"].contains(&before.trim()) {
+                    continue;
+                }
                 let word = before.split_whitespace().last().unwrap_or_default();
                 if LABELS.contains(&word) || next(x) && word.starts_with(char::is_uppercase) {
                     continue;
@@ -166,7 +197,8 @@ impl Counts<'_> {
             let Some((many, one)) = plural_after(text) else {
                 continue;
             };
-            if !self.number(x, scope)
+            if self.past.iter().any(|count| same(count, x))
+                || !self.number(x, scope)
                 || !self
                     .seen
                     .insert((span.source_id, span.line, span.col, span.end_col))
@@ -178,7 +210,10 @@ impl Counts<'_> {
                 message: format!(
                     "this count reads \"1 {many}\" when it is 1: choose the noun by the number, `${{n}} ${{n == 1 ? \"{one}\" : \"{many}\"}}` with the count as `n`, or a `fn` that words every count (`contract vocab plural`)"
                 ),
-                span: x.span(),
+                // An argument put in its place keeps the span of where it was passed.
+                span: Some(x.span())
+                    .filter(|at| (at.source_id, at.line) == (span.source_id, span.line))
+                    .unwrap_or(span),
             });
         }
     }
@@ -199,7 +234,7 @@ impl Counts<'_> {
             Expr::Ternary(cond, yes, no, _) => {
                 self.expr(cond, scope, chosen);
                 let chosen = chosen || on_one(cond);
-                self.expr(yes, scope, chosen);
+                self.under(cond, |counts| counts.expr(yes, scope, chosen));
                 self.expr(no, scope, chosen);
             }
             Expr::Match {
@@ -268,7 +303,7 @@ impl Counts<'_> {
                 } => {
                     self.expr(cond, scope, chosen);
                     let chosen = chosen || on_one(cond);
-                    self.nodes(then, scope, chosen);
+                    self.under(cond, |counts| counts.nodes(then, scope, chosen));
                     self.nodes(otherwise, scope, chosen);
                 }
                 Node::Each {
@@ -394,7 +429,7 @@ impl Counts<'_> {
                 } => {
                     self.expr(cond, &scope, chosen);
                     let chosen = chosen || on_one(cond);
-                    self.stmts(then, &scope, chosen);
+                    self.under(cond, |counts| counts.stmts(then, &scope, chosen));
                     self.stmts(otherwise, &scope, chosen);
                 }
                 Stmt::Match {
@@ -464,6 +499,7 @@ pub(super) fn count_plural(checked: &Checked<'_>) -> Vec<LowerError> {
     let mut counts = Counts {
         shapes,
         seen: BTreeSet::new(),
+        past: Vec::new(),
         out: Vec::new(),
     };
     let scope = checked.types.component_scope(root, types);

@@ -574,6 +574,9 @@ impl<
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {
         let field = self.focus.filter(|&focus| self.editable(focus));
         let ring = self.focus.filter(|_| self.ring).or(field);
+        // The document in an `iframe` shows where the keyboard is.
+        #[cfg(feature = "pages")]
+        let ring = ring.filter(|&node| self.kind(node) != Some(Kind::WebView));
         (ring, field.filter(|_| self.keys == Keys::Keyboard))
     }
 

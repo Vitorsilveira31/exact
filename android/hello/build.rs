@@ -4,11 +4,14 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if env::var("CARGO_CFG_TARGET_OS")? != "android" {
+    println!("cargo::rustc-check-cfg=cfg(exact_core_product, exact_text_root)");
+    println!("cargo::rerun-if-env-changed=EXACT_ANDROID_PLAN");
+    let file = env::var_os("EXACT_ANDROID_PLAN");
+    // Only the test of the fixed text's session supplies a plan on another system.
+    if env::var("CARGO_CFG_TARGET_OS")? != "android" && file.is_none() {
         return Ok(());
     }
-    println!("cargo::rerun-if-env-changed=EXACT_ANDROID_PLAN");
-    let file = env::var_os("EXACT_ANDROID_PLAN").ok_or("build Hello with exact-android-tool")?;
+    let file = file.ok_or("build Hello with exact-android-tool")?;
     // Cargo reruns for a missing input. A source file cannot contain this path.
     let name = file.to_str().filter(|s| !s.contains(['\n', '\r']));
     let watched = name.unwrap_or("build.rs/unwatchable-plan");

@@ -30,15 +30,83 @@ pub struct Termination {
 /// The places one cause leaves open, and what an edit can do about it.
 struct Open<'a> {
     editable: bool,
-    /// The warning at each file, line, column and site.
-    places: BTreeMap<(String, u32, u32, String), &'a CompileError>,
+    /// The warning at each site, file, line and column.
+    places: BTreeMap<PlaceKey, &'a CompileError>,
     advice: Vec<&'static str>,
     /// Where it takes the fewest rows to pass the limit.
     stop: Option<&'a Stop>,
+    /// Other inputs without a limit, each at some of these places and at no other.
+    also: Vec<&'a str>,
 }
 
-/// One warning for the findings over the limit that repeat the same derive, in full at the
-/// worst place. The other places follow with how many times the limit each takes.
+/// How many places, or other inputs, a warning names. An edit is most often at the first.
+const PLACES: usize = 6;
+
+/// A place in the order an author looks: first whether its line is unknown and whether it is
+/// in the view, without a name to look for. Then its file, line, column and site.
+type PlaceKey = ((bool, bool), String, u32, u32, String);
+
+/// Add the edits of `more` that `advice` lacks. Of two that differ in a length, the shorter
+/// one holds at every place.
+fn add_advice(advice: &mut Vec<&'static str>, more: &[&'static str]) {
+    let words = |edit: &str| edit.replace(|c: char| c.is_ascii_digit(), "");
+    let length = |edit: &str| -> Option<u64> {
+        let ends = edit.rsplit_once("(0, ")?.1;
+        ends.split_once(')')?.0.parse().ok()
+    };
+    for &edit in more {
+        match advice.iter_mut().find(|known| words(known) == words(edit)) {
+            Some(known) if length(edit) < length(known) => *known = edit,
+            Some(_) => {}
+            None => advice.push(edit),
+        }
+    }
+}
+
+/// The first `shown` of `all`, and how many more there are.
+fn the_first(mut all: Vec<String>, shown: usize) -> String {
+    let more = all.len().saturating_sub(shown);
+    all.truncate(shown);
+    if more > 0 {
+        all.push(format!("and {more} more"));
+    }
+    all.join(", ")
+}
+
+/// Put each input under one that has no limit at the same places and more, if there is one:
+/// until that one is capped, each of those places keeps a warning.
+fn join<'a>(open: Vec<(&'a str, Open<'a>)>) -> Vec<(&'a str, Open<'a>)> {
+    let size = |i: usize| (open[i].1.places.len(), std::cmp::Reverse(i));
+    let under: Vec<Option<usize>> = (0..open.len())
+        .map(|i| {
+            let (_, inner) = &open[i];
+            (0..open.len())
+                .filter(|&j| {
+                    let (_, outer) = &open[j];
+                    size(j) > size(i)
+                        && inner.editable
+                        && outer.editable
+                        && inner.places.keys().all(|p| outer.places.contains_key(p))
+                })
+                .max_by_key(|&j| size(j))
+        })
+        .collect();
+    let mut kept: Vec<Option<(&str, Open<'_>)>> = open.into_iter().map(Some).collect();
+    for (i, outer) in under.into_iter().enumerate() {
+        let Some(outer) = outer else { continue };
+        let Some((name, inner)) = kept[i].take() else {
+            continue;
+        };
+        if let Some((_, outer)) = &mut kept[outer] {
+            outer.also.push(name);
+            add_advice(&mut outer.advice, &inner.advice);
+        }
+    }
+    kept.into_iter().flatten().collect()
+}
+
+/// One warning for the findings over the limit that repeat the same derive and need the same
+/// edit, in full at the worst place. The other places follow with how many times the limit each takes.
 fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<CompileError> {
     let times = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.times);
     let mut over: Vec<_> = findings.iter().filter(|f| times(f).is_some()).collect();
@@ -47,7 +115,14 @@ fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<Co
     let mut groups: Vec<(&Finding<_>, Vec<String>)> = Vec::new();
     for finding in over {
         let derive = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.repeated.clone());
-        let known = (groups.iter_mut()).find(|(first, _)| derive(first) == derive(finding));
+        // What an edit does there, whatever the length it gives.
+        let edit = |f: &Finding<CompileError>| -> String {
+            let (_, edit) = f.error.message.split_once("65,536.").unwrap_or_default();
+            edit.chars().filter(|c| !c.is_ascii_digit()).collect()
+        };
+        let same =
+            |first: &Finding<_>| derive(first) == derive(finding) && edit(first) == edit(finding);
+        let known = (groups.iter_mut()).find(|(first, _)| same(first));
         let Some((_, others)) = known else {
             groups.push((finding, Vec::new()));
             continue;
@@ -60,7 +135,7 @@ fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<Co
     let message = |(first, others): (&Finding<CompileError>, Vec<String>)| {
         let mut error = first.error.clone();
         if !others.is_empty() {
-            let others = others.join(", ");
+            let others = the_first(others, PLACES);
             error.message += &format!(" Also over the limit: {others}.");
         }
         error
@@ -143,7 +218,7 @@ impl Termination {
                 let index = open.iter().position(|(input, _)| *input == cause.input);
                 let index = index.unwrap_or_else(|| {
                     let editable = cause.editable;
-                    let (places, advice, stop) = Default::default();
+                    let (places, advice, stop, also) = Default::default();
                     open.push((
                         &cause.input,
                         Open {
@@ -151,14 +226,17 @@ impl Termination {
                             places,
                             advice,
                             stop,
+                            also,
                         },
                     ));
                     open.len() - 1
                 });
                 let entry = &mut open[index].1;
+                let site = finding.site.clone();
+                let unnamed = site.starts_with("render") || site.starts_with("handler");
                 entry
                     .places
-                    .insert((file.clone(), line, col, finding.site.clone()), error);
+                    .insert(((line == 0, unnamed), file.clone(), line, col, site), error);
                 let rows = |stop: &Stop| stop.rows.unwrap_or(u64::MAX);
                 if let Some(stop) = &finding.stop {
                     if entry.stop.is_none_or(|known| rows(stop) < rows(known)) {
@@ -166,38 +244,32 @@ impl Termination {
                     }
                 }
                 if own || entry.advice.is_empty() {
-                    for advice in &cause.advice {
-                        if !entry.advice.contains(advice) {
-                            entry.advice.push(advice);
-                        }
-                    }
+                    add_advice(&mut entry.advice, &cause.advice);
                 }
             }
         }
         open.sort_by_key(|(_, open)| !open.editable);
-        let grouped = open.into_iter().map(|(input, open)| {
+        let grouped = join(open).into_iter().map(|(input, open)| {
             // Nothing is to be done at each place of a cause that no edit bounds.
-            let shown = if open.editable { usize::MAX } else { 3 };
-            let mut places: Vec<_> = open
-                .places
-                .keys()
-                .take(shown)
-                .map(|(file, line, col, site)| format!("{} {site}", place(file, *line, *col)))
+            let shown = if open.editable { PLACES } else { 3 };
+            let places = (open.places.keys())
+                .map(|(_, file, line, col, site)| format!("{} {site}", place(file, *line, *col)))
                 .collect();
-            if let Some(more) = open.places.len().checked_sub(shown).filter(|n| *n > 0) {
-                places.push(format!("{more} more"));
-            }
             let count = match open.places.len() {
                 1 => String::new(),
                 n => format!("{n} places: "),
             };
             let stop = open.stop.map(|stop| format!("{} ", stop.sentence));
-            let message = format!(
+            let mut message = format!(
                 "{}{input}: nothing limits the resulting rows or list steps at {count}{}.{}",
                 stop.unwrap_or_default(),
-                places.join(", "),
+                the_first(places, shown),
                 open.advice.concat()
             );
+            if !open.also.is_empty() {
+                let also = the_first(open.also.iter().map(|s| s.to_string()).collect(), PLACES);
+                message += &format!(" These have no limit there either: {also}.");
+            }
             CompileError {
                 message,
                 ..(*open.places.values().next().unwrap()).clone()
@@ -448,6 +520,27 @@ pub(super) fn compile_file_warned(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn advice_that_differs_in_a_length_is_given_once_with_the_length_that_always_holds() {
+        let mut advice = vec![" Split `text.slice(0, 1024)`."];
+        let more = [
+            " Split `text.slice(0, 64)`.",
+            " Split `text.slice(0, 256)`.",
+            " Cap it with `items.slice(0, 100)`.",
+        ];
+        add_advice(&mut advice, &more);
+        assert_eq!(advice, [more[0], more[2]]);
+    }
+
+    #[test]
+    fn a_long_list_of_places_says_how_many_it_leaves_out() {
+        let places = || ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(the_first(places(), 2), "a, b, and 1 more");
+        assert_eq!(the_first(places(), 3), "a, b, c");
+    }
+
     #[test]
     fn warning_placement_retries_without_attribute_programs() {
         let source = r#"component App

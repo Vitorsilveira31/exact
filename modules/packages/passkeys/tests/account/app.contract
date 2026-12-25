@@ -1,0 +1,59 @@
+use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+
+type Challenge = { options: string }
+
+type Session = { name: string }
+
+source registration() -> Challenge:
+  url "https://example.org/passkeys/new"
+
+source signInOptions() -> Challenge:
+  url "https://example.org/passkeys/options"
+
+source register(credential: string) -> Session:
+  url "https://example.org/passkeys"
+  method "POST"
+  body json
+
+source signIn(credential: string) -> Session:
+  url "https://example.org/session"
+  method "POST"
+  body json
+
+component App:
+  resource fresh = registration() as shape Challenge else empty()
+  resource known = signInOptions() as shape Challenge else empty()
+  mutation available as shape bool
+  mutation made as shape PasskeyResult then sendMade
+  mutation signed as shape PasskeyResult then sendSigned
+  mutation session as shape Session
+  derive newCredential = match made { case some(m) => m.credential ?? "", case none => "" }
+  derive credential = match signed { case some(s) => s.credential ?? "", case none => "" }
+  derive secrets = match signed { case some(s) => s.prf, case none => none }
+  action look:
+    send available = isSupported()
+  action add:
+    send made = create(options=fresh.options)
+  action enter:
+    send signed = get(options=known.options)
+  action sendMade:
+    refresh fresh
+    if newCredential != "":
+      send session = register(newCredential)
+  action sendSigned:
+    refresh known
+    if credential != "":
+      send session = signIn(credential)
+  view:
+    column:
+      button "Can this device?" press=look testId="look"
+      text (match available { case some(a) => a ? "yes" : "no", case none => "" }) testId="available"
+      button "Create a passkey" press=add disabled=(fresh.options == "") testId="create"
+      button "Sign in" press=enter disabled=(known.options == "") testId="get"
+      text (match made { case some(m) => m.status, case none => "" }) testId="made"
+      text (match signed { case some(s) => s.status, case none => "" }) testId="signed"
+      if match secrets { case some(p) => p.enabled, case none => false }:
+        text "This passkey can unlock your vault." testId="derives"
+      if failed(made) || failed(signed) || failed(session):
+        text "Something went wrong. Try again." role="status" testId="error"
+      text (match session { case some(s) => s.name, case none => "" }) testId="session"

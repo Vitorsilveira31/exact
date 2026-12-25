@@ -565,6 +565,16 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
             ("paused = false", "", None),
         ] {
             let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
@@ -1373,6 +1383,10 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);

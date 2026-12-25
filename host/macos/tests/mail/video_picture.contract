@@ -1,0 +1,69 @@
+routes nav:
+  home "/" Home:
+    film "/film" Film:
+      notes "/film/notes" Notes
+  notfound Home
+
+type Page = { pictureInPictureEnabled: bool }
+
+component App:
+  view:
+    column width=320 height=480:
+      outlet
+
+component Home:
+  action stop:
+    exitPictureInPicture()
+  view:
+    column width=320 height=480:
+      link href="/film" testId="film":
+        text "Film"
+      button "Stop" press=stop testId="home-stop"
+      list virtualized=true width=320 height=200:
+        for i in range(40) key=i:
+          row height=40:
+            text `Film ${i}`
+
+component Notes:
+  action stop:
+    exitPictureInPicture()
+  view:
+    column width=320 height=480:
+      button "Stop" press=stop testId="notes-stop"
+
+component Film:
+  resource page = exactPage() as shape Page
+  state log = ""
+  state bars = false
+  state off = false
+  state here = true
+  action float:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    log = `${log} enter`
+  action left:
+    log = `${log} leave`
+  action refused(reason: string):
+    log = `${log} ${reason}`
+  action controls:
+    bars = !bars
+  action forbid:
+    off = !off
+  action remove:
+    here = !here
+  view:
+    column width=320 height=480:
+      if here:
+        video "assets/clip.mp4" id="clip" testId="clip" paused=false loop=true controls=bars disablepictureinpicture=off enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused width=320 height=240
+      button "Float" press=float testId="float"
+      button "Stop" press=stop testId="stop"
+      button "Controls" press=controls testId="controls"
+      button "Forbid" press=forbid testId="forbid"
+      button "Remove" press=remove testId="remove"
+      link href="/film/notes" testId="cover":
+        text "Notes"
+      text log testId="log"
+      if page.pictureInPictureEnabled:
+        text "Can float" testId="can"

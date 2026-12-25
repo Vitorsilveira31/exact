@@ -1008,6 +1008,26 @@ fn range_requires_the_native_slider_and_its_own_role() {
 }
 
 #[test]
+fn a_stepper_needs_no_slider_and_a_slider_brings_no_stepper() {
+    let stepper = r#"input type="range" appearance="-exact-stepper" aria-label="Cards""#;
+    let slider = r#"input type="range" aria-label="Level""#;
+    for (rows, steps, slides) in [
+        ([stepper, "text \"Cards\""], true, false),
+        ([slider, "text \"Level\""], false, true),
+        ([slider, stepper], true, true),
+    ] {
+        let [first, second] = rows;
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  view:\n    column:\n      {first}\n      {second}\n"
+        ));
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        check_ios_plan(&plan, dir.path(), false, false).unwrap();
+        assert_eq!(crate::selection::stepper(&plan, false, false), steps);
+        assert_eq!(crate::selection::slider(&plan, false, false), slides);
+    }
+}
+
+#[test]
 fn range_with_default_bounds_still_selects_the_form_control_row() {
     let (_, plan) = compile_ios_plan(
         "component App:\n  view:\n    input type=\"range\" value=33 aria-label=\"Level\"\n",

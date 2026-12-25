@@ -1,6 +1,6 @@
 //! A provider grants a read. Only the owning worker can publish the resulting copies.
 use super::*;
-use exact_core_engine::forms::Picker;
+use exact_core_engine::forms::{FileInput, Picker};
 use gtk4::gio;
 use std::{
     fs::File,
@@ -328,6 +328,7 @@ impl Store {
 pub(super) struct Chooser {
     button: glib::WeakRef<Button>,
     name: RefCell<String>,
+    options: RefCell<Option<FileInput>>,
     selected: RefCell<String>,
     active: RefCell<Option<gio::Cancellable>>,
 }
@@ -337,12 +338,15 @@ impl Chooser {
         Self {
             button: button.downgrade(),
             name: Default::default(),
+            options: Default::default(),
             selected: Default::default(),
             active: Default::default(),
         }
     }
 
-    pub(super) fn update(&self, name: &str) {
+    /// `options` count for the next dialog. An open one keeps its own.
+    pub(super) fn update(&self, name: &str, options: &FileInput) {
+        self.options.replace(Some(options.clone()));
         self.name
             .replace(if name.is_empty() { "Choose file" } else { name }.to_owned());
         self.caption();
@@ -421,11 +425,10 @@ impl Chooser {
             self.cancel();
             return;
         }
-        let Some(options) = field.file.as_ref() else {
+        let Some(options) = self.options.borrow().clone() else {
             return;
         };
         let dialog = dialog(&options.accept, &self.name.borrow());
-        let multiple = options.multiple;
         let cancel = gio::Cancellable::new();
         self.active.replace(Some(cancel.clone()));
         self.caption();
@@ -462,7 +465,7 @@ impl Chooser {
                 owner.finish(&token, result.map(Some));
             });
         };
-        if multiple {
+        if options.multiple {
             dialog.open_multiple(Some(parent), Some(&cancel), move |answer| {
                 selected(answer.map(|files| {
                     if files.n_items() as usize > MAX_BATCH {

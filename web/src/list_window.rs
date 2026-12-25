@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
-use exact_core_engine::SsrCollection;
+use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -501,6 +501,23 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
+/// leaves the rows of a list without a window to the script.
+pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
+    let site = runner.view_site(view).unwrap();
+    let list = runner.collection(view);
+    match pitch(plan, site) {
+        Some(window) => !window.complete(list),
+        None => list.is_some_and(|list| {
+            let blank = live
+                && list.count > 0
+                && !visit_list(plan, site)
+                && !crate::routes::split::pane(plan, site.0 as usize);
+            blank || list.rows.len() < list.count
+        }),
+    }
 }
 
 /// Inline row roots need an explicit block display in their slots.

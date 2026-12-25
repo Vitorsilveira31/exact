@@ -407,7 +407,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
     let mut indices = vec![0; p.nodes.len()];
     let mut launch = LaunchScene::new(space);
     #[cfg(not(exact_core_no_std))]
-    let fixed = links.measures_fixed(p);
+    let fixed = !cfg!(exact_text_root) && links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());

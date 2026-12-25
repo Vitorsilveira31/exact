@@ -1019,6 +1019,7 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         Some("button" | "progress") => return None,
         Some("file") => LayoutKind::File,
         Some("select") => LayoutKind::Select,
+        Some("range") if role == Some("spinbutton") => LayoutKind::Stepper,
         Some("range") => LayoutKind::Range,
         Some("date") => LayoutKind::Date,
         Some("time") => LayoutKind::Time,
@@ -1083,8 +1084,13 @@ pub fn needs_slider(p: &Plan) -> bool {
     range_inputs(p).next().is_some()
 }
 
+pub fn needs_stepper(p: &Plan) -> bool {
+    controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
+        .chain(controls_of_kind(p, LayoutKind::Stepper))
         .any(|id| node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::AccessibilityValueText)))
 }
 

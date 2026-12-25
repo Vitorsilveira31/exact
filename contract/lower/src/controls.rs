@@ -222,6 +222,33 @@ pub(crate) fn check_link_interactions(
     Ok(())
 }
 
+const NEUTRAL_VALUE: &str = "-exact-neutral-value";
+
+pub(crate) fn check_neutral_value(
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
+        return Ok(());
+    };
+    if control != Some("range") {
+        return err(
+            "lower-attr-tag",
+            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
+            a.span,
+        );
+    }
+    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+        return err(
+            "lower-attr-value",
+            "`-exact-neutral-value` takes a number between `min` and `max`",
+            a.span,
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn check_search_results(
     tag: &str,
     parent: Option<&str>,
@@ -545,10 +572,30 @@ fn valid_filter(token: &str) -> bool {
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
 
+/// A stepper's attributes without its `appearance`, which the control's kind replaces.
+pub(crate) fn stepper_attrs(
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<Option<(Vec<contract_syntax::Attr>, Span)>, LowerError> {
+    let Some(at) = contract_syntax::stepper(attrs).map(|a| a.span) else {
+        return Ok(None);
+    };
+    if control != Some("range") {
+        return err(
+            "lower-appearance",
+            "`appearance=\"-exact-stepper\"` is for an `input type=\"range\"`, whose value is always a number from `min` to `max`",
+            at,
+        );
+    }
+    let rest = attrs.iter().filter(|a| a.name != "appearance");
+    Ok(Some((rest.cloned().collect(), at)))
+}
+
 /// Whether the element is a range, or a `progress` that shows how far it is.
 pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
     let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
     contract_syntax::input_control(tag, attrs) == Some("range")
+        && contract_syntax::stepper(attrs).is_none()
         || tag == "progress" && attrs.iter().any(shows)
 }
 
@@ -597,6 +644,12 @@ pub(crate) fn tag(kind: &str, t: Tag) -> Tag {
             fixed_props: &[(PropId::AccessibilityRole, "slider")],
             positional: None,
         },
+        "stepper" => Tag {
+            node_type: NodeType::Control,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::AccessibilityRole, "spinbutton")],
+            positional: None,
+        },
         // A date, time or local date and time: no ARIA role (HTML-AAM maps
         // none).
         "date" | "time" | "datetime-local" => Tag {
@@ -627,7 +680,7 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step"],
+        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],

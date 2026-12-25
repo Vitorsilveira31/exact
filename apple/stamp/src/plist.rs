@@ -933,6 +933,14 @@ impl Entitlements {
         self.aps_environment = Some(environment.into());
     }
 
+    /// The system asks this domain whether the app may use its passkeys.
+    pub fn enable_passkeys(&mut self, domain: &str) {
+        let entry = format!("webcredentials:{domain}");
+        if !self.associated_domains.contains(&entry) {
+            self.associated_domains.push(entry);
+        }
+    }
+
     pub fn enable_apple_sign_in(&mut self) {
         self.apple_sign_in = vec!["Default".into()];
     }

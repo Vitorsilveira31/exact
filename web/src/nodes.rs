@@ -159,7 +159,7 @@ fn control_row(kind: exact_kernel_style::ControlKind) -> Result<&'static str, St
         Button => "button",
         Progress | ProgressBar => "progress",
         Select => "select",
-        Checkbox | Switch | File | Range | Date | Time | DateTimeLocal => "input",
+        Checkbox | Switch | File | Range | Stepper | Date | Time | DateTimeLocal => "input",
         Radio => {
             return Err(
                 "control Radio projection: radio needs controlled group selection; use a select"

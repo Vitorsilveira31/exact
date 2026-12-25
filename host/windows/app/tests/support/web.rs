@@ -406,3 +406,97 @@ fn seeded_a_web_page_loads_moves_and_starts_again() -> Result<()> {
     }
     packaged("pages", check)
 }
+
+/// The window that takes the keys of the document in the `iframe` with this name. The search
+/// stays below the app's own window.
+unsafe fn browser(window: &Window, name: &str) -> HWND {
+    let below = |parent: HWND, after: Option<HWND>, class| {
+        FindWindowExW(Some(parent), after, class, None).expect("a window in the app's own")
+    };
+    let frame = area(window, name);
+    let mut place = None;
+    let place = loop {
+        let next = below(window.hwnd, place, windows_core::w!("STATIC"));
+        let mut at = RECT::default();
+        GetWindowRect(next, &mut at).unwrap();
+        if frame.top <= at.top && at.bottom <= frame.bottom {
+            break next;
+        }
+        place = Some(next);
+    };
+    let outer = below(place, None, windows_core::w!("Chrome_WidgetWin_0"));
+    let inner = below(outer, None, windows_core::w!("Chrome_WidgetWin_1"));
+    assert!(IsChild(window.hwnd, inner).as_bool());
+    inner
+}
+
+/// Post a key, given with its scan code, to one window. No other window can get it.
+unsafe fn key(to: HWND, (key, scan): (usize, isize)) -> Result<()> {
+    let down = 1 | scan << 16;
+    PostMessageW(Some(to), WM_KEYDOWN, WPARAM(key), LPARAM(down))?;
+    PostMessageW(Some(to), WM_KEYUP, WPARAM(key), LPARAM(down | 3 << 30))
+}
+
+/// Whether the app's own window has the keyboard, as its thread has it.
+unsafe fn keyboard(window: &Window) -> Option<()> {
+    let mut process = 0;
+    let thread = GetWindowThreadProcessId(window.hwnd, Some(&mut process));
+    // Zero would ask about the window that the signed-in person uses.
+    assert!(thread != 0 && process == GetProcessId(*window.process.0));
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    GetGUIThreadInfo(thread, &mut info).ok()?;
+    (info.hwndFocus == window.hwnd).then_some(())
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_tab_goes_through_a_document() -> Result<()> {
+    const TAB: (usize, isize) = (0x09, 0x0f);
+    const ENTER: (usize, isize) = (0x0d, 0x1c);
+    const F8: (usize, isize) = (0x77, 0x42);
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_with(desktop, program, Some(&[QUIET]))?;
+        let app = window.hwnd;
+        window.shows("Links: ready");
+        window.shows("Nothing to press");
+        let (links, empty) = (browser(&window, "Links"), browser(&window, "Empty"));
+        // To the first button, and on into the document.
+        key(app, TAB)?;
+        key(app, TAB)?;
+        window.shows("Links: focus first");
+        key(links, TAB)?;
+        window.shows("Links: focus second");
+        key(links, TAB)?;
+        // A document without a link is one stop.
+        window.shows("Empty: entered");
+        key(empty, TAB)?;
+        window.shows("Empty: left");
+        until("the page to have the keyboard", || keyboard(&window));
+        key(app, ENTER)?;
+        window.shows("Presses 1");
+
+        // The document gets the keyboard without Tab. A shortcut of the app opens a dialog, which
+        // takes the keyboard and gives it back.
+        until("Second", || window.find("Second")).SetFocus()?;
+        window.shows("Links: focus second");
+        key(links, F8)?;
+        window.shows("Behind: left");
+        until("the page to have the keyboard", || keyboard(&window));
+        key(app, ENTER)?;
+        window.shows("Remove");
+        window.shows("Links: focus second");
+        assert!(keyboard(&window).is_none());
+        // A shortcut removes the document that has the keyboard.
+        key(links, F8)?;
+        until("the document to go", || {
+            window.find("Links").is_none().then_some(())
+        });
+        until("the page to have the keyboard", || keyboard(&window));
+        window.shows("Presses 1");
+        close(window)
+    }
+    packaged("tab", check)
+}

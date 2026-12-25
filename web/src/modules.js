@@ -407,6 +407,16 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const state = mountedViews.get(node);
     return pending.catch(error => failedMount(node, state, error));
   };
+  // A view reports on its own, so another page over it does not stop the report. An `inert` that the
+  // app wrote does. The live patch keeps a cover in `row.inert` and the app's own in `row.attrs`.
+  function silenced(node, name) {
+    if (!/^(load$|message$|exact:event:)/.test(name)) return node.closest?.("[inert],[hidden],[aria-hidden=true]");
+    for (let at = node; at; at = at.parentElement) {
+      const row = at._row;
+      if (at.inert && (row ? row.attrs?.inert === "" : at.dataset?.routePane !== "")) return true;
+    }
+    return false;
+  }
   async function mount(node, tag, rawProps, emitViewEvent) {
     if (destroyed) return null;
     const spec = views[tag];
@@ -454,7 +464,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const value = payload === undefined ? null : payload;
       const revision = state.revision;
       queueMicrotask(() => {
-        if (!live() || revision !== state.revision || node.closest?.("[inert],[hidden],[aria-hidden=true]")) return;
+        if (!live() || revision !== state.revision || silenced(node, name)) return;
         state.emit(name, value);
       });
     };

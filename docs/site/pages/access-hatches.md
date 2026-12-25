@@ -120,7 +120,7 @@ Cast the view with `as?` to the UIKit class, never to a class of Exact's own.
 | `input` | `UITextField`, or `UISearchTextField` for `type="search"` |
 | `textarea` | `UITextView` |
 | `image` | `UIImageView` |
-| `input type="range"` | `UISlider` |
+| `input type="range"` | `UISlider`, or `UIStepper` for `appearance="-exact-stepper"` |
 | `input type="checkbox" switch` | `UISwitch` |
 | `select` | `UIButton` |
 

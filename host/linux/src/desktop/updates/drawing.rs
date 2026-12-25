@@ -87,6 +87,8 @@ pub(in crate::desktop) fn installed(
             .unwrap_or_default(),
         #[cfg(feature = "signed-live")]
         name: embedded.session.name,
+        #[cfg(feature = "signed-live")]
+        hint_delays: embedded.session.hint_delays,
         config,
     };
     let app = app.private()?;

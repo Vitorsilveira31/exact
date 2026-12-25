@@ -308,11 +308,99 @@ fn seeded_file_input_projects_an_accessible_button() {
     let (t, field) = selected(&frame, "Attach");
     assert_eq!(field.kind, Kind::File);
     assert_eq!(t.node, host.find("files").unwrap());
-    let filter = field.file.as_ref().unwrap();
-    assert_eq!(filter.accept, "image/*");
-    assert!(filter.multiple);
-    let (_, one) = selected(&frame, "Single");
-    assert!(!one.file.as_ref().unwrap().multiple);
+    let options = |name: &str| {
+        let control = frame.iter().find(|c| c.name == name).unwrap();
+        let options = control.files.as_ref().unwrap();
+        (options.accept.as_str(), options.multiple)
+    };
+    assert_eq!(options("Attach"), ("image/*", true));
+    assert_eq!(options("Single"), ("", false));
+}
+
+const NARROW: &str = r#"component Narrow:
+  state one = false
+  state log = "Waiting"
+  action picked(files: Picked[]):
+    log = files.map(f => f.name).join(",")
+  action narrow:
+    one = true
+  view:
+    column:
+      input type="file" accept="image/*" multiple=(!one) change=picked aria-label="Attach"
+      button "One" press=narrow testId="one"
+      text log
+"#;
+
+fn narrow() -> Host<(), impl Http> {
+    let mut host = Host::boot(contract::compile(NARROW).unwrap(), "/", (), (), (400, 500)).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn an_open_file_dialog_keeps_the_count_that_it_was_opened_with() {
+    let mut host = narrow();
+    let mut staged = input::Pickers::default();
+    let (t, field) = selected(&staged.stage(controls(&host), 0), "Attach");
+    host.press(host.find("one").unwrap()).unwrap();
+    host.frame().unwrap();
+    let next = staged.stage(controls(&host), 0);
+    let options = next.iter().find_map(|c| c.files.as_ref()).unwrap();
+    assert!(!options.multiple);
+    assert!(staged.current(t, &field));
+    assert_eq!(host.engine.picker(t.node).as_ref(), Some(&*field));
+    let files = |first, second| {
+        [
+            ["app:/tmp/picked/a/0", first, "text/plain", "3"],
+            ["app:/tmp/picked/a/1", second, "text/plain", "3"],
+        ]
+        .concat()
+        .join("\0")
+    };
+    assert!(host.pick_files(t, &files("one", "two")).unwrap());
+    host.frame().unwrap();
+    assert!(controls(&host).iter().any(|c| c.title == "one,two"));
+
+    // An app with collections posts the same selection to its engine.
+    use exact_engine_api::{Engine, Event, FieldAction, ShownInputs, Verdict};
+    let identity = host.engine.shown_identity();
+    let revision = host.snapshot().header.revision;
+    let field = Event::Field {
+        node: t.node,
+        action: FieldAction::Files(files("three", "four")),
+    };
+    host.engine
+        .post_shown(identity, revision, t.generation, field);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert!(controls(&host).iter().any(|c| c.title == "three,four"));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn new_file_options_leave_an_open_dialog_alone() {
+    let mut host = narrow();
+    let mut staged = input::Pickers::default();
+    let first = staged.stage(controls(&host), 0);
+    let attach = first.iter().find(|c| c.files.is_some()).unwrap();
+    let (tx, _rx) = mpsc::channel();
+    let field = forms::picker::Field::new(attach.target, tx);
+    let parent = Window::new();
+    parent.set_child(Some(&field.button));
+    field.update(attach, attach.picker.as_ref().unwrap());
+    parent.present();
+    field.button.emit_clicked();
+    assert_eq!(field.button.label().as_deref(), Some("Cancel selection"));
+    host.press(host.find("one").unwrap()).unwrap();
+    host.frame().unwrap();
+    let next = staged.stage(controls(&host), 0);
+    let attach = next.iter().find(|c| c.files.is_some()).unwrap();
+    field.update(attach, attach.picker.as_ref().unwrap());
+    assert_eq!(field.button.label().as_deref(), Some("Cancel selection"));
+    field.button.emit_clicked();
+    assert_eq!(field.button.label().as_deref(), Some("Attach"));
+    parent.close();
 }
 
 #[test]
@@ -321,14 +409,11 @@ fn seeded_file_input_delivers_one_ordered_list_to_the_current_field() {
     let mut staged = input::Pickers::default();
     let first = staged.stage(controls(&host), 0);
     let (t, field) = selected(&first, "Attach");
-    let (single, _) = selected(&first, "Single");
     let (plain, _) = selected(&first, "Display only");
     let a = ["app:/tmp/picked/a/0", "one", "text/plain", "3"];
     let b = ["app:/tmp/picked/a/1", "two", "image/png", "77"];
     let both = [a, b].concat().join("\0");
     assert!(host.pick_files(plain, &a.join("\0")).unwrap());
-    assert!(!host.pick_files(plain, &both).unwrap());
-    assert!(!host.pick_files(single, &both).unwrap());
     assert!(!host.pick_files(t, &both.replace("/a/", "/../")).unwrap());
     assert!(host.pick_files(t, &both).unwrap());
     host.frame().unwrap();
@@ -349,21 +434,17 @@ fn seeded_file_input_delivers_one_ordered_list_to_the_current_field() {
 }
 
 #[test]
-fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
-    use exact_engine_api::{Engine, Event, FieldAction, FileSelection, ShownInputs, Verdict};
+fn seeded_collection_files_recheck_the_field_before_dispatch() {
+    use exact_engine_api::{Engine, Event, FieldAction, ShownInputs, Verdict};
     let mut host = attach();
     let (target, _) = selected(&controls(&host), "Attach");
     let identity = host.engine.shown_identity();
     let revision = host.snapshot().header.revision;
-    let mut deliver = |accept: &str, multiple, generation| {
-        let selection = FileSelection {
-            accept: accept.into(),
-            multiple,
-            wire: ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0"),
-        };
+    let mut deliver = |generation| {
+        let wire = ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0");
         let field = Event::Field {
             node: target.node,
-            action: FieldAction::Files(Box::new(selection)),
+            action: FieldAction::Files(wire),
         };
         assert_eq!(
             host.engine
@@ -372,20 +453,9 @@ fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
         );
         host.engine.run()
     };
-    assert_eq!(deliver("", true, target.generation), Verdict::Dropped);
-    assert_eq!(
-        deliver("image/*", false, target.generation),
-        Verdict::Dropped
-    );
-    assert_eq!(
-        deliver("image/*", true, target.generation + 1),
-        Verdict::Dropped
-    );
+    assert_eq!(deliver(target.generation + 1), Verdict::Dropped);
     // The filter is advisory. Input disables the field before change.
-    assert_eq!(
-        deliver("image/*", true, target.generation),
-        Verdict::Accepted
-    );
+    assert_eq!(deliver(target.generation), Verdict::Accepted);
     host.settle().unwrap();
     host.frame().unwrap();
     assert!(controls(&host).iter().any(|c| c.title == "Input lock"));

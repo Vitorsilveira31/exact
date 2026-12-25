@@ -135,6 +135,27 @@ component App:
 }
 
 #[test]
+fn macos_passkey_plans_require_an_external_profile() {
+    let files = super::ios::ACCOUNT;
+    let (plan, _) = run("exact build macos --plan --release", files);
+    assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+    let why = plan.result["blockers"][0].as_str().unwrap();
+    assert!(
+        why.contains("passkeys") && why.contains("--unsigned"),
+        "{why}"
+    );
+    let (plan, _) = run("exact build macos --plan --unsigned", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    assert!(plan.result["steps"][0]
+        .as_str()
+        .unwrap()
+        .contains("every entitlement"));
+    let xml = plan.result["entitlements"].as_str().unwrap();
+    assert_eq!(xml.matches("<key>").count(), 1);
+    assert!(xml.contains("<key>com.apple.developer.associated-domains</key><array><string>webcredentials:example.org</string></array>"));
+}
+
+#[test]
 fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
     let app = r#"component App:
   state suppress = false
@@ -565,9 +586,11 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         text hex
       input type="file" aria-label="Upload"
       input type="radio" aria-label="Pick"
-      input type="datetime-local" step="900" aria-label="Start"
+      input type="datetime-local" min="2027" step="90" aria-label="Start"
       if hex == "":
         input type="file" role="marquee" aria-label="Conditional upload"
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="time" min="08:00" step="900" aria-label="Reminder"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);
@@ -576,6 +599,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         ("host.macos.unpresented-field.color", &[7][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
         ("host.macos.time-precision", &[12][..]),
+        ("host.macos.time-step", &[12][..]),
+        ("host.macos.date-step", &[15][..]),
     ];
     assert_eq!(check.exit_code, 1, "{check:?}");
     for (key, lines) in keys {
@@ -607,7 +632,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     let shown = source
         .replace("marquee", "group")
         .replace("type=\"radio\"", "type=\"date\"")
-        .replace(" step=\"900\"", "");
+        .replace(" min=\"2027\" step=\"90\"", "")
+        .replace(" step=\"7\"", "");
     for ty in ["text", "email", "password"] {
         let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
         let (out, _) = run(

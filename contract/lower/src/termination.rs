@@ -6,9 +6,9 @@
 use crate::sharing::FnvBuildHasher;
 use code::{Cached, Evaluation, Frame, Scope};
 use exact_plan::{
-    ActionsId, ArmsId, BindingsRange, DerivesId, DerivesRow, HandlersId, MutationsId, NodesId,
-    Plan, RegionKind, RegionsId, ResourcesId, SequencesId, SlotsId, SlotsRow, StrId, TimersId,
-    TypeKind,
+    ActionsId, ArmsId, BindingsRange, ComponentUsesRow, DerivesId, DerivesRow, HandlersId,
+    MutationsId, NodesId, Plan, RegionKind, RegionsId, ResourcesId, SequencesId, SlotsId, SlotsRow,
+    StrId, TimersId, TypeKind,
 };
 use std::collections::{HashMap, HashSet};
 pub use values::Inputs;
@@ -340,6 +340,7 @@ impl<'a> Pass<'a> {
             self.read_derive(i, row);
         }
         self.render();
+        self.passed_actions();
         self.requests();
         self.clocks();
         for (i, row) in plan
@@ -523,10 +524,7 @@ impl<'a> Pass<'a> {
             for u in self.plan.component_uses.iter().filter(|u| u.def == def) {
                 let arg = exact_plan::ArgsId(u.args.start + prop);
                 self.visit_body(Kind::Argument, arg.0);
-                let s = u
-                    .parent
-                    .map(|n| self.scopes[n.0 as usize].as_ref().unwrap().clone())
-                    .unwrap_or_else(|| self.owner(u.arm));
+                let s = self.use_scope(u);
                 let eval = self.evaluate(
                     self.plan.arg(arg).expr,
                     Scope {
@@ -587,6 +585,40 @@ impl<'a> Pass<'a> {
             .expect("render scopes are prepared before their owner");
         self.graph.count(scope.frames.len());
         scope.clone()
+    }
+
+    /// The scope in which a use of a compiled component is written.
+    fn use_scope(&mut self, u: &ComponentUsesRow) -> RenderScope {
+        match u.parent {
+            Some(node) => self.scopes[node.0 as usize]
+                .clone()
+                .expect("render scopes are prepared before their uses"),
+            None => self.owner(u.arm),
+        }
+    }
+
+    /// The values bound to an action passed to a component, as in `fill=tell("cover")`.
+    fn passed_actions(&mut self) {
+        let plan = self.plan;
+        for frame in plan.component_use_frames.iter() {
+            let scope = self.use_scope(&plan.component_use(frame.use_id));
+            for id in frame.action_args.iter() {
+                let row = plan.component_use_action(id);
+                if row.curried.is_empty() {
+                    continue;
+                }
+                let frames = &scope.frames;
+                let steps = self.argument_steps(
+                    row.curried.iter(),
+                    Scope {
+                        frames,
+                        ..Scope::default()
+                    },
+                );
+                self.sites
+                    .push((Site::Action(row.target), steps, scope.instances));
+            }
+        }
     }
 
     /// A compiled body's root scope: no frames, and the sum of its uses' instances.
@@ -1096,6 +1128,10 @@ impl<'a> Pass<'a> {
         } else if a.form == b.form {
             a.form
         } else {
+            let (a, b) = (
+                self.opened(a, b.form, *remaining),
+                self.opened(b, a.form, *remaining),
+            );
             match (a.form, b.form) {
                 (Form::List(x), Form::List(y)) if *remaining > 0 => {
                     *remaining -= 1;
@@ -1129,6 +1165,30 @@ impl<'a> Pass<'a> {
             form,
             input,
             literal,
+        }
+    }
+
+    /// `value` in the form of `beside`, which is written out, as in `rows.find(…) ?? Row(…)`.
+    /// A value of a declared type then keeps the maximum of each list in it.
+    fn opened(&mut self, value: Value, beside: Form, remaining: usize) -> Value {
+        let Form::Typed(ty) = value.form else {
+            return value;
+        };
+        let row = self.plan.type_(ty);
+        match beside {
+            Form::Record(_, n)
+                if row.kind == TypeKind::Record
+                    && n == row.fields.len as usize
+                    && n <= remaining =>
+            {
+                let fields = (0..n).map(|i| self.field(value, i)).collect();
+                self.record(fields)
+            }
+            Form::List(_) if row.kind == TypeKind::List => {
+                let item = self.element(value);
+                self.list(value.size, item, value.input)
+            }
+            _ => value,
         }
     }
 

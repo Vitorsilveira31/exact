@@ -3,6 +3,22 @@ import XCTest
 final class Observe: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "BUNDLE")
 
+  func testQuarter() {
+    continueAfterFailure = false
+    app.launch()
+    let quarter = app.buttons["Quarter"].firstMatch
+    XCTAssertTrue(quarter.waitForExistence(timeout: 15), app.debugDescription)
+    quarter.tap()
+    let minutes = app.pickerWheels.element(boundBy: 1)
+    XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
+    // The app holds 08:07, which is no quarter.
+    XCTAssertTrue((minutes.value as? String)?.hasPrefix("00") == true, app.debugDescription)
+    minutes.adjust(toPickerWheelValue: "45")
+    app.navigationBars["Quarter"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Quarter at 08:45"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+
   func testReminder() {
     continueAfterFailure = false
     let reminder = app.buttons["Reminder"].firstMatch

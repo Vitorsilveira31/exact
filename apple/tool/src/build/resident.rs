@@ -326,7 +326,7 @@ fn check_link_fields(app: &Path, manifest: &contract::Manifest) -> Result<()> {
     ))
 }
 
-// Swift outside a declared package still requires a native extension.
+// Swift beside app.contract or in `modules` still requires a native extension.
 fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> {
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
@@ -334,14 +334,13 @@ fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> 
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("app input is not UTF-8")?;
-        if name.starts_with('.') || ["target", "node_modules"].contains(&name) {
-            continue;
-        }
-        if path.is_symlink() || (unused && directory == app && name == "modules") {
+        if name.starts_with('.') || path.is_symlink() {
             continue;
         }
         if path.is_dir() {
-            reject_loose_swift(app, &path, unused)?;
+            if directory != app || (name == "modules" && !unused) {
+                reject_loose_swift(app, &path, unused)?;
+            }
         } else if path.extension().and_then(|s| s.to_str()) == Some("swift") {
             return Err(format!("prebuilt iOS development host cannot load app-owned Swift `{}`; supply a native development extension or remove that input", path.strip_prefix(app).map_err(|e| e.to_string())?.display()).into());
         }
@@ -425,6 +424,7 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),

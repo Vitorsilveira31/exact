@@ -75,7 +75,7 @@ internal object NativeViewHardeningTest {
         testFlushPendingEventsIsolatesOuterBatchFromDeferredSyncReplay()
     }
 
-    private fun encodeExnvTail(
+    fun encodeExnvTail(
         whole: Boolean,
         upserts: List<Triple<Int, String, String>> = emptyList(),
     ): ByteBuffer {

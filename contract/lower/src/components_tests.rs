@@ -370,7 +370,7 @@ component Field(id: string)
 }
 
 #[test]
-fn an_untyped_action_prop_called_with_no_arguments_is_shared() {
+fn an_untyped_action_prop_with_one_signature_is_shared() {
     let source = r#"component App
   state taps = 0
   action add(step: number)
@@ -425,6 +425,16 @@ component Retry(label: string, retry: action)
         .all(|a| a.curried.len == plan.action(a.target).params.len));
 
     for src in [
+        unbound(source).replace("press=retry", "press=retry(2)"),
+        unbound(source)
+            .replace("press=retry", "hover=retry")
+            .replace("step: number", "step: bool")
+            .replace("taps + step", "step ? 1 : 0"),
+    ] {
+        assert_eq!(lower(&src).component_uses.len(), 2, "{src}");
+    }
+
+    for src in [
         source.replace(
             "    button press=retry",
             r#"    column
@@ -433,12 +443,7 @@ component Child(label: string, retry: action)
   view
     button press=retry"#,
         ),
-        unbound(source).replace("press=retry", "press=retry(2)"),
         unbound(&local).replace("retry()", "retry(2)"),
-        unbound(source)
-            .replace("press=retry", "hover=retry")
-            .replace("step: number", "step: bool")
-            .replace("taps + step", "step ? 1 : 0"),
     ] {
         let (_, census) = lower_with_census(&src, None, crate::ComponentTier::Frames, true);
         assert_eq!(
@@ -1058,6 +1063,7 @@ component Chip
         true,
         None,
         &mut Default::default(),
+        &Default::default(),
         &mut work,
     );
     assert_eq!(prepared.unwrap().defs.len(), 1);

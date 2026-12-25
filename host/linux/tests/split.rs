@@ -136,6 +136,31 @@ component App:
 }
 
 #[test]
+fn a_clear_bar_draws_the_header_without_its_background() {
+    for (look, drawn) in [
+        ("auto", true),
+        ("opaque", true),
+        ("transparent", false),
+        ("clear", false),
+    ] {
+        let source = format!(
+            r##"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      column navigationKey=`${{top(nav).id}}` navigationBar="{look}" background-color="#ffffff":
+        header height=60 background-color="#ff0000":
+          text "Reading" role="heading" aria-level=2
+"##
+        );
+        let mut d = Driver::launch(&source, "/", 320);
+        let pixel = d.host.frame().unwrap().pixel(300, 50).unwrap();
+        assert_eq!(pixel == 0xffff0000, drawn, "{look}: {pixel:x}");
+    }
+}
+
+#[test]
 fn modal_route_keeps_the_tab_bar_out_of_pointer_and_keyboard_reach() {
     let source = r#"routes nav:
   tab home "/" Home:

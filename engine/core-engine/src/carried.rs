@@ -255,6 +255,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -262,6 +263,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
+        | (u32::from(stays) << 8)
 }
 
 #[cfg(test)]
@@ -535,14 +537,31 @@ pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &st
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
+    match set.get(id as u16)? {
+        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
+        _ => number(set, id),
+    }
+}
+
+/// Where a slider's fill starts, as a fraction of its track in 22 bits.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_neutral)))]
+fn neutral_flags(properties: &Properties, min: f64, max: f64) -> u32 {
+    let neutral = (max > min)
+        .then(|| range_number(properties.carried()?.as_ref(), PropId::NeutralValue))
+        .flatten();
+    neutral.map_or(0, |at| {
+        let part = ((at - min) / (max - min)).clamp(0.0, 1.0);
+        (1 << 9) | ((part * f64::from((1 << 22) - 1) + 0.5) as u32) << 10
+    })
+}
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
     };
-    let num = |id: PropId| match set.get(id as u16)? {
-        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
-        _ => number(set.as_ref(), id),
-    };
+    let num = |id: PropId| range_number(set.as_ref(), id);
     let min = num(PropId::Min).unwrap_or(0.0);
     let max = num(PropId::Max).unwrap_or(100.0).max(min);
     let is_any = column_text(set.as_ref(), PropId::Step)
@@ -607,13 +626,11 @@ pub(super) fn form_control_row(
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {
-            use crate::input::controls::{bounds_row, time_units};
+            use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            bounds_row(node, kind, |id| {
-                column_text(set.as_ref(), id)?.with_str(|text| time_units(kind, text))
-            })
+            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
         }
-        Kind::Range => {
+        Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
                 value,
                 min,
@@ -624,9 +641,12 @@ pub(super) fn form_control_row(
                 return None;
             };
             range_position(value, min, max, authored_state);
+            let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_neutral))]
+            let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(
                 node,
-                1 << 2,
+                flags,
                 value as f32,
                 min as f32,
                 max as f32,

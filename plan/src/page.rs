@@ -329,7 +329,7 @@ impl Page {
             "canShareFiles" => Some(Value::Bool(self.can_share_files)),
             "canSharePictures" => Some(Value::Bool(self.can_share_pictures)),
             "canOpenFiles" => Some(Value::Bool(self.can_open_files)),
-            // A live browser samples its document. No native host offers the app command.
+            // A live browser samples its document. A native host answers for itself.
             "pictureInPictureEnabled" => Some(Value::Bool(false)),
             "hasFocus" => Some(Value::Bool(self.has_focus)),
             "navigationType" => Some(Value::str(self.navigation_type())),

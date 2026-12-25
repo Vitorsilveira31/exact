@@ -73,13 +73,11 @@ impl Field {
         {
             current.close();
             current.field = control.enabled.then(|| field.clone());
-            current.chooser = field
-                .file
-                .as_ref()
-                .map(|_| Rc::new(files::Chooser::new(&self.button)));
+            current.chooser =
+                (field.kind == Kind::File).then(|| Rc::new(files::Chooser::new(&self.button)));
         }
-        if let Some(chooser) = &current.chooser {
-            chooser.update(&control.name);
+        if let (Some(chooser), Some(options)) = (&current.chooser, &control.files) {
+            chooser.update(&control.name, options);
             return;
         }
         drop(current);

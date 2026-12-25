@@ -32,11 +32,7 @@ fn date_picker_admits_a_controlled_time_and_refuses_canvas() {
 
 #[test]
 fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
-    for attrs in [
-        r#"value="10:20:30""#,
-        r#"min="20:00" max="06:00""#,
-        r#"step="30""#,
-    ] {
+    for attrs in [r#"value="10:20:30""#, r#"min="20:00" max="06:00""#] {
         let source = format!(
             "component App:\n  view:\n    input type=\"time\" {attrs} aria-label=\"Time\"\n"
         );
@@ -45,6 +41,48 @@ fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
         assert!(refusals
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.time-precision")));
+    }
+}
+
+#[test]
+fn pickers_take_steps_that_divide_the_hour_and_refuse_the_others() {
+    for (kind, attrs, key) in [
+        ("time", r#"min="08:00" step="900""#, None),
+        ("time", r#"min="08:10" max="17:50" step="600""#, None),
+        ("time", r#"step="60""#, None),
+        (
+            "datetime-local",
+            r#"min="2027-01-08T23:30" step="1800""#,
+            None,
+        ),
+        ("date", r#"min="2026-12-07""#, None),
+        ("date", r#"step="1""#, None),
+        ("date", r#"min="2026-12-07" step="7""#, Some("date-step")),
+        ("date", r#"step=gap"#, Some("date-step")),
+        ("time", r#"step="30""#, Some("time-step")),
+        ("time", r#"step="420""#, Some("time-step")),
+        ("time", r#"step="3600""#, Some("time-step")),
+        ("time", r#"min="08:07" step="900""#, Some("time-step")),
+        ("time", r#"step=gap"#, Some("time-step")),
+        (
+            "datetime-local",
+            r#"min=from step="900""#,
+            Some("time-step"),
+        ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  state gap = \"900\"\n  state from = \"2027-01-08T23:30\"\n  action move:\n    gap = \"60\"\n    from = \"\"\n  view:\n    column:\n      input type=\"{kind}\" {attrs} aria-label=\"At\"\n      button \"Move\" press=move\n"
+        ));
+        let refusals = admit_ios_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        let keys: Vec<_> = refusals.iter().filter_map(|r| r.key.as_deref()).collect();
+        let expected = key.map(|key| format!("host.ios.{key}"));
+        assert_eq!(keys, Vec::from_iter(&expected), "{kind} {attrs}");
+        let step = refusals.iter().flat_map(|r| r.sites()).all(|site| {
+            matches!(site, AdmissionSite::NodeBinding(_, id) if plan.binding(id).is_prop(PropId::Step))
+        });
+        assert!(step, "{kind} {attrs}");
     }
 }
 
@@ -73,7 +111,6 @@ fn date_time_picker_admits_an_overnight_interval_and_refuses_what_it_would_ignor
         assert!(admits(attrs), "{attrs}");
     }
     for attrs in [
-        r#"step="900" bind=at"#,
         r#"min="2027-02-29T10:00" bind=at"#,
         r#"max="2027-01-08 23:30" bind=at"#,
         r#"value="2027-01-08T23:30:15""#,

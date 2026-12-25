@@ -1,6 +1,6 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
 use super::{editor_node, Host};
-use crate::{Calls, Http};
+use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
 use exact_plan::NodesId;
@@ -14,6 +14,25 @@ pub enum Ask {
     Post(String),
     /// Load it again. `whole` leaves out what the browser has kept.
     Reload { whole: bool },
+}
+
+/// The page moved the focus to an `iframe`, and its document gets the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Entry {
+    /// Another number each time.
+    pub turn: u32,
+    pub at: At,
+}
+
+/// Where the keyboard enters a document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum At {
+    /// Where it was the last time.
+    #[default]
+    Last,
+    /// Tab enters at the start, and with Shift at the end.
+    Start,
+    End,
 }
 
 /// What one `iframe` shows in the applied revision.
@@ -141,6 +160,72 @@ impl<
         let companion = &self.companion;
         let sent = asks.filter_map(|(id, ask)| Some((editor_node(companion, &id)?, ask)));
         sent.collect()
+    }
+
+    /// Add each `iframe` shown to the stops of the page.
+    pub(super) fn with_pages(&self, mut stops: Vec<(u32, Rect)>) -> Vec<(u32, Rect)> {
+        let pages = self.presented().map_or(&[][..], |shown| &shown.pages);
+        // A page behind a dialog has no box.
+        let open = pages
+            .iter()
+            .filter(|page| !page.rect.is_empty() && !self.inert(page.node));
+        stops.extend(open.map(|page| (page.node, page.rect)));
+        stops
+    }
+
+    /// The page has moved the focus. A document that has it now gets the keyboard.
+    pub(super) fn focus_moved(&mut self, at: At) {
+        if self.focus.and_then(|node| self.kind(node)) == Some(Kind::WebView) {
+            let turn = self.entry.turn + 1;
+            self.entry = Entry { turn, at };
+        }
+    }
+
+    /// How the keyboard came to an `iframe` that has the focus.
+    pub fn page_entry(&self, node: u32) -> Option<Entry> {
+        (self.focus == Some(node)).then_some(self.entry)
+    }
+
+    /// The document in an `iframe` has the keyboard, as after a click.
+    pub fn enter_page(&mut self, node: u32) {
+        self.stale |= self.focus != Some(node);
+        self.focus = Some(node);
+    }
+
+    /// Tab went past the end of the document in an `iframe`, or past its start. When nothing
+    /// else on the page takes the focus, the next Tab enters the document again.
+    pub fn leave_page(&mut self, node: u32, back: bool) -> Result<(), String> {
+        if self.focus != Some(node) {
+            return Ok(());
+        }
+        let entry = self.entry;
+        self.tab(back);
+        if self.focus == Some(node) {
+            self.entry = entry;
+        }
+        self.settle()
+    }
+
+    /// The `aria-keyshortcuts` of the shown buttons that work while a document has the
+    /// keyboard. The keys that type and those that edit a text, with or without Shift, stay
+    /// with the document.
+    pub fn page_chords(&self) -> Vec<String> {
+        let shown = self
+            .presented()
+            .map_or(&[][..], |painted| &painted.controls);
+        let nodes = shown.iter().filter(|control| self.button(control.node));
+        let metas = nodes.filter_map(|control| self.companion.nodes.get(&control.node));
+        let chords = metas.filter_map(|meta| meta.aria_keyshortcuts.as_deref());
+        let taken = |chord: &&str| {
+            parse_chord(chord).is_some_and(|(key, held)| {
+                let edits = key.len() == 1 && "acvxyz".contains(&key.to_ascii_lowercase());
+                let plain = !(held.alt || held.meta);
+                let function = key.len() > 1 && key.starts_with('F');
+                (held.control || held.meta || function) && !(edits && plain)
+            })
+        };
+        let chords = chords.flat_map(str::split_ascii_whitespace);
+        chords.filter(taken).map(str::to_owned).collect()
     }
 
     /// A web page has loaded. Its box keeps the size that the app gave it.

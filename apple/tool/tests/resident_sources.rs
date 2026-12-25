@@ -115,6 +115,11 @@ fn resident_names_app_owned_swift_before_building() {
             && error.contains("native development extension"),
         "{error}"
     );
+    // A folder of scripts is not part of the app.
+    std::fs::remove_file(out.join("App.swift")).unwrap();
+    std::fs::create_dir(out.join("tools")).unwrap();
+    std::fs::write(out.join("tools/measure.swift"), "import AppKit\n").unwrap();
+    Resident::check("swift-check", &out).unwrap();
     std::fs::remove_dir_all(out).unwrap();
 }
 

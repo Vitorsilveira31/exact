@@ -100,7 +100,7 @@ class MacFormView: NSView, MacFormControl {
     }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
-    if let range = self as? SceneRangeView {
+    if let range = self as? MacRangeControl {
       return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
     let checked = snapshot.formChecked(id, flags: flags)
@@ -278,7 +278,22 @@ final class SceneSwitchView: MacFormView {
   @objc func toggled() { send(String(toggle.state == .on)) }
 }
 
-final class SceneRangeView: MacFormView {
+@MainActor protocol MacRangeControl: MacFormView {
+  /// Follows the scene's row, or restores the defaults for reuse.
+  func updateBounds(_ row: ExactSceneFormControl?)
+}
+
+extension MacRangeControl {
+  // Let the engine snap the original value to the authored step before narrowing to Float.
+  func setValueFromScript(_ value: String) -> Bool {
+    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
+    else { return false }
+    send(String(parsed))
+    return true
+  }
+}
+
+final class SceneRangeView: MacFormView, MacRangeControl {
   let slider: NSSlider = MacSlider(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -296,7 +311,7 @@ final class SceneRangeView: MacFormView {
     updateBounds(nil)
   }
 
-  fileprivate func updateBounds(_ row: ExactSceneFormControl?) {
+  func updateBounds(_ row: ExactSceneFormControl?) {
     let lower = Double(row?.min ?? 0)
     let upper = max(lower, Double(row?.max ?? 100))
     if slider.minValue != lower { slider.minValue = lower }
@@ -307,14 +322,7 @@ final class SceneRangeView: MacFormView {
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
     if slider.doubleValue != val { slider.doubleValue = val }
-  }
-
-  // Let the engine snap the original value to the authored step before narrowing to Float.
-  func setValueFromScript(_ value: String) -> Bool {
-    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
-    else { return false }
-    send(String(parsed))
-    return true
+    fillMacSlider(slider, row)
   }
 
   @objc private func sliderChanged() {
@@ -354,7 +362,7 @@ final class SceneRangeView: MacFormView {
 }
 
 @MainActor func scriptMacRangeControl(_ view: NSView, _ value: String) -> Bool {
-  (view as? SceneRangeView)?.setValueFromScript(value) ?? false
+  (view as? MacRangeControl)?.setValueFromScript(value) ?? false
 }
 
 @MainActor func configureMacFormControlView(

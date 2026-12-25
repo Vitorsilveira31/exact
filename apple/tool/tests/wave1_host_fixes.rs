@@ -1276,6 +1276,34 @@ fn outgoing_video_pauses_without_losing_its_frame() {
 }
 
 #[test]
+fn a_floating_video_tells_the_app_and_outlives_its_page() {
+    let (view, _) = include_str!("../../video/VideoView.swift")
+        .split_once("  func clipVideoCorners(")
+        .unwrap();
+    let (_, retire) = include_str!("../../video/VideoView.swift")
+        .split_once("  func retireVideoView(")
+        .unwrap();
+    let policy = exact_apple_tool::admit::Playback {
+        picture: true,
+        ..Default::default()
+    }
+    .swift();
+    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
+    let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}  func retireVideoView({retire}"),
+            include_str!("../../video/VideoPicture.swift"),
+            include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/PlaybackControls.swift"),
+            include_str!("../../image-pipeline/ExactAppFiles.swift"),
+            &probe,
+        ],
+        "floating video passed",
+    );
+}
+
+#[test]
 fn video_reports_what_its_player_does() {
     let (view, _) = include_str!("../../video/VideoView.swift")
         .split_once("  func clipVideoCorners(")

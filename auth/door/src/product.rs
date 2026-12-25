@@ -27,6 +27,9 @@ pub struct Product {
     /// The display's pixels to a point.
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     pub display_scale: f32,
+    /// What `exactDelivery()` reads.
+    #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+    pub delivery: exact_engine_origin::DeliveryFacts,
 }
 
 impl Product {
@@ -48,6 +51,8 @@ impl Product {
             collecting.set_row_pairs(self.row_pairs);
             #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
             collecting.set_display_scale(self.display_scale);
+            #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+            collecting.set_delivery(self.delivery.clone());
             Ok(collecting)
         })
     }

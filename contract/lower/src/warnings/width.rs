@@ -681,8 +681,13 @@ fn proven_width<'a>(
             ceiling = (n, minimum);
         }
     }
-    (ceiling.0.is_finite() && ceiling.0 > 0.0 && ceiling.1.written).then_some(ceiling.1)
+    // A box one pixel wide holds text for a screen reader alone.
+    (ceiling.0 > 1.0 && ceiling.0 < PHONE_WIDTH && ceiling.1.written).then_some(ceiling.1)
 }
+
+/// The width that content must fit without scrolling across, which is a small phone's
+/// (WCAG 2.2, success criterion 1.4.10). Text that grows in a wider box wraps as it does there.
+const PHONE_WIDTH: f64 = 320.0;
 
 #[derive(Clone, Copy, Default)]
 struct TextContext {

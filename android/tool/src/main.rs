@@ -107,10 +107,7 @@ fn run() -> Result<()> {
                 "tap_positions",
                 plan.uses_tap_positions() || plan.reads_mouse_record(),
             );
-            use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
-            let fixed = exact_core_plan::plain_text_root(&plan)
-                && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
-            flag("text_root", fixed);
+            flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));
             flag("offset_wake", host::reads_utc_offset(&plan));
         }

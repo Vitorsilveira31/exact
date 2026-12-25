@@ -32,3 +32,16 @@ fn video_controls_on_appkit() {
         include_str!("VideoControlsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "opens the system's floating video window on an unlocked screen"]
+fn a_video_floats_above_other_apps() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoPicture",
+            include_str!("video_picture.contract"),
+            include_str!("VideoPictureWindow.swift"),
+        );
+    }
+}

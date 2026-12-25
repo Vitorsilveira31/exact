@@ -1039,7 +1039,7 @@ component Stepper
     /// 2. Curve D depth-12 binary-branch `slot` wrappers (2^12 = 4,096 virtual leaf sites)
     ///    emit 12 linear top-level factories (`_c0`..`_c11`) with JS < 25 KB and 0 nested
     ///    closures >= 4,096 B (vs. exponential blowup under inlining).
-    /// 3. `apps/shop` admits `ProductCard`, `MiniCard`, `ErrorState`, `Price`, `Icon`, and
+    /// 3. `apps/shop` admits `ProductCard`, `MiniCard`, `ErrorState`, `Price`, and
     ///    `Skeleton` as compiled-once factories with compact cold `/` bytes.
     #[test]
     fn slice_b_framed_components_and_curve_d_emit_linear_web_factories() {
@@ -1144,8 +1144,8 @@ if (JSON.stringify(t2) !== JSON.stringify(['picked:second:b', 'Alpha', 'Toggle',
 
         // 3. Real app (`apps/shop`): verify Slice B admits ErrorState (5 framed action-prop uses),
         //    ProductCard (2 framed action-prop uses + nested Price$a11y), alongside BackIcon,
-        //    Price$a11y, Skeleton, and Spinner (6 defs, 29 uses; conditional `<svg>` `Icon` stays
-        //    inline for build-time vector baking).
+        //    Price$a11y, Skeleton, and Spinner (6 defs, 29 uses; `Icon` stays inline
+        //    because its `stroke` prop is in its drawings).
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let (shop_plan, _) = contract::compile_path_mapped_with_omissions(
             &root.join("apps/shop/app.contract"),

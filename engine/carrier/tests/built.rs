@@ -3,7 +3,9 @@
 //! runner.
 use exact_data_seam::Value;
 use exact_engine_api::Reply;
-use exact_engine_carrier::{built, built_drawing_in, Answered, Asked, Carrier, Heard};
+use exact_engine_carrier::{
+    built, built_drawing_in, built_queries, Answered, Asked, Carrier, Heard, Supply,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -184,9 +186,18 @@ fn a_data_crate_keeps_its_workspace_lock_build_script_and_state() {
         Reply::Called(Ok(Value::list(values).to_bytes()))
     };
 
-    let refused = built(&app, &sdk()).unwrap_err();
+    // As a Linux package has it built.
+    let packaged = || {
+        let (data, root) = (app.join("data"), app.join(".exact/linux-queries"));
+        let supply = Supply::SdkAndApp;
+        built_queries(&data, "harbor-data", "feeds::Feeds", &sdk(), &root, supply)
+    };
+
     let expected = "does not use tides 1.2.0. Run cargo generate-lockfile --manifest-path";
-    assert!(refused.contains(expected), "{refused}");
+    for refused in [built(&app, &sdk()), packaged()] {
+        let refused = refused.unwrap_err();
+        assert!(refused.contains(expected), "{refused}");
+    }
     // The crates of the registry come from Cargo's cache, as for Exact's own build.
     let locked = Command::new("cargo")
         .args(["generate-lockfile", "--offline"])
@@ -199,6 +210,9 @@ fn a_data_crate_keeps_its_workspace_lock_build_script_and_state() {
     assert_eq!(built(&app, &sdk()).unwrap(), first);
     let expected = [answer([1.0, 4.0, 10.0]), answer([2.0, 4.0, 10.0])];
     assert_eq!(answers(&first, 2), expected);
+    let package = packaged().unwrap();
+    assert_eq!(packaged().unwrap(), package);
+    assert_eq!(answers(&package, 2), expected);
     assert_eq!(fs::read_to_string(app.join("Cargo.lock")).unwrap(), lock);
 
     file("depth.txt", "12\n");
@@ -209,8 +223,9 @@ fn a_data_crate_keeps_its_workspace_lock_build_script_and_state() {
     let second = built(&app, &sdk()).unwrap();
     assert_eq!(answers(&second, 1), [answer([1.0, 5.0, 12.0])]);
     file("depth.txt", "15\n");
-    let third = built(&app, &sdk()).unwrap();
-    assert_eq!(answers(&third, 1), [answer([1.0, 5.0, 15.0])]);
+    for third in [built(&app, &sdk()), packaged()] {
+        assert_eq!(answers(&third.unwrap(), 1), [answer([1.0, 5.0, 15.0])]);
+    }
 }
 
 #[test]

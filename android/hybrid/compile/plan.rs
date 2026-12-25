@@ -13,6 +13,13 @@ mod child_order;
 pub use child_order::needs_child_order;
 use child_order::possible;
 
+/// Whether one fixed text is the whole plan, so the product links the session for that alone.
+pub fn is_fixed_text(plan: &Plan) -> bool {
+    use exact_plan::input::TEXT_ROOT_TABLES;
+    exact_core_plan::plain_text_root(plan)
+        && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok()
+}
+
 pub fn needs_material_backdrop(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);

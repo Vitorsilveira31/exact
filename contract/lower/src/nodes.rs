@@ -424,13 +424,20 @@ impl Lowerer<'_> {
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
-        let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        let stepper = controls::stepper_attrs(control, expanded)?;
+        if let (Some((_, at)), Some(sites)) = (&stepper, &mut self.sites) {
+            sites.stepper.get_or_insert(*at);
+        }
+        let expanded = stepper.as_ref().map_or(expanded, |(rest, _)| rest);
+        let kind = stepper.as_ref().map_or(control, |_| Some("stepper"));
+        let t = kind.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
         controls::check_search_results(tag, parent_tag, expanded)?;
+        controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;

@@ -317,7 +317,8 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
             return Outcome::refused(vec![refused(err, None)]);
         }
-        let text = "exact dev --once: macOS dev host build passed\n";
+        let text =
+            "exact dev --once: macOS dev host build passed. To open the app, leave out --once.\n";
         return dev_result(host, None, 1, None, false, text.into());
     }
 
@@ -356,7 +357,7 @@ fn stamp_ios_once(
         let _ = interactive::write_remembered(app, &sim.udid);
     }
     let target = simulator_label(sim);
-    let text = format!("exact dev --once: iOS build passed for {target}\n");
+    let text = format!("exact dev --once: iOS build passed for {target}. To install and open the app, leave out --once.\n");
     dev_result(Some("ios"), None, 1, Some(sim), false, text)
 }
 
@@ -740,7 +741,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             for reason in reasons {
                 if reason["kind"]
                     .as_str()
-                    .is_some_and(|kind| kind.ends_with("_unsupported"))
+                    .is_some_and(|k| k.ends_with("_unsupported") || k == "native_source_file")
                 {
                     if let Some(detail) = reason["detail"].as_str() {
                         guidance.push(' ');

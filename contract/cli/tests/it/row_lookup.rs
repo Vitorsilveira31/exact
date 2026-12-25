@@ -217,6 +217,15 @@ fn a_row_that_walks_its_own_list_is_named() {
         "{}",
         w.message
     );
+    // Sixteen rows walked sixteen times stay far within the limit.
+    let few = |rows: &str| {
+        let view = "for p in few key=p.id\n  text `${few.map(q => q.id).indexOf(p.id)}`";
+        own(&app(view).replace(
+            "  view\n",
+            &format!("  state few: Post[{rows}] = []\n  view\n"),
+        ))
+    };
+    assert_eq!((few("16").len(), few("5000").len()), (0, 1));
     // Not also `lower-row-lookup`, which names another list.
     assert!(warnings.iter().all(|w| w.id != "lower-row-lookup"));
     // Through a `fn` that walks its parameter, as a prefix's length does.

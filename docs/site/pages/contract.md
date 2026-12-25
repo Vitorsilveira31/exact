@@ -1049,6 +1049,7 @@ component App:
 ```
 
 - Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
+- Your server can show a change sooner, with fewer requests. See [Hold a live request](#hold-a-live-request).
 - An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
@@ -1056,9 +1057,30 @@ component App:
 - After several failures, a resource need not wait out its 30 seconds. It asks at once when another request to the same server succeeds, when the browser is back online, when the app returns to the front on iOS, or when its window gets the focus on macOS or Android. If that fails too, the waits start again at 1 second.
 - Native hosts do not notice that the connection is back while the app stays in front. A button that runs `refresh` asks at once.
 
-Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
+Every screen that shows a live resource sends about one request a second unless your server holds the requests, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
 `live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
+#### Hold a live request
+
+A server that sends an `ETag` with its answer can hold the next request until the answer changes. Exact then sends `If-None-Match` with that tag, and `Prefer: wait=7`:
+
+- If the current answer has another tag, reply with it at once.
+- If not, wait until the answer changes. After 7 seconds without a change, reply with the same `ETag` and any short body, such as `{}`. Exact does not read that body. For a `GET` you can send status 304 instead.
+
+Exact asks again at once after a held reply. A server that ignores `Prefer` is asked about once a second, as before.
+
+If the web page and the server have different origins, the server also sends these headers with every reply:
+
+- `Access-Control-Expose-Headers: ETag`
+- `Access-Control-Allow-Headers` with `If-None-Match` and `Prefer`
+- `Timing-Allow-Origin` with the page's origin, which lets the page see that the server uses HTTP/2 or HTTP/3
+
+The browser can also send an `OPTIONS` request before each one that is held.
+
+With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
+
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
 
 ### Keep a long list up to date
 

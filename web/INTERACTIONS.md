@@ -46,7 +46,35 @@ Pass the ID of one mounted video to `requestPictureInPicture`. If the ID is miss
 
 The video's `pictureinpictureerror` handler receives the browser's error name, `NotSupportedError` for a missing API or `UnknownError` for a failure without a valid name. If you remove a video with a pending request, Exact waits for the outcome and asks the browser to close any resulting window before releasing the source. The original handler can still receive events while that page is active.
 
-Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. The iOS and macOS players always disable picture in picture, so omit the attribute there or set it to the literal `true`. Omit it on Android. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
+Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
+
+### Float a video on iOS and macOS
+
+The same commands, events and `disablepictureinpicture` work in standalone iOS and macOS apps.
+
+On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
+
+```json
+{ "host": { "ios": { "backgroundModes": ["audio"] } } }
+```
+
+The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
+
+- The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover, unless one of them handles Back itself with `navigationBack`. Call `exitPictureInPicture()` from any page to close it.
+- If your app removes the video from a page that stays, the window closes.
+- The person's close button also pauses the film.
+- On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
+
+`pictureinpictureerror` receives one of these names:
+
+| Name | Reason |
+| --- | --- |
+| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
+| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
+| `NotAllowedError` | The system opened no window within two seconds |
+| `UnknownError` | The window failed to open |
+
+Android, Linux and Windows apps read `false` for the capability and must leave out the commands and events. Omit `disablepictureinpicture` on Android.
 
 ## Early input
 

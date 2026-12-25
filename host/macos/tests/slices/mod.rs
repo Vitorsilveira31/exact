@@ -540,7 +540,8 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
             "--exact-exit-after-probe",
         ]),
     );
-    assert!(pl_st.success(), "apps/plant-life exited with {pl_st}");
+    // The script blurs two elements that have no focus.
+    assert_eq!(pl_st.code(), Some(1), "apps/plant-life exited with {pl_st}");
     let pl_probe: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&pl_probe_path).unwrap()).unwrap();
     package::check_focus(&pl_probe, "", 4, &["blur:btn-look", "blur:world-canvas"]);

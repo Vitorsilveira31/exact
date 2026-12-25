@@ -1,10 +1,13 @@
 //! What the window is told about each `iframe` (LLP 1271.009). No WebView2 runs here.
 #![cfg(feature = "web")]
 mod support;
-use exact_linux::{host::pages::Ask, Rect};
+use exact_linux::{
+    host::pages::{Ask, At},
+    Rect,
+};
 use exact_windows::{
     frames::{Content, Heard, Measured, Shown},
-    Display, Input,
+    Display, Held, Input,
 };
 use exact_windows_api::describe;
 use exact_windows_app::Standard;
@@ -50,6 +53,15 @@ fn measure(display: &mut Display<Standard>, shown: &Shown, height: f32) {
 fn hear(display: &mut Display<Standard>, heard: Heard) {
     let message = display.targets().heard(heard);
     display.deliver(message, |frame, _| Ok(frame)).unwrap();
+}
+
+const fn held(shift: bool) -> Held {
+    Held {
+        shift,
+        control: false,
+        alt: false,
+        meta: false,
+    }
 }
 
 fn says(display: &mut Display<Standard>, text: &str) -> bool {
@@ -233,4 +245,70 @@ fn seeded_reload_loads_a_web_page_or_a_document_again() {
     assert!(again.document != note.document && again.content == note.content);
     measure(&mut app, &again, 40.);
     assert!(says(&mut app, "Notes 2"));
+}
+
+#[test]
+fn seeded_tab_goes_through_the_documents_of_a_page() {
+    const TAB: Input = Input::Stroke("Tab", held(false), false);
+    const BACK: Input = Input::Stroke("Tab", held(true), false);
+    let mut app = open("tab");
+    let turn = |app: &mut Display<Standard>, name: &str| {
+        let entry = shown(app, name).entry?;
+        Some((entry.turn, entry.at))
+    };
+    let focus = |app: &Display<Standard>, name: &str| app.host.focus() == app.host.find(name);
+    let links = shown(&mut app, "links").document;
+    let empty = shown(&mut app, "empty").document;
+    let left = |document, back| Heard::Left { document, back };
+    send(&mut app, TAB);
+    assert!(focus(&app, "before") && turn(&mut app, "links").is_none());
+    send(&mut app, TAB);
+    assert_eq!(turn(&mut app, "links"), Some((1, At::Start)));
+    hear(&mut app, Heard::Entered(links));
+    hear(&mut app, left(links, false));
+    assert_eq!(turn(&mut app, "links"), None);
+    assert_eq!(turn(&mut app, "empty"), Some((2, At::Start)));
+    hear(&mut app, left(empty, false));
+    assert!(focus(&app, "after"));
+    send(&mut app, BACK);
+    assert_eq!(turn(&mut app, "empty"), Some((3, At::End)));
+    hear(&mut app, left(empty, true));
+    hear(&mut app, left(links, true));
+    assert!(focus(&app, "before"));
+
+    // Tab has left the document, and the person has already pressed something else.
+    hear(&mut app, Heard::Entered(links));
+    click(&mut app, "after");
+    hear(&mut app, left(links, false));
+    assert!(focus(&app, "after"));
+
+    // A click gives a document the keyboard. A dialog takes it and gives it back.
+    hear(&mut app, Heard::Entered(links));
+    assert_eq!(turn(&mut app, "links"), Some((4, At::End)));
+    assert_eq!(app.host.page_chords(), ["F8", "Control+K"]);
+    send(&mut app, Input::Stroke("F8", held(false), false));
+    assert!(focus(&app, "yes") && turn(&mut app, "links").is_none());
+    // Tab stays in the dialog.
+    send(&mut app, TAB);
+    assert!(focus(&app, "yes"));
+    send(&mut app, Input::Stroke("Enter", held(false), false));
+    assert_eq!(turn(&mut app, "links"), Some((5, At::Last)));
+
+    // The one stop of a page: the page has the keyboard until the next Tab.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tab");
+    let source = r#"component App:
+  view:
+    column:
+      iframe src="pages/links.html" sandbox="" width=300 height=60 testId="links"
+      box inert=true:
+        iframe src="pages/empty.html" sandbox="" width=300 height=60
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut app = launch(&root, describe(&root, false).unwrap(), plan, None, || {});
+    let links = shown(&mut app, "links").document;
+    send(&mut app, TAB);
+    hear(&mut app, left(links, false));
+    assert_eq!(turn(&mut app, "links"), Some((1, At::Start)));
+    send(&mut app, TAB);
+    assert_eq!(turn(&mut app, "links"), Some((2, At::Start)));
 }

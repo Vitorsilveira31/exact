@@ -28,6 +28,7 @@ pub fn default_control_size(kind: ControlKind, em: f32) -> (f32, f32) {
         ControlKind::File => (347.0, 25.0),
         ControlKind::Select => (46.0, 36.0),
         ControlKind::Range => (129.0, look(metric::RANGE_HEIGHT)),
+        ControlKind::Stepper => (94.0, 32.0),
         ControlKind::Date => (164.0, 36.0),
         ControlKind::Time => (131.796_88, 36.0),
         ControlKind::DateTimeLocal => (247.0, 36.0),

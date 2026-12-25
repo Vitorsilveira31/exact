@@ -172,7 +172,8 @@ fn publish(
     // Without the start edges, its place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
-        exact_interest,
+        exact_text_popover,
+        exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
         && turn.is_text(id)
@@ -352,12 +353,13 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
     (COLUMNS.kind)(prop)
 }
 
-/// A range publishes a form-control row even when all its bounds are implicit.
+/// A range or a stepper publishes a form-control row even when all its bounds are implicit.
 pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
         || (crate::sites::BUTTON_METRICS && crate::needs_button_metrics(p))
         || crate::range_inputs(p).next().is_some()
+        || crate::needs_stepper(p)
 }
 
 fn authored_columns(p: &Plan) -> bool {

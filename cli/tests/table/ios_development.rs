@@ -79,33 +79,37 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
 }
 
 #[test]
-fn ios_check_compiles_app_ts_for_named_sources() {
+fn phone_checks_compile_app_ts_for_named_sources() {
     let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
     let check = |cmd, entry: &[u8]| run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0;
     let bad =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
-    for cmd in ["exact check android", "exact check --strict"] {
-        let out = check(cmd, bad);
-        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        assert!(out.findings.is_empty(), "{cmd}: {:?}", out.findings);
-    }
-    let refused = check("exact check ios", bad);
-    if exact_js_ts_build::Tools::resolve().is_err() {
-        assert_eq!(refused.exit_code, 0, "{:?}", refused.findings);
-        assert!(finding(&refused, "contract-ts-tools-missing").is_some());
-        return;
-    }
-    assert_eq!(refused.exit_code, 1, "{:?}", refused.findings);
-    let [error] = refused.findings.as_slice() else {
-        panic!("{:?}", refused.findings);
-    };
-    assert!(
-        error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
-        "{error:?}"
-    );
+    let preview = check("exact check --strict", bad);
+    assert_eq!(preview.exit_code, 0, "{:?}", preview.findings);
+    assert!(preview.findings.is_empty(), "{:?}", preview.findings);
     let good =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
-    let admitted = check("exact check ios", good);
-    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
-    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
+    for cmd in ["exact check ios", "exact check android"] {
+        let refused = check(cmd, bad);
+        if exact_js_ts_build::Tools::resolve().is_err() {
+            assert_eq!(refused.exit_code, 0, "{cmd}: {:?}", refused.findings);
+            assert!(finding(&refused, "contract-ts-tools-missing").is_some());
+            continue;
+        }
+        assert_eq!(refused.exit_code, 1, "{cmd}: {:?}", refused.findings);
+        let [error] = refused.findings.as_slice() else {
+            panic!("{cmd}: {:?}", refused.findings);
+        };
+        assert!(
+            error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
+            "{cmd}: {error:?}"
+        );
+        let admitted = check(cmd, good);
+        assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
+        assert!(
+            admitted.findings.is_empty(),
+            "{cmd}: {:?}",
+            admitted.findings
+        );
+    }
 }

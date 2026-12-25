@@ -30,6 +30,7 @@ exact-pkg-maps = { path = "../packages/maps" }
 exact-pkg-media = { path = "../packages/media" }
 exact-pkg-notifications = { path = "../packages/notifications" }
 exact-pkg-oauth = { path = "../packages/oauth" }
+exact-pkg-passkeys = { path = "../packages/passkeys" }
 exact-pkg-photos = { path = "../packages/photos" }
 exact-pkg-sign-in = { path = "../packages/sign-in" }
 exact-pkg-webview = { path = "../packages/webview" }

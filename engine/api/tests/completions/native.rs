@@ -141,7 +141,10 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Ended
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
-            | NativeEvent::DurationChange => continue,
+            | NativeEvent::DurationChange
+            | NativeEvent::PictureEnter
+            | NativeEvent::PictureLeave
+            | NativeEvent::PictureError => continue,
             NativeEvent::Activate | NativeEvent::Navigate => ("action", "start"),
             NativeEvent::Close | NativeEvent::RequestClose => ("dialog", "start"),
             NativeEvent::Focus => ("field", "focused"),

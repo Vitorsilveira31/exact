@@ -112,7 +112,7 @@ pub(super) fn plan_refusals(
     is_origin: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
-        date_time_picker_supported, inactive_site, last_prop, DATE_TIME_REPAIR,
+        date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
     };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
@@ -121,6 +121,15 @@ pub(super) fn plan_refusals(
     let mut refusals = std::collections::BTreeMap::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
+        if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
+            let key = format!("host.macos.{}", step.key);
+            let entry = refusals.entry(key.clone());
+            let r = entry.or_insert_with(|| MacosAdmissionRefusal {
+                guidance: Some(step.repair.into()),
+                ..keyed(key, format!("AppKit {}", step.reason))
+            });
+            r.sites.insert(AdmissionSite::NodeBinding(id, step.binding));
+        }
         let mut refuse = |key: String, message: String, repair: &str| {
             if !inactive_site(plan, id) {
                 let entry = refusals.entry(key.clone());
@@ -251,6 +260,12 @@ pub(super) fn plan_refusals(
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
     }
+    let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone Mac app to float a video above other apps.",
+    )));
+    out.extend(picture.map(|(key, message)| keyed(key, message)));
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {

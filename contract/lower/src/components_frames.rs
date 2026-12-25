@@ -10,7 +10,7 @@
 
 use crate::components::component_inputs;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
-use contract_types::{ComponentTypes, Ty};
+use contract_types::{ComponentTypes, Scope, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
@@ -138,14 +138,18 @@ pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool 
     })
 }
 
-/// Return whether the body needs a frame and which action props need a
-/// zero-argument binding at each retained use.
+/// The parameters that a body supplies to each of its bare `action` props.
+pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
+
+/// Return whether the body needs a frame, and what each retained use must bind its bare
+/// `action` props to.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
+    types: &Types,
     classes: Option<&BTreeSet<&str>>,
     (keyed, strict): (bool, bool),
-) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
+) -> Result<(bool, Signatures<'a>), &'static str> {
     if ct.actions.iter().any(|params| Ty::list_action(params))
         || ct
             .props
@@ -155,18 +159,16 @@ pub(crate) fn framed_candidate<'a>(
     {
         return Err("needs-list-row");
     }
-    let mut untyped = BTreeSet::new();
-    let mut action_props = BTreeMap::new();
-    for (p, ty) in component_inputs(c).zip(&ct.props) {
-        if matches!(ty, Ty::Action(None)) {
-            untyped.insert(p.name.as_str());
-        }
-        if let Some(params) = action_prop_params(ty) {
-            action_props.insert(p.name.as_str(), params.len());
-        }
-    }
-    let props_ok = ct.props.iter().all(Ty::is_complete)
-        && (untyped.is_empty() || called_without_arguments(c, &untyped));
+    let Some(untyped) = bare_signatures(c, ct, types) else {
+        return Err("incomplete-types-or-impure-action");
+    };
+    // A statement names no types, so it can call a bare action only without arguments.
+    let action_props: BTreeMap<_, _> = component_inputs(c)
+        .zip(&ct.props)
+        .filter(|(p, _)| untyped.get(p.name.as_str()).is_none_or(Vec::is_empty))
+        .filter_map(|(p, ty)| Some((p.name.as_str(), action_prop_params(ty)?.len())))
+        .collect();
+    let props_ok = ct.props.iter().all(Ty::is_complete);
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
@@ -183,17 +185,20 @@ pub(crate) fn framed_candidate<'a>(
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
     }
-    // View root check (single element, optionally wrapped in `Node::WithStyle`).
+    // One root: an element or an `if`, which a `Node::WithStyle` can wrap.
     let Some(root_tag) = root_element_tag(&c.view) else {
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
-    let mut saw_framed_feature =
-        !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
+    let icon = crate::components_drawings::drawings(c).is_some();
+    let mut saw_framed_feature = !c.states.is_empty()
+        || !c.actions.is_empty()
+        || !action_props.is_empty()
+        || !untyped.is_empty();
 
     for n in Node::walk(&c.view) {
         match n {
-            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => {
+            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
                 return Err("conditional-svg");
             }
             Node::Element {
@@ -241,6 +246,24 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature, untyped))
 }
 
+/// The calls that a shared body needs, where `nested` tells that another shared body calls it.
+/// An `if` at the root adds a region to the body, and an app that shares nothing else links the
+/// engine's component code for it, so a few small calls do not repay it.
+pub(crate) fn min_uses(file: &contract_syntax::File, name: &str, nested: bool) -> usize {
+    let conditional = |c: &Component| root_element_tag(&c.view) == Some("if");
+    if file
+        .components
+        .iter()
+        .any(|c| c.name == name && conditional(c))
+    {
+        4
+    } else if nested {
+        1
+    } else {
+        2
+    }
+}
+
 fn root_element_tag(view: &[Node]) -> Option<&str> {
     if view.len() != 1 {
         return None;
@@ -252,12 +275,21 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
             Some(tag.as_str())
         }
         Node::WithStyle { body, .. } => root_element_tag(body),
+        // Each arm mounts one root or none, in the region that takes the place of the root.
+        Node::When {
+            then, otherwise, ..
+        } if [then, otherwise]
+            .iter()
+            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        {
+            Some("if")
+        }
         _ => None,
     }
 }
 
-/// A bare `action` can share the signature of `action()` only after
-/// admission checks both the body and the caller's bound arguments.
+/// The parameters of an action prop. A bare `action` that takes any has them written into the
+/// types that lowering reads (`Prepared::types`).
 pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
     match ty {
         Ty::Action(Some(params)) => Some(params),
@@ -266,9 +298,45 @@ pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
     }
 }
 
-/// Statement calls already have their arity checked by `framed_statements`.
-/// Elsewhere a bare action may only name a handler that can take no arguments.
-fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
+/// Give each bare `action` prop the parameters that its body supplies, as if the declaration
+/// had written them.
+pub(crate) fn with_signatures(
+    file: &contract_syntax::File,
+    types: &Types,
+    mut projected: Option<Types>,
+    untyped: &BTreeMap<&str, Signatures<'_>>,
+) -> Option<Types> {
+    for (ci, c) in file.components.iter().enumerate() {
+        let Some(signatures) = untyped.get(c.name.as_str()) else {
+            continue;
+        };
+        for (pi, p) in component_inputs(c).enumerate() {
+            if let Some(params) = signatures.get(p.name.as_str()).filter(|p| !p.is_empty()) {
+                let types = projected.get_or_insert_with(|| types.clone());
+                types.components[ci].props[pi] = Ty::Action(Some(params.clone()));
+            }
+        }
+    }
+    projected
+}
+
+/// What the handlers of `c` supply to each bare `action` prop: their arguments, then the
+/// event's payload. `None` when two handlers differ, a type is not known, or the prop is read
+/// anywhere else.
+fn bare_signatures<'a>(
+    c: &'a Component,
+    ct: &ComponentTypes,
+    types: &Types,
+) -> Option<Signatures<'a>> {
+    let bare: BTreeSet<&str> = component_inputs(c)
+        .zip(&ct.props)
+        .filter(|(_, ty)| matches!(ty, Ty::Action(None)))
+        .map(|(p, _)| p.name.as_str())
+        .collect();
+    let mut found = Signatures::new();
+    if bare.is_empty() {
+        return Some(found);
+    }
     let mut reads = BTreeSet::new();
     for s in &c.states {
         collect_expr_idents(&s.expr, &mut reads);
@@ -279,30 +347,73 @@ fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
     for a in &c.actions {
         collect_stmt_idents(&a.body, &mut reads);
     }
-    for node in Node::walk(&c.view) {
-        if let Node::Element {
-            positional, attrs, ..
+    let scope = types.component_scope(c, ct);
+    let mut agree = true;
+    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
         } = node
-        {
-            for e in positional {
-                collect_expr_idents(e, &mut reads);
-            }
-            for attr in attrs {
-                if contract_analyze::is_handler(&attr.name, &attr.value)
-                    && contract_analyze::handler_accepts(&attr.name, 0, &[])
-                    && matches!(split_action_arg(&attr.value), Some((_, [])))
-                {
-                    continue;
-                }
-                collect_expr_idents(&attr.value, &mut reads);
-            }
-        } else {
+        else {
             for e in node.exprs() {
                 collect_expr_idents(e, &mut reads);
             }
+            return;
+        };
+        for e in positional {
+            collect_expr_idents(e, &mut reads);
         }
+        for a in attrs {
+            let called = split_action_arg(&a.value).filter(|(name, _)| {
+                bare.contains(name) && contract_analyze::is_handler(&a.name, &a.value)
+            });
+            let Some((name, args)) = called else {
+                collect_expr_idents(&a.value, &mut reads);
+                continue;
+            };
+            for arg in args {
+                collect_expr_idents(arg, &mut reads);
+            }
+            let control = contract_syntax::payload_control(tag, attrs);
+            let params = supplied(&a.name, control, args, scope, types);
+            agree &= params.is_some_and(|params| {
+                *found.entry(name).or_insert_with(|| params.clone()) == params
+            });
+        }
+    });
+    for name in &bare {
+        found.entry(name).or_default();
     }
-    reads.is_disjoint(untyped)
+    // A statement checks its own arity (`framed_statements`), so `reads` holds only values.
+    (agree && reads.is_disjoint(&bare)).then_some(found)
+}
+
+/// The types of the values that a handler for `event` calls its action with, without the
+/// event's optional record.
+fn supplied(
+    event: &str,
+    control: Option<&str>,
+    args: &[Expr],
+    scope: &Scope,
+    types: &Types,
+) -> Option<Vec<Ty>> {
+    let mut params = Vec::with_capacity(args.len());
+    for arg in args {
+        let ty = contract_types::infer(arg, scope, &types.shapes).ok()?;
+        params.push(ty.is_complete().then_some(ty)?);
+    }
+    for (_, ty) in contract_types::handler_parameters(event, control) {
+        params.push(match ty {
+            "bool" => Ty::Bool,
+            "number" => Ty::Number,
+            "string" => Ty::String,
+            _ => return None,
+        });
+    }
+    let event = contract_syntax::typed_event(event, control);
+    contract_analyze::handler_accepts(event, args.len(), &params).then_some(params)
 }
 
 fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bool {

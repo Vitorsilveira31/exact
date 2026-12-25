@@ -708,7 +708,7 @@ pub(crate) fn publish_recorded(
             "Choose a new output destination in a writable parent and retry",
         )
     };
-    if let Some(sidecar) = replaced {
+    if let Some(record) = replaced {
         let mut old = tempfile::Builder::new()
             .prefix(".exact-site-")
             .tempdir_in(parent)
@@ -720,7 +720,7 @@ pub(crate) fn publish_recorded(
             old.disable_cleanup(std::fs::rename(&kept, out).is_err());
             return Err(publish_error()(error).into());
         }
-        let _ = std::fs::remove_file(sidecar);
+        let _ = std::fs::remove_file(record);
     } else {
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }

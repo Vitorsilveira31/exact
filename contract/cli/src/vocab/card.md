@@ -89,7 +89,7 @@ component App:
   view:
     column:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
-      input(type="checkbox", checked=on, change=setOn, aria-label="On")
+      input(type="checkbox", switch, checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - A negative `min` adds ± to `inputmode="decimal"`.

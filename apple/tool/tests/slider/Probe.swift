@@ -1,6 +1,7 @@
 import UIKit
 
 func linksSliderText() -> Bool { true }
+func linksSliderNeutral() -> Bool { true }
 
 final class Snapshot {
   var item = ExactSceneNode()
@@ -164,6 +165,32 @@ struct Probe {
     }
     changeMaximum(from: 1, to: 2, step: 0.1, thumb: 0.9, text: "45 percent")
     changeMaximum(from: 10, to: 5, step: 1, thumb: 5, text: "100 percent")
+
+    if #available(iOS 26, *) {
+      // Bits 10 to 31 place 1 a third of the way from 0.5 to 2.
+      let plain = ExactSceneFormControl(
+        node: 7, flags: 4, value: 0.75, min: 0.5, max: 2, step: 0.25)
+      var neutral = plain
+      neutral.flags |= 1 << 9 | 1_398_101 << 10
+      for (row, place) in [(neutral, Float(1) / 3), (plain, 0), (neutral, Float(1) / 3)] {
+        snap.form = row
+        snap.valueText = ""
+        host.syncSliderFace(7)
+        let drawn = slider.trackConfiguration
+        guard let track = drawn, abs(track.neutralValue - place) < 1e-6,
+          !track.allowsTickValuesOnly,
+          slider.sliderStyle == .default,
+          slider.value == 0.75
+        else {
+          print(
+            "Track \(String(describing: drawn)) at \(slider.value), expected \(place)"
+          )
+          exit(43)
+        }
+        slider.accessibilityIncrement()
+        precondition(slider.value == 1 && host.values.suffix(2) == [1, 1])
+      }
+    }
 
     // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
     for low in [0, -100] {

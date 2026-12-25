@@ -185,6 +185,8 @@ impl Launch<NativeDirectory> {
             row_pairs,
             #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
             display_scale: exact_apple_session::display::scale(),
+            #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+            delivery: exact_apple_session::bundle_delivery(),
         };
         let config = DoorConfig {
             second_client,

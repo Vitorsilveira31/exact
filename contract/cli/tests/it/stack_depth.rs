@@ -214,7 +214,8 @@ fn the_deepest_styled_page_leaves_room_on_a_default_stack() {
 /// derive aliases, beside a request its region's owner asks: the check that
 /// the state does not start from that request walks the chain without a
 /// native frame per alias. A frame per alias overflowed 1 MiB at this
-/// length; the walk fits 256 KiB, so 512 KiB refuses the recursion.
+/// length. A debug compile of any length takes about 512 KiB, so 768 KiB
+/// refuses the recursion alone.
 #[test]
 fn a_long_alias_chain_into_a_childs_state_fits_a_small_stack() {
     let mut source = String::from("component App\n  state base = \"a\"\n  derive d0 = base\n");
@@ -225,7 +226,7 @@ fn a_long_alias_chain_into_a_childs_state_fits_a_small_stack() {
     source.push_str("component Row\n  props\n    v: string\n  resource s = s() as shape string\n  view\n    column\n      text s\n      Field(value=v)\n");
     source.push_str("component Field\n  props\n    value: string\n  state first = value\n  view\n    text first\n");
     std::thread::Builder::new()
-        .stack_size(512 << 10)
+        .stack_size(768 << 10)
         .spawn(move || contract::compile(&source).unwrap_or_else(|e| panic!("{e}")))
         .unwrap()
         .join()

@@ -136,6 +136,7 @@ members = [
     "modules/packages/media",
     "modules/packages/notifications",
     "modules/packages/oauth",
+    "modules/packages/passkeys",
     "modules/packages/photos",
     "modules/packages/screen-capture",
     "modules/packages/sign-in",

@@ -338,6 +338,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_gradients",
         "exact_file_input",
         "exact_file_cancel",
+        "exact_slider_neutral",
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",

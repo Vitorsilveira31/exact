@@ -640,8 +640,7 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
-        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
-        {
+        if crate::list_window::unfinished(plan, runner, id, false) {
             return Proof::Refused(Reason::Unproved {
                 why: "virtualized list",
             });

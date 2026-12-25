@@ -1,0 +1,39 @@
+answer fetch "https://example.org/passkeys/new" with 200 { "options": "{\"challenge\":\"AQID\"}" }
+answer fetch "https://example.org/passkeys/options" with 200 { "options": "{\"challenge\":\"BAUG\"}" }
+
+test "A new passkey goes to the server":
+  answer fetch "https://example.org/passkeys" method POST with 200 { "name": "Kay" }
+  answer call "create" with { "status": "completed", "credential": "{\"id\":\"AQID\"}", "prf": null, "message": null }
+  clock settle
+  tap "create"
+  clock settle
+  expect text "made" == "completed"
+  expect text "session" == "Kay"
+
+test "A passkey signs in and derives a value":
+  answer fetch "https://example.org/session" method POST with 200 { "name": "Kay" }
+  answer call "get" with { "status": "completed", "credential": "{\"id\":\"AQID\"}", "prf": { "enabled": true, "first": "AQ", "second": null }, "message": null }
+  clock settle
+  tap "get"
+  clock settle
+  expect text "session" == "Kay"
+  expect tree has "derives"
+
+test "Closing the sheet is an answer":
+  answer call "get" with { "status": "cancelled", "credential": null, "prf": null, "message": null }
+  clock settle
+  tap "get"
+  expect text "signed" == "cancelled"
+  expect text "session" == ""
+  expect tree missing "error"
+
+test "A failed request reaches the screen":
+  fail call "create" as error "invalidArgument" times 1
+  clock settle
+  tap "create"
+  expect tree has "error"
+
+test "Asking for support shows no sheet":
+  answer call "isSupported" with true
+  tap "look"
+  expect text "available" == "yes"

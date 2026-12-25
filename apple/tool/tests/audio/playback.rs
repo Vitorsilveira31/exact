@@ -78,6 +78,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
         video_reports: false,
         video_ticks: false,
         video_policy: true,
+        picture: false,
         background: true,
         exclusive: true,
         artwork: true,

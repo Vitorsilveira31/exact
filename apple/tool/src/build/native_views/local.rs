@@ -7,6 +7,7 @@ use exact_apple_stamp::{
     plist::{requires_healthkit, Entitlements},
     SdkTarget,
 };
+pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
 pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
@@ -23,6 +24,8 @@ pub struct Packages {
     documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
+    /// The domain whose passkeys the app may use.
+    pub passkey_domain: Option<String>,
     healthkit: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
@@ -282,6 +285,7 @@ fn resolve_packages(
             exact_pkg_in_app_browser::schema,
             exact_pkg_device::schema,
             exact_pkg_location::schema,
+            exact_pkg_passkeys::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
@@ -317,6 +321,7 @@ fn resolve_packages(
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
         result.live_activities |= access.live_activities;
+        result.passkey_domain = result.passkey_domain.or(access.passkey_domain);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -621,6 +626,9 @@ impl Packages {
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }
+        if let Some(domain) = &self.passkey_domain {
+            entitlements.enable_passkeys(domain);
+        }
         if self.push_notifications() {
             entitlements.enable_push(sdk == SdkTarget::Simulator || development);
         }
@@ -843,6 +851,11 @@ impl Packages {
             }
         }
         Ok(None)
+    }
+
+    /// A Mac app needs a provisioning profile for these entitlements.
+    pub fn needs_profile(&self) -> bool {
+        self.apple_sign_in || self.passkey_domain.is_some()
     }
 
     pub fn can_reuse_host(&self) -> bool {

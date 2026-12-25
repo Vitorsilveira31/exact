@@ -58,6 +58,19 @@ final class SceneSlider: UISlider {
     moved()
   }
 
+  @available(iOS 26, *)
+  fileprivate func fill(_ form: ExactSceneFormControl) {
+    // UIKit takes the neutral value as a fraction of the track.
+    let part = form.flags & 1 << 9 == 0 ? 0 : Float(form.flags >> 10) / Float(UInt32.max >> 10)
+    // A slider whose configuration goes away takes no value from then on.
+    guard part != trackConfiguration?.neutralValue ?? 0 else { return }
+    trackConfiguration = TrackConfiguration(
+      allowsTickValuesOnly: false, neutralValue: part, ticks: [])
+    // A slider on screen keeps its old fill until its style or its size changes.
+    sliderStyle = .thumbless
+    sliderStyle = .default
+  }
+
   @objc private func begin() { dragStart = lastValue }
 
   private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
@@ -98,6 +111,7 @@ extension SessionView {
     slider.minimumValue = form.min
     slider.maximumValue = form.max
     slider.step = form.step
+    if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }
     slider.value = form.value
     slider.lastValue = slider.value
   }

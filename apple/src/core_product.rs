@@ -228,8 +228,7 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     if reads_version {
-        let info = core_foundation::bundle::CFBundle::main_bundle().info_dictionary();
-        engine.update_host_facts(|facts| set_bundle_version(&mut facts.delivery, &info));
+        engine.set_delivery(bundle_delivery());
     }
     prepare_apple(&mut engine);
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
@@ -430,6 +429,18 @@ fn wall_clock(
 ))]
 #[path = "clock_place.rs"]
 pub(super) mod clock_place;
+
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_no_std),
+    any(test, exact_core_dynamic, exact_bundle_version)
+))]
+pub fn bundle_delivery() -> exact_core_plan::host_facts::DeliveryFacts {
+    let mut delivery = Default::default();
+    let info = core_foundation::bundle::CFBundle::main_bundle().info_dictionary();
+    set_bundle_version(&mut delivery, &info);
+    delivery
+}
 
 #[cfg(all(
     target_vendor = "apple",

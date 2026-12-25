@@ -156,13 +156,19 @@ The row must be the last child of the route's outer element, and the screen need
 
 ### Hide the bar or make it clear
 
-`navigationBar` on the route's outer element takes one of three values:
+`navigationBar` on the route's outer element takes one of five values:
 
 | Value | Result |
 | --- | --- |
 | `auto` | The platform's bar. This is the default. |
 | `none` | No bar. iOS and Android draw your `header` in the page, and the iOS edge swipe still goes back. Linux hides the `header`. |
-| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. |
+| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. The background returns as the content scrolls. |
+| `clear` | The title and buttons without a background, also while the content scrolls behind them, for a reading screen. |
+| `opaque` | A background behind the title and buttons, also at the top of the content. |
+
+From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
+
+`clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
 
@@ -217,6 +223,8 @@ component Albums:
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
+
+A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 

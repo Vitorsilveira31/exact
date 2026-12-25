@@ -99,6 +99,21 @@ pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
     Ok(workspace(&dir, &manifest)?.map_or(dir, |(root, _)| root))
 }
 
+/// The folder that the crate in `dir` gives for its dependency `name`, itself or through its
+/// workspace. The folder can be missing.
+pub fn dependency(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let dir = absolute(dir)?;
+    let manifest = read(&dir.join("Cargo.toml"))?;
+    let entry = |table: &Table| table.get("dependencies")?.get(name).cloned();
+    let (mut base, mut found) = (dir.clone(), entry(&manifest));
+    if found.as_ref().is_some_and(inherits) {
+        let (root, shared) = workspace(&dir, &manifest)?.unwrap_or_default();
+        (base, found) = (root, entry(&shared));
+    }
+    let path = found.as_ref().and_then(|entry| entry.get("path")?.as_str());
+    Ok(path.map(|path| base.join(path)))
+}
+
 /// The configuration and toolchain files that apply when Cargo runs in `dir`, up to those of the
 /// folder `top` above it.
 pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
@@ -376,7 +391,8 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<Option<(PathBuf, Table)>, S
     Ok(None)
 }
 
-fn inherits(value: &Toml) -> bool {
+/// Whether a manifest, or a part of one, takes a value from its workspace.
+pub fn inherits(value: &Toml) -> bool {
     match value {
         Toml::Table(table) => {
             table.get("workspace").and_then(Toml::as_bool) == Some(true)

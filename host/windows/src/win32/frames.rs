@@ -2,9 +2,15 @@
 //!
 //! WebView2 answers on the window's thread, through its message loop. A call to
 //! it can deliver other messages, so nothing here stays borrowed across one.
-use super::{forms::cut, Display, Message, Port, Sender, Targets};
-use crate::frames::{Content, Heard, Measured, Shown, Web};
-use display::host::pages::Ask;
+use super::{forms::cut, keys, modifiers, Display, Message, Port, Sender, Targets};
+use crate::{
+    frames::{Content, Heard, Measured, Shown, Web},
+    Input,
+};
+use display::{
+    host::pages::{Ask, At},
+    keys::chord_matches,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -60,6 +66,8 @@ const MEASURE: &str = r#"(() => {
 pub(crate) struct Pending {
     shown: Arc<[Shown]>,
     asks: Vec<(u64, Ask)>,
+    /// The app's shortcuts that work while a document has the keyboard.
+    chords: Vec<String>,
 }
 
 /// Tell the window where the frame just shown has its web views, and what the app asked of them.
@@ -70,7 +78,12 @@ pub(super) fn publish<C: crate::Sources>(
     // To load a document again changes what the frame shows.
     let asks = display.asks();
     let shown = display.frames();
+    let chords = match shown.is_empty() {
+        true => Vec::new(),
+        false => display.host.page_chords(),
+    };
     let mut slot = display.view.targets.frames.lock().unwrap();
+    slot.chords = chords;
     if slot.shown == shown && asks.is_empty() {
         return Ok(());
     }
@@ -120,6 +133,10 @@ struct Engine {
     asks: RefCell<Vec<(u64, Ask)>>,
     placing: Cell<bool>,
     again: Cell<bool>,
+    /// The last time that the page gave the keyboard to a document.
+    turn: Cell<u32>,
+    /// The person went to another window.
+    away: Cell<bool>,
 }
 
 enum Runtime {
@@ -179,11 +196,13 @@ impl Frames {
             asks: RefCell::default(),
             placing: Cell::default(),
             again: Cell::default(),
+            turn: Cell::default(),
+            away: Cell::default(),
         }))
     }
 
     /// Whether the message was for the frames alone.
-    pub unsafe fn handle(&self, port: &Port, message: u32) -> bool {
+    pub unsafe fn handle(&self, port: &Port, message: u32, param: usize) -> bool {
         let parent = HWND(port.hwnd);
         match message {
             PLACED => {
@@ -191,12 +210,18 @@ impl Frames {
                 return true;
             }
             // The page takes the keyboard back from a document.
-            WM_LBUTTONDOWN => {
-                let focus = GetFocus();
-                let within = |open: &Rc<Open>| IsChild(open.window, focus).as_bool();
-                let within = self.0.open.borrow().iter().any(within);
-                if within {
-                    let _ = SetFocus(Some(parent));
+            WM_LBUTTONDOWN if self.0.typing() => {
+                let _ = SetFocus(Some(parent));
+            }
+            WM_ACTIVATE if param as u32 & 0xffff == WA_INACTIVE => {
+                self.0.away.set(true);
+            }
+            // Windows gives the keyboard to the app's own window when the person comes back.
+            WM_SETFOCUS if self.0.away.take() => {
+                let open = self.0.open.borrow().clone();
+                let focused = |open: &&Rc<Open>| open.shown.borrow().entry.is_some();
+                if let Some(open) = open.iter().find(focused) {
+                    open.enter(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
             }
             WM_MOVE => {
@@ -271,6 +296,31 @@ impl Engine {
             }
         }
         self.asks.borrow_mut().splice(0..0, later);
+    }
+
+    /// Whether a document has the keyboard.
+    unsafe fn typing(&self) -> bool {
+        self.open.borrow().iter().any(|open| open.typing())
+    }
+
+    /// Whether a key pressed in a document is one of the app's shortcuts, which then works.
+    unsafe fn key(&self, message: u32, key: u32, repeat: bool) -> bool {
+        let held = modifiers();
+        let Some(name) = keys::name(message, key as u16, held) else {
+            return false;
+        };
+        let ours = |chord: &String| chord_matches(chord, name, held);
+        if !self.targets.frames.lock().unwrap().chords.iter().any(ours) {
+            return false;
+        }
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut event = self.targets.capture(Input::Stroke(name, held, repeat));
+        // A shortcut presses its button, which can save a file or copy text.
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            event.press = Some(self.targets.copies.lock().unwrap().interval());
+        }
+        self.tx.try_send(event).is_ok()
     }
 
     fn tell(&self, heard: Heard) {
@@ -410,6 +460,20 @@ impl Open {
                 self.fit()?;
             }
         }
+        if let Some(engine) = self.engine.upgrade() {
+            match next.entry {
+                Some(entry) if engine.turn.replace(entry.turn) != entry.turn => {
+                    self.enter(match entry.at {
+                        At::Last => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+                        At::Start => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+                        At::End => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
+                    });
+                }
+                // The app moved the focus on its page.
+                None if last.entry.is_some() => self.release(),
+                _ => (),
+            }
+        }
         if last.document != next.document {
             return self.load();
         }
@@ -417,6 +481,31 @@ impl Open {
             self.measure(Instant::now())?;
         }
         Ok(())
+    }
+
+    /// Give the keyboard to the document. The page keeps it when the frame shows none.
+    unsafe fn enter(&self, reason: COREWEBVIEW2_MOVE_FOCUS_REASON) {
+        let hidden = self.shown.borrow().area.is_empty();
+        let Some((controller, _)) = self.view().filter(|_| !hidden) else {
+            return;
+        };
+        let mut visible = Default::default();
+        if controller.IsVisible(&mut visible).is_ok() && visible.as_bool() {
+            let _ = controller.MoveFocus(reason);
+        }
+    }
+
+    unsafe fn typing(&self) -> bool {
+        IsChild(self.window, GetFocus()).as_bool()
+    }
+
+    /// Give the keyboard back to the page. After the browser has ended, no window has it.
+    unsafe fn release(&self) {
+        if self.shown.borrow().entry.is_some() || self.typing() {
+            if let Ok(parent) = GetParent(self.window) {
+                let _ = SetFocus(Some(parent));
+            }
+        }
     }
 
     unsafe fn fit(&self) -> Result<()> {
@@ -445,6 +534,7 @@ impl Open {
         if self.lost.take() || !nothing && web != self.web.get() {
             if let Some((controller, _)) = self.view.take() {
                 self.sent.set(None);
+                self.release();
                 let _ = controller.Close();
             }
         }
@@ -568,6 +658,7 @@ impl Open {
             // It fails when the browser has ended, and then nothing covers the text.
             let _ = controller.SetIsVisible(false);
         }
+        self.release();
         let size = size_of::<NONCLIENTMETRICSW>() as u32;
         let mut metrics = NONCLIENTMETRICSW {
             cbSize: size,
@@ -795,13 +886,57 @@ impl Open {
             open.say(STOPPED)
         }));
         view.add_ProcessFailed(&ended, &mut token)?;
-        // Tab past the last link gives the keyboard back to the page.
-        let window = self.window;
-        let tabbed = MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
-            let _ = SetFocus(Some(GetParent(window)?));
-            args.map_or(Ok(()), |a| a.SetHandled(true))
+        let open = Rc::downgrade(self);
+        let enters = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            let Some(open) = open.upgrade() else {
+                return Ok(());
+            };
+            // It comes a little later. A press on the page can have taken the keyboard back.
+            if let Some(engine) = open.engine.upgrade().filter(|_| open.typing()) {
+                engine.away.set(false);
+                engine.tell(Heard::Entered(open.shown.borrow().document));
+            }
+            Ok(())
         }));
-        controller.add_MoveFocusRequested(&tabbed, &mut token)?;
+        controller.add_GotFocus(&enters, &mut token)?;
+        // Tab past the last link gives the keyboard back to the page.
+        let open = Rc::downgrade(self);
+        let leaves = MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
+            let (Some(open), Some(args)) = (open.upgrade(), args) else {
+                return Ok(());
+            };
+            let mut reason = Default::default();
+            args.Reason(&mut reason)?;
+            let back = reason == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS;
+            let _ = SetFocus(Some(GetParent(open.window)?));
+            if let Some(engine) = open.engine.upgrade() {
+                let document = open.shown.borrow().document;
+                engine.tell(Heard::Left { document, back });
+            }
+            args.SetHandled(true)
+        }));
+        controller.add_MoveFocusRequested(&leaves, &mut token)?;
+        let engine = self.engine.clone();
+        let presses = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let (Some(engine), Some(args)) = (engine.upgrade(), args) else {
+                return Ok(());
+            };
+            let (mut kind, mut key, mut status) = Default::default();
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            args.PhysicalKeyStatus(&mut status)?;
+            let message = match kind {
+                COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => WM_KEYDOWN,
+                COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN => WM_SYSKEYDOWN,
+                _ => return Ok(()),
+            };
+            let repeat = status.WasKeyDown.as_bool();
+            match engine.key(message, key, repeat) {
+                true => args.SetHandled(true),
+                false => Ok(()),
+            }
+        }));
+        controller.add_AcceleratorKeyPressed(&presses, &mut token)?;
         Ok(view)
     }
 
@@ -850,6 +985,7 @@ impl Open {
 impl Drop for Open {
     fn drop(&mut self) {
         unsafe {
+            self.release();
             if let Some((controller, _)) = self.view.take() {
                 let _ = controller.Close();
             }

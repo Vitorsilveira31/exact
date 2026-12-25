@@ -548,7 +548,10 @@ component App:
     )
     .unwrap();
     let ringing = tmp.path().join("ringing");
-    crate::native_views_tests::stage_package(&root, &ringing);
+    let entry = root.join("app.contract");
+    let build = contract::compile_path_for_build(&entry, Default::default(), Some("android"));
+    let plan = build.unwrap().compiled.0.unwrap().0;
+    stage_android_native_views(&plan, &root, &ringing).unwrap();
     let files = fs::read_to_string(ringing.join("ExactResources.json")).unwrap();
     let inventory: serde_json::Value = serde_json::from_str(&files).unwrap();
     let sound = inventory["files"]["res/raw/exact_sound_423c13f0ca66593d.wav"].as_str();

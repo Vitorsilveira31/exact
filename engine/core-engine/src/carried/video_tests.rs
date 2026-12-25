@@ -117,6 +117,31 @@ fn switching_background_playback_changes_only_the_policy_bit() {
 }
 
 #[test]
+fn a_video_that_may_not_float_sets_its_own_bit() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    for (stays, bit) in [(true, 256), (false, 0)] {
+        core.turn(|turn| {
+            turn.set_column(
+                exact_core_plan::COLUMNS.store,
+                node,
+                exact_core_plan::vocab::PropId::Disablepictureinpicture as u16,
+                Kind::Bool,
+                Some(Operand::Bool(stays)),
+            )
+        })
+        .unwrap();
+        let properties = core.reader().get(node).unwrap().properties;
+        assert_eq!(
+            super::video_flags(properties.carried().as_deref().unwrap(), "clip.mp4"),
+            17 | bit
+        );
+    }
+}
+
+#[test]
 fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
     use exact_core::scene_delta::{columns::Kind, Operand};
     use exact_core_plan::vocab::PropId::*;

@@ -112,6 +112,14 @@ pub(crate) struct Compiled<'a> {
     mappings: BTreeMap<u32, Mappings<'a>>,
 }
 
+impl<'a> Compiled<'a> {
+    /// The view of the shared component `name`.
+    pub(crate) fn view(&self, name: &str) -> Option<&'a [Node]> {
+        let def = self.defs.iter().find(|((shared, _), _)| shared == name);
+        def.map(|(_, def)| def.component.view.as_slice())
+    }
+}
+
 fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
     if let Expr::Ident(name, _) = value {
         if !bound.contains(&name.as_str()) {

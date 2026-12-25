@@ -108,7 +108,7 @@ For hostless app calls, the CLI supplies a build function to the test file. The 
 
 Named sources receive only their declared arguments. No app links SQLite (LLP 1207 D4), so native and hostless builds refuse a `sqlite.open` grant in `app.ts` before running the source. Mobile and strict preview checks use the same parser to locate the grant declaration without invoking the TypeScript tools.
 
-For ordinary named sources with `app.ts`, `exact check ios` checks grants first, then compiles the module with the standalone iOS build’s compiler. If the TypeScript tools are missing, the Contract and grant checks still run. A warning identifies the skipped compilation so `--strict` can require it. An app with `dataActor` always requires the tools. The Android and strict preview checks do not compile these modules.
+For ordinary named sources with `app.ts`, `exact check ios` and `exact check android` check grants first, then compile the module with the standalone build’s compiler. If the TypeScript tools are missing, the Contract and grant checks still run. A warning identifies the skipped compilation so `--strict` can require it. An app with `dataActor` always requires the tools. The strict preview check does not compile these modules.
 
 Both builds carry the stateless grants in the app artifact covered by its digest. Three optional sections follow the last Ibex section, in order.
 

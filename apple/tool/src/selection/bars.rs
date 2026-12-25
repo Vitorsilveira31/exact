@@ -195,8 +195,17 @@ fn replacement_back(plan: &Plan) -> bool {
 
 /// Whether a page can hide its navigation bar.
 pub fn hidden_bars(plan: &Plan) -> bool {
+    bar_look(plan, "none")
+}
+
+/// Whether a bar can keep no background over a scrolled page.
+pub(crate) fn clear_bars(plan: &Plan) -> bool {
+    bar_look(plan, "clear")
+}
+
+fn bar_look(plan: &Plan, word: &str) -> bool {
     plan.nodes.iter().any(|node| {
         node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
     })
 }

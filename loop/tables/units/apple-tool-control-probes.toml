@@ -4,11 +4,12 @@ check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard
     button_metrics_match_independent_controls_before_mount a_contract_control_writes_the_last_committed_text \
     live_frame_span_requires_complete_intervals \
     empty_day_is_unselected_until_chosen read_only_pickers_keep_their_values \
-    a_reminder_past_midnight_stays_in_its_limits \
+    a_reminder_past_midnight_stays_in_its_limits a_time_wheel_offers_only_its_steps \
     reuse::image_loader_confines_app_files_and_reads_replacements \
     ios_simulator_motion_host_runtime_probe ios_pull_to_refresh_runtime_probe \
     ios_scroll_edge_host_runtime_probe_on_simulator ios_scroll_edge_p9_linked_binary_symbol_gate \
-    only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change"""
+    only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change \
+    stepper_keeps_a_held_step_and_stops_at_the_last"""
 
 builds = "Compile Swift probes and link simulator products for the control and image tests."
 exclusive = ["simulator", "target/skelios/simulator-hello-release"]
@@ -21,4 +22,4 @@ package = "exact-apple-tool"
 paths = ["apple", "scene", "engine", "apps/hello", "apps/apple-images"]
 requires = ["xcrun --find simctl"]
 
-reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges and sliders."
+reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges, sliders and steppers."

@@ -116,6 +116,8 @@ impl<
             .filter(|control| reachable(control.node))
             .map(|control| (control.node, control.rect))
             .collect();
+        #[cfg(feature = "pages")]
+        let all = self.with_pages(all);
         let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
         let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
         all.iter().copied().filter(stop).collect()

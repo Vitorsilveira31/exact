@@ -79,6 +79,14 @@ component App:
     let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
         .repeat(contract_lower::MAX_WARNINGS);
     let crowded = check(&format!("{reader}{blocks}"));
+    // The one that did not fit is counted, by its id.
+    let (left, crowded) = crowded.split_last().unwrap();
+    assert_eq!(left.id, "lower-more-warnings");
+    assert!(
+        left.message
+            .starts_with("1 more warning is not listed (1 `lower-flex-on-block`)"),
+        "{left}"
+    );
     assert_eq!(crowded.len(), contract_lower::MAX_WARNINGS);
     assert_eq!(crowded[0].id, warning.id);
     assert!(crowded[1..].iter().all(|w| w.id == "lower-flex-on-block"));

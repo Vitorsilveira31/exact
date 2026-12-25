@@ -1,0 +1,165 @@
+{
+  "enums": {
+    "PasskeyStatus": [
+      "completed",
+      "cancelled",
+      "missing",
+      "exists",
+      "unsupported",
+      "refused"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/passkeys",
+  "operations": [
+    {
+      "activation": true,
+      "answers": "PasskeyResult",
+      "grants": [],
+      "name": "create",
+      "options": {
+        "options": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyResult"
+      },
+      "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "PasskeyResult",
+      "grants": [],
+      "name": "get",
+      "options": {
+        "options": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyResult"
+      },
+      "slice": "core"
+    },
+    {
+      "answers": "bool",
+      "grants": [],
+      "name": "isSupported",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "PasskeyPrf": {
+      "enabled": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "first": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      },
+      "second": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      }
+    },
+    "PasskeyResult": {
+      "credential": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 65536
+        }
+      },
+      "message": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "prf": {
+        "optional": true,
+        "type": "option<PasskeyPrf>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyPrf"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<completed|cancelled|missing|exists|unsupported|refused>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyStatus"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Passkeys.swift",
+          "swift/PasskeyOptions.swift"
+        ],
+        "macos": [
+          "swift/Passkeys.swift",
+          "swift/PasskeyOptions.swift"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_core",
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
+    "linux": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
+    "tvos": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
+    "web": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
+    "windows": "Passkeys run on iOS and macOS. Offer another way to sign in here."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

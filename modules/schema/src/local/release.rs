@@ -293,12 +293,19 @@ fn selected_release(
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
     let manifest = read_manifest(&app)?;
+    let mut config_values = BTreeMap::<String, BTreeMap<_, _>>::new();
     for (schema, digests) in providers {
         let id = &schema.package_id;
         for slice in &schema.slices {
             if target == Target::Linux {
                 for grant in &slice.grants {
                     approved_capability(&manifest, id, grant)?;
+                }
+            }
+            for key in &slice.required_config_keys {
+                if let Some(value) = manifest["config"][id][key].as_str() {
+                    let values = config_values.entry(id.clone()).or_default();
+                    values.insert(key.clone(), value.into());
                 }
             }
             slices.push((id.clone(), slice.name.clone()));
@@ -313,7 +320,6 @@ fn selected_release(
     } else {
         None
     };
-    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {

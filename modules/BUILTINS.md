@@ -131,7 +131,7 @@ browser that does not report week data gives 7.
 | `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
@@ -607,8 +607,11 @@ component App:
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. `exact check` refuses them for
-iOS, macOS and Android, except that iOS and macOS accept the literal
-`disablepictureinpicture=true`.
+iOS, macOS and Android, except that iOS and macOS accept
+`disablepictureinpicture`.
+
+A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
+other apps on the web, iOS and macOS.
 
 The `audio` element plays sound on the web, in standalone iOS apps and on
 Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,

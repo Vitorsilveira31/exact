@@ -314,6 +314,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

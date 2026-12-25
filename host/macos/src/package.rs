@@ -1,6 +1,6 @@
 //! Mac release publication (LLP 1258.002). All fallible packaging takes place
 //! beside the destination before any previous product is exchanged.
-use crate::{build::APPLE_SIGN_IN_PROFILE, MacosProduct};
+use crate::{build::EXTERNAL_PROFILE, MacosProduct};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -61,8 +61,8 @@ impl ReleaseOptions<'_> {
         }
         if let Some(path) = &product.entitlements_path {
             result["entitlements_path"] = json!(display(path));
-            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
-            summary.push_str(&format!(" + {}\n{APPLE_SIGN_IN_PROFILE}", path.display()));
+            result["steps"] = json!([EXTERNAL_PROFILE]);
+            summary.push_str(&format!(" + {}\n{EXTERNAL_PROFILE}", path.display()));
         }
         summary
     }
@@ -267,7 +267,7 @@ pub(super) fn stage_image(
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");
     reject_if!(product.entitlements_path.is_some() && identity.is_some() =>
-        crate::build::BuildError::AppleSignIn.to_string());
+        crate::build::BuildError::ExternalSigning.to_string());
     let stem = product
         .bundle
         .file_stem()

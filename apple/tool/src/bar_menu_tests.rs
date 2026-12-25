@@ -955,3 +955,32 @@ component Card:
         assert_eq!(app(loops, id, outlet), legal, "{loops} {id} {outlet}");
     }
 }
+
+/// Only `clear` needs the call that takes the dimming off a page, so only it links ClearBar.swift.
+#[test]
+fn a_clear_bar_selects_its_scroll_edge_source() {
+    for (look, links) in [
+        (r#""clear""#, true),
+        (r#"(big ? "auto" : "clear")"#, true),
+        (r#"(big ? "auto" : "opaque")"#, false),
+        (r#""transparent""#, false),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state big = false
+  action grow:
+    big = !big
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back":
+      column navigationKey=`${{top(nav).id}}` navigationBar={look}:
+        header:
+          text "Reading" role="heading"
+          button "Grow" press=grow
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::clear_bars(&plan), links, "{look}");
+    }
+}

@@ -299,7 +299,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     updateVideoLayout()
   }
 
-  private func updateVideoLayout() {
+  func updateVideoLayout() {
     let natural = player?.currentItem?.presentationSize ?? .zero
     let hasIntrinsic =
       natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite

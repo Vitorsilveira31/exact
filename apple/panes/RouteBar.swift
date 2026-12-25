@@ -20,6 +20,7 @@ private final class RouteTabSlot: UIViewController {
 private final class RoutePage: UIViewController {
   // nil means the visit has no bar settings to restore.
   private var verticalDisabled: Bool?
+  private var restoration: Int?
 
   @available(iOS 27.1, *)
   override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
@@ -45,7 +46,7 @@ private final class RoutePage: UIViewController {
       extendedLayoutIncludesOpaqueBars = opaque
       navigationController?.viewIfLoaded?.setNeedsLayout()
     }
-    if #available(iOS 27.0, *) { bar.apply(to: navigationItem) }
+    if #available(iOS 27.0, *) { bar.apply(to: navigationItem, restoration: &restoration) }
     guard #available(iOS 27.1, *) else { return }
     let preference: UIVerticalBarCompressionBehavior =
       switch bar.compression {

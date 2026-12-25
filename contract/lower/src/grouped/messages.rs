@@ -51,7 +51,7 @@ fn texts_chosen(node: &Node) -> Option<usize> {
 /// texts showed; this names the edit that keeps every arm.
 pub(super) fn label(tag: &str, children: &[Node]) -> String {
     if tag == "header" && !matches!(children, [Node::When { .. }]) {
-        return "Put one `text` or a `column` of text labels in the section header.".into();
+        return "Put one `text` or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
     match children {
         [chain] => match texts_chosen(chain) {
@@ -69,6 +69,16 @@ pub(super) fn label(tag: &str, children: &[Node]) -> String {
     }
 }
 
+/// Whether `line` is a `row` of one `text` with pictures beside it.
+fn pictured(line: &Node) -> bool {
+    let Node::Element { tag, children, .. } = line else {
+        return false;
+    };
+    tag == "row"
+        && children.iter().filter(|c| is(c, "text")).count() == 1
+        && children.iter().all(|c| is(c, "text") || is(c, "image"))
+}
+
 /// A column keeps each header label independent. A conditional label
 /// still chooses one text at a time.
 pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
@@ -79,7 +89,10 @@ pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
     }] = children
     {
         if tag == "header" && column == "column" {
-            return !labels.is_empty() && labels.iter().all(|label| is(label, "text"));
+            return !labels.is_empty()
+                && labels
+                    .iter()
+                    .all(|label| is(label, "text") || pictured(label));
         }
     }
     matches!(children, [only] if is(only, "text") || fold(only).is_some())

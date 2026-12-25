@@ -164,25 +164,44 @@ fn selects_each_device_provider_and_purpose() {
 #[test]
 #[ignore = "hourly: compiles the installed Swift device providers"]
 fn builds_device_providers_for_both_apple_hosts() {
-    installed(|host, pkg| {
-        let (sdk_name, triple) = if host == "ios" {
-            ("iphonesimulator", "arm64-apple-ios16.0-simulator")
-        } else {
-            ("macosx", "arm64-apple-macos14.0")
+    installed(compile);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles the Swift passkey provider"]
+fn builds_the_passkey_provider_for_both_apple_hosts() {
+    let app = root().join("modules/packages/passkeys/tests/account");
+    for (host, resolve) in [("ios", ios as fn(&_, &_) -> _), ("macos", macos)] {
+        let entry = app.join("app.contract");
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
         };
-        let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let ctx = Build {
-            out: out.path(),
-            cache: out.path(),
-            resources: out.path(),
-            sdk: sdk.trim(),
-            sdk_name,
-            triple,
-            has_exact_modules: false,
-        };
-        pkg.attach(&ctx, &mut Vec::new()).unwrap();
-    });
+        compile(host, &resolve(&plan, &app).unwrap());
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn compile(host: &str, pkg: &Packages) {
+    let (sdk_name, triple) = if host == "ios" {
+        ("iphonesimulator", "arm64-apple-ios16.0-simulator")
+    } else {
+        ("macosx", "arm64-apple-macos14.0")
+    };
+    let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let ctx = Build {
+        out: out.path(),
+        cache: out.path(),
+        resources: out.path(),
+        sdk: sdk.trim(),
+        sdk_name,
+        triple,
+        has_exact_modules: false,
+    };
+    pkg.attach(&ctx, &mut Vec::new()).unwrap();
 }
 
 #[cfg(target_os = "macos")]

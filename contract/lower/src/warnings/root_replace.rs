@@ -161,7 +161,7 @@ fn link_path(attrs: &[Attr]) -> Option<(&str, &[Expr])> {
 
 /// `warn-open-window-activation`: `openWindow(...)` reached from a `task` timer
 /// or `mutation ... then` completion action runs outside user activation, where
-/// browsers block popups (`LLP 1212.002` D3).
+/// browsers block popups (`LLP 1212.002` D3). One for each such action, at its first call.
 fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
     if checked.file.routes.is_none() {
         return Vec::new();
@@ -238,17 +238,21 @@ fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
         let mut visited = BTreeSet::from([action_name]);
         let mut found = Vec::new();
         walk_stmts(&action.body, &actions, &mut visited, &mut found);
-        for span in found {
-            if seen.insert((span.source_id, span.line, span.col)) {
-                out.push(LowerError {
-                    id: "warn-open-window-activation",
-                    message: format!(
-                        "`openWindow(...)` is called from {kind_label} (`{action_name}`), outside direct user activation; browsers block popups opened asynchronously"
-                    ),
-                    span,
-                });
-            }
-        }
+        found.retain(|span| seen.insert((span.source_id, span.line, span.col)));
+        let Some(&span) = found.first() else {
+            continue;
+        };
+        let calls = match found.len() {
+            1 => String::new(),
+            n => format!(" in {n} calls"),
+        };
+        out.push(LowerError {
+            id: "warn-open-window-activation",
+            message: format!(
+                "`openWindow(...)` is called from {kind_label} (`{action_name}`){calls}, outside direct user activation; browsers block popups opened asynchronously"
+            ),
+            span,
+        });
     }
     out
 }

@@ -1,0 +1,33 @@
+component App:
+  state links = "nothing"
+  state empty = "nothing"
+  state presses = 0
+  state answered = false
+  state open = true
+  action hearLinks(data: string):
+    links = data
+  action hearEmpty(data: string):
+    empty = data
+  action press:
+    presses = presses + 1
+  action answer:
+    answered = true
+  action remove:
+    open = false
+  view:
+    column gap=8:
+      text `Links: ${links}`
+      text `Empty: ${empty}`
+      text `Presses ${presses}`
+      button "Before" press=press testId="before"
+      if open:
+        iframe src="pages/links.html" sandbox="allow-scripts" message=hearLinks width=300 height=60 aria-label="Links" testId="links"
+      iframe src="pages/empty.html" sandbox="allow-scripts" message=hearEmpty width=300 height=40 aria-label="Empty" testId="empty"
+      button "After" press=press testId="after"
+      if answered:
+        button "Remove" aria-keyshortcuts="F8" press=remove
+      else:
+        button "Ask" aria-keyshortcuts="K F8 Control+K Control+C" command="show-modal" commandfor="ask" testId="ask-button"
+      dialog id="ask" aria-label="Sure?":
+        text `Behind: ${links}`
+        button "Yes" press=answer command="close" commandfor="ask" testId="yes"

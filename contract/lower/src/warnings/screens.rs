@@ -542,7 +542,7 @@ fn complements(a: &Expr, b: &Expr) -> bool {
 
 /// Compare simple predicates without their source spans. Unrecognised forms
 /// stay quiet; this does not try to prove arbitrary expressions equivalent.
-fn same(a: &Expr, b: &Expr) -> bool {
+pub(super) fn same(a: &Expr, b: &Expr) -> bool {
     match (a, b) {
         (Expr::Ident(a, _), Expr::Ident(b, _)) | (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
         (Expr::Number(a, _), Expr::Number(b, _)) => a == b,
@@ -563,7 +563,8 @@ fn same(a: &Expr, b: &Expr) -> bool {
         (Expr::Call(an, aa, _), Expr::Call(bn, ba, _)) => {
             an == bn && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| same(a, b))
         }
-        _ => false,
+        // Copies of one inlined derive have the same spans too.
+        _ => a == b,
     }
 }
 

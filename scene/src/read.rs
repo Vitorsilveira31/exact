@@ -530,8 +530,9 @@ impl Snapshot {
         if parent.is_some_and(|id| self.navigation_covered(id)) {
             return;
         }
-        // A chain of only children needs no pending siblings.
-        let mut next = Some((node, parent.is_some_and(|id| self.inert(id))));
+        // A chain of only children needs no pending siblings. Inertness around `node` does
+        // not change its name.
+        let mut next = Some((node, false));
         let mut inline = [(0, false); 16];
         let mut len = 0usize;
         stack.clear();
@@ -833,6 +834,17 @@ impl Snapshot {
     #[doc(hidden)]
     pub fn accepts_target(&self, target: &Target) -> bool {
         self.target_refusal(target, None, None).is_none()
+    }
+
+    /// `accepts_target` where `inert` also knows which dialog is open.
+    pub fn accepts_target_with(&self, target: &Target, inert: impl FnOnce(u32) -> bool) -> bool {
+        match self.target_refusal(target, None, None) {
+            None => true,
+            Some(TargetRefusal::Inert) => {
+                self.item(target.node).is_some_and(|i| takes(i.node.flags)) && !inert(target.node)
+            }
+            _ => false,
+        }
     }
 
     /// A platform Back button represents the named control without a ChromeItem.

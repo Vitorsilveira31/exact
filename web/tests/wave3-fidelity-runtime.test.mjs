@@ -639,6 +639,32 @@ test('a failed view can be remounted and bytes are snapshotted before emission',
   host.destroy();
 });
 
+test('a view under another page reports, and an inert the app wrote silences it', async () => {
+  let events;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { constructor(options) { events = options.events; } } } },
+  }));
+  const received = [];
+  await host.mountView(node, 'meter-view', {}, name => received.push(name));
+  const send = async (inert, _row, routePane) => {
+    node.parentElement = {inert, _row, dataset: {routePane}};
+    node.closest = () => inert ? node.parentElement : null;
+    received.length = 0;
+    events.emit('frame', new Uint8Array([0]));
+    events.load();
+    events.press();
+    await Promise.resolve();
+    return received.join();
+  };
+  const reports = 'exact:event:frame,load';
+  expect(await send(false, {attrs: {}})).toBe(`${reports},press`);
+  expect(await send(true, {inert: true, attrs: {}})).toBe(reports);
+  expect(await send(true, undefined, '')).toBe(reports);
+  expect(await send(true, {inert: true, attrs: {inert: ''}})).toBe('');
+  expect(await send(true)).toBe('');
+  host.destroy();
+});
+
 test('a session reserves its own presenter, rejects background calls and aborts its provider on close', async () => {
   const activation = {isActive: false};
   const root = {ownerDocument: {hidden:false, defaultView:{navigator:{userActivation:activation}}}};

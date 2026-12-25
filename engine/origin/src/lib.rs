@@ -24,6 +24,7 @@ use exact_collection_door::{
 #[cfg(not(target_os = "android"))]
 pub use exact_core_engine::RowPairConfig;
 use exact_core_engine::{Capability as CoreCapability, CoreEngine};
+pub use exact_core_plan::host_facts::DeliveryFacts;
 use exact_core_plan::Links;
 pub use exact_core_plan::RootSettings;
 use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
@@ -241,6 +242,8 @@ impl Collecting {
         /// The display's pixels to a point, before the first open.
         #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
         pub fn set_display_scale(&mut self, scale: f32);
+        /// What `exactDelivery()` reads, before the first open.
+        pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.

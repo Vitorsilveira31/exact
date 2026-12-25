@@ -254,6 +254,7 @@ pub(crate) fn document(
     let options = request_options(",referrer", plan.has_timeouts(), false);
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
+        let response = crate::live_reads::tagged(plan, response);
         format!("return fetch(request.url,options){response};")
     } else {
         // Observe a rejection until adoption. Unclaimed requests never read the body.

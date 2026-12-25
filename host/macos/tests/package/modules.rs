@@ -70,14 +70,14 @@ fn selected_entities_outlive_their_rows() {
 
 #[test]
 #[ignore = "builds and launches a collection app with a native view"]
-fn a_collection_app_receives_the_events_of_a_native_view() {
+fn a_collection_app_reads_its_version_and_the_events_of_a_native_view() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let module = app.join("modules/dial");
     fs::create_dir_all(module.join("apple")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"test.exact.dial","name":"Dial"},"packages":["local/dial"]}"#,
+        r#"{"app":{"id":"test.exact.dial","name":"Dial","version":"2.4","buildNumber":"17"},"packages":["local/dial"]}"#,
     )
     .unwrap();
     fs::write(
@@ -111,14 +111,17 @@ final class Dial: LocalDial_DialBox {
         app.join("app.contract"),
         r#"use dial-box from "local/dial"
 type Note = { id: string }
+type Build = { version: string, buildNumber: string }
 collection notes: Note key id origin:
   order (id)
 component App:
+  resource release = exactDelivery() as shape Build
   state degrees = 0
   action turn(value: number):
     degrees = value
   view:
     column:
+      text `Version ${release.version} (${release.buildNumber})`
       dial-box turned=turn width=40 height=40
       if degrees > 0:
         text `Turned ${degrees}` testId="turned"
@@ -146,7 +149,9 @@ component App:
         .arg(dir.path().join("data"));
     assert!(run_probe_command(&host.executable, &mut cmd).success());
     let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
-    assert!(probe_texts(&probe).contains(&"Turned 90"), "{probe}");
+    let texts = probe_texts(&probe);
+    assert!(texts.contains(&"Turned 90"), "{probe}");
+    assert!(texts.contains(&"Version 2.4 (17)"), "{texts:?}");
 }
 
 #[test]

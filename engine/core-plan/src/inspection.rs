@@ -956,6 +956,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
+                event if VIDEO_PICTURE && apple && native_tables::picture_event(event) => {
+                    (name != Some("Video")).then_some("handlers.picture-target")
+                }
                 // A player can bring this event to an app that has no images.
                 E::Error if no_images && name == Some("Image") => {
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;

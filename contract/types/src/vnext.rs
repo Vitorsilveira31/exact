@@ -215,7 +215,9 @@ fn check_typed_action_props(
         } else {
             types.component_scope(c, &types.components[ci])
         };
-        walk_uses_for_typed_actions(&c.view, &scope, types, file, sink);
+        visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+            check_typed_action_args(node, scope, types, file, sink);
+        });
     }
 
     // 1b. Check internal calls inside each child component declaring a `TypeExpr::Action` prop.
@@ -238,7 +240,24 @@ fn check_typed_action_props(
             continue;
         }
         let scope = types.component_scope(c, &types.components[ci]);
-        check_child_action_calls_in_view(&c.view, &typed_props, &scope, &types.shapes, sink);
+        let shapes = &types.shapes;
+        visit_scoped(&c.view, &scope, shapes, &mut |node, scope| {
+            let Node::Element { tag, attrs, .. } = node else {
+                return;
+            };
+            let control = contract_syntax::payload_control(tag, attrs);
+            for a in attrs.iter().filter(|a| shapes.is_host_handler(tag, a)) {
+                check_handler_expr(
+                    &a.name,
+                    control,
+                    &a.value,
+                    &typed_props,
+                    scope,
+                    shapes,
+                    sink,
+                );
+            }
+        });
         for action in &c.actions {
             let mut ascope = scope.clone();
             let locals: Vec<_> = action
@@ -265,202 +284,39 @@ fn check_typed_action_props(
     }
 }
 
-fn walk_uses_for_typed_actions(
-    nodes: &[Node],
-    scope: &Scope,
-    types: &Types,
-    file: &File,
-    sink: &mut Sink,
-) {
-    for n in nodes {
-        match n {
-            Node::Use {
-                name,
-                args,
-                children,
-                ..
-            } => {
-                walk_uses_for_typed_actions(children, scope, types, file, sink);
-                let Some(target_c) = file.components.iter().find(|c| &c.name == name) else {
-                    continue;
-                };
-                for p in &target_c.props {
-                    let Some(TypeExpr::Action(Some(expected_exprs), _)) = &p.ty else {
-                        continue;
-                    };
-                    let Some(arg) = args.iter().find(|a| a.name == p.name) else {
-                        continue;
-                    };
-                    let Ok(Ty::Action(Some(expected))) =
-                        types.shapes.resolve_action_ty(expected_exprs)
-                    else {
-                        continue;
-                    };
-                    let Ok(actual_ty) = infer(&arg.value, scope, &types.shapes) else {
-                        continue;
-                    };
-                    let Ty::Action(actual_opt) = actual_ty else {
-                        sink.push(TypeError::new(
-                            "type-action-signature",
-                            format!(
-                                "prop `{}` expects `{}`, given `{actual_ty}`",
-                                p.name,
-                                Ty::Action(Some(expected))
-                            ),
-                            arg.span,
-                        ));
-                        continue;
-                    };
-                    // Legacy bare `action` prop (`Ty::Action(None)`) is an untyped wildcard.
-                    let Some(actual) = actual_opt else {
-                        continue;
-                    };
-                    if actual.len() != expected.len()
-                        || !expected
-                            .iter()
-                            .zip(&actual)
-                            .all(|(e, a)| e.unify(a).is_some())
-                    {
-                        sink.push(TypeError::new(
-                            "type-action-signature",
-                            format!(
-                                "prop `{}` expects `{}`, given `{}`",
-                                p.name,
-                                Ty::Action(Some(expected)),
-                                Ty::Action(Some(actual))
-                            ),
-                            arg.span,
-                        ));
-                    }
-                }
-            }
-            Node::Element { children, .. } => {
-                walk_uses_for_typed_actions(children, scope, types, file, sink);
-            }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                walk_uses_for_typed_actions(then, scope, types, file, sink);
-                walk_uses_for_typed_actions(otherwise, scope, types, file, sink);
-            }
-            Node::Each {
-                var,
-                index,
-                list,
-                body,
-                ..
-            } => {
-                let mut inner = scope.clone();
-                let item_ty = infer(list, scope, &types.shapes)
-                    .ok()
-                    .and_then(|t| match t {
-                        Ty::List(inner) | Ty::BoundedList(inner, _) => Some(*inner),
-                        _ => None,
-                    })
-                    .unwrap_or(Ty::Unknown);
-                let mut bindings = vec![(var.clone(), Ref::Local(0), item_ty)];
-                if let Some(idx) = index {
-                    bindings.push((idx.clone(), Ref::Local(1), Ty::Number));
-                }
-                inner.push(bindings);
-                walk_uses_for_typed_actions(body, &inner, types, file, sink);
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                let mut inner = scope.clone();
-                let val_ty = infer(subject, scope, &types.shapes)
-                    .ok()
-                    .and_then(|t| match t {
-                        Ty::Option(inner) => Some(*inner),
-                        _ => None,
-                    })
-                    .unwrap_or(Ty::Unknown);
-                inner.push(vec![(some.0.clone(), Ref::Local(0), val_ty)]);
-                walk_uses_for_typed_actions(&some.1, &inner, types, file, sink);
-                walk_uses_for_typed_actions(none, scope, types, file, sink);
-            }
-            Node::MatchArms {
-                subject,
-                outcome,
-                arms,
-                ..
-            } => {
-                let kind =
-                    crate::match_arms::classify(subject, outcome.as_deref(), scope, &types.shapes)
-                        .unwrap_or(crate::match_arms::MatchKind::Unknown);
-                for arm in arms {
-                    let mut inner = scope.clone();
-                    let binds =
-                        crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, &types.shapes);
-                    if !binds.is_empty() {
-                        inner.push(
-                            binds
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
-                                .collect(),
-                        );
-                    }
-                    walk_uses_for_typed_actions(&arm.body, &inner, types, file, sink);
-                }
-            }
-            Node::Let {
-                name, value, body, ..
-            } => {
-                let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
-                let mut inner = scope.clone();
-                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
-                walk_uses_for_typed_actions(body, &inner, types, file, sink);
-            }
-            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                walk_uses_for_typed_actions(body, scope, types, file, sink);
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
-        }
-    }
-}
-
-fn check_child_action_calls_in_view(
-    nodes: &[Node],
-    typed_props: &BTreeMap<&str, Vec<Ty>>,
+/// Visit each node with the scope that its own expressions see: a call after its `children`, and
+/// any other node before the nodes in it.
+pub fn visit_scoped<'a>(
+    nodes: &'a [Node],
     scope: &Scope,
     shapes: &Shapes,
-    sink: &mut Sink,
+    visit: &mut dyn FnMut(&'a Node, &Scope),
 ) {
     for n in nodes {
+        let bound = |binds: Vec<(String, Ty)>| {
+            let mut inner = scope.clone();
+            let locals = binds.into_iter().enumerate();
+            inner.push(
+                locals
+                    .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                    .collect(),
+            );
+            inner
+        };
+        if !matches!(n, Node::Use { .. }) {
+            visit(n, scope);
+        }
         match n {
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } => {
-                let control = contract_syntax::payload_control(tag, attrs);
-                for a in attrs.iter().filter(|a| shapes.is_host_handler(tag, a)) {
-                    check_handler_expr(
-                        &a.name,
-                        control,
-                        &a.value,
-                        typed_props,
-                        scope,
-                        shapes,
-                        sink,
-                    );
-                }
-                check_child_action_calls_in_view(children, typed_props, scope, shapes, sink);
-            }
             Node::Use { children, .. } => {
-                check_child_action_calls_in_view(children, typed_props, scope, shapes, sink);
+                visit_scoped(children, scope, shapes, visit);
+                visit(n, scope);
             }
+            Node::Element { children, .. } => visit_scoped(children, scope, shapes, visit),
             Node::When {
                 then, otherwise, ..
             } => {
-                check_child_action_calls_in_view(then, typed_props, scope, shapes, sink);
-                check_child_action_calls_in_view(otherwise, typed_props, scope, shapes, sink);
+                visit_scoped(then, scope, shapes, visit);
+                visit_scoped(otherwise, scope, shapes, visit);
             }
             Node::Each {
                 var,
@@ -469,20 +325,13 @@ fn check_child_action_calls_in_view(
                 body,
                 ..
             } => {
-                let mut inner = scope.clone();
-                let item_ty = infer(list, scope, shapes)
-                    .ok()
-                    .and_then(|t| match t {
-                        Ty::List(i) | Ty::BoundedList(i, _) => Some(*i),
-                        _ => None,
-                    })
-                    .unwrap_or(Ty::Unknown);
-                let mut binds = vec![(var.clone(), Ref::Local(0), item_ty)];
-                if let Some(idx) = index {
-                    binds.push((idx.clone(), Ref::Local(1), Ty::Number));
-                }
-                inner.push(binds);
-                check_child_action_calls_in_view(body, typed_props, &inner, shapes, sink);
+                let item = match infer(list, scope, shapes) {
+                    Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
+                    _ => Ty::Unknown,
+                };
+                let mut binds = vec![(var.clone(), item)];
+                binds.extend(index.iter().map(|i| (i.clone(), Ty::Number)));
+                visit_scoped(body, &bound(binds), shapes, visit);
             }
             Node::Match {
                 subject,
@@ -490,17 +339,13 @@ fn check_child_action_calls_in_view(
                 none,
                 ..
             } => {
-                let mut inner = scope.clone();
-                let val_ty = infer(subject, scope, shapes)
-                    .ok()
-                    .and_then(|t| match t {
-                        Ty::Option(i) => Some(*i),
-                        _ => None,
-                    })
-                    .unwrap_or(Ty::Unknown);
-                inner.push(vec![(some.0.clone(), Ref::Local(0), val_ty)]);
-                check_child_action_calls_in_view(&some.1, typed_props, &inner, shapes, sink);
-                check_child_action_calls_in_view(none, typed_props, scope, shapes, sink);
+                let payload = match infer(subject, scope, shapes) {
+                    Ok(Ty::Option(payload)) => *payload,
+                    _ => Ty::Unknown,
+                };
+                let inner = bound(vec![(some.0.clone(), payload)]);
+                visit_scoped(&some.1, &inner, shapes, visit);
+                visit_scoped(none, scope, shapes, visit);
             }
             Node::MatchArms {
                 subject,
@@ -511,33 +356,84 @@ fn check_child_action_calls_in_view(
                 let kind = crate::match_arms::classify(subject, outcome.as_deref(), scope, shapes)
                     .unwrap_or(crate::match_arms::MatchKind::Unknown);
                 for arm in arms {
-                    let mut inner = scope.clone();
                     let binds =
                         crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, shapes);
-                    if !binds.is_empty() {
-                        inner.push(
-                            binds
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
-                                .collect(),
-                        );
-                    }
-                    check_child_action_calls_in_view(&arm.body, typed_props, &inner, shapes, sink);
+                    visit_scoped(&arm.body, &bound(binds), shapes, visit);
                 }
             }
             Node::Let {
                 name, value, body, ..
             } => {
                 let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
-                let mut inner = scope.clone();
-                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
-                check_child_action_calls_in_view(body, typed_props, &inner, shapes, sink);
+                visit_scoped(body, &bound(vec![(name.clone(), ty)]), shapes, visit);
             }
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                check_child_action_calls_in_view(body, typed_props, scope, shapes, sink);
+                visit_scoped(body, scope, shapes, visit);
             }
             Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+        }
+    }
+}
+
+/// Check every action that a call passes to a typed `action(T...)` prop.
+fn check_typed_action_args(
+    node: &Node,
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    sink: &mut Sink,
+) {
+    let Node::Use { name, args, .. } = node else {
+        return;
+    };
+    let Some(target_c) = file.components.iter().find(|c| &c.name == name) else {
+        return;
+    };
+    for p in &target_c.props {
+        let Some(TypeExpr::Action(Some(expected_exprs), _)) = &p.ty else {
+            continue;
+        };
+        let Some(arg) = args.iter().find(|a| a.name == p.name) else {
+            continue;
+        };
+        let Ok(Ty::Action(Some(expected))) = types.shapes.resolve_action_ty(expected_exprs) else {
+            continue;
+        };
+        let Ok(actual_ty) = infer(&arg.value, scope, &types.shapes) else {
+            continue;
+        };
+        let Ty::Action(actual_opt) = actual_ty else {
+            sink.push(TypeError::new(
+                "type-action-signature",
+                format!(
+                    "prop `{}` expects `{}`, given `{actual_ty}`",
+                    p.name,
+                    Ty::Action(Some(expected))
+                ),
+                arg.span,
+            ));
+            continue;
+        };
+        // Legacy bare `action` prop (`Ty::Action(None)`) is an untyped wildcard.
+        let Some(actual) = actual_opt else {
+            continue;
+        };
+        if actual.len() != expected.len()
+            || !expected
+                .iter()
+                .zip(&actual)
+                .all(|(e, a)| e.unify(a).is_some())
+        {
+            sink.push(TypeError::new(
+                "type-action-signature",
+                format!(
+                    "prop `{}` expects `{}`, given `{}`",
+                    p.name,
+                    Ty::Action(Some(expected)),
+                    Ty::Action(Some(actual))
+                ),
+                arg.span,
+            ));
         }
     }
 }

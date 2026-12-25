@@ -81,6 +81,7 @@ fn range_actions_follow_the_authored_step() {
   state level = 100
   state stride = "5"
   state locked = false
+  state normal = "100"
   state inputs = 0
   state changes = 0
   state saved = 100
@@ -92,14 +93,17 @@ fn range_actions_follow_the_authored_step() {
     changes = changes + 1
   action setStep(next: string):
     stride = next
+  action setNormal(next: string):
+    normal = next
   action lock:
     locked = !locked
   view:
     column:
-      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked aria-label="Level" width=240 height=28
+      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-neutral-value=normal aria-label="Level" width=240 height=28
       button "Refine" press=setStep("0.25") aria-label="Refine"
       button "Any step" press=setStep("any") aria-label="Any step"
       button "Lock" press=lock aria-label="Lock"
+      button "Plain" press=setNormal("") aria-label="Plain"
       text `${level}/${saved} ${inputs}/${changes}`
 "#,
     )
@@ -109,6 +113,44 @@ fn range_actions_follow_the_authored_step() {
         &workspace_root().join("target/macos-range-window"),
         "Level",
         include_str!("RangeWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "builds a stepper and exercises native actions offscreen"]
+fn stepper_holds_at_its_last_step() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Deck","id":"org.example.deck"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component Deck:
+  state perDay = 10
+  state locked = false
+  state log = ""
+  action choose(n: number):
+    perDay = n
+  action commit(n: number):
+    log = `${log}${n} `
+  action lock:
+    locked = !locked
+  view:
+    column align-items="flex-start":
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
+      button "Lock" press=lock aria-label="Lock"
+      text `${perDay}: ${log}`
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-stepper-window"),
+        "Deck",
+        include_str!("StepperWindow.swift"),
         false,
     );
 }

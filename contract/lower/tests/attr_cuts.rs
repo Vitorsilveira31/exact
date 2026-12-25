@@ -468,7 +468,19 @@ fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
     let section = &source[start..end];
     for mapped in [true, false] {
         compile(source, mapped).unwrap();
+        let records = |key: &str| {
+            let source = source
+                .replace(
+                    "component App:",
+                    "type Agent = { id: string, rank: number }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r, rank=1))\n\ncomponent App:",
+                )
+                .replace("name, i in rows key=name", &format!("a, i in agents(rows) key={key}"))
+                .replace("${name}", "${a.id}");
+            source.replace("text name", "text a.id")
+        };
+        compile(&records("a.id"), mapped).unwrap();
         for bad in [
+            records("a.rank"),
             format!("{source}{section}"),
             source.replace("key=name", "key=i"),
             source.replace("reorderFor=\"items\"", "reorderFor=\"elsewhere\""),

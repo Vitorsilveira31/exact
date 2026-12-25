@@ -37,7 +37,7 @@ macro_rules! layout_kinds {
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 35] = [$(Self::$kind,)* $(Self::$control,)*];
+            pub const ALL: [Self; 36] = [$(Self::$kind,)* $(Self::$control,)*];
 
             pub fn is_form_control(self) -> bool {
                 matches!(self, $(Self::$control)|*)
@@ -151,5 +151,6 @@ layout_kinds! {
         Date => 5,
         Time => 6,
         DateTimeLocal => 7,
+        Stepper => 8,
     }
 }

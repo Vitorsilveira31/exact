@@ -32,6 +32,8 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
     #[cfg(feature = "commands")]
+    pub files: Option<exact_core_engine::forms::FileInput>,
+    #[cfg(feature = "commands")]
     pub form: Option<Box<exact_core_engine::forms::FormState>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,

@@ -41,7 +41,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-symbol-unknown" => 0,
-        "lower-symbol-alias" => 2,
+        "lower-symbol-alias" | MORE => 2,
         _ => 1,
     }
 }
@@ -73,11 +73,38 @@ pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
 
+/// The line that counts the warnings past [`crate::MAX_WARNINGS`].
+const MORE: &str = "lower-more-warnings";
+
 /// The first [`crate::MAX_WARNINGS`] of `out` by rank, source order kept
-/// within one.
+/// within one, then one that counts the rest by id, at the first of them.
 pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
+    *out = crate::error::distinct_errors(std::mem::take(out), usize::MAX);
     out.sort_by_key(|w| rank(w.id, &w.message));
-    out.truncate(crate::MAX_WARNINGS);
+    let left = out.split_off(out.len().min(crate::MAX_WARNINGS));
+    let Some(first) = left.first() else {
+        return;
+    };
+    let mut ids: Vec<(&str, usize)> = Vec::new();
+    for w in &left {
+        match ids.iter_mut().find(|(id, _)| *id == w.id) {
+            Some((_, n)) => *n += 1,
+            None => ids.push((w.id, 1)),
+        }
+    }
+    let ids: Vec<String> = ids.iter().map(|(id, n)| format!("{n} `{id}`")).collect();
+    let more = match left.len() {
+        1 => "1 more warning is".into(),
+        n => format!("{n} more warnings are"),
+    };
+    out.push(LowerError {
+        id: MORE,
+        message: format!(
+            "{more} not listed ({}): repair those above and check again to see the rest",
+            ids.join(", ")
+        ),
+        span: first.span,
+    });
 }
 
 /// A `lower-colour-one-scheme` line for one site: a literal colour or a

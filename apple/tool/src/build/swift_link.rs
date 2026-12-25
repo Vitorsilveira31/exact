@@ -16,7 +16,7 @@ impl crate::admit::Playback {
 
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
-        let video_policy = self.video_policy || self.background;
+        let video_policy = self.video_policy || self.background || self.picture;
         let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
             self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
         crate::swift_sources! { out;
@@ -302,6 +302,7 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.playback.audio_reports
             || self.playback.video_reports
+            || self.playback.picture
             || self.context_events
     }
 
@@ -323,6 +324,7 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.select_control
             || self.slider
+            || self.stepper
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -364,6 +366,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
+    sources.swift(own.config.playback.picture, "video/VideoPicture");
+    sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -383,6 +387,7 @@ pub(super) fn select_opt_in_hosts(
         select_control: selection::select_control(plan, canvas, reloadable),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
+        stepper: selection::stepper(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -399,7 +404,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
-    hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
+    sources.swift(hooks.stepper, "swift/Stepper");
+    hooks.slider_text =
+        (hooks.slider || hooks.stepper) && (reloadable || exact_core_plan::needs_slider_text(plan));
+    hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
@@ -1231,6 +1239,7 @@ fn link_and_finalize(
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
+        hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];

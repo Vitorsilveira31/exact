@@ -444,6 +444,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(Some(node)) => (84, node),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(None) => (85, 0),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);

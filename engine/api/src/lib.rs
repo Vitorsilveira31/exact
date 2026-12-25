@@ -288,7 +288,8 @@ pub enum FieldAction {
     Submit,
     Control(ControlEdit),
     Choose(Box<FieldChoice>),
-    Files(Box<FileSelection>),
+    /// The session's Picked metadata. Only the presenting window can resolve its handles.
+    Files(String),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
@@ -333,15 +334,6 @@ pub struct DialogInput {
     pub dialog: Node,
     pub generation: u32,
     pub top: Option<String>,
-}
-
-/// A shown file field's constraints and the session's Picked metadata.
-/// Only the presenting window can resolve the handles in this record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSelection {
-    pub accept: String,
-    pub multiple: bool,
-    pub wire: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

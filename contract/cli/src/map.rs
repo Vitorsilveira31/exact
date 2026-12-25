@@ -26,7 +26,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
+pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 

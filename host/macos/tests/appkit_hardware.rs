@@ -45,10 +45,12 @@ fn run_with_probe_and_script(
         cmd.args(["--exact-script", s]);
     }
     let status = run_probe_command(exec, &mut cmd);
-    assert!(status.success(), "{} exited with {status}", exec.display());
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
-    serde_json::from_str(&text).unwrap()
+    let probe: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let missed = !probe["script"]["reasons"].is_null();
+    assert_eq!(status.code(), Some(missed.into()), "{probe}");
+    probe
 }
 
 fn run_probe_command(exec: &Path, cmd: &mut Command) -> std::process::ExitStatus {
@@ -547,6 +549,7 @@ fn build_window_fixture(
         (selected.clock, "Wake"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
+        (selected.video_picture, "MacVideoPicture"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -573,6 +576,9 @@ fn build_window_fixture(
     }
     if selected.archive_plan.images || selected.video {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    if selected.video_picture {
+        compile.arg(ws.join("apple/video/VideoPicture.swift"));
     }
     if selected.video {
         compile

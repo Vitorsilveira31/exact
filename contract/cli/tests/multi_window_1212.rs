@@ -1031,6 +1031,7 @@ component App
     after(500, doPop)
   action doPop
     openWindow(path("other"))
+    openWindow(path("home"))
   view
     outlet
 
@@ -1045,12 +1046,13 @@ component Other
     let parsed = contract_syntax::parse(timer_src).expect("parse timer app");
     let checked = contract_types::check(&parsed, |_| false).expect("typecheck timer app");
     let warnings = contract_lower::warnings(&checked);
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.id == "warn-open-window-activation"),
-        "expected warn-open-window-activation, got: {warnings:?}"
-    );
+    let blocked: Vec<_> = (warnings.iter())
+        .filter(|w| w.id == "warn-open-window-activation")
+        .collect();
+    let [blocked] = blocked.as_slice() else {
+        panic!("one warning for each action: {warnings:?}")
+    };
+    assert!(blocked.message.contains("in 2 calls"), "{blocked:?}");
 }
 
 const SPLIT_READER: &str = r#"

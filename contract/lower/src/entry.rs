@@ -435,6 +435,7 @@ fn lower_expanded<'a>(
             tier.compiles_frames(),
             census,
             apart,
+            &options,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         )
@@ -548,7 +549,9 @@ fn lower_expanded<'a>(
         #[cfg(test)]
         None,
     );
-    if let Some(options) = again.filter(|_| !cx.apart.is_empty()) {
+    let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_canvas.len() > o.in_canvas.len();
+    if let Some(mut options) = again.filter(expand) {
+        options.in_canvas.append(&mut cx.in_canvas);
         cx.apart.extend(apart.iter().cloned());
         let args = (capture, profile, tier);
         let assets = (asset_root, manifest);

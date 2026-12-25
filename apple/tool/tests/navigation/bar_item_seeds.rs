@@ -6,6 +6,31 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "leading title missed a change in text size",
         ),
         (
+            "mode == 3 || mode == 2 && index >= 2",
+            "mode >= 2 && index >= 2",
+            "a clear bar must keep no background",
+        ),
+        (
+            "dimTop(scroll, false)",
+            "",
+            "a clear bar must not dim the page",
+        ),
+        (
+            "dimTop(edge, true)",
+            "",
+            "another bar must dim the page again",
+        ),
+        (
+            "if opaque { appearance.configureWithOpaqueBackground() }",
+            "",
+            "an opaque bar must cover the page at every position",
+        ),
+        (
+            "large, index == 2 { opaque = false }",
+            "large, index == 2 {}",
+            "an opaque bar must not cover a large title",
+        ),
+        (
             "prepareLeadingTitle(c, arranged ? nil : row)",
             "",
             "missing leading heading",
@@ -206,8 +231,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "subtitle update lost nonbreaking space",
         ),
         (
-            "let clear = index >= 2 && transparent",
-            "let clear = false",
+            "let clear = mode == 3 || mode == 2 && index >= 2",
+            "let clear = mode == 3",
             "styled edge stopped being transparent",
         ),
         (

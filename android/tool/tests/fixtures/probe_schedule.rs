@@ -115,6 +115,7 @@ fn ignored_probes_are_scheduled() {
             "hourly_builds_an_opted_in_hello_against_its_delivery_row",
             "hourly_links_module_manifest_fragments_into_the_apk",
             "hourly_builds_and_verifies_both_apks",
+            "hourly_refuses_another_plan_in_hellos_session",
         ],
         "game" => &["hourly_builds_and_verifies_the_game_apk"],
         _ => panic!("unknown Android test target {target}"),

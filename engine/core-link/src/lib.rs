@@ -637,7 +637,14 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
-            || apple && has("command.fastSeek")
+            || apple
+                && [
+                    "command.fastSeek",
+                    "command.requestPictureInPicture",
+                    "command.exitPictureInPicture",
+                ]
+                .into_iter()
+                .any(has)
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));

@@ -654,6 +654,7 @@ final class Typist: ExactNativeInstance {
         ("hover:absent", "No element with this testId"),
         ("scroll:playtest:far", "scroll:list:300"),
         ("wait-for:absent:25", "in time"),
+        ("back", "nothing to go back to"),
     ];
     let explained = check_refusals(run, &reasons.map(|(step, _)| step));
     for (row, (step, reason)) in
@@ -1312,6 +1313,44 @@ collection notes: Note key id origin:
             text n.id
 "#,
     )
+}
+
+#[test]
+#[ignore = "builds and launches a routed app"]
+fn a_script_goes_back_a_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let source = r#"routes nav:
+  list "/":
+    note "/note"
+component App:
+  action open:
+    nav = push(nav, "/note")
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+          button "Open" press=open testId=`open-${e.name}`
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    let run = |script: &str| {
+        run_with_probe_and_script(
+            &host.executable,
+            &dir.path().join("probe.json"),
+            Some(script),
+        )
+    };
+    let opened = "press:open-list;wait-for:open-note:5000";
+    assert!(probe_texts(&run(opened)).contains(&"note"));
+    let back = run(&format!("{opened};back;wait:300"));
+    assert_eq!(back["script"]["missed"], serde_json::json!([]), "{back}");
+    assert!(!probe_texts(&back).contains(&"note"), "{back}");
 }
 
 #[test]

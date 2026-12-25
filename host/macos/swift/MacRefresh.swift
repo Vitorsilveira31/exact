@@ -111,6 +111,13 @@ import AppKit
       render()
     }
 
+    // A list that hides or leaves its window gets no end of the scroll.
+    override func cancel() {
+      guard let scroll, scroll.window == nil || scroll.isHiddenOrHasHiddenAncestor else { return }
+      pulling = false
+      render()
+    }
+
     override func remove() {
       NotificationCenter.default.removeObserver(self)
       control.target = nil

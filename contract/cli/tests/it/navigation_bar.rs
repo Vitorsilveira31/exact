@@ -50,9 +50,11 @@ fn a_route_says_it_has_no_bar_and_the_word_reaches_the_host() {
     assert_eq!(bar("route-home").as_deref(), Some("auto"));
     assert_eq!(bar("route-viewer").as_deref(), Some("none"));
     // A literal on every route, and none at all (the default).
-    for route in ["navigationBar=\"none\"", "navigationBar=\"auto\"", ""] {
-        contract::compile(&stack("", route, "")).unwrap_or_else(|e| panic!("{route}: {e}"));
+    for word in ["none", "auto", "transparent", "clear", "opaque"] {
+        contract::compile(&stack("", &format!("navigationBar=\"{word}\""), ""))
+            .unwrap_or_else(|e| panic!("{word}: {e}"));
     }
+    contract::compile(&stack("", "", "")).unwrap();
 }
 
 #[test]

@@ -52,6 +52,8 @@ pub(crate) fn run_seeds(
             || from.starts_with("projectNativeNavigationItem")
             || from.starts_with("applyBarProminence")
             || from.starts_with(", item.customView")
+            || from.starts_with("dimTop")
+            || from.starts_with("large, index")
             || from == "guard item.customView == nil else { return }")
             && !stdout.contains("CHROME_NATIVE_SUBTITLE")
         {

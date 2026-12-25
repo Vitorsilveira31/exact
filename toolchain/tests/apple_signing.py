@@ -92,6 +92,27 @@ class AppleSigning:
                         else:
                             self.assertEqual(release.profile_grants(profile, request), expected)
 
+    def test_a_passkey_app_is_signed_for_its_domain(self):
+        root, meta, app, _ = self.unsigned_archive()
+        config = json.loads((self.app / "app.json").read_bytes())
+        config.update(grants=["passkeys"], config={"@exact/passkeys": {"passkeys.rpId": "example.org"}})
+        own, link = "webcredentials:example.org", "applinks:example.org"
+        for linked, declared, expected in ((False, [], None), (True, True, [own]), (True, [link], [link, own]),
+                                           (True, [own, link], [own, link])):
+            with self.subTest(linked=linked, declared=declared):
+                if linked:
+                    (app / "ExactModules.json").write_bytes(release.encode({
+                        "grants": [{"kind": "capability", "name": "passkeys"}]}))
+                config["host"] = {"ios": {"associatedDomains": declared}}
+                (self.app / "app.json").write_bytes(release.encode(config))
+                meta["source"] = release.source_id(self.app)
+                self.assertEqual(self.preview(root, meta).get("associated_domains"), expected)
+        for lost in ("grants", "config"):
+            (self.app / "app.json").write_bytes(release.encode({k: v for k, v in config.items() if k != lost}))
+            meta["source"] = release.source_id(self.app)
+            with self.assertRaisesRegex(ValueError, "Approve passkeys"):
+                self.preview(root, meta)
+
     def test_pinned_apple_profile_has_exact_grants_and_one_identity(self):
         _, meta = self.prepared("ios")
         meta["product"] = "ios"

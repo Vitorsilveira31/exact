@@ -28,6 +28,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "media",
     "notifications",
     "oauth",
+    "passkeys",
     "photos",
     "sign-in",
     "translation",

@@ -105,9 +105,12 @@ component MovingEdge:
   props:
     routeKey: string
   state minimizing = false
+  state atEdge = false
   state adjusts = true
   action toggleMinimize:
     minimizing = !minimizing
+  action toggleRestoration:
+    atEdge = !atEdge
   action toggleAdjustment:
     adjusts = !adjusts
   resource hierarchy = exactNativeChain("moving-edge-scroll") as shape Hierarchy
@@ -115,7 +118,7 @@ component MovingEdge:
   derive owner = routeEdges(hierarchy)
   derive reading = match port.scroll { case some(s) => some(s.adjustedContentInset), case none => none }
   view:
-    column navigationKey=routeKey navigationScroll="moving-edge-scroll" position="absolute" inset=0 hatch="navigation-bar" data-bar-minimization=(minimizing ? "on-scroll-down" : "never") data-safe-area-adjustment=(adjusts ? "enabled" : "disabled") testId="moving-edge-root":
+    column navigationKey=routeKey navigationScroll="moving-edge-scroll" position="absolute" inset=0 hatch="navigation-bar" data-bar-minimization=(minimizing ? (atEdge ? "on-scroll-down at-scroll-edge" : "on-scroll-down") : "never") data-safe-area-adjustment=(adjusts ? "enabled" : "disabled") testId="moving-edge-root":
       header:
         text "Moving Edge" role="heading" aria-level=1
       scroll id="moving-edge-scroll" testId="moving-edge-scroll" flex=1 min-height=0:
@@ -123,6 +126,8 @@ component MovingEdge:
           text "Scroll to collapse the large title. Return to the top, turn on bar minimization and compare the two safe area settings on iOS 27 or later."
           button press=toggleMinimize buttonStyle=(minimizing ? "filled" : "bordered") aria-pressed=minimizing testId="moving-edge-minimize":
             text (minimizing ? "Stop minimizing the bar" : "Minimize the bar on scroll")
+          button press=toggleRestoration buttonStyle=(atEdge ? "filled" : "bordered") aria-pressed=atEdge testId="moving-edge-restore":
+            text (atEdge ? "Restore the bar on any upward scroll" : "Restore the bar only at the top")
           button press=toggleAdjustment buttonStyle=(adjusts ? "bordered" : "filled") aria-pressed=(!adjusts) testId="moving-edge-adjust":
             text (adjusts ? "Keep safe area fixed" : "Adjust safe area with bar")
           text "Top, right, bottom, left in points" font-weight=600

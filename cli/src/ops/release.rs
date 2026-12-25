@@ -1127,7 +1127,7 @@ fn build_macos(
     };
     let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
         Ok(p) => p,
-        Err(e @ BuildError::AppleSignIn) => {
+        Err(e @ BuildError::ExternalSigning) => {
             let args = ["exact", "build", "macos", "--unsigned"]
                 .into_iter()
                 .chain(release.then_some("--release"));

@@ -84,7 +84,7 @@ impl Navigation {
                         result.expand.push((scroll, h.node.height.round() as i32));
                     }
                 }
-                "transparent" => {
+                "transparent" | "clear" => {
                     result.transparent.insert(header);
                 }
                 _ => {}
@@ -157,10 +157,10 @@ impl Navigation {
 
     /// Whether an open modal route sits inside `node`. A native container there stays
     /// enabled, because a disabled one also disables what is inside it.
-    #[cfg(feature = "desktop")]
-    pub fn holds_modal(&self, scene: &Snapshot, node: u32) -> bool {
+    #[cfg(any(test, feature = "desktop"))]
+    pub fn holds_modal(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
         self.modal
-            && !scene.authored_inert(node)
+            && !companion.authored_inert(scene, node)
             && scene.rows::<exact_scene::Entry>().values().any(|(e, _)| {
                 scene.modal_root(e.node)
                     && std::iter::successors(Some(e.node), |&n| scene.parent(n)).any(|n| n == node)

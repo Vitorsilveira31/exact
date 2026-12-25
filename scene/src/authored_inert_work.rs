@@ -183,3 +183,25 @@ fn name_and_walk_handle_wide_fanout_and_single_or_multi_text() {
     assert_eq!(scene.name(1).as_deref(), Some("Only Tail"));
     assert_eq!(scene.reading_order(), (1..=22).collect::<Vec<_>>());
 }
+
+#[test]
+fn an_inert_ancestor_leaves_the_name_of_a_control() {
+    let mut scene = Snapshot::default();
+    for (id, kind, flags, children) in [
+        (1, Kind::Box, flag::AUTHOREDINERT, vec![2]),
+        (2, Kind::Button, flag::PRESSABLE, vec![3, 4]),
+        (3, Kind::Text, 0, vec![]),
+        (4, Kind::Text, flag::AUTHOREDINERT, vec![]),
+    ] {
+        for &child in &children {
+            scene.parents.insert(child, id);
+        }
+        let node = Node { node: id, kind: kind as u32, flags, ..Node::default() };
+        scene.put_item(Item { node, children });
+    }
+    for (id, text) in [(3, "Save"), (4, "now")] {
+        scene.sides.texts.insert(id.into(), (Text::new(id), text.into()));
+    }
+    assert!(scene.inert(2));
+    assert_eq!(scene.name(2).as_deref(), Some("Save"));
+}

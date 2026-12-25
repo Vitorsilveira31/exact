@@ -18,6 +18,8 @@ pub enum ControlKind {
     Select,
     /// `input type="range"`.
     Range,
+    /// `input type="range" appearance="-exact-stepper"`: plus and minus buttons.
+    Stepper,
     /// `input type="date"`: `yyyy-mm-dd`.
     Date,
     /// `input type="time"`: `hh:mm`, or with seconds.
@@ -49,6 +51,7 @@ impl ControlKind {
             Some("progress") => Self::Progress,
             Some("file") => Self::File,
             Some("select") => Self::Select,
+            Some("range") if role == Some("spinbutton") => Self::Stepper,
             Some("range") => Self::Range,
             Some("date") => Self::Date,
             Some("time") => Self::Time,

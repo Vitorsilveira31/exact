@@ -52,9 +52,9 @@ mod unheard_failure;
 mod width;
 pub(crate) use width::horizontal_flex;
 
-/// At most this many warnings from one compile. A blank SF Symbol's uses,
-/// `forma-unreachable` and colours that stay one scheme follow, each site briefly: a repair
-/// of the first twenty would only show the next.
+/// At most this many warnings from one compile, and then a line that counts the rest. A blank
+/// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
+/// briefly: a repair of the first twenty would only show the next.
 pub const MAX_WARNINGS: usize = 20;
 
 /// What V11 refuses over the expanded root: a control with no name, and `press` on an
@@ -94,6 +94,9 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
+    let shipped = crate::icons::shipped(cx);
+    // `fixed_beside` is about the bar that iOS draws. An app without a manifest can ship there.
+    let ios = shipped.is_empty() || shipped.iter().any(|t| t.name == "ios");
     while let Some((node, in_root, back)) = stack.pop() {
         match node {
             Node::Element {
@@ -139,7 +142,9 @@ pub(crate) fn with_text_styles(
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
                     nested_header::nested_header(children, &mut out);
-                    fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
+                    if ios {
+                        fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
+                    }
                 }
                 if let (true, Some(name)) = (route, back) {
                     drawn_back(attrs, children, name, &mut out);
@@ -385,7 +390,8 @@ fn first_headers<'a>(children: &'a [Node], out: &mut Vec<&'a Node>) {
 /// A computed `navigationBar`, `navigationPresentation`, `id` or `display`
 /// is given the benefit of the doubt.
 fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<LowerError>) {
-    if has(route, "navigationBar") && literal(route, "navigationBar") != Some("auto") {
+    if has(route, "navigationBar") && matches!(literal(route, "navigationBar"), None | Some("none"))
+    {
         return;
     }
     if has(route, "navigationPresentation") && literal(route, "navigationPresentation") != Some("")

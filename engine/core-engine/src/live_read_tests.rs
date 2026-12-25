@@ -185,7 +185,7 @@ fn an_unchanged_answer_commits_nothing() {
         let session = app.engine.session.as_ref().unwrap();
         let target = session.work_target(again.capability.record).unwrap();
         assert_eq!(
-            session.hearing(target, Some(br#"{"title":"one"}"#)),
+            session.hearing(target, Some((br#"{"title":"one"}"#, None)), false),
             Some(exact_core_plan::Hearing::Unchanged),
             "the same bytes are not decoded"
         );
@@ -857,4 +857,258 @@ component Chat:
     assert_eq!(next.url, read.url);
     app.answer(&poll, "two");
     app.sees(["two", "ready", "fine", "current"]);
+}
+
+const HELD: [(&str, &str); 2] = [("If-None-Match", "\"1\""), ("Prefer", "wait=7")];
+
+impl App {
+    /// Open with an answer that has a tag, and take the ask that the server may hold.
+    fn holding(source: &str) -> (Self, Asked) {
+        let (mut app, first) = Self::open(source);
+        app.tagged(&first, "one", "\"1\"");
+        let held = app.asks_after(1000.);
+        (app, held)
+    }
+
+    fn tagged(&mut self, work: &Asked, title: &str, tag: &str) {
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![("etag".into(), tag.into())],
+            body: format!(r#"{{"title":"{title}"}}"#).into(),
+        };
+        assert_eq!(self.deliver(work, reply), Verdict::Accepted);
+    }
+}
+
+/// The headers that let the server hold `work`.
+fn hold(work: &Asked) -> Vec<(&str, &str)> {
+    let headers = work.headers.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    let ours = |(name, _): &(&str, &str)| ["If-None-Match", "Prefer"].contains(name);
+    headers.filter(ours).collect()
+}
+
+#[test]
+fn a_server_may_hold_the_ask_that_follows_a_tagged_answer() {
+    let (mut app, held) = App::holding(ROOM);
+    assert_eq!(hold(&held), HELD);
+    app.sees(["one", "ready", "fine", "current"]);
+    assert!(app.wait(7000.).is_empty());
+    assert!(!app.draw(), "waiting draws nothing");
+    // RFC 9110 13.1.2 gives a POST 412 where a GET gets 304.
+    app.refuse(&held, 412);
+    assert!(!app.draw(), "the same answer draws nothing");
+    let held = app.wait(0.).remove(0);
+    assert_eq!(hold(&held), HELD);
+    assert!(app.wait(3000.).is_empty());
+    app.tagged(&held, "two", "\"2\"");
+    app.sees(["two", "ready", "fine", "current"]);
+    let next = app.wait(0.);
+    assert_eq!(hold(&next[0])[0], ("If-None-Match", "\"2\""));
+}
+
+#[test]
+fn an_answer_with_the_tag_asked_with_changes_nothing() {
+    let (mut app, mut held) = App::holding(ROOM);
+    app.sees(["one", "ready", "fine", "current"]);
+    for tag in ["\"1\"", "W/\"1\""] {
+        assert!(app.wait(7000.).is_empty());
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![("etag".into(), tag.into())],
+            body: br#"{"kind":"Unchanged"}"#.to_vec(),
+        };
+        assert_eq!(app.deliver(&held, reply), Verdict::Accepted);
+        assert!(!app.draw(), "the body is not read");
+        held = app.wait(0.).remove(0);
+        assert_eq!(hold(&held), HELD);
+    }
+    // The bytes kept are still those of the first answer.
+    app.wait(100.);
+    app.tagged(&held, "one", "\"2\"");
+    assert!(!app.draw());
+    app.asks_after(1000.);
+}
+
+#[test]
+fn a_polled_answer_with_the_tag_on_screen_changes_nothing() {
+    let source = ROOM.replacen("  live\n", "  timeout 9000\n  live\n", 1);
+    let (mut app, ask) = App::holding(&source);
+    app.sees(["one", "ready", "fine", "current"]);
+    app.tagged(&ask, "a new cursor", "\"1\"");
+    assert!(!app.draw());
+    app.asks_after(1000.);
+}
+
+#[test]
+fn a_server_that_holds_nothing_is_polled_as_before() {
+    let (mut app, mut ask) = App::holding(ROOM);
+    for status in [304, 412] {
+        app.wait(100.);
+        app.refuse(&ask, status);
+        ask = app.asks_after(1000.);
+    }
+    app.wait(100.);
+    app.tagged(&ask, "two", "\"2\"");
+    ask = app.asks_after(250.);
+    app.wait(100.);
+    // The bytes on screen under a new tag.
+    app.tagged(&ask, "two", "\"3\"");
+    ask = app.asks_after(1000.);
+    assert_eq!(hold(&ask)[0], ("If-None-Match", "\"3\""));
+    app.deliver(&ask, offline());
+    ask = app.asks_after(1000.);
+    assert!(
+        hold(&ask).is_empty(),
+        "a failure is followed by a plain ask"
+    );
+    app.answer(&ask, "two");
+    ask = app.asks_after(1000.);
+    assert!(hold(&ask).is_empty(), "the answer had no tag");
+    // It asked for no condition, so 304 is a refusal like any other.
+    app.refuse(&ask, 304);
+    app.sees(["two", "ready", "failed", "current"]);
+}
+
+#[test]
+fn a_write_that_settles_ends_a_hold_within_a_second() {
+    for (out, more) in [(3000., 0.), (400., 600.)] {
+        let (mut app, held) = App::holding(ROOM);
+        app.press("save");
+        let write = app.engine.take_work().remove(0);
+        assert!(app.wait(out).is_empty());
+        app.answer(&write, "mine");
+        if more > 0. {
+            assert!(app.wait(more - 1.).is_empty());
+        }
+        let fresh = app.wait(more.min(1.));
+        assert_eq!(fresh.len(), 1, "out for {out} ms");
+        assert_eq!(app.engine.cancelled_work(), [held.capability.ticket()]);
+        app.tagged(&fresh[0], "mine", "\"2\"");
+        app.sees(["mine", "ready", "fine", "current"]);
+    }
+}
+
+#[test]
+fn an_answer_that_a_write_brings_about_shows_before_the_write_settles() {
+    let (mut app, held) = App::holding(ROOM);
+    app.press("save");
+    let write = app.engine.take_work().remove(0);
+    app.wait(300.);
+    app.tagged(&held, "mine", "\"2\"");
+    app.sees(["mine", "ready", "fine", "current"]);
+    let next = app.wait(0.).remove(0);
+    app.answer(&write, "mine");
+    // The server answers at once what it was asked before the write settled.
+    app.tagged(&next, "later", "\"3\"");
+    app.sees(["mine", "ready", "fine", "current"]);
+    assert_eq!(app.wait(0.).len(), 1);
+}
+
+#[test]
+fn a_page_out_of_sight_holds_nothing() {
+    let (mut app, held) = App::holding(ROOM);
+    assert_eq!(app.engine.set_window_visibility(false, true), Ok(true));
+    assert_eq!(app.engine.cancelled_work(), [held.capability.ticket()]);
+    assert!(app.wait(60_000.).is_empty());
+    app.engine.set_window_visibility(true, false).unwrap();
+    assert_eq!(hold(&app.wait(0.)[0]), HELD);
+}
+
+#[test]
+fn a_server_holds_two_reads_and_is_polled_for_the_others() {
+    let names = ["a", "b", "c", "far"];
+    let mut source = String::new();
+    for name in names {
+        let host = if name == "far" { "far" } else { "rooms" };
+        source += &format!(
+            "source {name}() -> string:\n  url \"https://{host}.example/{name}\"\n  live\n"
+        );
+    }
+    source += "component App:\n";
+    for name in names {
+        source += &format!("  resource {name}_ = {name}() else empty()\n");
+    }
+    source += "  view:\n    text `${a_}${b_}${c_}${far_}`\n";
+    let plan = contract::compile(&source).unwrap();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut app = App {
+        engine: CoreEngine::new(&plan, 1, test_host(viewport)).unwrap(),
+        scene: Default::default(),
+    };
+    app.engine.open("/").unwrap();
+    app.draw();
+    let mut asks = app.engine.take_work();
+    assert_eq!(asks.len(), 4);
+    let answer = |app: &mut App, work: &Asked| {
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![("ETag".into(), "\"1\"".into())],
+            body: b"\"x\"".to_vec(),
+        };
+        assert_eq!(app.deliver(work, reply), Verdict::Accepted);
+    };
+    for work in &asks {
+        answer(&mut app, work);
+    }
+    asks = app.wait(1000.);
+    let held: Vec<_> = asks.iter().map(|ask| hold(ask).len()).collect();
+    assert_eq!(
+        held,
+        [2, 2, 0, 2],
+        "one host's reads do not count for another"
+    );
+    answer(&mut app, &asks[2]);
+    assert!(hold(&app.asks_after(1000.)).is_empty());
+}
+
+#[test]
+fn a_source_that_allows_less_than_the_wait_is_not_held() {
+    for (limit, headers) in [("9000", 0), ("20000", 2)] {
+        let source = ROOM.replacen("  live\n", &format!("  timeout {limit}\n  live\n"), 1);
+        let (_, ask) = App::holding(&source);
+        assert_eq!(hold(&ask).len(), headers, "timeout {limit}");
+    }
+}
+
+#[test]
+fn a_server_that_refuses_a_held_ask_is_polled_from_then_on() {
+    for held_again in [false, true] {
+        let (mut app, mut ask) = App::holding(ROOM);
+        if held_again {
+            app.refuse(&ask, 304);
+            ask = app.asks_after(1000.);
+        }
+        app.refuse(&ask, 400);
+        app.sees(["one", "ready", "fine", "current"]);
+        ask = app.wait(0.).remove(0);
+        assert!(
+            hold(&ask).is_empty(),
+            "the same question without the headers"
+        );
+        app.tagged(&ask, "one", "\"1\"");
+        ask = app.asks_after(1000.);
+        assert_eq!(!hold(&ask).is_empty(), held_again);
+    }
+    // A plain ask that is refused too says that the refusal is about the question.
+    let (mut app, ask) = App::holding(ROOM);
+    app.refuse(&ask, 403);
+    let ask = app.wait(0.).remove(0);
+    app.refuse(&ask, 403);
+    app.sees(["one", "ready", "failed", "current"]);
+    assert!(app.wait(60_000.).is_empty());
+}
+
+#[test]
+fn a_lost_connection_does_not_end_the_holds() {
+    let (mut app, ask) = App::holding(ROOM);
+    app.deliver(&ask, offline());
+    let ask = app.asks_after(1000.);
+    app.deliver(&ask, offline());
+    let ask = app.asks_after(2000.);
+    app.tagged(&ask, "one", "\"1\"");
+    assert_eq!(hold(&app.asks_after(1000.)), HELD);
 }
