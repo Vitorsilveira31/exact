@@ -60,7 +60,7 @@ pub(crate) fn package(
     let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
     if stage.is_some() {
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
-        let archive = hybrid_directory(Cursor::new(&apk))?;
+        let archive = hybrid_directory(Cursor::new(&apk), 4)?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;

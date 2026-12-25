@@ -96,3 +96,88 @@ fn preview_reads_only_the_declared_entries() {
     assert_eq!(receipt.files.len(), 1);
     assert!(receipt.files.contains_key("resources.arsc"));
 }
+
+#[test]
+fn a_preview_holds_as_many_files_as_an_apk() {
+    let names: Vec<_> = (0..8192)
+        .map(|n| format!("res/layout/card_{n}.xml"))
+        .collect();
+    let mut entries = vec![("AndroidManifest.xml", &b"manifest"[..], 0)];
+    entries.extend(names.iter().map(|name| (name.as_str(), &b"view"[..], 0)));
+    let preview = |count| {
+        let apk = crate::hybrid_fixture::build_zip(&entries[..count], false);
+        Receipt::preview(&apk, b"modules")
+    };
+    assert_eq!(preview(8192).unwrap().files.len(), 8191);
+    let error = preview(8193).err().unwrap();
+    assert!(error.contains("The limit is 8192"), "{error}");
+}
+
+#[test]
+fn only_a_nested_xml_resource_starts_with_a_dollar_sign() {
+    for (name, admitted) in [
+        ("res/drawable/$password__0.xml", true),
+        ("res/animator-v21/$password__0.xml", true),
+        ("res/drawable/$password__0.png", false),
+        ("res/drawable/pass$word.xml", false),
+        ("res/drawable/$$password.xml", false),
+        ("res/drawable/$.xml", false),
+        ("res/$drawable/password.xml", false),
+    ] {
+        let entry = verify::Entry {
+            name,
+            data: b"value",
+            uncompressed_len: 5,
+            method: 0,
+            crc: 0,
+        };
+        let recorded = Receipt::default().record(&entry);
+        assert_eq!(recorded.is_ok(), admitted, "{name}: {recorded:?}");
+    }
+}
+
+#[test]
+fn libraries_can_declare_a_styleable_of_the_same_name() {
+    let values = tempfile::tempdir().unwrap();
+    let file = |name: &str| values.path().join(name);
+    let card = r#"<declare-styleable name="Card"><attr name="tint"/></declare-styleable>"#;
+    let first = format!(
+        r#"<resources><!-- Bar --><declare-styleable name="Bar">
+  <attr name="android:text"/><attr name="hint" format="string"/>
+</declare-styleable>{card}<string name="a">A</string></resources>"#
+    );
+    fs::write(file("aar_0_values.xml"), &first).unwrap();
+    join_styleables(values.path()).unwrap();
+    assert_eq!(fs::read_to_string(file("aar_0_values.xml")).unwrap(), first);
+    assert!(!file("joined_styleables.xml").exists());
+
+    let side = r#"<attr name="side"><enum name="left" value="0"/></attr>"#;
+    let second = format!(
+        r#"<resources><color name="b">#fff</color><declare-styleable name="Bar">{side}<attr
+  name="hint"/><attr name="android:text" format="string"/><attr name="tint"/><eat-comment/></declare-styleable></resources>"#
+    );
+    fs::write(file("aar_1_values.xml"), second).unwrap();
+    // aapt2 reports a file that is not XML.
+    fs::write(file("aar_2_values.xml"), "<resources>").unwrap();
+    join_styleables(values.path()).unwrap();
+    for (name, expected) in [
+        (
+            "aar_0_values.xml",
+            format!(
+                r#"<resources><!-- Bar --><attr name="hint" format="string"/>{card}<string name="a">A</string></resources>"#
+            ),
+        ),
+        (
+            "aar_1_values.xml",
+            format!(r#"<resources><color name="b">#fff</color>{side}</resources>"#),
+        ),
+        ("aar_2_values.xml", "<resources>".into()),
+        (
+            "joined_styleables.xml",
+            r#"<resources><declare-styleable name="Bar"><attr name="android:text"/><attr name="hint"/><attr name="side"/><attr name="tint"/></declare-styleable></resources>"#
+                .into(),
+        ),
+    ] {
+        assert_eq!(fs::read_to_string(file(name)).unwrap(), expected, "{name}");
+    }
+}

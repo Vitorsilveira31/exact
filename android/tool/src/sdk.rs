@@ -1,6 +1,6 @@
 use crate::{Result, MIN_SDK};
 pub(super) use exact_toolchain_api::android_sdk::resolve_platform_jar;
-use exact_toolchain_api::android_sdk::NDK;
+use exact_toolchain_api::android_sdk::{hybrid_ndk, NDK};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
@@ -65,10 +65,7 @@ impl Sdk {
         Self::resolve_with_platform(world_workspace.map(|path| (path, false)), true)
     }
 
-    fn resolve_with_platform(
-        source: Option<(&Path, bool)>,
-        allow_newer_platform: bool,
-    ) -> Result<Self> {
+    fn resolve_with_platform(source: Option<(&Path, bool)>, hybrid: bool) -> Result<Self> {
         let sdk = exact_toolchain_api::android_sdk::root()
             .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
         if !sdk.is_dir() {
@@ -80,16 +77,23 @@ impl Sdk {
         // Java 21 cannot load JARs through the Windows \\?\ prefix added by canonicalize.
         let sdk = std::path::absolute(&sdk).map_err(|e| format!("resolve Android SDK: {e}"))?;
         let sdk = tool_path(&sdk)?;
-        let jar = resolve_platform_jar(&sdk, allow_newer_platform)?;
+        let jar = resolve_platform_jar(&sdk, hybrid)?;
         let tools = sdk.join("build-tools").join(BUILD_TOOLS);
         let build_tools = format!("run sdkmanager 'build-tools;{BUILD_TOOLS}'");
-        let ndk = format!("run sdkmanager 'ndk;{NDK}'");
         let host = match env::consts::OS {
             "windows" => "windows-x86_64",
             "macos" => "darwin-x86_64",
             _ => "linux-x86_64",
         };
-        let ndk_bin = sdk.join(format!("ndk/{NDK}/toolchains/llvm/prebuilt/{host}/bin"));
+        // The tools that read a hybrid library come from the NDK that builds it.
+        let ndk = if hybrid {
+            hybrid_ndk(&sdk)
+        } else {
+            sdk.join("ndk").join(NDK)
+        };
+        let ndk_bin = ndk.join(format!("toolchains/llvm/prebuilt/{host}/bin"));
+        let version = ndk.file_name().unwrap_or_default().to_string_lossy();
+        let ndk = format!("run sdkmanager 'ndk;{version}'");
         let java_home = java_home()?;
         let java_bin = java_home.join("bin");
         let jdk_fix = "set JAVA_HOME to a JDK 17 or newer";

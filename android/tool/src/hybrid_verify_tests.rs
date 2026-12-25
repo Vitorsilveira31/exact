@@ -955,8 +955,8 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
 fn seeded_hybrid_apk_entry_limit_counts_every_file() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let images: Vec<_> = (0..507)
-        .map(|i| format!("assets/app_assets/a{i:03}.png"))
+    let images: Vec<_> = (0..8187)
+        .map(|i| format!("assets/app_assets/a{i:04}.png"))
         .collect();
     let mut entries: Vec<(&str, &[u8], u16)> = vec![
         ("assets/app.plan.admission.json", b"{}", 0),
@@ -967,9 +967,9 @@ fn seeded_hybrid_apk_entry_limit_counts_every_file() {
         ("lib/arm64-v8a/libexact_android.so", &so, 0),
     ];
     entries.extend(images.iter().map(|name| (name.as_str(), &b"png"[..], 0)));
-    let limit = "hybrid APK has 513 entries. The limit is 512 total entries. Reduce the number of bundled files.";
+    let limit = "hybrid APK has 8193 entries. The limit is 8192 total entries. Reduce the number of bundled files.";
 
-    // All 507 images fit until the admission file joins the unsigned APK.
+    // All 8187 images fit until the admission file joins the unsigned APK.
     let stage = tempfile::tempdir().unwrap();
     let unsigned = stage.path().join("unsigned.apk");
     std::fs::write(&unsigned, build_zip(&entries[1..], false)).unwrap();
@@ -981,13 +981,13 @@ fn seeded_hybrid_apk_entry_limit_counts_every_file() {
     let expected = resolve_expectations(&options).unwrap();
     let tools = MockTools::plain(&expected.package, false);
     let verify = |apk: &[u8]| verify_hybrid_with(apk, &options, &expected, &tools);
-    verify(&build_zip(&entries[..512], true)).unwrap();
+    verify(&build_zip(&entries[..8192], true)).unwrap();
     let mut apk = build_zip(&entries, true);
     assert_eq!(verify(&apk).unwrap_err(), limit);
 
     // The single-disk and total entry counts must agree before either is trusted.
     let end = apk.len() - 22;
-    apk[end + 8..end + 10].copy_from_slice(&512u16.to_le_bytes());
+    apk[end + 8..end + 10].copy_from_slice(&8192u16.to_le_bytes());
     let err = verify(&apk).unwrap_err();
     assert!(err.contains("ZIP directory is malformed"), "{err}");
 
@@ -1147,6 +1147,31 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             "{err}"
         );
     }
+}
+
+#[test]
+fn seeded_fonts_for_chinese_japanese_and_korean_fit_in_an_apk() {
+    let face = vec![1; (32 << 20) + 1];
+    let names = ["sans-sc", "sans-jp", "sans-kr", "serif-sc", "serif-jp"];
+    let names = names.map(|name| format!("assets/app_assets/fonts/{name}.ttf"));
+    let mut totals = [0; 3];
+    let mut check = |name, data: &[u8]| {
+        let item = crate::verify::Entry {
+            name,
+            data,
+            uncompressed_len: data.len(),
+            method: 0,
+            crc: 0,
+        };
+        crate::hybrid_verify::check_media(&item, &mut totals)
+    };
+    let err = check(&names[0], &face).unwrap_err();
+    assert!(err.contains("exceeds per-file limit"), "{err}");
+    for name in &names[..4] {
+        check(name, &face[1..]).unwrap();
+    }
+    let err = check(&names[4], &face[1..]).unwrap_err();
+    assert!(err.contains("bundled font assets total"), "{err}");
 }
 
 #[test]

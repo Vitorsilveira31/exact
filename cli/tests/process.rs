@@ -901,6 +901,15 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     prepared();
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
     assert_eq!(prepared()["findings"], serde_json::json!([]));
+    // A newer NDK serves in place of the one that setup names. An older one does not.
+    let ndk = sdk.join("ndk");
+    let (newer, older) = (ndk.join("28.2.13676358"), ndk.join("26.3.11579264"));
+    std::fs::rename(ndk.join("27.1.12297006"), &older).unwrap();
+    let setup = run(&["setup", "--check"]).1;
+    let remedy = &setup["result"]["targets"]["android"]["remedy"];
+    assert!(remedy.to_string().contains("ndk;27.1.12297006"), "{setup}");
+    std::fs::rename(older, newer).unwrap();
+    assert_eq!(prepared()["findings"], serde_json::json!([]));
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 

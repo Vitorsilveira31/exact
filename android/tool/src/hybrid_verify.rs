@@ -4,7 +4,7 @@
 //! Stage 1 audits private unstripped `.so` copies via demangled `llvm-nm` (`no_driver` plus zero
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
 //! signed APK before atomic publication: ZIP32 layout (at most 16 core entries plus verified
-//! SDK resources and allowlisted app assets, `4..=512` total), stored uncompressed
+//! SDK resources and allowlisted app assets, `4..=8192` total), stored uncompressed
 //! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs for the host's own,
 //! approved digests for those of Android archives, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
@@ -25,6 +25,7 @@ use crate::world_table::{
 };
 use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
+use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{check_cleartext, component_tree, PLAYBACK_PERMISSIONS};
 use sha2::{Digest, Sha256};
@@ -51,7 +52,8 @@ const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Core entries include the inventory for SDK resources, which are checked individually.
 const HYBRID_MAX_CORE_ENTRIES: usize = 16;
 /// Maximum total ZIP entries in a hybrid APK, including resources and assets.
-const HYBRID_MAX_ENTRIES: usize = 512;
+/// An app with Material Components has about 800.
+const HYBRID_MAX_ENTRIES: usize = 8192;
 const INVALID_ZIP: &str = "hybrid APK ZIP directory is malformed; rebuild the APK";
 const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
@@ -374,7 +376,7 @@ fn app_manifest(app: &Path) -> Result<contract::Manifest> {
 
 pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
     let maximum = || {
-        let ndk = exact_toolchain_api::android_sdk::hybrid_ndk()?;
+        let ndk = android_sdk::hybrid_ndk(&android_sdk::root()?);
         let bytes = fs::read(ndk.join("meta/platforms.json")).ok()?;
         let levels: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
         u32::try_from(levels["max"].as_u64()?).ok()
@@ -642,7 +644,7 @@ pub(crate) mod package;
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
 // Video, audio and font payloads have independent per-entry and total budgets in MiB.
-fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
+pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
     if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
         reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
@@ -656,7 +658,8 @@ fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Res
         } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
             ("audio", "clip", &BUNDLED_AUDIO_EXTS, 10, 32, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            ("font", "file", &BUNDLED_FONT_EXTS, 8, 24, font)
+            // One face for Chinese, Japanese or Korean takes 9 to 24 MiB.
+            ("font", "file", &BUNDLED_FONT_EXTS, 32, 128, font)
         } else {
             bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
         };
@@ -684,12 +687,13 @@ pub(crate) fn order_dex<T>(dex: &mut [(usize, T)]) -> Result<()> {
 /// Check the assembled APK before alignment and signing without reading the payload.
 pub fn check_hybrid_entries(apk: &Path) -> Result<()> {
     let file = fs::File::open(apk).map_err(|e| format!("open APK {}: {e}", apk.display()))?;
-    hybrid_directory(file).map(drop)
+    hybrid_directory(file, 4).map(drop)
 }
 
-fn hybrid_directory(apk: impl Read + Seek) -> Result<verify::Directory> {
+/// The directory of an APK, or of the compiled resources that go into one.
+pub(crate) fn hybrid_directory(apk: impl Read + Seek, least: usize) -> Result<verify::Directory> {
     let dir = verify::zip_directory(apk)
-        .filter(|dir| dir.count >= 4)
+        .filter(|dir| dir.count >= least)
         .ok_or(INVALID_ZIP)?;
     let count = dir.count;
     reject_if!(count > HYBRID_MAX_ENTRIES =>
@@ -747,7 +751,7 @@ pub(crate) fn verify_hybrid_with(
     }
 
     // Stage 2: staged signed APK ZIP/ELF/DEX/shader/manifest/signature verification.
-    let dir = hybrid_directory(Cursor::new(bytes))?;
+    let dir = hybrid_directory(Cursor::new(bytes), 4)?;
     let block = dir
         .signature(bytes)
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;

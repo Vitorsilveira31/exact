@@ -193,11 +193,7 @@ impl<'a> Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
-    directory_in_range(bytes, 3, 6)
-}
-
-pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
-    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
+    zip_directory(Cursor::new(bytes)).filter(|dir| (3..=6).contains(&dir.count))
 }
 
 pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {

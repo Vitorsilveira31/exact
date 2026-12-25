@@ -1174,9 +1174,9 @@ else
                 "$stage/app-modules.jar" "$kotlin_stdlib"
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
-        if [ -f "$nv_stage/src/activities.pro" ]; then
-            set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
-        fi
+        for rules in activities layouts; do
+            [ ! -f "$nv_stage/src/$rules.pro" ] || set -- "$@" --pg-conf "$nv_stage/src/$rules.pro"
+        done
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
