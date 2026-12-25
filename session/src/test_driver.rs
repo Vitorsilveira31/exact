@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{restore, save};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,8 @@ mod drag;
 mod emit;
 mod fetch;
 mod input;
-mod launch;
+pub(crate) mod launch;
+pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
 mod unarranged;
@@ -439,21 +440,7 @@ impl Case {
             let AppPlan::Ordinary(plan, _) = app else {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
-            let row = plan
-                .slots
-                .iter()
-                .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
-                .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
-            let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
-                let ty = plan.str(plan.type_(row.ty).name);
-                return Err(format!("{at} needs a value of type {ty}"));
-            };
-            if !decoded.conforms(plan, row.ty) {
-                let why = exact_plan::mismatch(plan, &decoded, row.ty);
-                return Err(format!("{at}: {why}"));
-            }
-            let text = save(plan, row.ty, &decoded)
-                .ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))?;
+            let text = stored(plan, name, value, &at)?;
             let store = self.settings.get_or_insert_default();
             store.0.lock().unwrap().insert(name.clone(), text);
         }
@@ -485,11 +472,15 @@ fn run_case<T>(
     let lines @ (initial, _) = Step::split_launch(&test.steps);
     let roots = (app.path, app.fixtures);
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let at_line = |(span, why): (Span, String)| {
+        faults.lock().active_step = span;
+        why
+    };
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch::time(initial)?,
-        locale: launch::locale(initial)?,
+        clock: launch::time(initial).map_err(&at_line)?,
+        locale: launch::locale(initial).map_err(&at_line)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {

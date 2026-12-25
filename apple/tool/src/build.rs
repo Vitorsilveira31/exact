@@ -152,6 +152,7 @@ pub use swift_hooks::{
 pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
+pub mod sounds;
 mod vectors;
 pub mod wakelock;
 
@@ -1114,6 +1115,14 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+        own.link_sounds(
+            prefix,
+            &plan,
+            &manifest.json,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
@@ -1164,6 +1173,7 @@ fn build_at(
             images
                 || canvas
                 || media
+                || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || selection::drag_assets(&plan),
         )?;

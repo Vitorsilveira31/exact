@@ -5067,6 +5067,12 @@ no .shells/keys.json, so button shortcuts are not checked against the game's `Ac
 `aria-keyshortcuts` "…" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; …
 ```
 
+### `analyze-shortcut-web-off`
+
+```text
+`aria-keyshortcuts` "…" does nothing in a browser until app.json turns shortcuts on; add `"web_shortcuts": {}` to app.json
+```
+
 ### `analyze-shortcut-windows-reserved`
 
 ```text

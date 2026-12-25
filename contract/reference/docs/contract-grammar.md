@@ -460,7 +460,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -471,7 +471,7 @@ browser has a page to go back to. The two hostless commands report the first tes
 
 Put launch lines before the first interaction or check. A top-level launch line applies
 to every test unless the test overrides it. For example, a shared `size` also reaches
-tests marked `on web`, where the browser runner refuses it.
+tests marked `on web`. The browser applies both supported preferences at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL

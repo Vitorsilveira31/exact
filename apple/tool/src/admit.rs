@@ -454,6 +454,7 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_sounds(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
             plan,
         ));

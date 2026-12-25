@@ -637,6 +637,21 @@ const CONSUMER_CLASS: &str = "ExactConsumerRelease_";
 pub(crate) const SERVICES: &str = "META-INF/services/";
 pub(crate) type Services = BTreeMap<String, Vec<String>>;
 
+/// `assets/ExactKeep.json`: the digest of the consumer rules, the classes that they keep by name,
+/// the rules that no build applies and the SHA-256 of each native library from an archive.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct Receipt(
+    pub String,
+    pub Vec<String>,
+    pub Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub BTreeMap<String, String>,
+);
+
+pub(crate) fn receipt(bytes: &[u8]) -> Result<Receipt> {
+    serde_json::from_slice(bytes)
+        .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.".into())
+}
+
 pub(crate) fn release_class(
     release: &[u8],
     resources: Option<&[u8]>,
@@ -692,8 +707,7 @@ pub(crate) fn check_release_class(
         }
     }
     if let Some(bytes) = receipt {
-        let (_, required, _): (String, Vec<String>, Vec<String>) = serde_json::from_slice(bytes)
-            .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.")?;
+        let Receipt(_, required, ..) = self::receipt(bytes)?;
         if let Some(name) = required.iter().find(|name| !classes.contains(*name)) {
             bail!(
                 "Consumer rule requires {name} in Android DEX. Rebuild with the library's rules."

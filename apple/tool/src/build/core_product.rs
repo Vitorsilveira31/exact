@@ -243,6 +243,10 @@ impl Selected {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.sounds = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
             self.config.field_decorations = true;
@@ -279,6 +283,7 @@ impl Selected {
             && !self.config.geometry_observers
             && !(standalone && self.config.list_selection)
             && !screen
+            && !self.config.sounds
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
@@ -904,6 +909,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
+            (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
         args.push("--config".into());
@@ -1073,6 +1079,8 @@ pub struct CoreArchivePlan {
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
+    /// The app links `apple/sound` and the archive hands it the voice table's operations.
+    pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
     pub orientationlock: bool,
@@ -1213,8 +1221,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.sounds || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

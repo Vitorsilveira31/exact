@@ -748,6 +748,33 @@ fn assert_cached_session(app: &Path) {
     }
 }
 
+/// A shell with no large route view is prepared again without the split.
+#[test]
+fn the_second_preparation_of_a_shell_keeps_the_session_selection() {
+    let app = local_routes(true, 1);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("count = 0\n", "count = 0 persist\n")).unwrap();
+    let mut census = crate::census::Census::default();
+    census.test_hooks = true;
+    census.session_selection = true;
+    let built = crate::build_for(
+        &crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        },
+        None,
+        ColdEntries::Automatic,
+        crate::drawing::Transport::Worker,
+        crate::Measure::RawOnly,
+        &mut census,
+    );
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(census.test_plan.is_some());
+}
+
 #[test]
 fn client_shell_with_an_extra_document_keeps_each_activation() {
     let app = local_routes(true, 48);

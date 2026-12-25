@@ -4,11 +4,12 @@ use crate::{
         check_play_libraries, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
     },
     hybrid_verify_tests::MockTools,
-    native_views::{check_manifests, stage_android_native_views},
+    native_views::{check_manifests, release_class, stage_android_native_views, Services},
     native_views_tests::multi_class_dex,
     tests::{elf, zip},
     PAGE,
 };
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, path::Path, process::Command};
 
 const LIBRARY: &str = "lib/arm64-v8a/libexact_module_my_notes.so";
@@ -120,7 +121,12 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         tools.android_needed += &format!(" 0x01 (NEEDED) Shared library: [{needed}]\n");
         tools
     };
-    let verify = |tools: MockTools, class: &str, libraries: &[(&str, u16)]| {
+    let package = |tools: MockTools, class: &str, libraries: &[(&str, u16)], keep: Option<&str>| {
+        let keep = keep.map(str::as_bytes);
+        let release = keep.map_or(release.clone(), |_| {
+            let class = release_class(&record, None, None, None, &Services::new(), keep);
+            format!("Lexact/android/app/{class};")
+        });
         let dex = multi_class_dex(&[
             &release,
             "Lexact/android/app/GeneratedLocalCalls;",
@@ -140,13 +146,37 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
                 .iter()
                 .map(|(name, method)| (*name, &elf[..], *method)),
         );
+        entries.extend(keep.map(|keep| ("assets/ExactKeep.json", keep, 0)));
         let apk = zip(&entries, true, None);
         verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
     };
+    let verify = |tools, class: &str, libraries: &[_]| package(tools, class, libraries, None);
 
     let (class, library) = ("Lexact/local/my_notes/RustProvider;", (LIBRARY, 0));
     let sizes = verify(tools("free", "libz.so"), class, &[library]).unwrap();
     assert_eq!(sizes.android_library, 2 * elf.len() as u64);
+
+    // An approved library of an Android archive lies in the same folder and has a check of its own.
+    let render = ("lib/arm64-v8a/librender.so", 0);
+    let digest = format!("{:x}", Sha256::digest(&elf));
+    let keep = serde_json::json!(["", [], [], { "librender.so": digest }]).to_string();
+    let both = |libraries: &[_]| {
+        let tools = tools("free", "liblog.so");
+        package(tools, class, libraries, Some(&keep))
+    };
+    let sizes = both(&[library, render]).unwrap();
+    assert_eq!(sizes.archive_libraries, elf.len() as u64);
+    for (libraries, expected) in [
+        (&[library][..], "librender.so is missing"),
+        (&[render], "disagrees with the provider in the DEX"),
+        (
+            &[library, render, ("lib/arm64-v8a/libother.so", 0)],
+            "libother.so is not a native library that the app approved",
+        ),
+    ] {
+        let refusal = both(libraries).unwrap_err();
+        assert!(refusal.contains(expected), "{refusal}");
+    }
 
     let other = "lib/arm64-v8a/libexact_module_other.so";
     for (export, needed, class, libraries, expected) in [

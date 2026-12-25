@@ -819,9 +819,10 @@ pub(crate) fn moving_mounts(plan: &Plan) -> bool {
                 }))
 }
 
-/// Select a native wake handler when the engine can report a deadline.
+/// Select a native wake handler when the engine can report a deadline, and for sounds, whose
+/// voices start and end on the engine's clock.
 pub fn clock(plan: &Plan) -> bool {
-    !exact_core_plan::never_wakes(plan)
+    !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan)
 }
 
 /// An image below a pressable control must pass the hit to that control.

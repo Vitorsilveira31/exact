@@ -265,16 +265,31 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
-    if exact_core_plan::wakelock_required(plan) {
+    for (required, key, missing, fix) in [
+        (
+            exact_core_plan::wakelock_required(plan),
+            "prop.wakelock",
+            "This macOS host has no screen wake reader",
+            "Omit `wakelock` or build a standalone AppKit app without a world.",
+        ),
+        (
+            exact_core_plan::sounds_required(plan),
+            "table.sounds",
+            "This macOS host has no sound player",
+            "Omit the sounds or build a standalone AppKit app without a world.",
+        ),
+    ] {
+        if !required {
+            continue;
+        }
         let message = match crate::build::app_has_worlds(app_dir) {
-            Ok(false) if !is_origin => return (out, has_motion),
-            Ok(_) => "This macOS host has no screen wake reader".into(),
+            Ok(false) if !is_origin => continue,
+            Ok(_) => missing.into(),
             Err(error) => error,
         };
-        let fix = "Omit `wakelock` or build a standalone AppKit app without a world.";
         out.push(MacosAdmissionRefusal {
             guidance: Some(fix.into()),
-            ..keyed("prop.wakelock", message)
+            ..keyed(key, message)
         });
     }
     (out, has_motion)

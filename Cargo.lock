@@ -4019,6 +4019,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-diag",
+ "exact-op",
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",

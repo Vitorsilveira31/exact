@@ -39,6 +39,7 @@ extension SessionView {
     drainHapticCommands(self)
     drainDeliveryChecks(self)
     drainClipboardWrites(self)
+    drainSounds(self)
   }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
@@ -570,6 +571,7 @@ func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
 
 private func drainClipboardWrites(_: some UIView) {}
+private func drainSounds(_: some UIView) {}
 
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 

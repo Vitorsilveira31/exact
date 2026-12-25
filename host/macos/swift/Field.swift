@@ -342,9 +342,9 @@ extension MacSingleLine {
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
-      let selection = editor.selectedRange()
+      let (selection, length) = (editor.selectedRange(), editor.utf16TextLength)
       editor.string = value
-      editor.restoreSelection(selection)
+      editor.restoreSelection(selection, of: length)
     } else {
       stringValue = value
     }
@@ -518,8 +518,7 @@ class SceneTextAreaView: NSTextView {
     guard show else { return }
     let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
     let padY = textContainerOrigin.y
-    // Use enclosing clip view width when `NSTextView` itself hasn't grown yet so placeholder
-    // text never collapses to 20pt wide during first-frame or empty-state transitions (`Wave 2 B4`).
+    // An empty text view can be narrower than its clip view until it has text.
     let hostSize = enclosingScrollView?.contentView.bounds.size ?? bounds.size
     let availW = max(0, max(bounds.width, hostSize.width) - padX - (contentEdges?.right ?? padX))
     let availH = max(
@@ -552,9 +551,8 @@ class SceneTextAreaView: NSTextView {
   }
 
   private func plainPaste(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
-    guard modifiers == [.command, .shift],
-      let key = event.charactersIgnoringModifiers, key == "v" || key == "V", ownsShortcut(event)
-    else { return false }
+    let paste = event.charactersIgnoringModifiers?.lowercased() == "v"
+    guard paste, modifiers == [.command, .shift], ownsShortcut(event) else { return false }
     pasteAsPlainText(nil)
     return true
   }
@@ -565,8 +563,7 @@ class SceneTextAreaView: NSTextView {
       return super.performKeyEquivalent(with: event)
     }
     if plainPaste(event, modifiers) { return true }
-    let key = event.charactersIgnoringModifiers
-    let history = key == "z" || key == "Z"
+    let history = event.charactersIgnoringModifiers?.lowercased() == "z"
     if !history && formatting == nil { return super.performKeyEquivalent(with: event) }
     guard ownsShortcut(event) else { return false }
     if history { return applyHistory(redo: modifiers.contains(.shift)) }
@@ -610,14 +607,14 @@ class SceneTextAreaView: NSTextView {
   func applyControlledValue(_ value: String) {
     guard acceptValue(value, isComposing: hasMarkedText()) else { return }
     if macSameUTF8(editSource, value) { return syncPlaceholderVisibility() }
-    let prev = selectedRange()
+    let (prev, length) = (selectedRange(), utf16TextLength)
     // A reused editor can now represent a different note. A normal edit echo returned above.
     breakUndoCoalescing()
     editorUndo.removeAllActions()
     writingValue = true
     editSource = value
     selectionWatch.reset()
-    restoreSelection(prev)
+    restoreSelection(prev, of: length)
     writingValue = false
     syncPlaceholderVisibility()
     restyle()
@@ -675,9 +672,12 @@ extension NSTextView {
     setSelectedRange(range)
   }
 
-  func restoreSelection(_ range: NSRange) {
+  // A caret at the end stays at the end, so the next insertion follows the text the app added.
+  func restoreSelection(_ range: NSRange, of old: Int) {
     let length = utf16TextLength
-    setSelectedRange(NSRange(min(range.location, length)..<min(NSMaxRange(range), length)))
+    let atEnd = range.location == old && (old > 0 || window?.firstResponder === self)
+    let start = atEnd ? length : min(range.location, length)
+    setSelectedRange(NSRange(start..<max(start, min(NSMaxRange(range), length))))
   }
 
   func finishMacComposition() {

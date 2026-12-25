@@ -29,8 +29,8 @@ mod shortcuts;
 mod vnext;
 
 pub use shortcuts::{
-    check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
-    shortcut_modifier, split_chord,
+    check_shortcut_keys, check_web_shortcuts, check_windows_shortcuts, chord_codes,
+    declares_shortcuts, shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{

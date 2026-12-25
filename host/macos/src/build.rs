@@ -209,6 +209,7 @@ fn frameworks(s: &SelectedPlan) -> Vec<String> {
     names.extend(s.archive_plan.images.then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
     names.extend((s.video || s.worlds).then_some("AVFoundation"));
+    names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
     if s.worlds {
         names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
@@ -299,6 +300,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         if enabled {
             sources.push(ws.join(path));
         }
+    }
+    if s.archive_plan.sounds {
+        sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
     }
     sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
     sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));

@@ -643,19 +643,26 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
 
-Each test gets a fresh publication and browser context. It leaves any interactive session alone. An unqualified test and a test that lists `web` both run in the browser.
+Exact publishes the app once per file. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.
 
 ```contract-test
 test "Add one in the browser" on web:
+  size 390x844
+  prefer prefers-color-scheme dark
   tap "increment"
   expect text "count" == "2"
 ```
 
-The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order.
+Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order.
 
 | Step | What must happen for the step to pass |
 | --- | --- |
-| `at "/notes/1"` | Put this first to choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. The same checks apply to `/`. |
+| `at "/notes/1"` | Choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. The same checks apply to `/`. |
+| `size 390x844` | Set the viewport in CSS pixels. |
+| `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
+| `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
+| `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
+| `before data` | Hold app replies so you can check the loading screen. The browser cannot yet release them with `clock data`. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
 | `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
@@ -666,13 +673,13 @@ The browser opens `/` by default. If several mounted elements share a test ID, E
 
 After input and before each observation, Exact waits two animation frames for a stable, presented revision. It repeats that wait up to eight times if the revision changes or presentation is pending. It never retries a comparison until the expected text appears.
 
-If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls and timers can still be pending. The test browser withholds HTTP replies.
+If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls can still be pending. The test clock stays at zero. The test browser withholds HTTP replies.
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, launch settings other than `at`, device and keyboard changes, data and clock controls, requests and fixture replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, stored secrets, changes to preferences after launch, device and keyboard changes, clock controls, requests and fixture replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
-Each case rebuilds the site and starts a browser. On a shared Mac, the release CLI took 3.28 to 3.74 seconds per case across five runs that read the last row of a 79,472-node example. Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
+After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 
 ## Walk the app with exact verify
 

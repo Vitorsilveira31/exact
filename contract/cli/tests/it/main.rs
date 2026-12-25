@@ -203,6 +203,7 @@ mod warnings_plain_field;
 mod warnings_role_keys;
 mod warnings_screens;
 mod warnings_time;
+mod web_shortcuts;
 mod when;
 mod window_commands;
 mod windows_shortcuts;

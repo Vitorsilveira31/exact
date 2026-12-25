@@ -96,6 +96,17 @@ pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
 
+const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
+
+/// The sound table and its commands need a player, which only the Apple hosts link (LLP 1096).
+pub(crate) fn sound(key: &str) -> bool {
+    SOUND_ROWS
+        && (key == "table.sounds"
+            || key
+                .strip_prefix("command.")
+                .is_some_and(|name| exact_plan::SOUND_COMMANDS.contains(&name)))
+}
+
 /// Each screen property needs a reader on this host (LLP 1172.008.001).
 pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option<Lower> {
     use crate::{vocab::PropId, AdmissionHost::*};

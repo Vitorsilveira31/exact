@@ -30,6 +30,8 @@ paths = [
     "apple/scene/GeometryObservers.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
+    "apple/sound",
+    "apple/tool/src/build/sounds.rs",
     "apple/clipboard/ClipboardCommands.swift",
     "apple/fonts/AtomPill.swift",
     "apple/fonts/FieldAtoms.swift",

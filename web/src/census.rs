@@ -20,6 +20,7 @@ pub(crate) struct Census {
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     pub(crate) test_hooks: bool,
+    pub(crate) test_plan: Option<Box<exact_plan::Plan>>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,

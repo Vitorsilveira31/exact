@@ -144,6 +144,7 @@ pub use admission::{check_session, check_source};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
+pub use web_persist::TestSettings;
 
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -291,7 +292,7 @@ fn prepare_for(
     }
     // The deferred and full emitters and their diagnostics need the same source revision.
     census.development = options.development;
-    let local;
+    let mut local = None;
     let (source, layout_warnings) = if let Some(source) = checked {
         (source, Vec::new())
     } else {
@@ -310,8 +311,7 @@ fn prepare_for(
             "compile source",
             || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
         );
-        local = source;
-        (&local, warnings)
+        (&*local.insert(source), warnings)
     };
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
@@ -382,6 +382,7 @@ fn prepare_for(
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
         census.test_hooks = previous.test_hooks;
+        census.session_selection = previous.session_selection;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
@@ -404,6 +405,16 @@ fn prepare_for(
             prepared.layout_warnings = layout_warnings;
             if census.edit_only && !prepared.assets.is_empty() {
                 census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
+            }
+            if census.test_hooks
+                && census.session_selection
+                && source.0.slots.iter().any(|slot| slot.persist)
+            {
+                census.test_plan = local.map(|(mut plan, map)| {
+                    let (manifest, _) = map.admitted_manifest().expect("a published manifest");
+                    admission::auth::lower(&mut plan, &manifest.json);
+                    Box::new(plan)
+                });
             }
             Ok(prepared)
         }

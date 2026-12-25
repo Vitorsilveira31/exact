@@ -1272,6 +1272,9 @@ delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
 fi
+if [ -d "$nv_stage/src/jni" ]; then
+    cp "$nv_stage/src/jni/"*.so "$stage/lib/arm64-v8a/"
+fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
