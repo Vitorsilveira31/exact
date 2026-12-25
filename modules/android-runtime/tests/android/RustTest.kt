@@ -135,6 +135,11 @@ private fun aPanicEndsTheProvider() {
 }
 
 fun main() {
+    // A failed check must also end the program while a provider's thread runs.
+    Thread.setDefaultUncaughtExceptionHandler { _, failure ->
+        failure.printStackTrace()
+        Runtime.getRuntime().halt(1)
+    }
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

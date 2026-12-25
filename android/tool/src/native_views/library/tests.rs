@@ -38,25 +38,18 @@ fn a_provider_in_rust_is_staged_beside_one_in_kotlin() {
     let out = dir.path().join("staged");
     stage_android_native_views(&plan, &app, &out).unwrap();
 
-    let calls = fs::read_to_string(out.join("calls.kt")).unwrap();
+    let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+    let calls = read("calls.kt");
     for (id, package) in [("clock", "clock"), ("my-notes", "my_notes")] {
         let call = format!("\"local/{id}\" -> exact.local.{package}.invokeExact(");
         assert!(calls.contains(&call), "{calls}");
     }
-    // Kotlin compiles every file in this folder.
-    let sources = fs::read_dir(&out)
-        .unwrap()
-        .map(|entry| entry.unwrap().path());
-    let kotlin = sources.filter(|path| path.extension().is_some_and(|name| name == "kt"));
-    let text: String = kotlin
-        .map(|path| fs::read_to_string(path).unwrap())
-        .collect();
-    assert!(text.contains("suspend fun now("));
-    assert!(text.contains(r#"class RustProvider : exact.android.app.RustModule("my-notes")"#));
-    assert!(
-        !text.contains("impl Operations"),
-        "a Rust source is among the Kotlin"
-    );
+    assert!(read("provider_clock/Clock.kt").contains("suspend fun now("));
+    let class = r#"class RustProvider : exact.android.app.RustModule("my-notes")"#;
+    assert!(read("bindings_1.kt").contains(class));
+    // Kotlin compiles each of these folders, and a source in Rust is not for it.
+    let rust = fs::read_dir(out.join("provider_my-notes")).unwrap();
+    assert_eq!(rust.count(), 0);
 }
 
 #[test]
