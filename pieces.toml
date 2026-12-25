@@ -2816,6 +2816,7 @@ grow = [
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
+  [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4208,6 +4209,7 @@ grow = [
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4259,6 +4261,7 @@ grow = [
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
+  [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
