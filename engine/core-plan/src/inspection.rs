@@ -764,6 +764,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
     let reports = AUDIO_REPORTS && (uikit || host == AndroidCanvas);
+    let no_images = reports && !uikit && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
@@ -950,6 +951,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
+                }
+                // A player can bring this event to an app that has no images.
+                E::Error if no_images && name == Some("Image") => {
+                    *a.missing.entry("handlers.event.error".into()).or_default() += 1;
+                    None
                 }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
