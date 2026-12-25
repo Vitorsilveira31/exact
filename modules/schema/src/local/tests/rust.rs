@@ -179,6 +179,15 @@ fn a_release_covers_what_a_build_script_can_read() {
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
     }
+    // The first two files are equal, and the last two do not exist.
+    #[cfg(unix)]
+    for file in [".words", "Cargo.lock", "one", "two"] {
+        let before = record(&repository.0);
+        let link = reader.join("link");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(file, link).unwrap();
+        assert_ne!(before, record(&repository.0), "{file}");
+    }
     // Any new file counts in the folders of this crate, and only there.
     let reader = reader.canonicalize().unwrap();
     let inputs = inputs(repository.0.join(PROVIDER).parent().unwrap()).unwrap();

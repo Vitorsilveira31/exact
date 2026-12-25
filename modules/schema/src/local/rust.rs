@@ -326,8 +326,8 @@ fn generated(path: &Path, name: &str, _: u8) -> bool {
         || (name == "target" && path.with_file_name("Cargo.toml").exists())
 }
 
-/// Add the files under `dir` but those that `skip` leaves out, and each folder where it would
-/// take a new file whatever its name is.
+/// Add the files and broken links under `dir` but those that `skip` leaves out, and each folder
+/// where it would take a new file whatever its name is.
 fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Result<(), String> {
     if depth >= 64 {
         return Err(format!("{} is too deep", dir.display()));
@@ -345,14 +345,10 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Res
         if skip(&path, name, depth) {
             continue;
         }
-        // The build names a file that Cargo read and this list lacks, such as a broken link.
-        let Ok(info) = fs::metadata(&path) else {
-            continue;
-        };
-        if info.is_file() {
-            files.insert(path);
-        } else if info.is_dir() {
+        if path.is_dir() {
             tree(&path, files, depth + 1, skip)?;
+        } else if path.is_file() || (path.is_symlink() && !path.exists()) {
+            files.insert(path);
         }
     }
     Ok(())
