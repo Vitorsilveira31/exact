@@ -365,3 +365,147 @@ for marked in [false, true] {
   plain.alignMacEditor(fieldNarrowed: true)
   precondition(bareClip.bounds.minX == 5, "a resize scrolled away")
 }
+
+@MainActor func checkLineEdits() {
+  let win = NSWindow(
+    contentRect: NSMakeRect(0, 0, 280, 96), styleMask: .borderless, backing: .buffered, defer: false
+  )
+  let first = SceneTextField(nodeId: 7, frame: NSMakeRect(16, 54, 248, 26))
+  let second = SceneTextField(nodeId: 7, frame: NSMakeRect(16, 16, 248, 26))
+  for field in [first, second] {
+    field.host = host
+    win.contentView!.addSubview(field)
+  }
+  let read = host.reads
+  host.reads = true
+  defer { host.reads = read }
+  first.applyControlledValue("North")
+  precondition(win.makeFirstResponder(first))
+  let shared = first.activeEditor!
+  shared.insertText(" Park", replacementRange: NSRange(location: 5, length: 0))
+  first.applyControlledValue("North Park")
+  let original = shared.undoManager!
+  precondition(original.canUndo)
+  precondition(win.makeFirstResponder(second))
+  let editor = second.activeEditor!
+  precondition(editor === shared)
+  editor.insertText("Lake", replacementRange: NSRange(location: 0, length: 0))
+  editor.undoManager!.undo()
+  precondition(editor.string.isEmpty && first.stringValue == "North Park")
+  precondition(win.makeFirstResponder(first))
+  first.activeEditor!.undoManager!.undo()
+  precondition(first.draftText == "North", "the first field lost its undo history")
+  precondition(host.changes.last == "North", "the app missed an undo")
+  original.redo()
+  precondition(first.draftText == "North Park" && host.changes.last == "North Park")
+  for letter in ["s", "!"] {
+    precondition(win.makeFirstResponder(second) && win.makeFirstResponder(first))
+    shared.setSelectedRange(NSRange(location: shared.string.utf16.count, length: 0))
+    shared.insertText(letter, replacementRange: shared.selectedRange())
+    // Edits in one pass of the run loop share an undo step.
+    _ = RunLoop.main.run(mode: .default, before: Date())
+  }
+  original.undo()
+  precondition(first.draftText == "North Parks", "one undo covered two visits")
+  precondition(win.makeFirstResponder(second))
+  first.applyControlledValue("")
+  precondition(!original.canUndo && !original.canRedo, "stale edit after an unfocused write")
+
+  precondition(win.makeFirstResponder(first))
+  shared.insertText("Harbor", replacementRange: NSRange(location: 0, length: 0))
+  precondition(win.makeFirstResponder(second) && original.canUndo)
+  first.cell!.setAccessibilityValue("Bay")
+  precondition(!original.canUndo && !original.canRedo && first.stringValue == "Bay")
+
+  second.applyControlledValue("")
+  precondition(win.makeFirstResponder(second))
+  editor.insertText("Cove", replacementRange: NSRange(location: 0, length: 0))
+  let shore = editor.undoManager!
+  precondition(shore.canUndo && second.undoManager(for: NSTextView()) !== shore)
+  precondition(!shore.canUndo, "undo ranges of an editor the field no longer has")
+
+  let password = SceneSecureTextField(nodeId: 7, frame: frame)
+  win.contentView!.addSubview(password)
+  for field in [first, password] as [NSTextField & MacSingleLine] {
+    precondition(win.makeFirstResponder(field))
+    let editor = field.activeEditor!
+    editor.insertText("abcdef", replacementRange: NSRange(location: 0, length: 0))
+    let history = editor.undoManager!
+    precondition(history.canUndo)
+    field.applyControlledValue("x")
+    precondition(!history.canUndo && !history.canRedo, "the old ranges outlived the draft")
+  }
+  for leave in [{ _ = win.makeFirstResponder(first) }, { password.isEnabled = false }] {
+    password.isEnabled = true
+    precondition(win.makeFirstResponder(password))
+    let secret = password.activeEditor!
+    secret.insertText("secret", replacementRange: NSRange(location: 1, length: 0))
+    let history = secret.undoManager!
+    precondition(history.canUndo)
+    leave()
+    precondition(
+      !history.canUndo && !history.canRedo, "a password can return after its field is left")
+  }
+}
+checkLineEdits()
+
+final class PasteProbe: NSTextView {
+  var calls = 0
+  override func pasteAsPlainText(_ sender: Any?) { calls += 1 }
+}
+@MainActor final class EditorOwner: NSObject, NSWindowDelegate {
+  let editor = PasteProbe()
+  func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+    editor.isFieldEditor = true
+    return editor
+  }
+}
+@MainActor func plainPaste(_ field: NSTextField, _ flags: NSEvent.ModifierFlags) -> Bool {
+  field.performKeyEquivalent(
+    with: NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+      windowNumber: field.window!.windowNumber, context: nil, characters: "V",
+      charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9)!)
+}
+@MainActor func checkPlainPaste() {
+  let win = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  let owner = EditorOwner()
+  win.delegate = owner
+  let field = SceneTextField(nodeId: 7, frame: frame)
+  win.contentView!.addSubview(field)
+  precondition(!plainPaste(field, [.command, .shift]))
+  precondition(win.makeFirstResponder(field) && field.activeEditor === owner.editor)
+  precondition(plainPaste(field, [.command, .shift]), "plain paste missed the active editor")
+  precondition(owner.editor.calls == 1)
+  precondition(!plainPaste(field, [.command]) && owner.editor.calls == 1)
+  owner.editor.setMarkedText(
+    "東", selectedRange: NSRange(location: 1, length: 0),
+    replacementRange: NSRange(location: 0, length: 0))
+  precondition(!plainPaste(field, [.command, .shift]) && owner.editor.calls == 1)
+  owner.editor.unmarkText()
+  field.isEditable = false
+  precondition(!plainPaste(field, [.command, .shift]) && owner.editor.calls == 1)
+}
+checkPlainPaste()
+
+@MainActor final class PasteItem: NSObject {
+  var picks = 0
+  @objc func pick(_ sender: Any?) { picks += 1 }
+}
+@MainActor func checkOwnPasteItem() {
+  let own = PasteItem()
+  let menu = NSMenu()
+  menu.addItem(withTitle: "Paste Card", action: #selector(PasteItem.pick(_:)), keyEquivalent: "V")
+    .target = own
+  let bar = NSMenu()
+  bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = menu
+  NSApp.mainMenu = bar
+  defer { NSApp.mainMenu = nil }
+  for (picks, field) in [(1, plain), (2, secure)] as [(Int, NSTextField & MacSingleLine)] {
+    field.applyControlledValue("kept")
+    precondition(window.makeFirstResponder(field) && plainPaste(field, [.command, .shift]))
+    precondition(
+      own.picks == picks && field.draftText == "kept", "the app's item lost its shortcut")
+  }
+}
+checkOwnPasteItem()

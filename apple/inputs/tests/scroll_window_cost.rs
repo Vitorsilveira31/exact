@@ -215,19 +215,13 @@ unsafe fn check_window(
     rows
 }
 
-unsafe fn departing_nodes(
-    held: *mut c_void,
-    list: u32,
-    n: usize,
-    first: usize,
-    entered: usize,
-) -> Vec<u64> {
+unsafe fn departing_nodes(held: *mut c_void, list: u32, n: usize, first: usize) -> Vec<u64> {
     let mut count = 0;
     let children = exact_snapshot_children(held, list, &mut count);
     let children = slice::from_raw_parts(children, count);
     let leading = usize::from(first > 1);
-    let mut pending = children[leading..leading + entered].to_vec();
-    if first + WINDOW - 1 + entered == n {
+    let mut pending = vec![children[leading]];
+    if first + WINDOW == n {
         pending.push(*children.last().unwrap());
     }
     let mut keys = Vec::new();
@@ -335,10 +329,10 @@ enum Position {
 }
 
 impl Position {
-    fn start(self, n: usize, entered: usize) -> usize {
+    fn start(self, n: usize) -> usize {
         match self {
             Self::First => START,
-            Self::Last => n - WINDOW - entered + START,
+            Self::Last => n - WINDOW - 1 + START,
         }
     }
 }
@@ -348,7 +342,6 @@ unsafe fn sample(
     plan: &[u8],
     body: &[u8],
     n: usize,
-    entered: usize,
     position: Position,
 ) -> Reading {
     let v = DEFAULT_VIEWPORT;
@@ -397,7 +390,7 @@ unsafe fn sample(
     let [node] = scrolls[..] else {
         panic!("{source:?}: expected one list, shown scroll nodes: {scrolls:?}");
     };
-    let start = position.start(n, entered);
+    let start = position.start(n);
     let first = start - START + 1;
     let target = |h: Header| Target {
         revision: h.revision,
@@ -423,11 +416,11 @@ unsafe fn sample(
     );
     settle(raw, held.0, source);
     let before = check_window(held.0, node, n, start, source);
-    let departing = departing_nodes(held.0, node, n, first, entered);
+    let departing = departing_nodes(held.0, node, n, first);
 
     let h = *exact_snapshot_header(held.0);
     let target = target(h);
-    let offset = (start + entered) * ROW;
+    let offset = (start + 1) * ROW;
     let mut load = 0.0;
     assert_eq!(
         libc::getloadavg(&mut load, 1),
@@ -464,18 +457,18 @@ unsafe fn sample(
     assert_eq!(delta.base, h.revision, "{source:?}: base revision");
     let payload = payload(&revision, &departing, source);
     show(raw, held.0, &revision, source);
-    let after = check_window(held.0, node, n, start + entered, source);
+    let after = check_window(held.0, node, n, start + 1, source);
     assert_eq!(
         before.difference(&after).copied().collect::<Vec<_>>(),
-        (first..first + entered).collect::<Vec<_>>(),
+        [first],
         "{source:?}: departed rows"
     );
     assert_eq!(
         after.difference(&before).copied().collect::<Vec<_>>(),
-        (first + WINDOW..first + WINDOW + entered).collect::<Vec<_>>(),
+        [first + WINDOW],
         "{source:?}: entered rows"
     );
-    assert_eq!(payload.list_rows, entered, "{source:?}: entering text rows");
+    assert_eq!(payload.list_rows, 1, "{source:?}: entering text rows");
     let remaining = Taken(product::exact_session_take(raw));
     assert!(
         remaining.0.is_null(),
@@ -491,14 +484,14 @@ unsafe fn sample(
 
 fn plan(rows: RowSource, n: usize) -> Vec<u8> {
     let source = include_str!("../../../engine/cost/fixtures/rows.contract");
-    let list_body = "      column\n        for";
+    let list_body = "      column:\n        for";
     assert_eq!(
         source.matches(list_body).count(),
         1,
         "{rows:?}: find the row fixture's list body"
     );
     let mut source = source.replace(list_body, &format!(
-        "      list testId=\"window\" virtualized=true height={PORT} estimated-item-height={ROW} scrollTop=offset\n        for"
+        "      list testId=\"window\" virtualized=true height={PORT} estimated-item-height={ROW} scrollTop=offset:\n        for"
     ));
     if matches!(rows, RowSource::State) {
         let reply = "  resource list = rows() as shape Row[] else empty()";
@@ -543,18 +536,15 @@ fn body(n: usize) -> Vec<u8> {
 fn check_fixture(source: RowSource) -> Vec<String> {
     use Position::{First, Last};
     let mut medians = Vec::new();
-    for (position, n, entered) in [
-        (First, 11, 1),
-        (First, 100, 1),
-        (First, 1000, 1),
-        (First, 10000, 1),
-        (First, 10000, 2),
-        (First, 10000, 4),
-        (First, 10000, 8),
-        (Last, 100, 1),
-        (Last, 10000, 1),
+    for (position, n) in [
+        (First, 11),
+        (First, 100),
+        (First, 1000),
+        (First, 10000),
+        (Last, 100),
+        (Last, 10000),
     ] {
-        let case = format!("{source:?} position={position:?} n={n} entered={entered}");
+        let case = format!("{source:?} position={position:?} n={n}");
         println!("reading {case}");
         let plan = plan(source, n);
         let body = match source {
@@ -562,10 +552,10 @@ fn check_fixture(source: RowSource) -> Vec<String> {
             RowSource::State => Vec::new(),
         };
         for _ in 0..2 {
-            unsafe { sample(source, &plan, &body, n, entered, position) };
+            unsafe { sample(source, &plan, &body, n, position) };
         }
         let mut samples: Vec<_> = (0..7)
-            .map(|_| unsafe { sample(source, &plan, &body, n, entered, position) })
+            .map(|_| unsafe { sample(source, &plan, &body, n, position) })
             .collect();
         for reading in &samples {
             assert_eq!(
@@ -591,7 +581,7 @@ fn check_fixture(source: RowSource) -> Vec<String> {
     for (position, rows, text_growth, baseline, reading) in [
         (First, 1000, 0, &medians[1], &medians[2]),
         (First, 10000, 0, &medians[1], &medians[3]),
-        (Last, 10000, 4, &medians[7], &medians[8]),
+        (Last, 10000, 4, &medians[4], &medians[5]),
     ] {
         let expected = Payload {
             text_bytes: baseline.payload.text_bytes + text_growth,

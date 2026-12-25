@@ -512,6 +512,12 @@ impl MeasureLeaf for CoreLeaf {
         self.width_invariant_floor(None)
     }
 
+    fn reused_at(&self, w: LayoutUnit) {
+        if self.at_width.get().is_some_and(|(at, _)| at != w.raw()) {
+            self.multiple_widths.set(true);
+        }
+    }
+
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.measure_with(known, None, None)
     }
@@ -888,6 +894,8 @@ fn with(
     Ok(driver)
 }
 
+#[cfg(test)]
+mod one_line_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

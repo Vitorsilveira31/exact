@@ -193,7 +193,7 @@ component App
     }
     for (label, css) in [
         ("scale overflow", "from{scale:1}to{scale:1e40}"),
-        ("nonuniform native scale", "from{scale:1}to{scale:0.4 0.55}"),
+        ("second scale overflow", "from{scale:1}to{scale:1 1e40}"),
         (
             "translate overflow",
             "from{translate:0 0}to{translate:1e40px 0}",
@@ -1121,8 +1121,8 @@ component Disclosure(label: string, expanded: bool):
   to opacity=1 translate="0 0"
 
 keyframes fadeOut
-  from opacity=1
-  to opacity=0
+  from opacity=1 scale=1
+  to opacity=0 scale="0.4 0.55"
 
 component App
   state still = false
@@ -1204,6 +1204,9 @@ component App
             xwire.starts_with("RVhLQQ"),
             "expected EXKA base64 prefix, got {xwire}"
         );
+        let exit = exact_scene::motion::decode_base64_wire(xwire).unwrap().exit;
+        let factors: Vec<_> = exit[0].stops.iter().map(|stop| stop.scale).collect();
+        assert_eq!(factors, [Some([1.0, 1.0]), Some([0.4, 0.55])]);
 
         // Press CTA to toggle `still = true` and `firm = true`.
         assert_eq!(engine.post(Event::Press { node: cta }), Verdict::Queued);

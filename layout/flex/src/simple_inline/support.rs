@@ -230,11 +230,11 @@ impl SimpleItem {
         content_minimum(border, size, max, self.edges[axis])
     }
 
-    /// What the automatic minimum is at most: the item's own size or its maximum.
+    /// Whether `fits` holds for one of the two sizes that the automatic minimum is at most:
+    /// the item's own and its maximum.
     #[inline(always)]
-    pub(super) fn most_minimum(&self, axis: usize) -> Option<U> {
-        let (size, max) = (self.size[axis].get(), self.max[axis].get());
-        size.map_or(max, |size| Some(size.min(max.unwrap_or(size))))
+    pub(super) fn minimum_within(&self, axis: usize, fits: impl Fn(U) -> bool) -> bool {
+        self.size[axis].get().is_some_and(&fits) || self.max[axis].get().is_some_and(fits)
     }
 
     /// Whether a content-sized container was measured held at its minimum: its flex base
@@ -744,7 +744,7 @@ pub(super) fn stands_at_its_size(
                 && !(it.child_display.child_solver() == Solver::Grid
                     && own_reads_block_basis(s, false, ctx.tree.calc_table()));
         }
-        if m.reads_height && stretches_a_ratio(ctx.tree, Some(ctx.arena), it.node) {
+        if m.reads_height && stretches_a_ratio(ctx.tree, ctx.arena, it.node, true) {
             return false;
         }
     }
@@ -956,6 +956,7 @@ fn child_is_simple(
     }
 }
 
+#[inline(always)]
 pub(super) fn simple_childless_box(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -972,7 +973,8 @@ pub(super) fn simple_childless_box(
         allowed & ALLOW_LEAF != 0
             && !style.uses_ratio()
             && tree.text_style(node).properties.is_none()
-            && crate::item::reusable_leaf(tree, node, style)
+            && (tree.leaf_source(node).flatten())
+                .is_some_and(|source| is_simple_leaf(style, source.as_ref()))
     } else if style.display == Display::Grid {
         allowed & ALLOW_GRID != 0
     } else {
@@ -996,7 +998,7 @@ pub(super) fn held_max_content_width(
 }
 
 /// An item's max-content border-box width, read without a layout. `m` is its
-/// container's.
+/// container's. Resizes keep that there is none, as they keep the widths.
 pub(super) fn item_max_content_width(
     node: NodeKey,
     m: &ContainerMetrics,
@@ -1009,15 +1011,15 @@ pub(super) fn item_max_content_width(
     if height_sets_width(m, ctx, cold, node) {
         return None;
     }
-    content_width_over(
-        node,
-        (env, m.item_basis[0]),
-        U::MAX,
-        ctx,
-        cold,
-        budget,
-        depth,
-    )
+    if cold.width_refused(node) {
+        return None;
+    }
+    let given = (env, m.item_basis[0]);
+    let width = content_width_over(node, given, U::MAX, ctx, cold, budget, depth);
+    if width.is_none() {
+        cold.refuse_width(node, budget);
+    }
+    width
 }
 
 /// Whether a width is `fit-content`.
@@ -1038,11 +1040,11 @@ pub(super) fn row_item_content_width(
     depth: u8,
 ) -> Option<U> {
     let width = item_max_content_width(it.node, m, env, ctx, cold, budget, depth)?;
-    let Some(row) = m.c_inner[0].filter(|_| is_fit_content(ctx.tree.style(it.node).size[0])) else {
+    let Some(row) = m.c_inner[0] else {
         return Some(it.reads_widest(width));
     };
     let offer = unit(i64::from(row.raw()) - it.margin_sum(0));
-    if width <= offer {
+    if width <= offer || !is_fit_content(ctx.tree.style(it.node).size[0]) {
         return Some(it.reads_widest(width));
     }
     let narrowest = content_width_over(
@@ -1063,7 +1065,7 @@ pub(super) use crate::intrinsic::content_width_over;
 /// `again`: later runs of this tree are likely, so the answer is kept. In a first layout that
 /// costs more than most checks.
 #[allow(clippy::too_many_arguments)]
-#[inline]
+#[inline(always)]
 pub(super) fn validate_flex_children(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,

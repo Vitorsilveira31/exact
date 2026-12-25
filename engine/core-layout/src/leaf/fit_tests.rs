@@ -144,3 +144,52 @@ fn a_host_that_rounds_widths_up_still_gets_the_largest_size() {
         assert!(measured.get() < 20, "{} measurements", measured.get());
     }
 }
+
+#[test]
+fn a_line_takes_the_size_of_each_width_that_a_resize_gives_it() {
+    let open = |width: i32| {
+        let mut session = SessionInputs {
+            measure: Some(Rc::new(|r: &TextRequest<'_>| [r.size * 5., r.size, r.size])),
+            ..1.into()
+        }
+        .session();
+        let driver = with_text_fit(crate::driver_block_without_inline()).unwrap();
+        session.set_layout_driver(Some(driver));
+        let (root, label) = session
+            .turn(|turn| {
+                let any = Default::default;
+                let page = Constraints::new(width * 64, 600 * 64);
+                let root = turn.layout_node("", None, LayoutKind::Container, page, any())?;
+                let own = Constraints::default();
+                let label =
+                    turn.layout_node("Wednesday!", Some(root), LayoutKind::Text, own, any())?;
+                for (property, value) in [
+                    (P::FONT_SIZE, StyleValue::Length(20 * 64)),
+                    (P::TEXT_FIT, StyleValue::Factor(50_f32.to_bits())),
+                ] {
+                    turn.set_style_value(label, property, Some(StyleOperand::Value(value)))?;
+                }
+                Ok((root, label))
+            })
+            .unwrap();
+        (session, root, label)
+    };
+    let (mut kept, root, label) = open(200);
+    // The line is a hundred wide at its own size and stops shrinking at fifty.
+    for (width, size) in [
+        (75, 15),
+        (90, 18),
+        (100, 20),
+        (60, 12),
+        (150, 20),
+        (75, 15),
+        (40, 10),
+    ] {
+        kept.turn(|turn| turn.constrain_root(root, Constraints::new(width * 64, 600 * 64)))
+            .unwrap();
+        let (fresh, _, new) = open(width);
+        let output = kept.layout_output(label).unwrap();
+        assert_eq!(output.font_size, size * 64, "{width}");
+        assert_eq!(output, fresh.layout_output(new).unwrap(), "{width}");
+    }
+}

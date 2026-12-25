@@ -18,6 +18,41 @@ extension ExactMacAppDelegate {
     guard let presenter = loaded, let menus = host.menuHostStorage as? MacMenuHost,
       let select = host.views[find("select")] as? SceneSelectView
     else { fatalError("missing module or controls") }
+    let before = host.views[find("before")]!
+    let after = host.views[find("after")]!
+    let container = host.views[find("module")] as! SceneNativeViewContainer
+    let marker = container.instance as! MenuMarker
+    func tab(from origin: NSView, to target: NSView, backward: Bool = false) {
+      guard window.makeFirstResponder(origin) else { fatalError("Tab origin refused focus") }
+      if backward {
+        window.selectKeyView(preceding: origin)
+      } else {
+        window.selectKeyView(following: origin)
+      }
+      guard window.firstResponder === target else {
+        fatalError("Tab from \(type(of: origin)) missed \(type(of: target))")
+      }
+    }
+    tab(from: before, to: after)
+    let revision = host.snapshot!.header.revision
+    let first = marker.replacePage()
+    tab(from: before, to: first)
+    let count = host.keyLoopRebuildCount
+    tab(from: first, to: after)
+    tab(from: after, to: first, backward: true)
+    precondition(host.keyLoopRebuildCount == count)
+    precondition(window.makeFirstResponder(after))
+    let second = marker.replacePage()
+    precondition(first.window == nil)
+    tab(from: after, to: second, backward: true)
+    tab(from: before, to: second)
+    precondition(host.snapshot!.header.revision == revision)
+    container.blocked = true
+    tab(from: before, to: after)
+    container.blocked = false
+    tab(from: before, to: second)
+    marker.page = before
+    tab(from: before, to: after)
     // The offsets count the visible text, whatever VoiceOver says for it.
     let headline = host.views[find("headline")]!
     guard let label = headline as? any ExactTextMark,

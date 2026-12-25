@@ -27,7 +27,8 @@
     "translate": 2,
     "scale": 4,
     "rotate": 8,
-    "background": 16
+    "background": 16,
+    "scale_y": 32
   },
   "easing_kinds": [
     "linear",

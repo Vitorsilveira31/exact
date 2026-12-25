@@ -93,6 +93,8 @@ pub(crate) enum CompactIntrinsicKey {
     Stretch(crate::Solver, Box<IntrinsicInput>),
 }
 
+const MAX_CONTENT_ONLY: u16 = 1 << 10;
+
 impl CompactIntrinsicKey {
     #[inline(always)]
     pub(crate) fn pack(solver: crate::Solver, key: IntrinsicInput) -> Self {
@@ -107,7 +109,7 @@ impl CompactIntrinsicKey {
             | (u16::from(key.definite_block.is_some()) << 7)
             | (u16::from(key.orthogonal_flow) << 8)
             | (u16::from(key.ignore_preferred_block_size) << 9)
-            | (u16::from(key.max_content_only) << 10)
+            | (u16::from(key.max_content_only) * MAX_CONTENT_ONLY)
             | (u16::from(key.fits_nested_table) << 11);
         Self::Inline {
             epoch: key.epoch,
@@ -124,6 +126,24 @@ impl CompactIntrinsicKey {
         match self {
             Self::Stretch(s, input) => *s == solver && **input == key,
             Self::Inline { .. } => key.stretch_fit == [None; 2] && *self == Self::pack(solver, key),
+        }
+    }
+
+    #[inline(always)]
+    fn max_content_only(&self) -> bool {
+        match self {
+            Self::Inline { flags, .. } => flags & MAX_CONTENT_ONLY != 0,
+            Self::Stretch(_, input) => input.max_content_only,
+        }
+    }
+
+    #[inline(always)]
+    fn set_max_content_only(&mut self, only: bool) {
+        match self {
+            Self::Inline { flags, .. } => {
+                *flags = *flags & !MAX_CONTENT_ONLY | u16::from(only) * MAX_CONTENT_ONLY;
+            }
+            Self::Stretch(_, input) => input.max_content_only = only,
         }
     }
 
@@ -160,7 +180,7 @@ impl CompactIntrinsicKey {
                 ignore_preferred_inline_size: flags & (1 << 3) != 0,
                 ignore_preferred_block_size: flags & (1 << 9) != 0,
                 ignore_inline_bounds: flags & (1 << 4) != 0,
-                max_content_only: flags & (1 << 10) != 0,
+                max_content_only: flags & MAX_CONTENT_ONLY != 0,
                 fits_nested_table: flags & (1 << 11) != 0,
             },
         }
@@ -555,25 +575,37 @@ impl NodeCache {
             );
         }
     }
+    /// The answer to `key`. One with both widths answers a question for the wider one, and
+    /// `key` then names it.
     #[inline]
-    pub fn intrinsic(&self, solver: crate::Solver, key: IntrinsicInput) -> Option<MinMaxSizes> {
+    pub(crate) fn widths(
+        &self,
+        solver: crate::Solver,
+        key: &mut IntrinsicInput,
+    ) -> Option<MinMaxSizes> {
         let cache = self.intrinsics.as_deref()?;
-        let packed = (key.stretch_fit == [None; 2]).then(|| CompactIntrinsicKey::pack(solver, key));
-        let find = |s: &[Option<CompactIntrinsicEntry>]| {
-            s.iter()
-                .flatten()
-                .find(|e| {
-                    packed
-                        .as_ref()
-                        .map_or_else(|| e.key.matches(solver, key), |k| e.key == *k)
-                })
-                .map(|e| e.sizes)
+        let mut asked = CompactIntrinsicKey::pack(solver, *key);
+        let one_width = key.max_content_only;
+        let (first, rest) = if key.definite_block.is_some() {
+            (&[][..], &cache.overflow.as_deref()?.definite[..])
+        } else {
+            let rest = cache.overflow.as_deref();
+            let rest = rest.map_or(&[][..], |o| &o.indefinite[..]);
+            (core::slice::from_ref(&cache.indefinite0), rest)
         };
-        if key.definite_block.is_some() {
-            return find(&cache.overflow.as_deref()?.definite);
+        let found = first.iter().chain(rest).flatten().find(|e| {
+            if one_width {
+                asked.set_max_content_only(e.key.max_content_only());
+            }
+            e.key == asked
+        })?;
+        if one_width {
+            key.max_content_only = found.key.max_content_only();
         }
-        find(core::slice::from_ref(&cache.indefinite0))
-            .or_else(|| find(&cache.overflow.as_deref()?.indefinite))
+        Some(found.sizes)
+    }
+    pub fn intrinsic(&self, solver: crate::Solver, mut key: IntrinsicInput) -> Option<MinMaxSizes> {
+        self.widths(solver, &mut key)
     }
 }
 

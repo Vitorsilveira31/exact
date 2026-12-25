@@ -2047,6 +2047,7 @@ grow = [
   [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
+  [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
 ]
 
 [[piece]]
@@ -3148,6 +3149,9 @@ grow = [
   [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
   [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
   [2, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
+  [16, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [30, "A resize does not measure again a text that stays on one line."],
+  [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
 ]
 
 [[piece]]
@@ -4174,6 +4178,7 @@ grow = [
   [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
   [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
+  [218, "Grids with images, named areas, tiles or `order` are laid out in one pass, an edit after a resize asks fewer questions again, and an edit in a box that just became a dialog reaches it."],
 ]
 
 [[piece]]
@@ -4422,6 +4427,7 @@ grow = [
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
+  [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
 ]
 
 [[piece]]
@@ -6101,6 +6107,11 @@ grow = [
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
   [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [82, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [1, "A Mac app without typography builds as a release again."],
+  [16, "A click on the placeholder of a Mac text area reaches the editor, and the first keystroke does not change the view tree."],
+  [80, "Each single-line field and the toolbar search field of a Mac app keeps its own undo steps, although AppKit shares one editor among them. A draft that the app replaces, a password field that is left and each visit to a field start fresh, and the app hears of every undo and redo. Shift-Command-V pastes plain text unless the app has its own menu item with that shortcut."],
+  [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
 ]
 
 [[piece]]

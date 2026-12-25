@@ -36,7 +36,40 @@ impl CoreLeaf {
         }
         self.intrinsic
             .get()
-            .map(|(n, _)| LayoutUnit::from_raw(n.width))
+            .map(|(n, _)| n.width)
+            .or_else(|| self.one_line_width(typo))
+            .map(LayoutUnit::from_raw)
+    }
+
+    /// The width of the text if its last answer at a width had one whole line. Every host rounds
+    /// that width up, or within the unit that `line_offer` adds, so the line fits from there up.
+    fn one_line_width(&self, typo: Option<&TypographyRows>) -> Option<i32> {
+        let (_, m) = self.at_width.get().filter(|(w, m)| m.width <= *w)?;
+        let leading = self.font.leading();
+        // One font's lines are equally high, and none ends above its baseline, so two are at least
+        // twice the first baseline. A host may round the height and the baseline by 1 px each.
+        let one = m.height + 2 * 64 <= 2 * m.baseline
+            // A baseline can lie below a line lower than its font. Two such lines are two leadings
+            // high, less a rounding that four pixels outweigh.
+            && leading.is_none_or(|l| l >= 4. && (m.height as f32) < 1.5 * 64. * l);
+        let plain = |t: &TypographyRows| {
+            let mut t = *t;
+            (t.decoration, t.overflow_wrap, t.hyphens, t.text_transform) = (0, 0, 0, 0);
+            t == TypographyRows::default()
+        };
+        // No line is lower than a line height that is set, whatever its fonts. Without one, the text
+        // keeps to letters that the platform's fonts have. Families from 8 up are an app's own.
+        let expected = |c| match c {
+            '\0'..='\u{1f}' | '\u{7f}'..='\u{a0}' | '\u{ad}' => false,
+            '\u{2013}' | '\u{2014}' | '\u{2018}'..='\u{201d}' | '\u{2026}' => true,
+            _ => c <= '\u{17f}' || leading.is_some() && (c == ' ' || !c.is_whitespace()),
+        };
+        (one && (leading.is_some() || self.font.face.family < 8)
+            && self.font.white_space() + self.font.text_overflow() == 0
+            && typo.is_none_or(plain)
+            && self.text.trim() == &*self.text
+            && self.text.chars().all(expected))
+        .then_some(m.width)
     }
 
     pub(super) fn cached_at_width(
@@ -56,6 +89,7 @@ impl CoreLeaf {
             .then(|| self.width_invariant_floor(typo))
             .flatten()?;
         if let Some((_, m)) = cached.filter(|(width, _)| w >= floor && *width >= floor.raw()) {
+            self.multiple_widths.set(true);
             return Some(m);
         }
         let (natural, _) = self.intrinsic.get()?;
@@ -90,6 +124,9 @@ impl MeasureLeaf for TypographicLeaf {
     }
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
         (self.base).unwrapped_text_with(self.typography.as_ref(), self.runs.as_deref())
+    }
+    fn reused_at(&self, w: LayoutUnit) {
+        self.base.reused_at(w);
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.base

@@ -5,6 +5,37 @@ import AppKit
   return old as? SceneNativeViewContainer ?? SceneNativeViewContainer(frame: .zero)
 }
 
+@MainActor func macNativeKeyView(_ view: NSView) -> NSView? {
+  guard let container = view as? SceneNativeViewContainer, !container.blocked,
+    let instance = container.instance, let key = instance.keyView,
+    key.isDescendant(of: instance.view)
+  else { return nil }
+  return key
+}
+
+// A module can install or replace its key view between scene revisions.
+// Check just the native slots on traversal, including those initially empty.
+@MainActor struct MacNativeKeyViews {
+  private struct Stop {
+    let id: UInt32
+    weak var target: NSView?
+    let occupied: Bool
+  }
+  private var stops: [Stop] = []
+
+  func changed(_ resolve: (UInt32) -> NSView?) -> Bool {
+    stops.contains { ($0.occupied && $0.target == nil) || resolve($0.id) !== $0.target }
+  }
+
+  mutating func reset() { stops.removeAll(keepingCapacity: true) }
+
+  mutating func record(_ id: UInt32, in host: SessionView, target: NSView?) {
+    if host.views[id] is SceneNativeViewContainer {
+      stops.append(Stop(id: id, target: target, occupied: target != nil))
+    }
+  }
+}
+
 // A native child can choose its initial viewport when it enters a window.
 // Give it the logical bounds even if the container's frame is scaled.
 @MainActor func placeNewMacNativeView(

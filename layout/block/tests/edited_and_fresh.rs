@@ -6,8 +6,12 @@ use std::rc::Rc;
 
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
+#[path = "edited_and_fresh/edges.rs"]
+mod edges;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/images.rs"]
+mod images;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
 #[path = "edited_and_fresh/records.rs"]
@@ -100,8 +104,8 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
     all.push(key);
     if node.1 != 0 {
         let epoch = tree.epoch(key);
-        tree.set_measured_leaf(key, epoch, Some(Rc::new(Words(node.1))))
-            .unwrap();
+        let source = images::source(node.1);
+        tree.set_measured_leaf(key, epoch, source).unwrap();
     }
     for child in &node.2 {
         insert(tree, Some(key), child, all);
@@ -171,7 +175,7 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
     registry.register_measured_leaves();
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
     insert(&mut tree, None, root, &mut all);
-    let words = |n: i32| -> Option<Rc<dyn MeasureLeaf>> { Some(Rc::new(Words(n))) };
+    let words = images::source;
     if fresh {
         let one_by_one = edits.iter().flat_map(|edit| match edit {
             Edit::Together(edits) | Edit::AtOnce(edits) => &edits[..],
@@ -1022,12 +1026,10 @@ fn grids_inside_each_other_do_not_multiply_the_work() {
     for declined in [false, true] {
         let (shallow, deep) = (work(8, declined), work(16, declined));
         assert!(deep[0] <= 4 * shallow[0], "{shallow:?} {deep:?}");
-        if !declined {
-            assert!(deep[1] <= 2 * deep[0], "{deep:?}");
-        }
         // In an edit the general solver lays out the grids around a declined box as well. It
         // asks more than twice as much for four levels more, here and in a first layout alone.
-        assert!(deep[1] <= 8 * shallow[1], "{shallow:?} {deep:?}");
+        let most = if declined { 8 * shallow[1] } else { deep[0] };
+        assert!(deep[1] <= most, "{shallow:?} {deep:?}");
     }
 }
 

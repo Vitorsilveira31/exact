@@ -34,12 +34,19 @@ pub struct AnimStop {
     pub opacity: Option<u32>,
     /// Binary32 `[tx_px, ty_px, tx_pct, ty_pct]`.
     pub translate: Option<[u32; 4]>,
-    /// Binary32 uniform scale factor.
-    pub scale: Option<u32>,
+    /// Binary32 scale factors for the width and the height.
+    pub scale: Option<[u32; 2]>,
     /// Binary32 angle in degrees.
     pub rotate: Option<u32>,
     /// `[light_rgba, dark_rgba]` packed `0xRRGGBBAA`.
     pub background: Option<[u32; 2]>,
+}
+
+impl AnimStop {
+    /// Whether the width and the height have factors of their own.
+    pub fn scales_axes(&self) -> bool {
+        self.scale.is_some_and(|[x, y]| x != y)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,8 +288,8 @@ pub fn parse_keyframe_animation(
                         ];
                         stop.translate = Some(coords.map(f32::to_bits));
                     }
-                    Property::Scale if val.x == val.y => {
-                        stop.scale = Some(finite(val.x)?.to_bits())
+                    Property::Scale => {
+                        stop.scale = Some([finite(val.x)?.to_bits(), finite(val.y)?.to_bits()])
                     }
                     Property::Rotate => stop.rotate = Some(finite(val.x)?.to_bits()),
                     Property::BackgroundColor => {

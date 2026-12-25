@@ -791,3 +791,47 @@ fn a_replaced_grid_item_recomputes_its_contribution_after_a_row_edit() {
     assert_eq!(layout(1, true), fresh);
     assert_eq!(layout(u32::MAX, true), fresh);
 }
+
+/// An image gives the box around it its natural width up to its maximum. The way through the
+/// height, which is rounded to 1/64 px, would make 15.63 px of these 30. Chromium and Firefox agree.
+#[test]
+fn a_flat_image_contributes_its_whole_maximum_width() {
+    let row = FlexDirection::Row;
+    for (display, flex_direction) in [
+        (Display::Block, row),
+        (Display::Flex, row),
+        (Display::Flex, FlexDirection::Column),
+        (Display::Grid, row),
+    ] {
+        for keyword in [SizeKeyword::MinContent, SizeKeyword::MaxContent] {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let fitted = BoxStyle {
+                display,
+                flex_direction,
+                size: [LengthValue::Keyword(keyword), LengthValue::Auto],
+                ..block()
+            };
+            let around = tree.insert(Some(root), fitted);
+            let image = BoxStyle {
+                max_size: [LengthValue::Px(30.), LengthValue::Auto],
+                leaf_sizing: LeafSizing::Replaced {
+                    ratio_from_host: true,
+                },
+                ..block()
+            };
+            let image = tree.insert(Some(around), image);
+            let mut metrics = LeafMetrics::fixed([px(1000), px(1)]);
+            metrics.ratio = Some(1000.);
+            tree.set_measured_leaf(image, tree.epoch(image), Some(Rc::new(metrics)))
+                .unwrap();
+            let (job, id) = layout(tree, root, 240);
+            let (_, size) = child_of(&job, id, around);
+            assert_eq!(
+                size.width,
+                px(30),
+                "{display:?} {flex_direction:?} {keyword:?}"
+            );
+        }
+    }
+}

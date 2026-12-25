@@ -103,7 +103,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
             || cs.part == Some(BoxPart::RenderedLegend)
             || cs.display == Display::Table
             || cs.uses_intrinsic_keyword(0)
-            || cs.leaf_sizing.is_replaced()
+            || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
             || cinfo.deps.viewport != 0

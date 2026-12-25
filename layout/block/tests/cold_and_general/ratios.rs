@@ -1370,3 +1370,58 @@ fn a_ratio_with_a_percentage_width_widens_an_item_of_a_stretched_row() {
         );
     }
 }
+
+/// A text that has a width gets its height from the ratio, and at least its content's height
+/// unless it scrolls (CSS Sizing 4 §5.1). The fast path of a grid lays it out where no column takes
+/// its size from an item: otherwise the ratio gives the item a width from its row.
+#[test]
+fn a_text_with_a_width_and_a_ratio_takes_the_fast_path_of_a_grid() {
+    let charges = |root: &Node| solve_and_charge(root, u32::MAX).1;
+    let hides = [Overflow::Hidden; 2];
+    let from_zero = GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(0.)),
+        GridTrackSize::Fr(1.),
+    )));
+    let cases: [(fn(&mut BoxStyle), bool); 6] = [
+        (|_| {}, true),
+        (|s| s.padding[3] = px(6.), true),
+        (|s| s.max_size[0] = px(50.), true),
+        (|s| s.position = Position::Relative, true),
+        (|s| s.align_self = AlignSelf::Stretch, true),
+        (|s| s.max_size[1] = px(30.), false),
+    ];
+    for (track, fixed) in [
+        (from_zero, true),
+        (GridTrackSize::Fr(1.), false),
+        (GridTrackSize::Auto, false),
+    ] {
+        for (width, ratio) in [(1., 1.), (0.5, 4.), (1., 30.)] {
+            for overflow in [Default::default(), hides] {
+                for (case, (change, fast)) in cases.iter().enumerate() {
+                    let mut cell = style(Display::Block);
+                    cell.size[0] = LengthValue::Percent(width);
+                    cell.overflow = overflow;
+                    change(&mut cell);
+                    let mut grid = style(Display::Grid);
+                    grid.grid.columns = vec![track.clone(); 3];
+                    let around = |cell: &BoxStyle| {
+                        node(grid.clone(), (0..5).map(|_| text(cell.clone())).collect())
+                    };
+                    let plain = around(&style(Display::Block));
+                    cell.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+                    let with = around(&cell);
+                    let read = |layout: fn(&Node) -> CanonicalTree| {
+                        let tree = layout(&with);
+                        let lines: Vec<_> = tree.fragments.iter().map(|f| f.baselines).collect();
+                        (boxes(&tree), lines)
+                    };
+                    let [whole, stepped, turn] = LAYOUTS.map(read);
+                    assert_eq!(whole, stepped, "case {case}: {width} {ratio}");
+                    assert_eq!(turn, stepped, "case {case}: {width} {ratio}");
+                    let took = charges(&with) == charges(&plain);
+                    assert_eq!(took, *fast && fixed, "case {case}: {width} {ratio}");
+                }
+            }
+        }
+    }
+}

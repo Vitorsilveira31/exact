@@ -88,7 +88,8 @@ enum AttachSpecOutcome {
 struct MotionRestTransform: Equatable {
   var offset: CGPoint = .zero
   var depth: CGFloat = 0
-  var scale: CGFloat = 1
+  /// Factors for the width and the height.
+  var scale = CGPoint(x: 1, y: 1)
   var angle: CGFloat = 0
   var axisX: CGFloat = 0
   var axisY: CGFloat = 0
@@ -98,6 +99,27 @@ struct MotionRestTransform: Equatable {
     guard axisX == 0, axisY == 0 else { return 0 }
     return axisZ < 0 ? -angle : angle
   }
+
+  /// Takes the scale and turn on screen. A box flipped along one axis has two readings,
+  /// half a turn apart. Take the one nearer the placed angle.
+  mutating func adoptShown(_ t: CATransform3D) {
+    let placed = zDegrees
+    scale = CGPoint(x: hypot(t.m11, t.m12), y: hypot(t.m21, t.m22))
+    angle = (scale.x > 0 ? atan2(t.m12, t.m11) : atan2(-t.m21, t.m22)) * 180 / .pi
+    if t.m11 * t.m22 < t.m12 * t.m21 {
+      if abs((angle - placed).remainder(dividingBy: 360)) > 90 {
+        scale.x = -scale.x
+        angle += 180
+      } else {
+        scale.y = -scale.y
+      }
+    }
+    (axisX, axisY, axisZ) = (0, 0, 1)
+  }
+}
+
+private func mix(_ a: CGPoint, _ b: CGPoint, _ t: Double) -> CGPoint {
+  CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
 }
 
 struct KeyframeBasis {
@@ -114,12 +136,16 @@ extension MotionStopSpec {
       x: CGFloat(t.0) + CGFloat(t.2) * 0.01 * size.width,
       y: CGFloat(t.1) + CGFloat(t.3) * 0.01 * size.height)
   }
+
+  fileprivate var factors: CGPoint? {
+    scale.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+  }
 }
 
 struct MotionPose {
   var opacity: Float?
   var translate: (CGPoint, CGFloat)?
-  var scale: CGFloat?
+  var scale: CGPoint?
   var rotateDeg: CGFloat?
   var background: (UInt32, UInt32)?
 
@@ -144,7 +170,7 @@ extension MotionHost: AppleKeyframeTracks {
       if stop.scale != nil { mask |= MotionWire.propScale }
       if stop.rotate != nil { mask |= MotionWire.propRotate }
       if stop.background != nil { mask |= MotionWire.propBackground }
-      if mask == MotionWire.propValidMask { break }
+      if mask == MotionWire.propValidMask & ~MotionWire.propScaleY { break }
     }
     return mask
   }
@@ -157,10 +183,26 @@ extension MotionHost: AppleKeyframeTracks {
       paths.insert("transform.translation.x")
       paths.insert("transform.translation.y")
     }
-    if mask & MotionWire.propScale != 0 { paths.insert("transform.scale") }
+    if mask & MotionWire.propScale != 0 {
+      paths.formUnion(["transform.scale", "transform.scale.x", "transform.scale.y"])
+    }
     if mask & MotionWire.propRotate != 0 { paths.insert("transform.rotation.z") }
     if mask & MotionWire.propBackground != 0 { paths.insert("backgroundColor") }
     return paths
+  }
+
+  /// One track while both factors agree, otherwise one for each axis. Core Animation
+  /// applies either before `transform.rotation.z`, as CSS Transforms 2 orders them.
+  /// Tracks act in the order they are added. After a negative factor the next one acts
+  /// mirrored, so a factor that crosses zero goes last and takes the other one's sign.
+  private static func scaleTracks(_ values: [CGPoint]) -> [(path: String, values: [CGFloat])] {
+    let (x, y) = (values.map(\.x), values.map(\.y))
+    guard x != y else { return [("transform.scale", x)] }
+    let flips = x.contains { $0 < 0 } && x.contains { $0 > 0 }
+    let sign: CGFloat = (flips ? y : x).contains { $0 < 0 } ? -1 : 1
+    return flips
+      ? [("transform.scale.y", y), ("transform.scale.x", x.map { $0 * sign })]
+      : [("transform.scale.x", x), ("transform.scale.y", y.map { $0 * sign })]
   }
 
   // UIKit can defer an animation added below a detached navigation page.
@@ -345,9 +387,10 @@ extension MotionHost: AppleKeyframeTracks {
         t, restTransform.angle * .pi / 180, restTransform.axisX, restTransform.axisY,
         restTransform.axisZ)
     }
-    var scale = pose.scale ?? restTransform.scale
-    if let press, press.flags & MotionPressFlag.hasScale != 0 { scale *= CGFloat(press.scale) }
-    return CATransform3DScale(t, scale, scale, 1)
+    let scale = pose.scale ?? restTransform.scale
+    var held: CGFloat = 1
+    if let press, press.flags & MotionPressFlag.hasScale != 0 { held = CGFloat(press.scale) }
+    return CATransform3DScale(t, scale.x * held, scale.y * held, 1)
   }
 
   func sampleSpec(
@@ -366,17 +409,14 @@ extension MotionHost: AppleKeyframeTracks {
     if mask & MotionWire.propTranslate != 0,
       let pt = sampleTrack(
         spec: spec, progress: p, resting: basis.transform.offset,
-        extract: { $0.translation(in: basis.size) },
-        lerp: { a, b, t in
-          CGPoint(x: a.x + (b.x - a.x) * CGFloat(t), y: a.y + (b.y - a.y) * CGFloat(t))
-        })
+        extract: { $0.translation(in: basis.size) }, lerp: mix)
     {
       pose.translate = (pt, basis.transform.depth)
     }
     if mask & MotionWire.propScale != 0,
       let sc = sampleTrack(
         spec: spec, progress: p, resting: basis.transform.scale,
-        extract: { $0.scale.map(CGFloat.init) }, lerp: { a, b, t in a + (b - a) * CGFloat(t) })
+        extract: \.factors, lerp: mix)
     {
       pose.scale = sc
     }
@@ -486,9 +526,11 @@ extension MotionHost: AppleKeyframeTracks {
           addHold("transform.translation.x", value: pt.x)
           addHold("transform.translation.y", value: pt.y)
         }
-        if let sc = beforePose.scale { addHold("transform.scale", value: sc) }
         if let rot = beforePose.rotateDeg {
           addHold("transform.rotation.z", value: CGFloat(rot) * .pi / 180.0)
+        }
+        for (path, values) in beforePose.scale.map({ Self.scaleTracks([$0]) }) ?? [] {
+          addHold(path, value: values[0])
         }
         if let bgPair = beforePose.background {
           addHold(
@@ -555,8 +597,7 @@ extension MotionHost: AppleKeyframeTracks {
     if mask & MotionWire.propTranslate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.offset,
-        extract: { $0.translation(in: basis.size) },
-        lerp: { a, b, t in CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) })
+        extract: { $0.translation(in: basis.size) }, lerp: mix)
     {
       let animX = tr.values.contains { $0.x != basis.transform.offset.x }
       let animY = tr.values.contains { $0.y != basis.transform.offset.y } || !animX
@@ -571,19 +612,20 @@ extension MotionHost: AppleKeyframeTracks {
           timings: tr.timings)
       }
     }
-    if mask & MotionWire.propScale != 0,
-      let tr = buildTrack(
-        spec: spec, reverse: rev, resting: basis.transform.scale,
-        extract: { $0.scale.map(CGFloat.init) })
-    {
-      attach("transform.scale", times: tr.times, values: tr.values, timings: tr.timings)
-    }
     if mask & MotionWire.propRotate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.zDegrees * .pi / 180,
         extract: { $0.rotate.map { CGFloat($0) * .pi / 180 } })
     {
       attach("transform.rotation.z", times: tr.times, values: tr.values, timings: tr.timings)
+    }
+    if mask & MotionWire.propScale != 0,
+      let tr = buildTrack(
+        spec: spec, reverse: rev, resting: basis.transform.scale, extract: \.factors, lerp: mix)
+    {
+      for (path, values) in Self.scaleTracks(tr.values) {
+        attach(path, times: tr.times, values: values, timings: tr.timings)
+      }
     }
     if mask & MotionWire.propBackground != 0,
       let tr = buildTrack(
@@ -664,9 +706,9 @@ extension MotionHost: AppleKeyframeTracks {
     let dx = CGFloat(tr.tx) + CGFloat(tr.tx_pct) * 0.01 * size.width
     let dy = CGFloat(tr.ty) + CGFloat(tr.ty_pct) * 0.01 * size.height
     return MotionRestTransform(
-      offset: CGPoint(x: dx, y: dy), depth: CGFloat(tr.tz), scale: CGFloat(tr.scale),
-      angle: CGFloat(tr.angle), axisX: CGFloat(tr.axis_x), axisY: CGFloat(tr.axis_y),
-      axisZ: CGFloat(tr.axis_z))
+      offset: CGPoint(x: dx, y: dy), depth: CGFloat(tr.tz),
+      scale: CGPoint(x: CGFloat(tr.scale), y: CGFloat(tr.scale)), angle: CGFloat(tr.angle),
+      axisX: CGFloat(tr.axis_x), axisY: CGFloat(tr.axis_y), axisZ: CGFloat(tr.axis_z))
   }
 
   func baseTransform(for id: UInt32, on session: SessionView) -> CATransform3D {

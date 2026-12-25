@@ -436,6 +436,7 @@ selection_flags! {
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
+        scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),

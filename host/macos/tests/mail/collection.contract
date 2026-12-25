@@ -19,6 +19,10 @@ keyframes hold:
   to scale=0.75
 keyframes grow:
   from scale=0.25
+keyframes unfold:
+  from scale="0.25 0.5" rotate="-30deg"
+keyframes fold:
+  to scale="0.4 0.55" opacity=0
 
 routes nav:
   home "/" split width=280 minWidth=800:
@@ -124,6 +128,10 @@ component Cards:
             -exact-exit-animation=(still ? "none" : "vanish 350ms ease both, spin 350ms linear, spin 350ms ease")
             view position="absolute" top=0 right=0 width=30 height=14 background-color="red" testId="stripe"
             button "Remove" press=fade testId="removeBadge" width=40 height=35
+        if visible:
+          view testId="pill" position="absolute" left=95 top=20 width=60 height=30 background-color="#ff00ff" rotate="20deg"
+            animation=(still ? "none" : "unfold 400ms linear both")
+            -exact-exit-animation=(still ? "none" : "fold 200ms linear both")
       view width=76 height=76 backgroundMaterial=(visible ? "glass" : "none") border-radius=24 testId="medal"
       button "Fade" testId="fade" press=fade
       view width=20 height=20 background-color="red" testId="spinner" scale=(swapped ? 0.5 : 1)

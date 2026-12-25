@@ -96,3 +96,58 @@ fn a_grid_around_a_wrapping_column_reads_its_height() {
         &[Edit::Style(1, limited(row()))],
     );
 }
+
+/// A search that finds no wrapping column keeps that for every box below, until a turn brings one
+/// there or, undone, brings one back.
+#[test]
+fn a_wrapping_column_is_looked_for_again_in_a_turn_and_after_it_is_undone() {
+    type Job = LayoutJob<SimpleTree>;
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..column()
+    };
+    let picture = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..style(Display::Block)
+    };
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, style(Display::Block));
+    let [outer, aside] = [(); 2].map(|_| tree.insert(Some(root), style(Display::Block)));
+    let card = tree.insert(Some(outer), style(Display::Block));
+    let first = tree.insert(Some(card), picture.clone());
+    let wrapping = tree.insert(Some(aside), wraps.clone());
+    let registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    // The search from the outer box looks into the card.
+    let holds =
+        |job: &Job| [outer, card].map(|node| holds_wrapping_column(job.tree(), job.arena(), node));
+    let undone = |job: &mut Job, change: &dyn Fn(&mut Job), before: bool| {
+        assert_eq!(holds(job), [before; 2]);
+        job.begin_txn();
+        change(job);
+        assert_eq!(holds(job), [!before; 2]);
+        while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        assert_eq!(holds(job), [before; 2]);
+    };
+    undone(
+        &mut job,
+        &|job| job.txn_set_style(first, wraps.clone()),
+        false,
+    );
+    undone(&mut job, &|job| job.txn_reparent(wrapping, card, 0), false);
+    let add = |job: &mut Job| {
+        job.txn_insert(Some(card), wraps.clone());
+    };
+    undone(&mut job, &add, false);
+    job.begin_txn();
+    job.txn_reparent(wrapping, card, 0);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let to_picture = |job: &mut Job| job.txn_set_style(wrapping, picture.clone());
+    undone(&mut job, &to_picture, true);
+    undone(&mut job, &|job| job.txn_reparent(wrapping, aside, 0), true);
+    let remove = |job: &mut Job| {
+        job.txn_remove_begin(wrapping);
+        while !job.txn_remove_step() {}
+    };
+    undone(&mut job, &remove, true);
+}

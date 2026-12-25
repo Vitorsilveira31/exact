@@ -1,3 +1,5 @@
+#[path = "axis_scale.rs"]
+mod axis_scale;
 #[path = "../appearance/gesture.rs"]
 mod gesture;
 #[path = "gesture_motion.rs"]
@@ -132,7 +134,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     easing: None,
                     opacity: Some(1.0),
                     translate: None,
-                    scale: Some(1.0),
+                    scale: Some([1.0; 2]),
                     rotate: None,
                     background: None,
                 },
@@ -141,7 +143,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     easing: None,
                     opacity: Some(0.0),
                     translate: None,
-                    scale: Some(0.9),
+                    scale: Some([0.9; 2]),
                     rotate: None,
                     background: None,
                 },
@@ -206,7 +208,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     easing: None,
                     opacity: None,
                     translate: None,
-                    scale: Some(0.9),
+                    scale: Some([0.9; 2]),
                     rotate: Some(0.0),
                     background: Some([0xff00_00ff, 0x00ff_00ff]),
                 },
@@ -215,7 +217,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     easing: None,
                     opacity: None,
                     translate: None,
-                    scale: Some(1.1),
+                    scale: Some([1.1; 2]),
                     rotate: Some(180.0),
                     background: Some([0x0000_ffff, 0xffff_00ff]),
                 },
@@ -457,7 +459,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let mut bad_fill = valid_raw.clone();
     bad_fill[24] = 4;
     let mut bad_prop_mask = valid_raw.clone();
-    bad_prop_mask[33] |= 0x20;
+    bad_prop_mask[33] |= 0x40;
     let mut bad_neg_dur = valid_raw.clone();
     bad_neg_dur[11..15].copy_from_slice(&(-1.0f32).to_le_bytes());
     let mut bad_nan_iter = valid_raw.clone();
@@ -471,6 +473,8 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let round3_checks = round3::swift_checks();
     let shadow_checks = include_str!("KeyframeShadows.swift");
     let exit_checks = include_str!("ExitSnapshots.swift");
+    let axis_scale = include_str!("AxisScale.swift");
+    let axis_scale_checks = axis_scale::checks();
 
     let harness = format!(
         r#"import Foundation
@@ -710,6 +714,7 @@ func triggerEvent(_ control: UIControl, _ event: UIControl.Event) {{
 
 {exit_checks}
 {shadow_checks}
+{axis_scale}
 @MainActor
 func runProbe() {{
   let enterWire = {enter_wire:?}
@@ -1362,6 +1367,7 @@ func runProbe() {{
   check(pausedAlpha2 > pausedAlpha1 + 0.08, "second pause after resume must advance monotonically: \(pausedAlpha1) -> \(pausedAlpha2)")
 {round3_checks}
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
+  {axis_scale_checks}
 
 {timeline_checks}
   // Clean detach releases host and removes all active ghosts.

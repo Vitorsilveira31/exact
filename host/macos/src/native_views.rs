@@ -75,6 +75,12 @@ struct MacImageOriginal {
             if modules { "extension SessionView { func disposeAllNativeViews() { AppModuleHost.detach(from: self) } }\n" }
             else { "extension SessionView { @inline(__always) func disposeAllNativeViews() {} }\n" },
             r#"
+struct MacNativeKeyViews {
+  @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func reset() {}
+  @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
+}
+@inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? { nil }
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }

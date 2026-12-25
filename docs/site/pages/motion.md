@@ -74,7 +74,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
+- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS and macOS. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback (`:active` or `-exact-press-opacity`).
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux refuses an app that declares any `keyframes`.
@@ -187,9 +187,9 @@ component Banner:
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 
-### Shrink a departing box on the web
+### Shrink a departing box
 
-The call pill takes the place of the composer immediately. The composer, including its text and button, shrinks from 300 × 80 to 120 × 44 as it fades. With reduced motion enabled, the browser skips the fade and scale.
+The call pill takes the place of the composer immediately. On the web, iOS and macOS the composer, including its text and button, shrinks from 300 × 80 to 120 × 44 as it fades. With reduced motion enabled, all three skip the fade and scale.
 
 ```contract
 keyframes shrink:
@@ -212,13 +212,13 @@ component App:
           button "Send" press=start
 ```
 
-Use a finite `-exact-exit-animation` inside a nested `if`, on a keyed `for` row, on a routed page or in an embedded view. The browser plays the same keyframe properties on entry and exit, including `opacity`, `translate`, `rotate`, `scale`, `background-color` and `box-shadow`.
+On the web, use a finite `-exact-exit-animation` inside a nested `if`, on a keyed `for` row, on a routed page or in an embedded view. The browser plays the same keyframe properties on entry and exit, including `opacity`, `translate`, `rotate`, `scale`, `background-color` and `box-shadow`.
 
-If a parent and child leave together, only the outermost exit plays. A page transition takes precedence over exits on the departing page.
+If a parent and child leave together, the browser plays only the outermost exit. A page transition takes precedence over exits on the departing page.
 
-An inert copy stays at the old position, outside the accessibility tree. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
+In the browser an inert copy stays at the old position, outside the accessibility tree. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
 
-Keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
+For the web, keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
 
 ### Close a dialog or a popover on the web
 

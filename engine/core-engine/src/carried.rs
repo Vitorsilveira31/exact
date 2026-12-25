@@ -915,7 +915,7 @@ pub(super) fn keyframe_anim_row(
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
-                        scale: s.scale.map(f32::from_bits),
+                        scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
                         background: s.background,
                     })

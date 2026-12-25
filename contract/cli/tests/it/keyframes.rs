@@ -681,7 +681,7 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
 }
 
 #[test]
-fn two_scale_factors_need_a_presenter_for_both_axes() {
+fn two_scale_factors_play_where_each_axis_has_a_track() {
     let source = r#"keyframes fill:
   from scale="1 100%"
   to scale="0 1"
@@ -694,7 +694,7 @@ component App:
     session.set_contract_overlay(&path, source);
     for target in ["web", "ios", "macos", "android", "linux", "windows"] {
         let result = session.check_target(&path, Some(target), &mut Default::default());
-        if target == "web" {
+        if matches!(target, "web" | "ios" | "macos") {
             result.unwrap();
         } else {
             let errors = result.err().expect(target);

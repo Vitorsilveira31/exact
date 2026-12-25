@@ -1,4 +1,6 @@
 //! Reuse of an item's natural height after the parent assigns its block size.
+#[cfg(exact_core_no_std)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 /// The natural-height probe has no row basis. Stretch sizes and limits
@@ -19,6 +21,7 @@ fn row_track_independent(track: &GridTrackSize, calc: &CalcTable) -> bool {
     }
 }
 
+#[inline(always)]
 fn automatic_height(s: &BoxStyle, calc: &CalcTable, allow_fixed_min: bool) -> bool {
     s.aspect_ratio.is_none()
         && s.size[1] == LengthValue::Auto
@@ -144,20 +147,21 @@ pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTab
 
 #[derive(Clone, Copy)]
 enum Parent<'a> {
-    Flex(Option<(&'a FragmentArena, u64)>),
-    Grid,
+    /// With the tree's generation, under which answers are kept.
+    Flex(&'a FragmentArena, Option<u64>),
+    Grid(&'a FragmentArena),
 }
 
 impl Parent<'_> {
     fn cached(self, node: NodeKey) -> Option<bool> {
         match self {
-            Self::Flex(Some((arena, gen))) => arena.natural_flag(node, gen, 0),
+            Self::Flex(arena, Some(gen)) => arena.natural_flag(node, gen, 0),
             _ => None,
         }
     }
 
     fn record(self, node: NodeKey, value: bool) {
-        if let Self::Flex(Some((arena, gen))) = self {
+        if let Self::Flex(arena, Some(gen)) = self {
             arena.set_natural_flag(node, gen, 0, value);
         }
     }
@@ -170,8 +174,8 @@ pub fn natural_height_item(
     node: NodeKey,
     s: &BoxStyle,
 ) -> bool {
-    let cache = tree.natural_gen().map(|gen| (arena, gen));
-    reusable(tree, Parent::Flex(cache), node, s, false, false, 64)
+    let parent = Parent::Flex(arena, tree.natural_gen());
+    reusable(tree, parent, node, s, false, false, 64)
 }
 
 /// Natural-height invariance for a column flex item. When `s` is inflexible
@@ -186,11 +190,10 @@ pub fn natural_height_column_item(
     wide: bool,
     walk_budget: u16,
 ) -> bool {
-    let cache = tree.natural_gen().map(|gen| (arena, gen));
     let inflexible = wide && s.flex_grow == 0. && s.flex_shrink == 0.;
     reusable(
         tree,
-        Parent::Flex(cache),
+        Parent::Flex(arena, tree.natural_gen()),
         node,
         s,
         inflexible,
@@ -199,8 +202,13 @@ pub fn natural_height_column_item(
     )
 }
 
-pub fn natural_grid_item(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
-    reusable(tree, Parent::Grid, node, s, false, false, 64)
+pub fn natural_grid_item(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    s: &BoxStyle,
+) -> bool {
+    reusable(tree, Parent::Grid(arena), node, s, false, false, 64)
 }
 
 pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> bool {
@@ -237,6 +245,7 @@ fn descendant_auto_height(s: &BoxStyle) -> bool {
         && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
 }
 
+#[inline(always)]
 fn reusable(
     tree: &dyn LayoutTree,
     parent: Parent<'_>,
@@ -247,7 +256,7 @@ fn reusable(
     walk_budget: u16,
 ) -> bool {
     let calc = tree.calc_table();
-    let allow_min = matches!(parent, Parent::Grid) && s.display != Display::Grid;
+    let allow_min = matches!(parent, Parent::Grid(_)) && s.display != Display::Grid;
     let root_ok = if allow_own_bounds {
         s.aspect_ratio.is_none()
             && s.size[1] == LengthValue::Auto
@@ -337,8 +346,9 @@ fn natural_box(
     if s.display == Display::Grid {
         // A row gives the grid a width that depends on the height of a column that breaks, or of
         // a box with a ratio.
-        return !finds_wrapping_column(tree, node, &mut 64, false, |_, _| true)
-            && !stretches_a_ratio(tree, None, node)
+        let (Parent::Flex(arena, _) | Parent::Grid(arena)) = parent;
+        return !holds_wrapping_column(tree, arena, node)
+            && !stretches_a_ratio(tree, arena, node, is_root)
             && s.grid_container.auto_repeat[1].is_none()
             && !s.gap[1].reads_basis(calc)
             && row_basis_independent(tree.deps(node))
@@ -356,7 +366,7 @@ fn natural_box(
     // A flex item must be independent of the block basis throughout its own
     // flow; fixed-height or contained positioned subtrees isolate their own.
     // A grid row can also reuse a fixed-height subtree that isolates it.
-    let grid = matches!(parent, Parent::Grid);
+    let grid = matches!(parent, Parent::Grid(_));
     let children = tree.children(node);
     if s.gap[1].reads_basis(calc) {
         return false;
@@ -440,7 +450,8 @@ fn natural_box(
                         })
                     && (cs.max_size[1] == LengthValue::Auto
                         || (wide && cs.max_size[1].is_nonneg_finite_px()))
-                    && src.natural_block_is_final()
+                    && (src.natural_block_is_final()
+                        || cs.leaf_sizing.is_replaced() && cs.has_given_sizes())
             })
         } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
             let cdeps = tree.deps(c);
@@ -465,8 +476,11 @@ fn natural_box(
         } {
             false
         } else if tree.hints(c).unproven_natural_height == 0
-            // Cached for `c` as an item, whose own bounds its parent resolves.
-            || (parent.cached(c) == Some(true) && !own_reads_block_basis(cs, col_flex, calc))
+            // Cached for `c` as an item, whose own bounds its parent resolves. A grid's answer
+            // can rest on a width that the box around both does not give it.
+            || (cs.display != Display::Grid
+                && parent.cached(c) == Some(true)
+                && !own_reads_block_basis(cs, col_flex, calc))
         {
             true
         } else {
@@ -538,45 +552,62 @@ fn breaks_at_own_height(tree: &dyn LayoutTree, info: &NodeInfo<'_>) -> bool {
         || percentages_shorten_items(tree, info.children)
 }
 
-/// Whether a wrapping column that `counts`, or any if a box around it is `capped` at a maximum
-/// height, is in the flow of `node`, itself included. A box with more than 64 candidates
-/// counts as one that holds it.
-fn finds_wrapping_column(
+/// Whether [`breaks_at_own_height`] holds for a wrapping column in the flow of `node`, itself
+/// included, or one has a box around it that is `capped` at a maximum height. A box with more
+/// than 64 candidates counts as one that holds it.
+fn finds_breaking_column(
     tree: &dyn LayoutTree,
     node: NodeKey,
     left: &mut u8,
     mut capped: bool,
-    counts: fn(&dyn LayoutTree, &NodeInfo<'_>) -> bool,
 ) -> bool {
     let info = tree.node_info(node);
     // The hint includes every wrapping column.
     if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
         return false;
     }
-    if *left == 0 || wraps_as_column(info.style) && (capped || counts(tree, &info)) {
+    if *left == 0 || wraps_as_column(info.style) && (capped || breaks_at_own_height(tree, &info)) {
         return true;
     }
     *left -= 1;
     capped |= info.style.max_size[1] != LengthValue::Auto;
     let mut kids = info.children.iter();
-    kids.any(|&ch| in_flow(tree.style(ch)) && finds_wrapping_column(tree, ch, left, capped, counts))
+    kids.any(|&ch| in_flow(tree.style(ch)) && finds_breaking_column(tree, ch, left, capped))
 }
 
-/// Kept for the tree under `slot` of [`FragmentArena::natural_flag`].
-#[inline]
-fn wrapping_column(
-    tree: &dyn LayoutTree,
-    arena: &FragmentArena,
-    node: NodeKey,
-    slot: u8,
-    counts: fn(&dyn LayoutTree, &NodeInfo<'_>) -> bool,
-) -> bool {
-    let find = || finds_wrapping_column(tree, node, &mut 64, false, counts);
-    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, slot, find)
-}
-
+/// Whether a wrapping column is in the flow of `node`, itself included. A search that finds none
+/// keeps that for every box it looked into, so that all searches together look into each once.
 pub fn holds_wrapping_column(tree: &dyn LayoutTree, arena: &FragmentArena, node: NodeKey) -> bool {
-    wrapping_column(tree, arena, node, 6, |_, _| true)
+    const SLOT: u8 = 6;
+    // The hint includes every wrapping column.
+    let can_hold = |node| {
+        let info = tree.node_info(node);
+        info.hints.intrinsic_depends_on_block != 0 && info.style.display != Display::None
+    };
+    let find = || {
+        let gen = tree.natural_gen();
+        let mut boxes = Vec::with_capacity(64);
+        boxes.push(node);
+        let mut next = 0;
+        while let Some(&node) = boxes.get(next) {
+            next += 1;
+            let info = tree.node_info(node);
+            if wraps_as_column(info.style) {
+                return true;
+            }
+            boxes.extend(info.children.iter().filter(|&&child| {
+                let known = gen.and_then(|gen| arena.natural_flag(child, gen, SLOT));
+                in_flow(tree.style(child)) && can_hold(child) && known != Some(false)
+            }));
+        }
+        if let Some(gen) = gen {
+            for &node in &boxes[1..] {
+                arena.set_natural_flag(node, gen, SLOT, false);
+            }
+        }
+        false
+    };
+    can_hold(node) && arena.known(tree, node, SLOT, find)
 }
 
 /// Whether [`breaks_at_own_height`] holds for a wrapping column in the flow of `node`.
@@ -586,16 +617,24 @@ pub fn breaks_at_content_height(
     arena: &FragmentArena,
     node: NodeKey,
 ) -> bool {
-    wrapping_column(tree, arena, node, 7, breaks_at_own_height)
+    let find = || {
+        let mut left = 64;
+        // One that gave up has found none if the box holds no wrapping column at all.
+        finds_breaking_column(tree, node, &mut left, false)
+            && (left != 0 || holds_wrapping_column(tree, arena, node))
+    };
+    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
 }
 
 /// Whether the height of `node`, once definite, can widen a box with a ratio in it. Rows, grids
 /// and columns pass their height on, a column only to its rows and grids. A block passes on none.
-/// `arena` keeps the answers.
+/// With `laid_out`, in the layout of `node`, where a grid's width can be given. `arena` keeps the
+/// answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
-    arena: Option<&FragmentArena>,
+    arena: &FragmentArena,
     node: NodeKey,
+    laid_out: bool,
 ) -> bool {
     let info = tree.node_info(node);
     let s = info.style;
@@ -603,6 +642,19 @@ pub fn stretches_a_ratio(
     // The hint includes every ratio.
     if info.hints.intrinsic_depends_on_block == 0 || !flex && !s.display.is_grid_like() {
         return false;
+    }
+    // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for
+    // the content width of `node` at its height.
+    if laid_out
+        && s.display == Display::Grid
+        && s.size[0] != LengthValue::Auto
+        && !s.uses_intrinsic_keyword(0)
+        && !s.has_intrinsic_bounds(0)
+    {
+        let parent = tree.parent(node).map(|parent| tree.style(parent));
+        if parent.is_some_and(|p| p.display == Display::Flex && p.flex_direction.is_column()) {
+            return false;
+        }
     }
     let column = flex && s.flex_direction.is_column();
     // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
@@ -621,13 +673,11 @@ pub fn stretches_a_ratio(
         in_flow(cs)
             && cs.display != Display::None
             && cs.size[1] == LengthValue::Auto
-            && (!column && ratio() && !keeps_width(cs) || stretches_a_ratio(tree, arena, child))
+            && (!column && ratio() && !keeps_width(cs)
+                || stretches_a_ratio(tree, arena, child, false))
     };
     let find = || info.children.iter().any(widens);
-    match arena {
-        Some(arena) => arena.known(tree, node, 8, find),
-        None => find(),
-    }
+    arena.known(tree, node, 8, find)
 }
 
 /// Whether the content of `node`, laid out at its content height, is the same once that height
@@ -641,7 +691,7 @@ pub fn stands_at_content_height(
     node: NodeKey,
 ) -> bool {
     tree.hints(node).intrinsic_depends_on_block == 0
-        || !stretches_a_ratio(tree, Some(arena), node)
+        || !stretches_a_ratio(tree, arena, node, true)
             && !breaks_at_content_height(tree, arena, node)
 }
 

@@ -918,7 +918,7 @@ impl<'a> FlexPatch<'a, '_> {
 /// declines, so the boxes above it stay on the cold path (LLP 1186.007 E7). A box whose
 /// width is not given yet is asked a question the general solver would not ask, so a
 /// decline there goes up to the first box whose width is.
-#[inline]
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_child_container(
     (child, info): (NodeKey, &NodeInfo<'_>),

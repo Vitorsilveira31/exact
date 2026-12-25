@@ -43,9 +43,11 @@ pub(super) fn lookup_memo(
     }
     let nat_h = U::from_raw(memo.nat_h);
     if let Some(w) = known[0] {
-        if (memo.max_w != NO_LEAF_UNIT && w.raw() >= memo.max_w)
-            || (memo.invariant_from != NO_LEAF_UNIT && w.raw() >= memo.invariant_from)
-        {
+        let holds = |from: i32| from != NO_LEAF_UNIT && w.raw() >= from;
+        if holds(memo.max_w) || holds(memo.invariant_from) {
+            if let Some(source) = source {
+                source.reused_at(w);
+            }
             return Some(metrics(w, nat_h, memo.nat_baseline));
         }
         if allow_definite_reuse && memo.max_w != NO_LEAF_UNIT {

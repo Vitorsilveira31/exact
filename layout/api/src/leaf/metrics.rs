@@ -29,7 +29,7 @@ impl LeafSizing {
         matches!(self, Self::Replaced { .. })
     }
 
-    pub(crate) fn ratio_from_host(self) -> bool {
+    pub fn ratio_from_host(self) -> bool {
         matches!(
             self,
             Self::Replaced {
@@ -97,6 +97,9 @@ pub trait MeasureLeaf {
     fn width_invariant_from(&self) -> Option<U> {
         None
     }
+    /// A kept answer was used at this width without asking the source, so the width that
+    /// `text_offer` knows is not the only one.
+    fn reused_at(&self, _: U) {}
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure>;
 }
 

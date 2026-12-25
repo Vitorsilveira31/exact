@@ -402,6 +402,28 @@ fn a_column_with_a_length_for_its_minimum_asks_for_none() {
     }
 }
 
+/// Such a column still asks for the minimum of an item with a ratio. The grid sizes its columns
+/// again once it has its rows, and an item of normal alignment is then as wide as its row's
+/// height makes it, but at least as wide as its min-content width, here 30.
+#[test]
+fn a_ratio_in_a_low_row_leaves_an_item_as_wide_as_its_longest_word() {
+    let from_zero = GridTrackSize::MinMax(Box::new((length(0.), GridTrackSize::Fr(1.))));
+    let mut grid = columns(vec![from_zero], None, &[90]);
+    let Node::Box(style, items) = &mut grid else {
+        unreachable!()
+    };
+    style.grid.rows = vec![length(10.)];
+    let Node::Text(style, _) = &mut items[0] else {
+        unreachable!()
+    };
+    style.size[0] = LengthValue::Percent(1.);
+    style.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let root = Node::Box(row(None), vec![grid]);
+    minimums_asked(&root, 300);
+    let (boxes, _) = lay_out_tree(GENERAL, &root, 300, true);
+    assert_eq!(boxes[1][2], px(30));
+}
+
 /// The only column that is not fixed takes the room beside the others, whatever its minimums
 /// are within that room.
 #[test]

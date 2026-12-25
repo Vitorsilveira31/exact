@@ -175,3 +175,37 @@ fn a_stretched_image_with_a_flex_basis_widens_its_grid_column() {
         ],
     );
 }
+
+/// An item of a column is definite once the column has given it its height (CSS Flexbox 1 §9.8).
+/// Percentages carry that to a row in it, and the image there follows it past its own width where
+/// a keyword minimum asks for that. Its ratio is in its source or in its style. Chromium's boxes.
+#[test]
+fn an_image_with_a_keyword_minimum_follows_a_height_that_percentages_carry() {
+    use SizeKeyword::{MaxContent, MinContent};
+    let least = |word| LengthValue::Keyword(word);
+    for (minimum, used) in [
+        (least(MaxContent), 120.),
+        (least(MinContent), 120.),
+        (LengthValue::Auto, 56.),
+        (px(0.), 56.),
+    ] {
+        for ratio in [None, Some(AspectRatio::new(2., 1.))] {
+            let mut picture = image(style(Display::Block));
+            (picture.0.size[0], picture.0.min_size[0]) = (px(56.), minimum.clone());
+            picture.0.aspect_ratio = ratio;
+            let mut row = style(Display::Flex);
+            row.size[1] = LengthValue::Percent(1.);
+            let mut inside = style(Display::Block);
+            (inside.size[1], inside.min_size[1]) = (LengthValue::Percent(1.), px(60.));
+            let inside = node(inside, vec![node(row, vec![picture])]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.align_items = AlignItems::Center;
+            column.size = [px(400.), px(14.)];
+            let tree = node(column, vec![node(style(Display::Block), vec![inside])]);
+            let held = [0., 0., used, 60.];
+            let item = [(400. - used) / 2., 0., used, 60.];
+            assert_boxes(tree, &[[0., 0., 400., 14.], item, held, held, held]);
+        }
+    }
+}

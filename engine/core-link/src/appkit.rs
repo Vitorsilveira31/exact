@@ -35,6 +35,11 @@ pub fn appkit_scale_keyframes(plan: &Plan) -> bool {
         .any(|id| !all_stops(plan, &plan.binding(id), |s| s.scale.is_none()))
 }
 
+pub fn appkit_scale_pairs(plan: &Plan) -> bool {
+    crate::animation_bindings(plan)
+        .any(|id| !all_stops(plan, &plan.binding(id), |s| !s.scales_axes()))
+}
+
 fn all_stops(
     plan: &Plan,
     binding: &BindingsRow,

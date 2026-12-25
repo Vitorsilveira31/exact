@@ -597,6 +597,10 @@ fn simple_flex_intrinsic(
         if cs.display == Display::None || !in_flow(cs) {
             continue;
         }
+        #[cfg(debug_assertions)]
+        {
+            budget.layout_work.content_width_items += 1;
+        }
         if !matches!(
             cs.display,
             Display::Flex | Display::Block | Display::Inline | Display::Grid
@@ -608,7 +612,7 @@ fn simple_flex_intrinsic(
             || cs.uses_intrinsic_keyword(0) && !cs.fits_content()
             || cs.has_intrinsic_bounds(0)
             || cs.flex_item_keywords != FlexItemKeywords::default()
-            || cs.leaf_sizing.is_replaced()
+            || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
             || cs.gutter_extent(0) != ZERO
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
@@ -673,14 +677,20 @@ fn simple_flex_intrinsic(
                 if cs.display == Display::Grid
                     || !allow_leaf
                     || tree.text_style(ch).properties.is_some()
-                    || !crate::item::reusable_leaf(tree, ch, cs)
                 {
                     return None;
                 }
                 let src = tree.leaf_source(ch).flatten()?;
-                let known_x = csize.filter(|_| !(is_row && auto_min)).map(clamp_c);
+                if !is_simple_leaf(cs, src.as_ref()) {
+                    return None;
+                }
+                // An automatic minimum is at most the item's own size.
+                let sized = !(is_row && auto_min) || cbasis.is_none();
+                let known_x = csize.filter(|_| sized).map(clamp_c);
                 if let Some(kw) = known_x {
                     MinMaxSizes::fixed(kw)
+                } else if cs.leaf_sizing.is_replaced() {
+                    return None;
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
                     let enough = match cmax {
@@ -782,10 +792,6 @@ fn simple_flex_intrinsic(
         }
     }
 
-    #[cfg(debug_assertions)]
-    {
-        budget.layout_work.content_width_items += count as u32;
-    }
     if let Some(c) = cost.as_deref_mut() {
         *c = c.saturating_add((count as u32).saturating_mul(2).saturating_add(2));
     }

@@ -177,7 +177,11 @@ fn solve_lanes_child(
     let s = p.info.style;
     let cinfo = tree.node_info(ch);
     let cs = cinfo.style;
-    if !plain_item(&cinfo) || cs.uses_intrinsic_keyword(0) || cs.has_intrinsic_bounds(1) {
+    if !plain_item(&cinfo)
+        || cs.order != 0
+        || cs.uses_intrinsic_keyword(0)
+        || cs.has_intrinsic_bounds(1)
+    {
         return None;
     }
     let (has_kids, is_leaf) = p.solvers.supports(tree, ch, &cinfo)?;
@@ -798,7 +802,7 @@ pub(crate) fn try_answer_cold_grid_lanes(
         tracks,
         geom,
         grid_inner,
-        solvers: ItemSolvers::new(cold, s),
+        solvers: ItemSolvers::new(cold, s, true),
     };
 
     if let Some(pf) = cold.prev.filter(|_| grid_axis == 0) {

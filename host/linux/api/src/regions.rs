@@ -110,8 +110,8 @@ impl Profile {
 
     pub fn digest(self) -> &'static str {
         match self {
-            Self::Assistant => "e57513df4930ef287e38beedae994dd81817661ae61b373603c821c81fb09c98",
-            Self::Showcase => "8dc90e8309e43f7b6d92601230d1fa9407037eb446f1a813d9295ad58eb3b66f",
+            Self::Assistant => "b17d81d646a5f3bd5a3d6f7300a8d0761ae84e23d5ad6a5612b73f3e2dfd9251",
+            Self::Showcase => "746a2aad89198ecfbdb358f6c9a9ac36f40c597d38d4b711c3cdb18a347c4b6c",
         }
     }
 
@@ -140,6 +140,7 @@ impl Profile {
 
     // Use strings and field shapes instead of plan pool offsets so label edits
     // cannot perturb the binding. Include a type's nominal identity and order.
+    // Count arguments and conditions: their code changes with the compiler.
     fn signature(self, p: &Plan) -> Result<String, String> {
         let mut budget = 64;
         let mut sources = Vec::new();
@@ -165,12 +166,6 @@ impl Profile {
                 p.str(f.pointer)
             ]));
         }
-        let args = |range: exact_plan::ArgsRange| {
-            range
-                .iter()
-                .map(|i| p.code(p.arg(i).expr))
-                .collect::<Vec<_>>()
-        };
         let mut resources = Vec::new();
         for r in p.resources.iter() {
             resources.push(json!([
@@ -180,9 +175,9 @@ impl Profile {
                 r.keep,
                 r.transient,
                 r.reader,
-                args(r.args),
-                args(r.gate),
-                args(r.each)
+                r.args.len,
+                r.gate.len,
+                r.each.len
             ]));
         }
         let mut mutations = Vec::new();

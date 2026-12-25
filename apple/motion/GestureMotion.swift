@@ -1,6 +1,6 @@
 extension ExactGestureBridge.Sample {
   fileprivate var motionTransform: MotionRestTransform {
-    MotionRestTransform(offset: offset, scale: scale, angle: angle)
+    MotionRestTransform(offset: offset, scale: CGPoint(x: scale, y: scale), angle: angle)
   }
 }
 
@@ -9,8 +9,8 @@ extension ExactGestureBridge.Sample {
     return nil
   }
   return MotionRestTransform(
-    offset: CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty)), scale: CGFloat(row.scale),
-    angle: CGFloat(row.rotate))
+    offset: CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty)),
+    scale: CGPoint(x: CGFloat(row.scale), y: CGFloat(row.scale)), angle: CGFloat(row.rotate))
 }
 
 @MainActor func gestureMotionPose(_ view: SessionView, _ id: UInt32) -> (

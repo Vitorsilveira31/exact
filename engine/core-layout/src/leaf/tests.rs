@@ -750,7 +750,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
                 }
             }
             let height = match r.text {
-                "second" if r.width < 70. => 32.,
+                "second" if r.width < 60. => 32.,
                 "taller" => 24.,
                 _ => 16.,
             };
@@ -801,7 +801,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         assert_eq!(session.layout_output(text).unwrap(), before);
 
         // The previous replacement must still be installed after rollback.
-        for (width, height) in [(60, 32), (200, 16)] {
+        for (width, height) in [(50, 32), (200, 16)] {
             session
                 .turn(|turn| turn.constrain_root(root, Constraints::new(width * 64, 100 * 64)))
                 .unwrap();
@@ -826,7 +826,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         session
             .turn(|turn| {
                 turn.set_text(text, "second")?;
-                turn.constrain_root(root, Constraints::new(60 * 64, 100 * 64))
+                turn.constrain_root(root, Constraints::new(50 * 64, 100 * 64))
             })
             .unwrap();
         assert_eq!(session.layout_output(text).unwrap().rect.height, 32 * 64);

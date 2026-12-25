@@ -16,6 +16,8 @@ pub(crate) struct Deferred {
     pub(crate) roots: Vec<NodeKey>,
     /// The root being laid out, where nothing below it changed: its cold pass waits.
     pub(crate) collecting: Option<NodeKey>,
+    /// A root is being laid out where nothing below it changed, also once its pass records.
+    pub(crate) resizes: bool,
     /// Resizes not recorded yet: one a root, and one more that the open turn made.
     pub(crate) waiting: Vec<Resize>,
 }
@@ -113,6 +115,12 @@ impl Deferred {
 }
 
 impl JobState {
+    fn drop_answers(&mut self, key: NodeKey) {
+        if let Some(cache) = self.caches.get_mut(&key) {
+            cache.evict_older_epochs(Epoch(u64::MAX));
+        }
+    }
+
     /// Puts `newer`, the root's next pass, in the place of `older`. A layout that `newer`
     /// reused keeps the run that made it and the records below it. Returns the room of
     /// `older`'s records.
@@ -265,6 +273,17 @@ impl<T: LayoutTree> Asking<'_, T> {
 }
 
 impl LayoutJob {
+    /// Drops the answers cached at `node` and below. One cached without its questions below
+    /// would stand in a recorded layout for one whose questions were recorded.
+    pub(crate) fn drop_answers_below(&mut self, node: NodeKey) {
+        let mut below = alloc::vec![node];
+        while let Some(key) = below.pop() {
+            self.state.drop_answers(key);
+            self.state.drop_answers(key.anonymous_text());
+            below.extend_from_slice(self.tree.children(key));
+        }
+    }
+
     /// Lays out again, recording, each root whose accepted layout recorded nothing
     /// below it, and accepts the result without a receipt: the geometry is the same.
     /// A host calls it between turns, as when idle after a first frame; a turn that
@@ -277,22 +296,17 @@ impl LayoutJob {
         self.state.placed.get_mut().clear();
         for node in core::mem::take(&mut self.state.deferred.roots) {
             let Some(&(space_id, solver, _)) = self.state.accepted_roots.get(&node) else {
+                // Rolled back, or gone within its turn. The boxes it had may be anywhere.
+                let boxes: Vec<_> = self.state.caches.nodes().map(|(key, _)| key).collect();
+                for key in boxes {
+                    self.state.drop_answers(key);
+                }
                 continue;
             };
             if !self.tree.contains(node) {
                 continue;
             }
-            // An answer cached without its questions below would stand in a recorded
-            // layout for one whose questions were recorded.
-            let mut below = alloc::vec![node];
-            while let Some(key) = below.pop() {
-                for key in [key, key.anonymous_text()] {
-                    if let Some(cache) = self.state.caches.get_mut(&key) {
-                        cache.evict_older_epochs(Epoch(u64::MAX));
-                    }
-                }
-                below.extend_from_slice(self.tree.children(key));
-            }
+            self.drop_answers_below(node);
             let kind = QuestionKind::Layout(self.state.arena.space(space_id));
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();

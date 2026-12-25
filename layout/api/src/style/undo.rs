@@ -195,9 +195,10 @@ fn self_only_style_change(
             return None;
         }
         let p = resolve_nonneg_edges(&s.padding, None, calc).ok()?;
+        let outside = s.padding_edge_inset();
         Some([
-            p[3] + p[1] + s.border.left + s.border.right,
-            p[0] + p[2] + s.border.top + s.border.bottom,
+            p[3] + p[1] + outside.left + outside.right,
+            p[0] + p[2] + outside.top + outside.bottom,
         ])
     };
     let (Some(old_e), Some(new_e)) = (edges(old_s), edges(new_s)) else {
@@ -1157,7 +1158,7 @@ impl SimpleTree {
             && !matches!(s.max_size[0], LengthValue::Keyword(_))
             && s.flex_item_keywords == FlexItemKeywords::default()
             && s.aspect_ratio.is_none();
-        let no_own_block_basis = s.display == Display::Flex
+        let no_own_block_basis = matches!(s.display, Display::Flex | Display::Grid)
             && s.position != Position::Sticky
             && s.writing.mode == WritingMode::HorizontalTb
             && s.size_containment().is_none()
@@ -1205,6 +1206,7 @@ impl SimpleTree {
                     || s.leaf_sizing.is_replaced()
                         && (s.size[0].is_auto_or_intrinsic()
                             || s.size[0].reads_basis(calc)
+                            || s.has_intrinsic_bounds(0)
                             || s.flex_basis != LengthValue::Auto)
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)

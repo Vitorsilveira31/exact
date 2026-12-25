@@ -1,5 +1,8 @@
 let macKeyboardNavigation = false
 func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }
+extension NSWindow {
+  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {}
+}
 
 final class MacFieldSelection {
   var onChange: (() -> Void)?

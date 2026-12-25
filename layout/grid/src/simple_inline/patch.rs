@@ -13,8 +13,7 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::simple_inline::support::{
-    check_auto_min_col, grid_columns, init_simple_cols, item_widths, parse_simple_placement,
-    signed_h_margin, step_sparse_place,
+    check_auto_min_col, grid_columns, init_simple_cols, item_widths, signed_h_margin, Placer,
 };
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
@@ -40,6 +39,7 @@ fn parse_dense_span(line: [GridLine; 2], limit: usize) -> Option<usize> {
 
 fn place_items_into(
     tree: &dyn LayoutTree,
+    s: &BoxStyle,
     kids: &[NodeKey],
     ncols: usize,
     is_dense: bool,
@@ -48,7 +48,8 @@ fn place_items_into(
 ) -> Option<(usize, [Option<usize>; MAX_SIMPLE_COLS])> {
     let mut last_dense = (0, 0, 0);
     let mut clean_col_sample = [None; MAX_SIMPLE_COLS];
-    let (mut cur_row, mut cur_col, mut first_open) = (0usize, 0usize, 0usize);
+    let mut placer = Placer::new(s, ncols, kids.len());
+    let mut first_open = 0usize;
     let mut occ = [0u32; MAX_DENSE_ROWS];
     let full_mask = u32::MAX >> (32 - ncols);
     for (i, &ch) in kids.iter().enumerate() {
@@ -62,12 +63,11 @@ fn place_items_into(
             return None;
         }
         let (r0, r1, c0, c1) = if !is_dense {
-            let place = parse_simple_placement(
-                cs.grid_item.placement[0],
-                cs.grid_item.placement[1],
-                ncols,
-            )?;
-            let (row, c0, c1) = step_sparse_place(place, ncols, &mut cur_row, &mut cur_col);
+            let (row, c0, c1) = placer.next(&cs.grid_item)?;
+            // A row below others can hold earlier items.
+            if placer.names_rows() {
+                return None;
+            }
             (row, row + 1, c0, c1)
         } else {
             let cspan = parse_dense_span(cs.grid_item.placement[0], ncols)?;
@@ -447,7 +447,7 @@ pub(super) fn try_patch_prev_grid(
 
     let mut cells_buf = SmallBuf::<ItemCell, 64>::from_elem(ItemCell::default(), kids.len());
     let (last_item, clean_col_sample) =
-        place_items_into(tree, kids, ncols, is_dense, dirty, &mut cells_buf)?;
+        place_items_into(tree, s, kids, ncols, is_dense, dirty, &mut cells_buf)?;
     let cells: &[ItemCell] = &cells_buf;
     let max_row = usize::from(cells[last_item].row_end) - 1;
     let cols = &mut col_tracks[..ncols];
@@ -481,7 +481,7 @@ pub(super) fn try_patch_prev_grid(
         return None;
     }
 
-    let solvers = super::ItemSolvers::new(cold, s);
+    let solvers = super::ItemSolvers::new(cold, s, any_auto_min_col || any_auto_col);
     let mut dirty_flags = [(false, false); MAX_DIRTY];
     for (k, &di) in dirty.iter().enumerate() {
         let cinfo = tree.node_info(kids[di]);
