@@ -1019,11 +1019,10 @@ streams, published values and `present` operations need Swift or Kotlin.
 
 The build needs [Rust](https://rustup.rs) and the target `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` for the simulator or `aarch64-linux-android`. Android
-also needs the NDK, where the `cc` crate finds the compiler for C code. Of the
-system’s libraries, an Android module can link `libaaudio`, `libandroid`,
-`libc`, `libcamera2ndk`, `libdl`, `libEGL`, `libGLESv2`, `libGLESv3`,
-`libjnigraphics`, `liblog`, `libm`, `libmediandk`, `libnativewindow`,
-`libOpenSLES`, `libvulkan` and `libz`. Link any other library statically.
+also needs the NDK, where the `cc` crate finds the compiler for C code. An
+Android module can link the [libraries of the NDK](https://developer.android.com/ndk/guides/stable_apis)
+that Android 10 has, such as `liblog` and `libz`. Link any other library
+statically.
 
 Each module in Rust brings its own copy of the standard library, so keep
 related operations in one module. On iOS, two modules cannot use the same

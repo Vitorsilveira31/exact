@@ -13,12 +13,12 @@ internal abstract class RustModule(private val slug: String) : AutoCloseable {
     private var provider = 0L
 
     // One call runs and 31 wait. The thread has the stack that Rust gives to its own.
-    private val calls = object : ThreadPoolExecutor(
-        1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(31), { Thread(null, it, slug, 2L shl 20) },
-    ) {
-        override fun terminated() {
+    private val calls = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(31)) { work ->
+        Thread(null, {
+            work.run()
+            // The session has closed. A provider can take long to drop, so the closing thread does not wait.
             if (provider != 0L) free(provider)
-        }
+        }, slug, 2L shl 20)
     }
 
     init {
