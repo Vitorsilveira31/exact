@@ -409,21 +409,37 @@ impl Driver {
 }
 
 #[test]
-fn seeded_retired_calls_keep_their_slots_and_cannot_answer_the_next_request() {
+fn any_number_of_calls_wait_in_order_and_retired_ones_do_not_run() {
     let mut d = Driver::new();
     d.send(1, "running");
     assert_eq!(d.entered.recv_timeout(LIMIT).unwrap(), "running");
     d.services.cancel(1);
-    for key in 2..CAPACITY as u64 {
-        d.send(key, "queued");
+    for key in 2..=100 {
+        d.send(key, "retired");
         d.services.cancel(key);
     }
-    d.send(100, "next");
-    d.send(101, "excess");
-    assert!(d.reply(101).unwrap_err().contains("busy"));
+    let rows: Vec<_> = (101..=200).map(|key| (key, format!("row {key}"))).collect();
+    for (key, row) in &rows {
+        d.send(*key, row);
+    }
     d.release.send(()).unwrap();
-    assert_eq!(d.entered.recv_timeout(LIMIT).unwrap(), "next");
-    assert_eq!(d.reply(100).unwrap(), Value::str("next"));
+    let mut replies = Vec::new();
+    while replies.len() < rows.len() {
+        d.ready.recv_timeout(LIMIT).unwrap();
+        replies.extend(d.mail.take(true).into_iter().map(|mail| match mail {
+            Mail::Called(key, reply) => (key, Value::from_bytes(&reply.unwrap()).unwrap()),
+            _ => panic!("expected module reply"),
+        }));
+    }
+    let expected: Vec<_> = rows
+        .iter()
+        .map(|(key, row)| (*key, Value::str(row)))
+        .collect();
+    assert_eq!(replies, expected);
+    assert!(d
+        .entered
+        .try_iter()
+        .eq(rows.into_iter().map(|(_, row)| row)));
     assert_eq!(
         d.services.shared.lock().unwrap().door.pending_call_count(),
         0

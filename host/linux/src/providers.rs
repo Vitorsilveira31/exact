@@ -21,10 +21,7 @@ use exact_module_door::{
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{
-        mpsc::{sync_channel, SyncSender},
-        Mutex,
-    },
+    sync::{mpsc, Mutex},
     thread,
 };
 
@@ -97,8 +94,6 @@ mod tests;
 pub(crate) use stream::Line;
 use stream::Output;
 pub use stream::Sender;
-
-const CAPACITY: usize = 32;
 
 struct Export {
     data_dir: Option<Arc<Path>>,
@@ -183,8 +178,8 @@ impl Session {
             return Err("editor busy".into());
         }
         self.door.clear_trace();
-        if self.pending.len() >= CAPACITY || self.pending.contains_key(&key) {
-            return Err("module workers are busy".into());
+        if self.pending.contains_key(&key) {
+            return Err("the module call has no answer yet".into());
         }
         let (call, admission) = self
             .door
@@ -260,7 +255,7 @@ fn complete(shared: &Mutex<Session>, key: u64, result: Result<Json, String>) {
 
 struct Worker {
     open: Option<Box<dyn FnOnce() -> Box<dyn Service> + Send>>,
-    tx: Option<SyncSender<Job>>,
+    tx: Option<mpsc::Sender<Job>>,
     retired: Arc<AtomicBool>,
 }
 
@@ -268,7 +263,7 @@ impl Worker {
     fn dispatch(&mut self, shared: &Arc<Mutex<Session>>, job: Job) {
         let key = job.key;
         let dispatched = self.sender(shared.clone()).and_then(|tx| {
-            tx.try_send(job)
+            tx.send(job)
                 .map_err(|_| "module dispatch unavailable".into())
         });
         if let Err(e) = dispatched {
@@ -276,12 +271,12 @@ impl Worker {
         }
     }
 
-    fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&SyncSender<Job>, String> {
+    fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&mpsc::Sender<Job>, String> {
         if self.retired.load(Ordering::Acquire) {
             return Err("provider retired".into());
         }
         if let Some(open) = self.open.take() {
-            let (tx, rx) = sync_channel::<Job>(CAPACITY);
+            let (tx, rx) = mpsc::channel::<Job>();
             let retired = self.retired.clone();
             thread::Builder::new()
                 .name("module".into())
