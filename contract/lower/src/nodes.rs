@@ -376,6 +376,7 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());

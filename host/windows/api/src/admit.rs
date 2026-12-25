@@ -446,7 +446,15 @@ impl Report<'_> {
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),
                 Some(prop) => self.refuse(
-                    format!("Windows does not support the property {prop:?} yet."),
+                    match prop.widget_aria() {
+                        Some(attr) => {
+                            format!(
+                                "Windows does not support `{}`. Remove it for Windows.",
+                                attr.name
+                            )
+                        }
+                        None => format!("Windows does not support the property {prop:?} yet."),
+                    },
                     Some(site),
                 ),
                 None => self.refuse("Windows does not know this property.".into(), Some(site)),

@@ -1173,6 +1173,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListItemKey
                         | ReachMargin
                 ) {
+                    if let Some(attr) = prop.widget_aria() {
+                        return Err(format!(
+                            "Linux does not support `{}`. Remove it for Linux.",
+                            attr.name
+                        ));
+                    }
                     return Err(format!("unsupported Linux property {prop:?}"));
                 }
                 if matches!(prop, Href | Command | SemanticTag) {
