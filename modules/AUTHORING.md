@@ -1887,8 +1887,8 @@ host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
 For iOS development builds, `exact build ios` links a local module in an
-app that also uses HTTP data sources, links, gestures, layout pans,
-`image` elements, UIKit glass or custom fonts. An older host pack can
+app that also uses `app.ts`, HTTP data sources, links, gestures, layout
+pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 

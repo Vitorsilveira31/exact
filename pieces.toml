@@ -1036,6 +1036,7 @@ grow = [
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
 ]
 
 [[piece]]

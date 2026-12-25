@@ -169,6 +169,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             images: false,
             custom_fonts: false,
             module_readers: false,
+            module_app_code: false,
             plan_readers: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,

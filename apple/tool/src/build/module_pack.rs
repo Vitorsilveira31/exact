@@ -127,9 +127,7 @@ pub struct SimulatorLink {
 
 impl SimulatorLink {
     pub fn link(&self, input: LinkInput<'_>) -> std::result::Result<(), StampError> {
-        resident::check_unlinked(input.plan, false)
-            .and_then(|()| link_app(input, Some(self)))
-            .map_err(|e| StampError::new("stamp.module-link", e.to_string()))
+        link_app(input, Some(self)).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }
 
     fn restore(&self, inputs: &Inputs, executable: &Path) -> Result<bool> {
@@ -158,6 +156,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         request,
         host,
         plan,
+        map,
         manifest,
         bundle,
         plist,
@@ -174,6 +173,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     })?;
     reject_if!(crate::selection::needs_tier2_text(plan) =>
         "the installed module host cannot present Tier-2 text");
+    if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
+        fs::write(bundle.join("app.ibc"), code)?;
+    }
     let mut packages = native_views::local::ios(plan, app)?;
     if packages.receipt.is_none() {
         use exact_module_schema::{local, Target};

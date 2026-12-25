@@ -997,6 +997,7 @@ fn ios_dynamic_recipe(
         (true, "exact_section_reorder"),
         (true, "exact_select_control"),
         (true, "exact_live_options"),
+        (host.config.app_http, "exact_app_http"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -1004,7 +1005,7 @@ fn ios_dynamic_recipe(
     }
     push_rustflags(&mut args, &flags);
     let features = if host.module_host {
-        "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
+        "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer"
     } else {
         "exact-apple-session/gestures,clipboard-writer"
     };

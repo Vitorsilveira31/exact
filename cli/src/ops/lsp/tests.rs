@@ -202,7 +202,12 @@ fn each_suggested_attribute_checks_on_a_host() {
 "#,
         );
         for name in names {
-            src.push_str(&example(tag, name));
+            let line = example(tag, name);
+            src.push_str(line.trim_end());
+            src.push_str(match tag {
+                "details" => ":\n        summary \"Text\"\n",
+                _ => "\n",
+            });
         }
         server.compiler.set_contract_overlay(&app, src);
         let host = if tag == "head" { "ios" } else { "web" };

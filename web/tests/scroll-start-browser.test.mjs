@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { tool } from '../../tools/browser/paths.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const cli = resolve(process.env.EXACT_LIST_WINDOW_CLI ?? join(root, 'target/debug/exact'));
+const cli = process.env.EXACT_LIST_WINDOW_CLI ?? tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
 
 // Twelve weeks of 50 pixels in a 200-pixel box: month labels above a grid.

@@ -249,7 +249,8 @@ export function registerGlides({ cli, engine }) {
 
   for (const [port, input, focus] of [
     // Each engine scrolls at some modified arrows, and then the reader wins. These scroll nowhere.
-    ['element', engine === 'firefox' ? 'Alt+ArrowUp' : 'Control+ArrowUp'],
+    // WebKit on macOS scrolls a page at both Control and Option.
+    ...(engine === 'webkit' ? [] : [['element', engine === 'firefox' ? 'Alt+ArrowUp' : 'Control+ArrowUp']]),
     ['element', 'ArrowLeft'],
     ['document', 'ArrowUp', 'field'],
     ['document', 'Space', 'grow'],
