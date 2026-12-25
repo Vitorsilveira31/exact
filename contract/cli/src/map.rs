@@ -24,7 +24,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, resting_animations};
+pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -265,6 +265,19 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
     }
 
     /// Literal SVG image sources relative to the app, including missing files.

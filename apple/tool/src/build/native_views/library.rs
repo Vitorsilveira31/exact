@@ -2,7 +2,7 @@
 use super::local::Build;
 #[cfg(target_os = "macos")]
 use crate::build::world;
-use crate::build::{core_product, paths::cargo_home};
+use crate::build::{core_product, paths::cargo_home, swift_args};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -102,8 +102,11 @@ impl Library {
         inputs: BTreeSet<PathBuf>,
     ) -> Result<Self, String> {
         Ok(Self {
-            directory,
-            api: codegen::generate_ios_rust(schema)?,
+            // Both the cache key and Cargo's staged path dependencies need an absolute root.
+            directory: directory.canonicalize().map_err(|e| format!("{}: {e}", directory.display()))?,
+            api: codegen::generate_ios_rust(schema).map_err(|error| {
+                format!("{error}. To keep the declaration, replace rust/lib.rs with a Swift provider in ios/")
+            })?,
             inputs,
         })
     }
@@ -117,11 +120,15 @@ impl Library {
         folder.unwrap_or_default().to_string_lossy()
     }
 
-    pub(super) fn swift(&self, module: &str, class: &str) -> String {
-        SWIFT
-            .replace("ModuleName", module)
-            .replace("ModuleClass", class)
-            .replace("module-folder", &self.package())
+    fn interface_name(module: &str) -> String {
+        format!("ExactRust_{module}")
+    }
+
+    pub(super) fn swift(&self, module: &str) -> String {
+        let source = SWIFT
+            .replace("moduleName", module)
+            .replace("module-folder", &self.package());
+        format!("internal import {}\n{source}", Self::interface_name(module))
     }
 
     pub(super) fn build(&self, module: &str, ctx: &Build<'_>) -> Result<Built, String> {
@@ -138,7 +145,10 @@ impl Library {
         fs::create_dir_all(&interface).map_err(|e| e.to_string())?;
         keep(
             &interface.join("module.modulemap"),
-            &format!("module {module}Rust {{ header \"calls.h\" }}\n"),
+            &format!(
+                "module {} {{ header \"calls.h\" }}\n",
+                Self::interface_name(module)
+            ),
         )?;
         keep(
             &interface.join("calls.h"),
@@ -153,7 +163,8 @@ impl Library {
         let object = ctx.out.join(format!("{module}Rust.o"));
         isolate(&archive, target, minimum, module, &object)?;
         let mut link = vec![object.display().to_string()];
-        link.extend(libraries);
+        // A library name such as -language-mode can also be a Swift driver option.
+        link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
         Ok(Built { link, interface })
     }
 
@@ -164,7 +175,7 @@ impl Library {
         cache: &Path,
         target: &str,
         minimum: &str,
-    ) -> Result<(PathBuf, Vec<String>), String> {
+    ) -> Result<(PathBuf, String), String> {
         let name = format!("exact_{}", self.package().replace('-', "_"));
         let stage = cache.join(module);
         fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
@@ -224,7 +235,7 @@ impl Library {
             keep(&stage.join("Cargo.lock"), &lock.map_err(|e| e.to_string())?)?;
             cargo.arg("--locked");
         }
-        let libraries = stage.join("libraries.txt");
+        let libraries = stage.join(format!("libraries-{target}.txt"));
         // Put the provider's own code in one member. The calls need it, so `isolate` takes it all.
         cargo.args(["--", "-Ccodegen-units=1"]).arg(format!(
             "--print=native-static-libs={}",
@@ -234,11 +245,8 @@ impl Library {
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
         self.check_inputs(&archive.with_extension("d"), &messages, &stage, &variables)?;
-        let libraries = fs::read_to_string(&libraries)
-            .map_err(|e| format!("{}: {e}", libraries.display()))?
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let libraries =
+            fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
         Ok((archive, libraries))
     }
 
@@ -268,15 +276,21 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<String, String> {
         let sources = local::rust::home(&self.directory, &self.inputs)?;
-        let mut folders = [
-            (Some(sources), ""),
+        let cache = cargo_home(&self.directory, variables);
+        let mut folders = vec![
             (Some(target_dir.to_owned()), "target"),
             (Some(rust.into()), "rust"),
-            (cargo_home(&self.directory, variables), "cargo"),
+            (
+                cache.as_ref().and_then(|dir| dir.canonicalize().ok()),
+                "cargo",
+            ),
+            (cache, "cargo"),
             (variables.get(OsStr::new("HOME")).map(PathBuf::from), "~"),
+            (Some(sources), ""),
         ];
-        // The last flag that fits wins, so put a folder after the one that holds it.
-        folders.sort();
+        // Rust uses the last match. Keep the source mapping last when the roots coincide.
+        folders.sort_by(|a, b| a.0.cmp(&b.0));
+        folders.dedup();
         let flags = folders.iter().filter_map(|(from, to)| {
             let from = from.as_ref()?.display();
             Some(format!("--remap-path-prefix={from}={to}"))
@@ -398,7 +412,10 @@ fn passes(name: &str) -> bool {
     name != "RUSTUP_TOOLCHAIN"
         && (names.contains(&name)
             || groups.iter().any(|group| name.starts_with(group))
-            || name.to_ascii_lowercase().ends_with("_proxy"))
+            || matches!(
+                name.to_ascii_lowercase().as_str(),
+                "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy"
+            ))
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.
@@ -442,7 +459,8 @@ fn isolate(
     object: &Path,
 ) -> Result<(), String> {
     let calls = ["call", "cancel", "close", "open"].map(|n| format!("_exact_module_{module}_{n}"));
-    let mut select = vec!["-exported_symbol", UNWINDER];
+    // The linker would otherwise add the absolute archive path to its debug map.
+    let mut select = vec!["-S", "-exported_symbol", UNWINDER];
     for call in &calls {
         select.extend(["-u", call, "-exported_symbol", call]);
     }
@@ -463,7 +481,7 @@ fn isolate(
 const UNWINDER: &str = "_rust_eh_personality";
 
 /// Apple's linker accepts three unwinders in one app, and C++ and Objective-C may need two. Make
-/// the one in this object weak, so the app keeps only the one in its own Rust core.
+/// this definition weak so the app and all its providers share one Rust unwinder.
 #[cfg(target_os = "macos")]
 fn yield_unwinder(object: &mut [u8]) -> Option<()> {
     const SYMBOLS: usize = 2;
@@ -471,6 +489,7 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
         let bytes = object.get(at..at + 4)?.try_into().ok()?;
         Some(u32::from_le_bytes(bytes) as usize)
     };
+    let unwinder = format!("{UNWINDER}\0");
     let mut command = 32;
     for _ in 0..word(object, 16)? {
         if word(object, command)? != SYMBOLS {
@@ -482,8 +501,7 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
         for symbol in (0..count?).map(|index| symbols + index * 16) {
             let name = names + word(object, symbol)?;
             let debugging = object.get(symbol + 4)? & 0xe0 != 0;
-            let end = name + UNWINDER.len();
-            if !debugging && object.get(name..=end)? == [UNWINDER.as_bytes(), b"\0"].concat() {
+            if !debugging && object.get(name..)?.starts_with(unwinder.as_bytes()) {
                 object[symbol + 6] |= 0x80;
                 return Some(());
             }

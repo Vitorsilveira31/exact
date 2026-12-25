@@ -889,8 +889,26 @@ impl Operations for Provider {
 }
 ```
 
-To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`. A
-dependency can name one of the app’s own crates by `path`. Keep that crate
+To use other crates, add a `Cargo.toml` to `rust/`, run
+`cargo generate-lockfile` there and check in the `Cargo.lock`. For a crate in
+the app’s `catalog` folder, the manifest can be as follows.
+
+```toml
+[package]
+name = "library"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+catalog = { path = "../../../catalog" }
+
+[workspace]
+```
+
+A dependency can name one of the app’s own crates by `path`. Keep that crate
 in a folder of its own, because a change to a file there requires a new
 [native release](#check-an-update). The build compiles the provider as a
 static library in one codegen unit, with the dependencies, features,
