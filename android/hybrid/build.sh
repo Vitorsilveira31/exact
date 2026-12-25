@@ -237,7 +237,7 @@ esac
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
 build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
-ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
+ndk=$(ls -d "$sdk"/ndk/[0-9]* | sort -V | tail -1)
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 

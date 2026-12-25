@@ -155,7 +155,7 @@ fn libraries_can_declare_a_styleable_of_the_same_name() {
     let side = r#"<attr name="side"><enum name="left" value="0"/></attr>"#;
     let second = format!(
         r#"<resources><color name="b">#fff</color><declare-styleable name="Bar">{side}<attr
-  name="hint"/><attr name="android:text" format="string"/><attr name="tint"/><eat-comment/></declare-styleable></resources>"#
+  name="hint"><!-- Shown first --></attr><attr name="android:text" format="string"/><attr name="tint"/><eat-comment/></declare-styleable></resources>"#
     );
     fs::write(file("aar_1_values.xml"), second).unwrap();
     // aapt2 reports a file that is not XML.

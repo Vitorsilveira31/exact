@@ -1050,3 +1050,41 @@ test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
         .unwrap()
         .success());
 }
+
+#[cfg(unix)]
+#[test]
+fn the_build_takes_the_newest_ndk_and_the_keep_rules_of_the_libraries() {
+    let script = include_str!("../build.sh");
+    let line = script.find("\nndk=$(").expect("NDK selection");
+    let ndk = script[line + 1..].lines().next().unwrap();
+    let start = script.find("        for rules in ").expect("keep rules");
+    let last = "\n        done\n";
+    let end = start + script[start..].find(last).unwrap() + last.len();
+    let rules = &script[start..end];
+    let tmp = tempfile::tempdir().unwrap();
+    let probe = format!(
+        r#"set -eu
+sdk="$PWD/Android sdk"
+mkdir -p "$sdk/ndk/27.1.12297006" "$sdk/ndk/28.2.13676358" "$sdk/ndk/9.0.1" "$sdk/ndk/unpacked"
+{ndk}
+test "$ndk" = "$sdk/ndk/28.2.13676358"
+
+nv_stage="$PWD/native views"
+mkdir -p "$nv_stage/src"
+set -- --release
+{rules}
+test "$*" = --release
+touch "$nv_stage/src/activities.pro" "$nv_stage/src/layouts.pro"
+{rules}
+test $# = 5
+test "$3" = "$nv_stage/src/activities.pro"
+test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap()
+        .success());
+}

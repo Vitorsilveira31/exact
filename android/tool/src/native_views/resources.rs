@@ -180,7 +180,8 @@ fn join_styleables(values: &Path) -> Result<()> {
                 let key = attribute.attribute("name").unwrap_or_default();
                 names.insert(key);
                 // Android defines the attributes that have its prefix, such as `android:text`.
-                let format = attribute.has_attribute("format") || attribute.has_children();
+                let format = attribute.has_attribute("format")
+                    || attribute.children().any(|child| child.is_element());
                 if format && !key.contains(':') {
                     formats += &files[*at].1[attribute.range()];
                 }
