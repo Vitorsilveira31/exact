@@ -1,0 +1,45 @@
+<title>Talk</title>
+<p id="last">Nothing heard</p>
+<a id="away" href="https://example.invalid/">Away</a>
+<script>
+  const say = text => parent.postMessage(text, "*");
+  const second = () => new Promise(done => setTimeout(done, 1100));
+  const heard = {
+    // Too long, not a text, and as long as it can be.
+    limits() {
+      say("é".repeat(2049));
+      say({ text: "an object" });
+      say("é".repeat(2048));
+    },
+    async burst() {
+      await second();
+      for (let at = 1; at <= 70; at++) say("burst " + at);
+      await second();
+      say("rested");
+    },
+    async leave() {
+      away.click();
+      open("https://example.invalid/");
+      const refused = new Promise(done => addEventListener("securitypolicyviolation", done));
+      fetch("https://example.invalid/").catch(() => 0);
+      const { effectiveDirective } = await refused;
+      const inner = document.body.appendChild(document.createElement("iframe")).contentWindow;
+      const calls = [window, inner].filter(w => w.RTCPeerConnection || w.webkitRTCPeerConnection);
+      say(`stayed: ${effectiveDirective} ${confirm("Sure?")} ${calls.length}`);
+    },
+    end() {
+      close();
+      close();
+      setInterval(() => {
+        say("after the end");
+        close();
+      }, 20);
+    },
+  };
+  addEventListener("message", ({ data, source }) => {
+    if (source === window) return;
+    last.textContent = "Heard " + data;
+    heard[data] ? heard[data]() : say("You said " + data);
+  });
+  say("ready");
+</script>

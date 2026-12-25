@@ -60,10 +60,11 @@ impl crate::Session {
                 continue;
             };
             let covered = u32::from(self.audio_covered(node)) * AUDIO_COVERED;
+            let heard = crate::player::flags(&self.engine, &self.snapshot, node);
             for word in [
                 node,
                 item.node.generation,
-                media.flags | covered,
+                media.flags | covered | heard,
                 audio.volume.to_bits(),
                 audio.rate.to_bits(),
                 src.len() as u32,

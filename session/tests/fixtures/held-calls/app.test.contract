@@ -1,0 +1,121 @@
+test "a search shows its skeleton":
+  answer source "search" with {"rows": []}
+  defer call "search"
+  type "query" "bread"
+  clock settle
+  expect tree has "search-skeleton"
+  clock data
+  clock +60000
+  expect tree has "search-skeleton"
+  release call "search"
+  expect tree missing "search-skeleton"
+  expect no failures
+
+test "fails at 17: a reply that nothing defers lands at once":
+  type "query" "bread"
+  clock settle
+  expect tree has "search-skeleton"
+
+test "the function's own reply waits, at launch too":
+  before data
+  defer call "search"
+  clock data
+  expect tree has "search-skeleton"
+  release call "search"
+  expect tree missing "search-skeleton"
+  expect text "also" == "x 1"
+
+test "a reply is the one that was ready, and a replaced read has none":
+  defer call "search"
+  answer source "search" with {"rows": ["first"]}
+  type "query" "a"
+  answer source "search" with {"rows": ["second"]}
+  type "query" "b"
+  answer source "search" with {"rows": ["third"]}
+  expect text "found" == ""
+  release call "search" times 1
+  expect text "found" == "second"
+
+test "a count releases the older of two reads":
+  defer call "search"
+  type "other" "y"
+  type "query" "a"
+  clock settle
+  expect tree has "other-skeleton"
+  expect tree has "search-skeleton"
+  release call "search" times 1
+  expect text "also" == "y 1"
+  expect tree has "search-skeleton"
+  type "other" "z"
+  expect tree has "other-skeleton"
+  release call "search"
+  expect text "found" == "a 1"
+  expect text "also" == "z 1"
+
+test "a held failure arrives when released":
+  fail call "store" as unavailable times 1
+  defer call "store"
+  tap "save"
+  expect tree missing "save-error"
+  release call "store"
+  expect tree has "save-error"
+
+test "only the named source waits":
+  defer call "store"
+  type "query" "a"
+  expect text "found" == "a 1"
+  tap "save"
+  expect sent store times == 1
+  expect disabled "save"
+  release call "store"
+  expect enabled "save"
+
+test "a send deferred both ways waits for both releases":
+  defer send saved
+  defer call "store"
+  tap "save"
+  release call "store" times 1
+  expect disabled "save"
+  release send saved
+  expect enabled "save"
+
+test "the send's release can come first":
+  defer send saved
+  defer call "store"
+  tap "save"
+  release send saved
+  expect disabled "save"
+  release call "store"
+  expect enabled "save"
+
+test "a deferral can hold its first reply in the last step":
+  defer call "store"
+  tap "save"
+
+test "a reload drops the deferral and its reply":
+  answer source "search" with {"rows": ["late"]}
+  defer call "search"
+  type "query" "a"
+  answer source "search" with {"rows": ["new"]}
+  reload
+  clock settle
+  expect tree missing "search-skeleton"
+  expect text "found" == "new"
+
+test "fails at 106: no deferral to release":
+  release call "search"
+
+test "fails at 109: a deferral held nothing":
+  defer call "store"
+  type "query" "a"
+  release call "store"
+
+test "fails at 116: fewer replies are held than released":
+  defer call "search"
+  type "query" "a"
+  release call "search" times 2
+
+test "fails at 121: a second deferral of one name":
+  defer call "search"
+  type "query" "a"
+  defer call "search"

@@ -122,11 +122,11 @@ pub enum Op {
         slot: String,
         defer: bool,
     },
-    /// Keep replies to matching HTTP requests pending.
-    TestDeferFetch(FetchSelector),
+    /// Keep matching replies pending.
+    TestDefer(ReplySelector),
     /// Deliver the oldest `times` replies the selector holds, or all and end its deferral.
-    TestReleaseFetch {
-        selector: FetchSelector,
+    TestRelease {
+        selector: ReplySelector,
         times: Option<u32>,
     },
     TestDismissBrowser,
@@ -494,8 +494,14 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// The URL prefix and optional method that name a deferral in an authored test.
-pub type FetchSelector = (String, Option<String>);
+/// The replies that a `defer fetch` or `defer call` in an authored test names.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ReplySelector {
+    /// The URL prefix and optional method of an HTTP request.
+    Fetch(String, Option<String>),
+    /// The name of an app source or package operation.
+    Call(String),
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TestSchedule {

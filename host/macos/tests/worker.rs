@@ -212,11 +212,14 @@ fn return_presses_links_the_default_only_for_a_marked_header() {
     let config = MacosAppConfig::defaults_for("Editor");
     let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
     let plain = editor.replace(r#" -exact-return-presses="default""#, "");
-    for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
+    let default = r#" -exact-return-presses="default""#;
+    let role = editor.replace(default, r#" -exact-button-role="confirm""#);
+    for (source, enabled) in [(editor, true), (&role, true), (&plain, false)] {
         let plan = contract::compile(source).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(selected.archive_plan.header_default, enabled);
+        assert_eq!(swift.contains("SwiftUI.framework"), enabled);
         assert!(!selected.return_presses && !selected.alert_default);
         assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
     }

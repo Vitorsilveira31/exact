@@ -453,6 +453,17 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"times\":{times}"));
             }
         }
+        Step::DeferCall { source, .. } => {
+            s.push_str("{\"op\":\"defer-call\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseCall { source, times, .. } => {
+            s.push_str("{\"op\":\"release-call\",\"source\":");
+            q(source, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");
             q(prefix, s);

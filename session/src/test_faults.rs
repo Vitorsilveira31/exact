@@ -7,7 +7,7 @@ use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
 use exact_js_value::Shape;
-use exact_session_api::FetchSelector;
+use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -256,7 +256,7 @@ pub(crate) struct Faults(Arc<Mutex<Table>>);
 /// session thread can hold or release an answer against its live capabilities.
 /// A key is a declared name. Each use of a component numbers its own slot, as in `saved#2`.
 #[derive(Default)]
-pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
+pub(crate) struct DeferredSends(BTreeMap<String, Held>);
 
 impl DeferredSends {
     pub fn defer(&mut self, slot: String) -> Result<(), String> {
@@ -269,12 +269,12 @@ impl DeferredSends {
         Ok(())
     }
 
-    pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
+    pub fn release(&mut self, slot: &str) -> Result<Held, String> {
         let why = || format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.");
         self.0.remove(slot).ok_or_else(why)
     }
 
-    pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
+    pub fn replies(&mut self, slot: &str) -> Option<&mut Held> {
         self.0.get_mut(slot.split('#').next()?)
     }
 
@@ -284,12 +284,8 @@ impl DeferredSends {
             .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
     }
 
-    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, mut retire: impl FnMut(Ticket, Reply)) {
-        for ready in self.0.values_mut() {
-            for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
-                retire(cap.ticket, reply);
-            }
-        }
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
+        retain_live(self.0.values_mut(), live, retire);
     }
 
     pub fn counts(&self) -> BTreeMap<String, usize> {
@@ -304,27 +300,59 @@ impl DeferredSends {
 /// Replies in the order they became ready.
 pub(crate) type Held = Vec<(CapabilityInfo, Reply)>;
 
-/// `prefix` and `method` as a test spells them after `defer fetch`.
-pub(crate) fn fetch_word((prefix, method): &FetchSelector) -> String {
+/// Hand the replies whose work is over to `retire`.
+fn retain_live<'a>(
+    held: impl Iterator<Item = &'a mut Held>,
+    live: &BTreeSet<Ticket>,
+    mut retire: impl FnMut(Ticket, Reply),
+) {
+    for ready in held {
+        for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
+            retire(cap.ticket, reply);
+        }
+    }
+}
+
+fn fetch_word(prefix: &str, method: &Option<String>) -> String {
     match method {
         Some(m) => format!("fetch {prefix:?} method {m}"),
         None => format!("fetch {prefix:?}"),
     }
 }
 
-/// HTTP replies that belong to one engine launch, held under the selector that took them.
-#[derive(Default)]
-pub(crate) struct DeferredFetches {
-    /// The flag is set once the deferral has held a reply.
-    rules: BTreeMap<FetchSelector, (bool, Held)>,
-    /// Selectors whose deferral took its first reply since `take_met`.
-    met: Vec<FetchSelector>,
+/// A selector as a test spells it after `defer`.
+pub(crate) fn selector_word(selector: &ReplySelector) -> String {
+    match selector {
+        ReplySelector::Fetch(prefix, method) => fetch_word(prefix, method),
+        ReplySelector::Call(name) => format!("call {name:?}"),
+    }
 }
 
-impl DeferredFetches {
-    pub fn defer(&mut self, selector: FetchSelector) -> Result<(), String> {
+/// How closely a selector fits. The longest prefix wins, then the one with a method.
+fn fit(selector: &ReplySelector, work: &Work<CapabilityInfo>) -> Option<(usize, bool)> {
+    let is_call = work.method == crate::state::CALL;
+    match selector {
+        ReplySelector::Fetch(prefix, method) => (!is_call
+            && work.url.starts_with(prefix)
+            && method.as_ref().is_none_or(|m| *m == work.method))
+        .then_some((prefix.len(), method.is_some())),
+        ReplySelector::Call(name) => (is_call && work.url == *name).then_some((0, false)),
+    }
+}
+
+/// Replies that belong to one engine launch, held under the selector that took them.
+#[derive(Default)]
+pub(crate) struct DeferredReplies {
+    /// The flag is set once the deferral has held a reply.
+    rules: BTreeMap<ReplySelector, (bool, Held)>,
+    /// Selectors whose deferral took its first reply since `take_met`.
+    met: Vec<ReplySelector>,
+}
+
+impl DeferredReplies {
+    pub fn defer(&mut self, selector: ReplySelector) -> Result<(), String> {
         if self.rules.contains_key(&selector) {
-            let word = fetch_word(&selector);
+            let word = selector_word(&selector);
             return Err(format!(
                 "Already deferring `{word}`. Use `release {word}` first."
             ));
@@ -333,27 +361,32 @@ impl DeferredFetches {
         Ok(())
     }
 
-    /// The replies of the longest matching prefix. A method wins at the same prefix.
-    pub fn matching(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Held> {
-        let (selector, (met, held)) = self
-            .rules
-            .iter_mut()
-            .filter(|((prefix, method), _)| {
-                work.url.starts_with(prefix) && method.as_ref().is_none_or(|m| *m == work.method)
-            })
-            .max_by_key(|((prefix, method), _)| (prefix.len(), method.is_some()))?;
+    /// Keep a reply that became ready, or give it back if no deferral names it.
+    pub fn hold(&mut self, work: &Work<CapabilityInfo>, reply: Reply) -> Result<(), Reply> {
+        let rules = self.rules.iter_mut();
+        let matching =
+            rules.filter_map(|(selector, rule)| Some((fit(selector, work)?, selector, rule)));
+        let Some((_, selector, (met, held))) = matching.max_by_key(|(fit, ..)| *fit) else {
+            return Err(reply);
+        };
         if !std::mem::replace(met, true) {
             self.met.push(selector.clone());
         }
-        Some(held)
+        held.push((work.capability.clone(), reply));
+        Ok(())
+    }
+
+    pub fn holds(&self, ticket: &Ticket) -> bool {
+        let mut held = self.rules.values().flat_map(|(_, held)| held);
+        held.any(|(cap, _)| cap.ticket == *ticket)
     }
 
     pub fn release(
         &mut self,
-        selector: &FetchSelector,
+        selector: &ReplySelector,
         times: Option<u32>,
     ) -> Result<Held, String> {
-        let word = fetch_word(selector);
+        let word = selector_word(selector);
         let missing = || format!("No deferral for `{word}`. Use `defer {word}` first.");
         let Some(times) = times else {
             return Ok(self.rules.remove(selector).ok_or_else(missing)?.1);
@@ -368,13 +401,11 @@ impl DeferredFetches {
         Ok(held.drain(..times as usize).collect())
     }
 
-    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>) {
-        for (_, held) in self.rules.values_mut() {
-            held.retain(|(cap, _)| live.contains(&cap.ticket));
-        }
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
+        retain_live(self.rules.values_mut().map(|(_, held)| held), live, retire);
     }
 
-    pub fn take_met(&mut self) -> Vec<FetchSelector> {
+    pub fn take_met(&mut self) -> Vec<ReplySelector> {
         std::mem::take(&mut self.met)
     }
 }
@@ -382,8 +413,9 @@ impl DeferredFetches {
 #[derive(Default)]
 pub(crate) struct Table {
     fetch: Prefixes,
-    /// Each `defer fetch` that has held no reply. A reload drops its rule and keeps this.
-    idle_defers: Vec<(FetchSelector, Span)>,
+    /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
+    /// keeps this.
+    idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
@@ -526,7 +558,7 @@ impl Table {
         let prefix = &assertion.prefix;
         let filter = &self.fetch.filters(prefix)[&assertion.method];
         let actual = filter.releases;
-        let target = || fetch_word(&(prefix.clone(), assertion.method.clone()));
+        let target = || fetch_word(prefix, &assertion.method);
         match &assertion.check {
             FetchCheck::Times(n) if actual != u64::from(*n) => {
                 let why = if actual < u64::from(*n) { &*unsent } else { "" };
@@ -701,11 +733,11 @@ impl Table {
         true
     }
 
-    pub fn defers(&mut self, selector: FetchSelector, span: Span) {
+    pub fn defers(&mut self, selector: ReplySelector, span: Span) {
         self.idle_defers.push((selector, span));
     }
 
-    pub fn held_fetches(&mut self, met: Vec<FetchSelector>) {
+    pub fn held_replies(&mut self, met: Vec<ReplySelector>) {
         for selector in met {
             // An earlier deferral with this selector has ended.
             let latest = self.idle_defers.iter().rposition(|(s, _)| *s == selector);
@@ -817,11 +849,12 @@ impl Table {
         let fetches = filters.filter_map(|filter| filter.rule.as_ref());
         let rules = fetches.chain(self.calls.values());
         let idle = self.idle_defers.iter().map(|(selector, span)| {
-            let word = fetch_word(selector);
-            let why = format!(
-                "line {}: `defer {word}` held no reply. Check its prefix and method, and put it before the request. For a request made at launch, start the test with `before data`.",
-                span.line
-            );
+            let word = selector_word(selector);
+            let fix = match selector {
+                ReplySelector::Fetch(..) => "Check its prefix and method, and put it before the request. For a request made at launch, start the test with `before data`.",
+                ReplySelector::Call(_) => "Put it before the step that makes the call. A call that app.ts makes itself is not held.",
+            };
+            let why = format!("line {}: `defer {word}` held no reply. {fix}", span.line);
             (*span, why)
         });
         let mut out: Vec<_> = rules.filter_map(Armed::unmet).chain(idle).collect();

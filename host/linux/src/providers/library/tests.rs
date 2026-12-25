@@ -197,17 +197,22 @@ component App:
 #[ignore = "hourly: builds a module's library with Cargo"]
 fn a_rust_provider_answers_from_its_own_library() {
     let dir = tempfile::tempdir().unwrap();
-    let app = &dir.path().canonicalize().unwrap();
+    let app = dir.path();
     for (name, text) in APP {
         let path = app.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let schema = local::load(app, "local/meter-log", Target::Linux).unwrap();
-    let library = desktop::Library::select(&schema, Target::Linux, "digest");
+    let (host, extension) = match consts::OS {
+        "windows" => (Target::Windows, "dll"),
+        _ => (Target::Linux, "so"),
+    };
+    let schema = local::load(app, "local/meter-log", host).unwrap();
+    let library = desktop::Library::select(&schema, host, "digest");
     let library = library.unwrap().unwrap();
     let system = match consts::OS {
         "macos" => "apple-darwin",
+        "windows" => "pc-windows-msvc",
         _ => "unknown-linux-gnu",
     };
     let triple = format!("{}-{system}", consts::ARCH);
@@ -215,7 +220,7 @@ fn a_rust_provider_answers_from_its_own_library() {
     build().unwrap();
 
     let path = app.join(library.file());
-    assert!(path.ends_with("exact_module_meter_log.so"));
+    assert!(path.ends_with(format!("exact_module_meter_log.{extension}")));
     let refusal = |path: &Path, build| {
         let mut service = Library::new(path.into(), build);
         service.invoke(&context(None), "read", &Fields::new())
@@ -232,7 +237,7 @@ fn a_rust_provider_answers_from_its_own_library() {
     let package = Package::linked(&schema, move || Box::new(Library::new(path, number)));
     let packages = vec![package.unwrap()];
     let grants = SessionGrants::default();
-    let calls = Services::start(&plan, packages, grants, Some(app), Target::Linux);
+    let calls = Services::start(&plan, packages, grants, Some(app), host);
     let mut host = crate::Host::boot(plan, "/", calls.unwrap(), (), (480, 360)).unwrap();
     let (wake, ready) = mpsc::channel();
     host.wake_with(Box::new(move || {
@@ -244,7 +249,10 @@ fn a_rust_provider_answers_from_its_own_library() {
         ready.recv_timeout(LIMIT).unwrap();
         host.settle().unwrap();
         host.frame().unwrap();
-        let expected = format!("SHELF {count} {}", app.join("modules/meter-log").display());
+        let expected = format!(
+            "SHELF {count} {}",
+            app.join("modules").join("meter-log").display()
+        );
         assert_eq!(host.text("text"), Some(expected));
     }
 

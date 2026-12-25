@@ -744,6 +744,48 @@ fn a_refused_publication_leaves_the_host_numbers() {
     println!("equal after {}: {outcome}", row.name);
 }
 
+/// The next publication creates the box that a refused one did not, and its corner follows.
+#[test]
+fn a_refused_publication_keeps_the_corners_that_follow() {
+    let plan = contract::compile(
+        r#"component App
+  state outer = 24
+  state more = false
+  action add
+    more = true
+  action sharpen
+    outer = 20
+  view
+    column
+      view border-radius=outer padding=8 background-color="white"
+        view height=100 border-radius="-exact-concentric" background-color="red" testId="first"
+        if more
+          view height=100 border-radius="-exact-concentric" background-color="red" testId="second"
+      button "Add" press=add testId="add"
+      button "Sharpen" press=sharpen testId="sharpen"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    for op in [Op::Open("/"), Op::Present, Op::Press("add")] {
+        host.apply(&op);
+    }
+    host.engine.view.scene.refuse = true;
+    assert!(host.apply(&Op::Take).starts_with("Err"));
+    host.engine.view.scene.refuse = false;
+    for op in [Op::Press("sharpen"), Op::Present] {
+        let outcome = host.apply(&op);
+        assert!(!outcome.contains("Err"), "{op:?}: {outcome}");
+    }
+    let mut corners = |id| {
+        let node = host.node(id);
+        let (paint, _) = host.scene.row::<exact_scene::Paint>(node).unwrap();
+        [paint.top_left_x, paint.bottom_left_x]
+    };
+    assert_eq!(corners("first"), [12., 0.]);
+    assert_eq!(corners("second"), [0., 12.]);
+}
+
 /// Keep only property bindings, apart from the platform appearance the compiler adds.
 #[cfg(exact_native)]
 fn props_only(mut plan: Plan) -> Plan {

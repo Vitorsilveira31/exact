@@ -294,7 +294,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ScrollFollowEnd | P::ScrollStart => {
-            Inert("a virtualized list's window reads it, and admission refuses it on other lists")
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
         }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
@@ -309,7 +309,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus |
+        P::AccessibilityDefaultFocus | P::ButtonRole |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }

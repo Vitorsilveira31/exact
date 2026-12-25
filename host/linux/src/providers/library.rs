@@ -142,6 +142,7 @@ unsafe extern "C" fn reply(owner: *mut c_void, answered: bool, text: Text) {
 }
 
 /// Load the library at `path`, which has a folder, so the system searches no other.
+#[cfg(unix)]
 fn entry(path: &Path) -> Result<Entry, String> {
     use std::ffi::{c_char, c_int, CString};
     unsafe extern "C" {
@@ -165,6 +166,36 @@ fn entry(path: &Path) -> Result<Entry, String> {
                 true => "the system gave no reason".into(),
                 false => CStr::from_ptr(reason).to_string_lossy().into(),
             });
+        }
+        Ok(std::mem::transmute::<*mut c_void, Entry>(entry))
+    }
+}
+
+/// Load the library at `path`, which is absolute. Windows looks for what the library itself needs
+/// among its own DLLs alone.
+#[cfg(windows)]
+fn entry(path: &Path) -> Result<Entry, String> {
+    use std::{ffi::c_char, io::Error, os::windows::ffi::OsStrExt};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryExW(file: *const u16, reserved: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `ENTRY` has this type in every library that the build makes.
+    unsafe {
+        let library = LoadLibraryExW(
+            file.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        let entry = match library.is_null() {
+            true => library,
+            false => GetProcAddress(library, ENTRY.as_ptr()),
+        };
+        if entry.is_null() {
+            return Err(Error::last_os_error().to_string());
         }
         Ok(std::mem::transmute::<*mut c_void, Entry>(entry))
     }

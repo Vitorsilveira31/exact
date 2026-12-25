@@ -472,6 +472,23 @@ component App:
     column width=120 padding=8:
       text "Hello"
 ---
+== lower-unheard-failure
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+---
 == lower-width-padding
 component App:
   view:

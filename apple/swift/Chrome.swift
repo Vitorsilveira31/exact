@@ -636,9 +636,14 @@ extension SessionView {
         if #available(iOS 26, *) { barButton.hidesSharedBackground = true }
         if !item.spec.isEmpty { barButton.accessibilityLabel = item.spec }
       } else {
-        barButton = ProjectedBarButton()
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
         let image = symbolImage(symbol, points: 22)
+        let role = barRole(item.flags)
+        // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
+        let system = image == nil && title.isEmpty ? role?.item : nil
+        barButton =
+          system.map { ProjectedBarButton(barButtonSystemItem: $0, target: nil, action: nil) }
+          ?? ProjectedBarButton()
         barButton.menu = barMenu(self, id, barButton)
         if barButton.menu == nil {
           barButton.primaryAction = UIAction { [weak self, weak barButton] _ in
@@ -650,13 +655,15 @@ extension SessionView {
           }
         }
         barButton.toolbarGroup = item.group
-        barButton.title = image == nil ? title : nil
-        barButton.image = image
+        if system == nil {
+          barButton.title = image == nil ? title : nil
+          barButton.image = image
+        }
         barButton.isEnabled = (item.flags & (1 << 1)) == 0
-        let a11yLabel = !label.isEmpty ? label : title
+        let a11yLabel = !label.isEmpty ? label : !title.isEmpty ? title : role?.word ?? ""
         if !a11yLabel.isEmpty {
           // UIKit reads the item's title when it moves an icon into the overflow menu.
-          if image != nil || title.isEmpty { barButton.title = a11yLabel }
+          if system == nil, image != nil || title.isEmpty { barButton.title = a11yLabel }
           barButton.accessibilityLabel = a11yLabel
         }
         barButton.applyFace(id, in: s, host: self)

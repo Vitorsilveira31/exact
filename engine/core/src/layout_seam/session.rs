@@ -1361,6 +1361,9 @@ impl Turn<'_> {
             )
         })
     }
+    pub fn is_text(&self, id: SlotId) -> bool {
+        self.session.layout.is_text_paragraph(id)
+    }
     pub fn layout_parent(&self, id: SlotId) -> Option<SlotId> {
         self.session.layout.row(id).ok().and_then(|r| r.parent)
     }

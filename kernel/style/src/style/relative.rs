@@ -54,6 +54,10 @@ pub enum Unit {
     /// The distance between the boxes of a `column` or a `row` that SwiftUI's stacks give
     /// ([`crate::spacing`]). Only a gap is one, and layout decides it by the boxes.
     System,
+    /// The radius that keeps a corner concentric with the box around it
+    /// (`-exact-concentric`), at least the row's number of pixels. Only a corner is one, and
+    /// the engine decides it by the boxes. Without them it is the least radius.
+    Concentric,
     /// A length ramp's length at the root font size, by its index in
     /// [`crate::LENGTH_RAMPS`] (LLP 1137): a platform metric that grows with
     /// the text size as a text style does.
@@ -93,6 +97,7 @@ impl Unit {
             Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
             Unit::System => crate::spacing::BETWEEN_BOXES,
+            Unit::Concentric => 1.0,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
@@ -277,6 +282,7 @@ impl Relative {
                 Unit::TextStyle(id) => out.extend_from_slice(&[2, *id]),
                 Unit::Hairline => out.push(3),
                 Unit::System => out.push(8),
+                Unit::Concentric => out.push(9),
                 Unit::Ramp(id) => out.extend_from_slice(&[4, *id]),
                 Unit::TextStyleAtMost(id) => out.extend_from_slice(&[5, *id]),
             }
@@ -333,6 +339,9 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     if is_system(text) {
         return Some((Unit::System, 1.0));
     }
+    if let Some(least) = concentric(text) {
+        return Some((Unit::Concentric, least));
+    }
     let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
     if let Some(crate::Dimension::Viewport(unit, n)) = super::viewport::parse(t) {
         return Some((Unit::Viewport(unit), n));
@@ -369,6 +378,31 @@ fn text_style_at_most(text: &str) -> Option<(Unit, f32)> {
     (px.is_finite() && px > 0.0).then_some((Unit::TextStyleAtMost(style), px))
 }
 
+const CORNERS: [StyleId; 4] = [
+    StyleId::BorderRadiusTopLeft,
+    StyleId::BorderRadiusTopRight,
+    StyleId::BorderRadiusBottomRight,
+    StyleId::BorderRadiusBottomLeft,
+];
+
+/// The least radius of `-exact-concentric`: zero, or the length of
+/// `max(<px length>, -exact-concentric)`, in either order.
+pub fn concentric(text: &str) -> Option<f32> {
+    let is_name = |s: &str| s.trim().eq_ignore_ascii_case("-exact-concentric");
+    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    if is_name(t) {
+        return Some(0.0);
+    }
+    t.get(..4).filter(|h| h.eq_ignore_ascii_case("max("))?;
+    let (a, b) = t[4..].strip_suffix(')')?.split_once(',')?;
+    let least = match (is_name(a), is_name(b)) {
+        (false, true) => a,
+        (true, false) => b,
+        _ => return None,
+    };
+    super::parse_pixel_length(least.trim()).filter(|n| n.is_finite() && *n >= 0.0)
+}
+
 /// The row's relative length when `value` is one, refused when the row
 /// admits no length or no negative one.
 #[doc(hidden)]
@@ -389,6 +423,12 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>, StyleV
         return Err(StyleValueError::WrongKind {
             style: id,
             expected: "a length: `-exact-system` is a `gap` or a `padding`",
+        });
+    }
+    if unit == Unit::Concentric && !CORNERS.contains(&id) {
+        return Err(StyleValueError::WrongKind {
+            style: id,
+            expected: "a length: `-exact-concentric` is a `border-radius`",
         });
     }
     if matches!(unit, Unit::Hairline | Unit::Ramp(_))
@@ -499,6 +539,7 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
         if (dashed
             && (text_style(text).is_some() || named_length(text).is_some() || is_system(text)))
             || text_style_at_most(text).is_some()
+            || concentric(text).is_some()
         {
             let relative = of(id, value)?;
             let converted = relative.as_ref().map(|r| provisional(id, r));
@@ -1057,5 +1098,53 @@ mod tests {
         assert!(s
             .set_dynamic(StyleId::Width, &StyleValue::Text("none".into()))
             .is_err());
+    }
+
+    #[test]
+    fn a_concentric_corner_has_a_least_radius() {
+        use crate::wire::codec::{Reader, Writer};
+        let id = StyleId::BorderRadiusTopLeft;
+        for (text, least) in [
+            ("-exact-concentric", 0.0),
+            (" -Exact-Concentric ", 0.0),
+            ("max(24px, -exact-concentric)", 24.0),
+            ("MAX( -exact-concentric , 2.5px )", 2.5),
+        ] {
+            let mut style = StyleProps::default();
+            style
+                .set_dynamic(id, &StyleValue::Text(text.into()))
+                .unwrap();
+            assert_eq!(
+                style.relative.get(id),
+                Some((Unit::Concentric, least)),
+                "{text}"
+            );
+            assert_eq!(
+                style.border_radius_top_left,
+                crate::Dimension::Points(least)
+            );
+            let mut bytes = Writer::new();
+            style.encode_patch(&mut bytes);
+            wire::encode(&style.relative, &mut bytes);
+            let mut bytes = Reader::new(bytes.as_slice());
+            let mut read = StyleProps::decode_patch(&mut bytes).unwrap();
+            wire::decode(&mut read, &mut bytes).unwrap();
+            assert_eq!(read, style, "{text}");
+        }
+        for text in [
+            "max(-exact-concentric)",
+            "max(-exact-concentric, -exact-concentric)",
+            "max(1px, 2px, -exact-concentric)",
+            "max(-1px, -exact-concentric)",
+            "max(1em, -exact-concentric)",
+            "max(1px, -exact-concentric",
+            "min(1px, -exact-concentric)",
+        ] {
+            assert_eq!(concentric(text), None, "{text}");
+        }
+        for id in [StyleId::Width, StyleId::PaddingLeft, StyleId::FontSize] {
+            let error = of(id, &StyleValue::Text("-exact-concentric".into()));
+            assert!(error.is_err(), "{id:?}");
+        }
     }
 }

@@ -652,6 +652,10 @@ grow = [
   [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
   [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
+  [68, "A sideways scroll, such as a chart whose newest week comes last, opens at its trailing edge before the first frame; the code is only in pages that ask for it."],
+  [107, "Pages with buttons or changing texts in a loop over fixed values and with changing symbols publish and work, and the symbols in a virtualized list stay when it scrolls."],
+  [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
+  [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
 ]
 
 [[piece]]
@@ -871,6 +875,9 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
+  [1, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
+  [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -1028,6 +1035,7 @@ grow = [
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -2183,6 +2191,7 @@ grow = [
   [21, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
+  [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
 ]
 
 [[piece]]
@@ -3206,6 +3215,17 @@ grow = [
   [8, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
+  [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
+  [20, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
+  [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
+  [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
@@ -4494,6 +4514,9 @@ grow = [
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
+  [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
+  [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
+  [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
@@ -4516,6 +4539,9 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
+grow = [
+  [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+]
 
 [[piece]]
 path = "android"
@@ -4668,6 +4694,9 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [68, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
@@ -4731,6 +4760,9 @@ grow = [
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
+  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
@@ -5030,7 +5062,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1289
+ceiling = 1292
 
 [[piece]]
 path = "host/windows/app"
@@ -5233,6 +5265,7 @@ grow = [
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
+  [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
 ]
 
 [[piece]]
@@ -5566,6 +5599,11 @@ grow = [
   [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
+  [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
+  [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
@@ -5665,6 +5703,9 @@ grow = [
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -6206,6 +6247,11 @@ grow = [
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
+  [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [1, "An app whose only native need is a scroll that opens at its end links the scroll position code."],
+  [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
+  [139, "A Mac app shows an empty date as empty, a choice of symbols as one segmented control, and AppKit's refresh control on macOS 27."],
 ]
 
 [[piece]]

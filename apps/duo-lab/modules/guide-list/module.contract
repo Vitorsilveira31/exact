@@ -8,3 +8,7 @@ module:
     event picked(value: boolean)
   view guide-search:
     prop prompt: string
+  view guide-query:
+    prop prompt: string
+    prop text: string
+    event typed(value: string)

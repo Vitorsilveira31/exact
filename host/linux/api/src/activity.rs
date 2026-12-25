@@ -58,6 +58,7 @@ pub struct Local {
     pub dev: bool,
     pub images: super::Images,
     pub name: String,
+    pub hint_delays: super::hints::Delays,
     pub plan: Plan,
     pub placements: Vec<Placement>,
     pub installed: Option<delivery::Identity>,
@@ -706,6 +707,7 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         page,
         installed,
         name: app.name,
+        hint_delays: app.hint_delays,
         plan,
         placements,
     })

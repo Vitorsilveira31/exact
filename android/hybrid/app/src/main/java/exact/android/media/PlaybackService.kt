@@ -25,6 +25,7 @@ private const val SHOWN_PICTURE = "exact.picture"
 
 /** One transport for the videos and sounds of a scene. Callbacks from a retired session cannot control a new player. */
 internal open class StoryHost {
+    var reports: PlayerReports? = null
     private var owner: MediaPlayer? = null
     private var session: MediaSession? = null
     private var abandon: (() -> Unit)? = null

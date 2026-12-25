@@ -1,0 +1,52 @@
+component App:
+  state page = "pending"
+  state pane = "pending"
+  state reports = 0
+  state wide = false
+  state tab = "Today"
+  state label = 0
+  state shortLabel = 0
+  state story = 0
+  state other = 0
+  state folded = true
+  state folds = "none"
+  action paged(width: number, height: number):
+    page = `${width}`
+  action sized(width: number, height: number, rect: DOMRectReadOnly):
+    pane = `${width}x${height} at ${rect.left}`
+    reports = reports + 1
+  action labelled(width: number, height: number):
+    if shortLabel == 0:
+      shortLabel = width
+    label = width
+  action told(width: number, height: number):
+    story = height
+  action unfolded(width: number, height: number):
+    folds = `${folds} ${width}`
+  action unfold:
+    folded = !folded
+  action widen:
+    wide = !wide
+  action rename:
+    tab = "Every day of the week"
+  action touch:
+    other = other + 1
+  view:
+    column width="100%" padding-top=80 resize=paged:
+      column width=(wide ? 220 : 120) height=60 box-sizing="border-box" padding=8 border-width=2 border-style="solid" border-color="black" resize=sized:
+        text "Pane"
+      text tab align-self="flex-start" resize=labelled
+      column width=200 height=40 overflow="hidden":
+        text "A story of several lines that does not fit into the forty points that its box leaves for it." flex-shrink=0 resize=told
+      if story > 40:
+        text "Read more"
+      view display=(folded ? "none" : "flex") width=70 height=4 resize=unfolded
+      text `Page ${page}`
+      text `Pane ${pane}, ${reports} reports`
+      text (label > shortLabel ? "Label grew" : label > 0 ? "Label measured" : "Label pending")
+      text `Other ${other}`
+      text `Folds ${folds}`
+      button "Widen" press=widen
+      button "Rename" press=rename
+      button "Touch" press=touch
+      button "Fold" press=unfold

@@ -5,7 +5,25 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_native, exact_geometry_observers))]
+#[path = "session/sizes.rs"]
+mod sizes;
 mod wire;
+
+#[cfg(not(all(exact_native, exact_geometry_observers)))]
+#[test]
+fn a_host_without_the_size_reports_refuses_a_listener() {
+    let source = "component App:\n  state w = 0\n  action sized(width: number, height: number):\n    w = width\n  view:\n    view height=4 resize=sized\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let booted = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure);
+    let refusal = booted.err().expect("nothing would report the size");
+    assert!(refusal.contains("exact_geometry_observers"), "{refusal}");
+}
 
 const LIST_APP: &str = r##"
 type Row = {

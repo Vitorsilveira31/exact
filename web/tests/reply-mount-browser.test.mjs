@@ -9,7 +9,7 @@ import {documentFor} from './routes-publication.mjs';
 import {seed} from './sources-seeds.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const complete = 'const complete=deliver;';
+const complete = /const complete=((?:\$\.)?deliver);/;
 const declaration = 'function deliver(capability,reply){';
 const probe = (shared) => `
 const trace=window.replyTrace, connected=Object.getOwnPropertyDescriptor(Node.prototype,'isConnected').get;
@@ -24,7 +24,7 @@ Object.assign(trace,{
     dom:r.innerHTML,
   })
 });
-${shared ? 'const deliverReply=deliver;function complete(capability,reply){' : declaration}
+${shared ? `const deliverReply=${shared};function complete(capability,reply){` : declaration}
   const forced=!!book.get(capability)?.forced, before=reads, result=deliverReply(capability,reply);
   trace.answers.push({ticket:capability.ticket,kind:reply.kind||'Response',status:reply.status??null,forced,result,reads:reads-before});
   return result;
@@ -63,7 +63,8 @@ async function within(read, message) {
 function instrumentation(text, active) {
   // The shared library owns the guard. Its caller owns the mount and ticket book.
   if (!text.includes(declaration)) {
-    if (text.includes(complete)) return seed(text, complete, probe(true));
+    const [caller, deliver] = text.match(complete) ?? [];
+    if (caller) return seed(text, caller, probe(deliver));
     // Check the published digest before pinning the browser to the instrumented bytes.
     return text.replace(/"\/regions\/([\w-]{43})\.js":"sha256-\1"/g, (pin, digest) => {
       const module = readFileSync(join(active.site, 'regions', digest + '.js'), 'utf8');
@@ -79,7 +80,7 @@ function instrumentation(text, active) {
   active.guard = guard;
   const check = active.mistake === 'twice' ? `void ${read};${guard}` : active.mistake ?? guard;
   text = seed(text, guard, check);
-  return shared ? text : seed(text, declaration, probe(false));
+  return shared ? text : seed(text, declaration, probe());
 }
 
 test('every reply printer refuses a detached mount in release and development', async () => {

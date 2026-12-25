@@ -11,7 +11,7 @@ component App:
   action next:
     nav = push(nav, "/detail")
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           header:
@@ -237,7 +237,7 @@ component App:
   action save:
     saved = aimed
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           for item in ["Lake", "City"] key=item:
@@ -335,7 +335,7 @@ component App:
   action next:
     nav = push(nav, "/detail")
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           header:
@@ -677,7 +677,7 @@ component App:
   action flip:
     fixed = !fixed
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           button "Flip" press=flip testId="flip"

@@ -176,12 +176,25 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
+    if map.is_none() && exact_core_plan::button_role(plan) {
+        if let Some(error) = button_role_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if map.is_none() && exact_core_plan::default_focus(plan) {
         if let Some(error) = default_focus_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
     check_target(plan, target, map.map(|m| m.parts().1), input)
+}
+
+pub(crate) fn button_role_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` has no system toolbar buttons. Remove `-exact-button-role` and give the button a title, or use the role in an iOS or macOS entry."),
+    }.into())
 }
 
 pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -193,11 +206,11 @@ pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileE
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (target != "linux" && local::routed_reminders(plan)).then(|| {
+    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
         name_error(
             "contract-module-target-unsupported",
             format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
             ),
             Span::default(),
         )

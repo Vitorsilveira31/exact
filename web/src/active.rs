@@ -103,8 +103,8 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
 }
 
-/// A page that would otherwise use direct assignments needs a turn when
-/// a binding has no direct writer or an action exceeds the scalar emitter.
+/// A page that would otherwise use direct assignments needs a turn when a binding has no direct
+/// writer, a loop repeats an active site or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
     *plan.facts.scalar_fallback.get_or_init(|| {
         if plan.handlers.is_empty()
@@ -122,7 +122,11 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             return crate::bindings::changing_props(plan)
                 .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
                 || crate::regions::emitted_handlers(plan)
-                    .any(|id| probe.handler(plan, id).is_err());
+                    .any(|id| probe.handler(plan, id).is_err())
+                || plan.view_nodes().any(|(_, node)| {
+                    crate::regions::emitted_node(plan, &node)
+                        && crate::admission::repeats_active(plan, &node)
+                });
         }
         // A sibling can have a scalar action but a label only turns can update.
         let mut census = crate::census::Census::default();
@@ -130,9 +134,9 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             .filter(|(_, node)| {
                 node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
             })
-            .any(|(site, _)| {
+            .any(|(site, node)| {
                 probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
-                !census.refusals.is_empty()
+                !census.refusals.is_empty() || crate::admission::repeats_active(plan, &node)
             })
     })
 }
@@ -278,6 +282,11 @@ impl Active {
             return Ok(None);
         }
         let prop = prop.ok_or("active binding needs the script with turns")?;
+        reject_if(
+            prop == PropId::ImageSource
+                && crate::projection::props::artwork::reaches(plan, binding.expr),
+            "a changing symbol needs the script with turns",
+        )?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }

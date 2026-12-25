@@ -28,6 +28,43 @@ import UIKit
       private(set) var animatedReveal = CGRect.null
     #endif
 
+    // UIKit clears a bar only along an axis that can scroll. Let a page shorter than its
+    // port bounce.
+    fileprivate var clearsBar = false {
+      didSet { alwaysBounceVertical = keyboardDismissMode != .none || refreshControl != nil }
+    }
+
+    override var alwaysBounceVertical: Bool {
+      get { super.alwaysBounceVertical }
+      set { super.alwaysBounceVertical = newValue || clearsBar }
+    }
+
+    override var contentSize: CGSize {
+      didSet { clearBar() }
+    }
+
+    override func safeAreaInsetsDidChange() {
+      super.safeAreaInsetsDidChange()
+      // UIKit moves the page by the new inset after this call.
+      clearBar(settle: false)
+    }
+
+    fileprivate func clearBar(settle: Bool = true) {
+      guard let host = insetOwner, host.scrollInsets.cover || clearsBar else { return }
+      // Leave a strip that the bar mostly covers. A row of cards and a pager with one page
+      // are as tall as their port, so leave an exact fit too.
+      let clears =
+        host.scrollInsets.cover && contentInsetAdjustmentBehavior == .automatic
+        && !usesScrollTerms(host) && safeAreaInsets.top > 0
+        && safeAreaInsets.top < bounds.height / 2 && contentSize.width <= bounds.width
+        && abs(contentSize.height - bounds.height) > halfPixel
+      guard clears != clearsBar else { return }
+      // UIKit clamps a page that fits its port but not the space below the bar.
+      let atTop = contentOffset.y <= -adjustedContentInset.top
+      clearsBar = clears
+      if settle, atTop, canRestoreReader { contentOffset.y = -adjustedContentInset.top }
+    }
+
     // During a fold UITextField can still request its old width. UIKit
     // will animate past the document edge even after the new frame fits.
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
@@ -69,6 +106,7 @@ import UIKit
           stripReader?.expected == 0 && stripInsets == .zero
           && bounds.width >= contentSize.width && newValue.width < bounds.width
         super.frame = newValue
+        clearBar()
         if fitted, canRestoreAutomatic, contentOffset.y > -adjustedContentInset.top,
           abs(bounds.maxY - contentSize.height - adjustedContentInset.bottom) <= 0.5
         {
@@ -459,6 +497,7 @@ import UIKit
       port?.stripReader = nil
       let old = scrollInsets.remove(id)
       guard !keepingDisplay, let scroll = view as? UIScrollView else { return }
+      port?.clearsBar = false
       if let port, port.stripInsets != .zero { port.extendStrip(.zero) }
       if let old { ViewportScrollInsets.Contribution().replace(old, on: scroll) }
       if let policy = old?.policy {
@@ -953,9 +992,7 @@ import UIKit
       }
       var affected = Set(scrollInsets.mounted.keys)
       if cover != scrollInsets.cover {
-        for (route, ids) in scrollInsets.scrolls where !hasScrollInsetBar(route) {
-          affected.formUnion(ids)
-        }
+        affected.formUnion(scrollInsets.routes.keys)
       }
       for route in barChanges where cover || scrollInsets.cover {
         if let ids = scrollInsets.scrolls[route] { affected.formUnion(ids) }
@@ -991,6 +1028,7 @@ import UIKit
       _ saved: ViewportScrollInsets.Position?,
       _ authored: UIScrollView.ContentInsetAdjustmentBehavior? = nil, _ changed: Bool = false
     ) -> ViewportScrollInsets.Position? {
+      defer { (scroll as? ViewportScroll)?.clearBar() }
       let cover = scrollInsets.cover
       let never = cover && !hasScrollInsetBar(route)
       let policy = authored ?? (never ? .never : .automatic)

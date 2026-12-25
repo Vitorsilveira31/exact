@@ -453,6 +453,22 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Keep replies to calls of an app source or package operation pending until `release call`.
+    DeferCall {
+        /// The declared name.
+        source: String,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that `defer call` holds under this name, in readiness order.
+    ReleaseCall {
+        /// The declared name.
+        source: String,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
     /// `pass fetch "…"`: the prefix stops failing (LLP 1103).
     PassFetch {
         /// The prefix a `fail fetch` armed.

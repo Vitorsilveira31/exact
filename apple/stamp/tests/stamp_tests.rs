@@ -1378,7 +1378,7 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
 }
 
 #[test]
-fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
+fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
@@ -1386,12 +1386,18 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        for (binding, observed) in [("", false), ("intersect=seen", true)] {
+        for (binding, observed) in [
+            ("", false),
+            ("intersect=seen", true),
+            ("resize=sized", true),
+        ] {
             let source = format!(
                 r#"component App:
   state visible = false
   action seen(e: IntersectionObserverEntry):
     visible = e.isIntersecting
+  action sized(width: number, height: number):
+    visible = width > 0
   view:
     column height=40 {binding}:
       text "Row"
@@ -1404,7 +1410,7 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "intersect_unlinked"),
+                    .any(|r| r.kind == "geometry_unlinked"),
                 observed
             );
         }

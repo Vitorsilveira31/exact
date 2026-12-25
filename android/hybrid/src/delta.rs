@@ -1190,6 +1190,7 @@ impl Session {
             &self.snapshot,
             &node_entries,
             &mut self.live_videos,
+            |id| crate::player::flags(&self.engine, &self.snapshot, id),
         );
         #[cfg(all(exact_native, exact_audio))]
         self.encode_audio_tail(&mut buf, whole);

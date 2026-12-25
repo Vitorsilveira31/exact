@@ -80,7 +80,8 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    let options = Options::collection(commands, &plan, dev);
+    let mut options = Options::collection(commands, &plan, dev);
+    options.hint_delays = app.hint_delays;
     let callback = arg.filter(|_| !dev);
     let system = installed(&app.id) == path;
     if !system && callback.is_some() {

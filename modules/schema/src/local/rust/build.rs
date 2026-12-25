@@ -42,7 +42,7 @@ pub struct Library<'a> {
 impl Provider {
     pub fn new(directory: PathBuf, inputs: BTreeSet<PathBuf>) -> Result<Self, String> {
         // Two apps can have the same relative path, and the cache key comes from it.
-        let whole = directory.canonicalize();
+        let whole = dunce::canonicalize(&directory);
         let directory = whole.map_err(|e| format!("{}: {e}", directory.display()))?;
         Ok(Self { directory, inputs })
     }
@@ -62,9 +62,9 @@ impl Provider {
         let name = format!("exact_{}", self.package().replace('-', "_"));
         let (stage, target) = (library.stage, library.target);
         fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-        let stage = stage.canonicalize().map_err(|e| e.to_string())?;
+        let stage = dunce::canonicalize(stage).map_err(|e| e.to_string())?;
         let source = self.directory.join("lib.rs");
-        let source = source.canonicalize().map_err(|e| e.to_string())?;
+        let source = dunce::canonicalize(source).map_err(|e| e.to_string())?;
         let quoted = format!("{:?}", source.display().to_string());
         keep(
             &stage.join("Cargo.toml"),
@@ -77,9 +77,7 @@ impl Provider {
         for (file, text) in library.sources {
             keep(&stage.join(file), text)?;
         }
-        let variables: BTreeMap<_, _> = std::env::vars_os()
-            .filter(|(name, _)| name.to_str().is_some_and(passes))
-            .collect();
+        let variables = variables(std::env::vars_os(), cfg!(windows));
         // Work in the provider's folder, where its toolchain file and configuration are.
         let tool = |program: &str| {
             let mut tool = Command::new(program);
@@ -91,6 +89,12 @@ impl Provider {
         let rust = self.run(tool("rustc").args(["--print", "sysroot"]), target)?;
         let target_dir = stage.with_file_name("target");
         let folder = toml::Value::String(target_dir.display().to_string());
+        let mut flags = self.shorter_paths(&target_dir, rust.trim_end(), &variables)?;
+        if target.ends_with("-windows-msvc") {
+            // The library then runs without the C runtime's installer. Every crate gets the flag,
+            // because some compile C or C++ for the same runtime.
+            flags.push_str("\u{1f}-Ctarget-feature=+crt-static");
+        }
         let mut cargo = tool("cargo");
         cargo
             .args(["rustc", "--lib", "--release", "--target", target])
@@ -105,10 +109,7 @@ impl Provider {
             .arg("--target-dir")
             .arg(&target_dir)
             // Cargo then takes no flag, compiler or wrapper from a configuration file.
-            .env(
-                "CARGO_ENCODED_RUSTFLAGS",
-                self.shorter_paths(&target_dir, rust.trim_end(), &variables)?,
-            )
+            .env("CARGO_ENCODED_RUSTFLAGS", flags)
             .env("RUSTC", "rustc")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
@@ -160,11 +161,11 @@ impl Provider {
             (Some(target_dir.to_owned()), "target"),
             (Some(rust.into()), "rust"),
             (
-                cache.as_ref().and_then(|dir| dir.canonicalize().ok()),
+                cache.as_ref().and_then(|dir| dunce::canonicalize(dir).ok()),
                 "cargo",
             ),
             (cache, "cargo"),
-            (variables.get(OsStr::new("HOME")).map(PathBuf::from), "~"),
+            (user_home(variables), "~"),
             (Some(sources), ""),
         ];
         // Rust uses the last match. Keep the source mapping last when the roots coincide.
@@ -193,14 +194,15 @@ impl Provider {
         let inside = |path: &Path| path.starts_with(stage) || path.starts_with(&target);
         let stays = |step: &Path| {
             !step.is_symlink()
-                && (!step.ends_with("..") || step.canonicalize().is_ok_and(|place| inside(&place)))
+                && (!step.ends_with("..")
+                    || dunce::canonicalize(step).is_ok_and(|place| inside(&place)))
         };
         let made = |path: &Path| {
             inside(path) && path.ancestors().take_while(|step| inside(step)).all(stays)
         };
         let others = read.iter().filter(|path| !made(path));
-        let reported: BTreeSet<_> = others.flat_map(|path| path.canonicalize()).collect();
-        let place = |path: &Path| path.canonicalize().unwrap_or_default();
+        let reported: BTreeSet<_> = others.flat_map(dunce::canonicalize).collect();
+        let place = |path: &Path| dunce::canonicalize(path).unwrap_or_default();
         // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -213,8 +215,7 @@ impl Provider {
             let source = path("/target/src_path");
             let pinned = downloads.iter().any(|folder| {
                 source.starts_with(folder)
-                    || folder
-                        .canonicalize()
+                    || dunce::canonicalize(folder)
                         .is_ok_and(|folder| place(source).starts_with(folder))
             });
             if pinned || source.starts_with(stage) {
@@ -236,7 +237,9 @@ impl Provider {
         // above it.
         let home = home(&self.directory, &self.inputs)?;
         let returns = |above: &Path| {
-            let folder = above.parent().and_then(|path| path.canonicalize().ok());
+            let folder = above
+                .parent()
+                .and_then(|path| dunce::canonicalize(path).ok());
             folder.is_some_and(|folder| {
                 folder != home
                     && folder.starts_with(&home)
@@ -245,7 +248,7 @@ impl Provider {
         };
         // A script can also name a missing file, so the release has to cover the folder where that
         // one would appear. A link could lead elsewhere later.
-        let nearest = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
+        let nearest = |path: &Path| path.ancestors().find_map(|p| dunce::canonicalize(p).ok());
         let covered = |path: &Path| {
             nearest(path).is_some_and(|place| self.inputs.contains(&place))
                 && path.ancestors().filter(|p| p.ends_with("..")).all(returns)
@@ -274,15 +277,66 @@ fn artifacts(messages: &str) -> impl Iterator<Item = Value> + '_ {
 }
 
 pub fn cargo_home(workspace: &Path, env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
-    let home = |key: &str| env.get(OsStr::new(key)).map(PathBuf::from);
-    home("CARGO_HOME")
-        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
+    env.get(OsStr::new("CARGO_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| user_home(env).map(|p| p.join(".cargo")))
         .map(|path| workspace.join(path))
 }
 
-/// Whether Cargo gets the developer's variable `name`: one that finds its programs, its caches or
-/// the network, or that styles its output. The release covers files alone, so the provider and
-/// its crates see no other.
+fn user_home(env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    env.get(OsStr::new(name)).map(PathBuf::from)
+}
+
+/// The variables that a program on Windows needs, and those of a developer prompt, which name the
+/// C++ compiler, the linker and their libraries.
+const WINDOWS: [&str; 26] = [
+    "APPDATA",
+    "COMSPEC",
+    "INCLUDE",
+    "LIB",
+    "LIBPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "VCINSTALLDIR",
+    "VCTOOLSINSTALLDIR",
+    "VCTOOLSVERSION",
+    "VSCMD_ARG_TGT_ARCH",
+    "WINDIR",
+    "WINDOWSSDKDIR",
+    "WINDOWSSDKVERSION",
+];
+
+/// The developer's variables that Cargo gets: those that find its programs, its caches or the
+/// network, or that style its output. The release covers files alone, so the provider and its
+/// crates see no other.
+pub(in crate::local) fn variables(
+    all: impl Iterator<Item = (OsString, OsString)>,
+    windows: bool,
+) -> BTreeMap<OsString, OsString> {
+    // Windows finds a name in any case, and lists it as somebody wrote it.
+    let named = |(name, value): (OsString, _)| match windows {
+        true => (name.to_ascii_uppercase(), value),
+        false => (name, value),
+    };
+    let passes = |name: &str| passes(name) || windows && WINDOWS.contains(&name);
+    all.map(named)
+        .filter(|(name, _)| name.to_str().is_some_and(passes))
+        .collect()
+}
+
 fn passes(name: &str) -> bool {
     let names = [
         "CARGO_BUILD_JOBS",
@@ -317,7 +371,7 @@ fn passes(name: &str) -> bool {
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.
-pub(in crate::local) fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
+pub fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
     text.lines()
         .filter_map(|line| line.split_once(": "))
         .flat_map(|(_, paths)| {

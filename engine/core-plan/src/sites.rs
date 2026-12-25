@@ -891,16 +891,38 @@ pub fn plain_line(p: &Plan, id: NodesId) -> bool {
         && !owned()
 }
 
-/// Whether this binding can put the ellipsis in the middle of a line. An open value counts when the
-/// plan holds the word for it.
+/// Whether this binding can put the ellipsis in the middle of a line.
 pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
     let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
-    if !b.is_style(StyleId::TextOverflow) {
-        return false;
-    }
+    b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
+}
+
+/// Whether the corner of this binding can follow the box around.
+pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
+    use StyleId::{
+        BorderRadiusBottomLeft, BorderRadiusBottomRight, BorderRadiusTopLeft, BorderRadiusTopRight,
+    };
+    let corners = [
+        BorderRadiusTopLeft,
+        BorderRadiusTopRight,
+        BorderRadiusBottomRight,
+        BorderRadiusBottomLeft,
+    ];
+    let follows = |word: &str| {
+        let mut parts = word.split(['(', ',', ')']);
+        parts.any(|part| part.trim().eq_ignore_ascii_case("-exact-concentric"))
+    };
+    corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
+}
+
+/// Whether the binding can have such a word. An open value counts when the plan holds one.
+fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
     let mut known = false;
-    let closed = crate::closed_string_words(p, b, |word| known |= middle(word));
-    known || !closed && p.strings.iter().any(|word| middle(word))
+    let closed = crate::binding_closed_values(p, b, |value| {
+        known |= value.as_str().is_some_and(&such);
+        Some(())
+    });
+    known || closed.is_none() && p.strings.iter().any(such)
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {

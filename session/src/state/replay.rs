@@ -91,7 +91,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .retain(|ticket| books.outstanding.contains(ticket));
         self.withheld.retain(|t| books.outstanding.contains(t));
         self.sends.retain_live(&books.outstanding, |_, _| {});
-        self.fetches.retain_live(&books.outstanding);
+        self.held_replies.retain_live(&books.outstanding, |_, _| {});
         self.asked = books
             .outstanding
             .iter()

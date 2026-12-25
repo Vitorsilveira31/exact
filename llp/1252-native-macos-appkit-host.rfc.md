@@ -645,6 +645,35 @@ action, a later scene cannot revive the pending Return. Escape follows
 `navigationBack` even when Cancel changes to a discard prompt.
 Check both engine owners in the mail navigation window.
 
+#### System buttons in a native header
+
+A `button` with a `press` handler or a command, directly in a native
+`header`, can say `-exact-button-role="close"`, `"cancel"` or
+`"confirm"`. The role supplies words, not behaviour. The app’s handler
+still dismisses, asks or saves.
+
+- Without a title or an image, UIKit draws its own
+  [system item](https://developer.apple.com/documentation/uikit/uibarbuttonitem/systemitem):
+  `close`, `cancel` or `done`. AppKit has no such toolbar item, so the
+  Mac shows the word on a text button.
+- The word is the system’s, in the language of the app. UIKit has it
+  in its own bundle. The Mac reads SwiftUI’s strings, which SwiftUI
+  uses for the same roles. AppKit’s word for Done is the French word
+  for Close.
+- A title replaces what the button shows. `aria-label` replaces the
+  word. UIKit keeps its symbol then, and the host gives the item an
+  overflow menu entry with that name.
+- A confirmation is prominent on iOS. Return needs the separate
+  `-exact-return-presses="default"`.
+
+Write the role literally, so that the compiler knows the button has a
+name. When a draft turns Close into Cancel, put one button in each arm
+of an `if`. In a header that is not the navigation bar, the buttons are
+drawn on the page, and one without a title would be empty. So the role
+needs the same proof as `requires="navigation-bar"`, in an app that
+declares `routes`. Other hosts have no system words for a toolbar button
+and refuse the role by name.
+
 #### Search in a native header
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.

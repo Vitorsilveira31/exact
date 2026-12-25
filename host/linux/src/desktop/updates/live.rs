@@ -518,6 +518,7 @@ impl Installation {
             name,
             Options {
                 live: Some(cancelled.clone()),
+                hint_delays: self.hint_delays,
                 ..Default::default()
             },
             move |font, channels| {

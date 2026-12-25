@@ -121,7 +121,7 @@ button "Done" aria-keyshortcuts="Escape" press=leave
 
 Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app. Opening the app again, or `focus()` without an argument, shows the window over the displays that are connected then.
 
-One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar.
+One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
 
 ## Add a menu bar
 
@@ -329,7 +329,7 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and `sandbox=""` | Web pages, `sandbox="allow-scripts"` and `message` |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and [messages](#exchange-messages-with-a-document) between its scripts and the app | Web pages, `reload` and `navigate` |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
@@ -361,11 +361,51 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-`sandbox=""` is required. The document runs no script and loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
 The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has it. If a computer does not, the place of the `iframe` says so and names [the download](https://developer.microsoft.com/microsoft-edge/webview2), and the rest of the app works.
+
+### Exchange messages with a document
+
+With `sandbox="allow-scripts"` and a `message` handler, a document runs its own scripts. It sends the app a text, and the app answers with `postMessage`.
+
+```contract
+component App:
+  state count = 0
+  action moved(data: string):
+    let next = data == "move" ? count + 1 : count
+    count = next
+    postMessage(`Moves: ${next}`, "board")
+  view:
+    column gap=12:
+      iframe src="pages/board.html" id="board" sandbox="allow-scripts" message=moved width=480 aria-label="Board"
+      text `Moves: ${count}`
+```
+
+`pages/board.html` can be as follows.
+
+```html
+<button onclick="parent.postMessage('move', '*')">Move</button>
+<p id="score"></p>
+<script>
+  addEventListener("message", event => {
+    if (event.source === window) return;
+    score.textContent = event.data;
+  });
+  parent.postMessage("ready", "*");
+</script>
+```
+
+The document has no page above it, so `parent` is its own window, and it hears what it sends itself. `event.source === window` tells its own messages from those of the app.
+
+- A message to the app is a string of at most 4096 bytes in UTF-8. The app gets up to 64 of them in a second for each document. Others are lost.
+- `postMessage` in Contract names the `id` of one `iframe`. Up to 64 posts wait for documents that are still loading. A post to an `iframe` that is not on the page, or that has `sandbox=""`, is lost.
+- `close` runs once, when the document calls `window.close()` or its process ends. No message follows it.
+- A new `src` ends the messages of the old document. The posts of the same action go to the new one.
+
+The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
 
 ## Data
 
@@ -423,6 +463,8 @@ A function declared as a `stream` reports values at any time, for example `strea
 - `latest-value`: keeps only the newest value for the page.
 
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
+
+To use other crates, write the provider in `modules/<name>/rust/` instead, with a `Cargo.toml` and its lock. It can answer `async` and `read` functions, and the same provider [runs on iOS, macOS, Android and Linux too](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust). The build puts it in a DLL beside the app’s program. Ship both.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
 

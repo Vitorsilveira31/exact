@@ -742,13 +742,12 @@ component App:
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
-            let missing = if host == AdmissionHost::UIKit {
-                &appkit_only[..]
-            } else {
-                &apple_keys[..]
+            let reads = |key: &str| match host {
+                AdmissionHost::UIKit => key != "handlers.event.toggle",
+                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                _ => false,
             };
-            for &key in missing {
+            for key in apple_keys.into_iter().filter(|key| !reads(key)) {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
@@ -825,13 +824,17 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
-    let android = DYNAMIC
-        .admit_on(AdmissionHost::AndroidCanvas, &image, |_, _| {})
-        .unwrap();
-    assert_eq!(
-        android.missing.contains_key("handlers.event.error"),
-        !IMAGE_NODES
-    );
+    // A player brings the event to an app without images.
+    let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
+    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false)] {
+        let android = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            android.missing.contains_key("handlers.event.error"),
+            refused
+        );
+    }
 }
 
 #[test]

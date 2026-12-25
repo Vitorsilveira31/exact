@@ -421,7 +421,7 @@ extension ExactMacAppDelegate {
         disabled: Bool = false
       ) -> Data {
         reference.title = title
-        reference.bezelColor = accent ? .controlAccentColor : nil
+        reference.bezelColor = accent && !disabled ? .controlAccentColor : nil
         reference.isEnabled = !disabled
         reference.highlight(pressed)
         reference.frame = NSRect(origin: NSPoint(x: -300, y: 0), size: view.bounds.size)

@@ -577,7 +577,7 @@ component App
 }
 
 #[test]
-fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
+fn video_controls_admission_matches_host_and_keeps_audio_controls_refused() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let links = exact_core_link::dynamic(StyleColumn::Web);
 
@@ -635,36 +635,37 @@ fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
         audio_admit.missing
     );
 
-    // 3. Video playback events (`play`, `pause`, `ended`, `timeupdate`) stay refused on AndroidCanvas.
+    // 3. An Android app takes each event of a player, and of nothing else.
+    assert!(!exact_core_plan::native_tables::uses_player_events(
+        &audio_plan
+    ));
     let events_plan = contract::compile(
         r#"component App
   state count = 0
   state pos = 0
   action onEvent
     count = count + 1
+  action onError(message: string)
+    count = 0
   action onTime(t: number)
     pos = t
   view
     column width="100%" height="100%"
-      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent timeupdate=onTime width=320 height=180
+      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent error=onError timeupdate=onTime durationchange=onTime width=320 height=180
 "#,
     )
     .unwrap();
+    assert!(exact_core_plan::native_tables::uses_player_events(
+        &events_plan
+    ));
     let events_admit = links
         .admit_on(AdmissionHost::AndroidCanvas, &events_plan, |_, _| {})
         .unwrap();
-    for key in [
-        "handlers.event.play",
-        "handlers.event.pause",
-        "handlers.event.ended",
-        "handlers.event.timeupdate",
-    ] {
-        assert!(
-            events_admit.missing.contains_key(key),
-            "AndroidCanvas must keep `{key}` refused: {:?}",
-            events_admit.missing
-        );
-    }
+    assert!(
+        events_admit.missing.is_empty(),
+        "{:?}",
+        events_admit.missing
+    );
 }
 
 #[test]

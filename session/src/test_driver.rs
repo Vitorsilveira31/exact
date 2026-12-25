@@ -273,6 +273,8 @@ pub fn check_calls(
         let (statement, source, span) = match step {
             Step::FailCall { source, span, .. } => ("fail call", source, span),
             Step::AnswerCall { source, span, .. } => ("answer call", source, span),
+            Step::DeferCall { source, span } => ("defer call", source, span),
+            Step::ReleaseCall { source, span, .. } => ("release call", source, span),
             _ => continue,
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
@@ -1014,7 +1016,10 @@ fn run_lines(
             Step::ExpectFetch { .. }
             | Step::ExpectNoRequests { .. }
             | Step::ExpectRequest { .. } => fetch::expect(client, step, faults, result)?,
-            Step::DeferFetch { .. } | Step::ReleaseFetch { .. } => {
+            Step::DeferFetch { .. }
+            | Step::ReleaseFetch { .. }
+            | Step::DeferCall { .. }
+            | Step::ReleaseCall { .. } => {
                 fetch::defer(client, step, faults)?;
             }
             _ => input::run(

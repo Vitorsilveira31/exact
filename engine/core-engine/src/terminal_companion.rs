@@ -216,6 +216,10 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    /// The id of the hint that hover or keyboard focus opens.
+    pub interest: Option<String>,
+    /// The ids of the elements whose text describes this one.
+    pub described_by: Option<String>,
     pub navigation: Option<Box<NavigationFacts>>,
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
@@ -229,6 +233,9 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -478,6 +485,8 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.interest = carried_str(row, PropId::Interestfor);
+    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = carried_str(row, PropId::ContextPopover);
@@ -1308,6 +1317,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}

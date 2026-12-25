@@ -223,3 +223,33 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_concentric_corner_follows_the_card_of_a_section() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    list listStyle="inset-grouped" width="100%" height=600:
+      section testId="section":
+        row padding=4:
+          view flex=1 height=60 border-radius="-exact-concentric" background-color="red" testId="inner"
+"#,
+    );
+    for (column, radius) in [(Column::Ios, 26.), (Column::Mac, 10.)] {
+        let mut inputs = host(sample_at(669., 600.).viewport());
+        inputs.column = column;
+        let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let section = node_id(&mut engine, "section");
+        let card = scene.item(section).unwrap().children[0];
+        let inner = node_id(&mut engine, "inner");
+        let [(cx, cy, ..), (x, y, ..)] = [card, inner].map(|id| scene.window_frame(id).unwrap());
+        let paint = scene.row::<exact_scene::Paint>(inner).unwrap().0;
+        assert_eq!([x - cx, y - cy], [4.; 2], "{column:?}");
+        let corner = [paint.top_left_x, paint.top_left_y];
+        assert_eq!(corner, [radius - 4.; 2], "{column:?}");
+    }
+}

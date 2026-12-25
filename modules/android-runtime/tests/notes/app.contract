@@ -1,14 +1,16 @@
 use keep, count, wait, fail, Note from "local/my-notes"
-use now from "local/clock"
+use now, after, Reading from "local/clock"
 component App:
   resource counted = count() as shape number
   mutation kept as shape Note
   mutation failed as shape number
   mutation time as shape number
+  mutation later as shape Reading
   action save:
     send kept = keep(title="Heron", size=2, pinned=true)
     wait()
     send failed = fail(how="panic")
     send time = now()
+    send later = after(last=Reading(zone="UTC", at=21, exact=true))
   view:
     button "Save" press=save

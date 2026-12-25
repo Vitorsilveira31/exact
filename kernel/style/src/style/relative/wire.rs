@@ -38,6 +38,7 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             2 => Unit::TextStyle(r.u8()?),
             3 => Unit::Hairline,
             8 => Unit::System,
+            9 => Unit::Concentric,
             4 => Unit::Ramp(r.u8()?),
             5 => Unit::TextStyleAtMost(r.u8()?),
             6 => Unit::Viewport(
@@ -55,6 +56,7 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             Unit::Viewport(u) => format!("{num}{}", u.name()),
             Unit::Hairline if n == 1.0 => "-exact-hairline".into(),
             Unit::System if n == 1.0 => crate::spacing::NAME.into(),
+            Unit::Concentric => format!("max({num}px, -exact-concentric)"),
             Unit::TextStyle(i) | Unit::TextStyleAtMost(i) => {
                 let name = crate::TEXT_STYLES
                     .get(usize::from(i))

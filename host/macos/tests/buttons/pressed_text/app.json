@@ -1,0 +1,4 @@
+{
+  "app": {"name": "Pressed Text", "id": "org.example.pressed-text"},
+  "host": {"macos": {"keyboardNavigation": true}}
+}

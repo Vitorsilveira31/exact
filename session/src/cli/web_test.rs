@@ -159,6 +159,8 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
                         | Step::ReleaseSend { .. }
                         | Step::DeferFetch { .. }
                         | Step::ReleaseFetch { .. }
+                        | Step::DeferCall { .. }
+                        | Step::ReleaseCall { .. }
                         | Step::Emit { .. }
                         | Step::ReleaseEmit { .. }
                 ) {

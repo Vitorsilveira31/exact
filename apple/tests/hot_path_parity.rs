@@ -192,6 +192,7 @@ struct MotionStopSpec: Equatable {
   let offset: Float
   let easing: MotionEasingSpec?
   let opacity: Float?
+  var scale: SIMD2<Float>?
 }
 struct MotionAnimSpec: Equatable {
   let name: String

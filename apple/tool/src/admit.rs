@@ -88,6 +88,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
@@ -476,7 +477,7 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::tier2_atom_faces(plan));
     }
     if !standalone {
-        check(exact_apple_stamp::classify::unlinked_intersect(plan));
+        check(exact_apple_stamp::classify::unlinked_geometry(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_sounds(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
@@ -639,7 +640,7 @@ pub fn check_ios_plan(
     // every presenter that the linker requires on UIKit.
     let native_hints = scene_admission
         || selection::native_hints(plan)
-        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
+        || exact_apple_stamp::classify::unlinked_geometry(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(

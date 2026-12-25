@@ -440,18 +440,19 @@ fn scroll_pager(host: &mut Host, offset: &str) {
 
 #[test]
 fn clock_and_scrollend_edits_keep_unrelated_page_rows() {
-    clock_pager("", "");
+    clock_pager("", "", "");
 }
 
 #[test]
 fn clock_and_scrollend_edits_keep_unrelated_navigation_rows() {
     clock_pager(
         "routes nav:\n  home \"/\"\n",
+        " navigationBack=\"back\"",
         " navigationKey=`${top(nav).id}` navigationBar=\"auto\"",
     );
 }
 
-fn clock_pager(routes: &str, bar: &str) {
+fn clock_pager(routes: &str, root: &str, bar: &str) {
     let mut compared = None;
     for pages in [3, 91] {
         let width = pages * 360;
@@ -472,7 +473,7 @@ fn clock_pager(routes: &str, bar: &str) {
   task clock when true key=ticks:
     after(1000, tick)
   view:
-    main:
+    main{root}:
       column{bar}:
         header:
           text `Diary ${{title}}` role="heading" aria-level=1

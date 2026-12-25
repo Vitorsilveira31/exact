@@ -206,6 +206,9 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     }
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
+    let context = compile("column gap=8:", "column gap=8 contextPopover=\"actions\":");
+    let refusal = origin::describe(dir, context, false).err().unwrap();
+    assert!(refusal.contains("context menus"), "{refusal}");
 }
 
 #[test]

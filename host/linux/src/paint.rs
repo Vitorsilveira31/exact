@@ -188,7 +188,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     let bitmap = quads.is_none();
     let eligible = (HARDWARE || bitmap)
         && view.pictures.is_empty()
-        && view.menus.is_none_or(|m| m.stack.is_empty())
+        && view.menus.is_none_or(|m| m.layers().next().is_none())
         && view.focus.is_none()
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
@@ -514,8 +514,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         );
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
-    let stack = view.menus.map_or(&[][..], |m| &m.stack);
-    let menus = stack.iter().map(|m| (m.root.node, Some(m)));
+    let menus = view.menus.into_iter().flat_map(|m| m.layers());
+    let menus = menus.map(|m| (m.root.node, Some(m)));
     for (id, menu) in dialogs.chain(menus) {
         let Some(item) = scene.item(id) else {
             if menu.is_some() {
@@ -526,8 +526,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
             let opener = menu.opener.node;
-            let r = match out.controls.iter().find(|c| c.node == opener) {
-                Some(anchor) => anchor.rect,
+            let button = || out.controls.iter().find(|c| c.node == opener);
+            let asked = menu.anchor.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+            let r = match asked.or_else(|| Some(button()?.rect)) {
+                Some(anchor) => anchor,
                 // A menu lifted above a folded pane keeps its projected anchor.
                 None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
                     let Some((x, y, w, h)) = scene.window_frame(opener) else {

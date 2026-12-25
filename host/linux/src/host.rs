@@ -229,6 +229,7 @@ pub enum Aimed {
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
+    feature = "pages",
     feature = "range-text"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -350,6 +351,9 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
+    /// What actions posted to an `iframe`, with its `id`.
+    #[cfg(feature = "pages")]
+    posts: Vec<(String, String)>,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
@@ -1119,6 +1123,22 @@ impl<
             .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
                 self.navigation.covered(&self.snapshot, n)
             })
+    }
+
+    /// Show the hint of `opener`, or none. The presenter owns the delay.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn show_hint(&mut self, opener: Option<u32>) {
+        let hint = opener.and_then(|node| {
+            self.companion.hint_binding(&self.snapshot, node, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
+        });
+        let hint = hint.map(Box::new);
+        if self.menus.hint != hint {
+            self.menus.hint = hint;
+            self.project_panes();
+            self.stale = true;
+        }
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {

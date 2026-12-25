@@ -26,11 +26,14 @@ pub(crate) const TX_VAL_MARK: &str = "/*tx.region.val*/";
 pub(crate) struct Writer {
     make: Option<usize>,
     paint: Option<usize>,
+    /// The writer of rows that a list draws in elements of other rows.
+    reuse: Option<usize>,
 }
 
 impl Writer {
     pub const MAKE: &str = "/*<tx.svg>*/";
     pub const PAINT: &str = "/*<tx.art>*/";
+    pub const REUSE: &str = "/*<tx.reuse>*/";
 
     pub fn record(js: &mut String) -> Self {
         let mut take = |slot: &str| {
@@ -41,17 +44,22 @@ impl Writer {
         Self {
             make: take(Self::MAKE),
             paint: take(Self::PAINT),
+            reuse: take(Self::REUSE),
         }
     }
 
     pub fn relative_to(&mut self, end: usize) {
         self.make = self.make.map(|at| end - at);
         self.paint = self.paint.map(|at| end - at);
+        self.reuse = self.reuse.map(|at| end - at);
     }
 
     fn install(self, html: &mut String, end: usize) -> Result<(), String> {
         let paint = self.paint.ok_or("Missing deferred symbol writer")?;
-        html.insert_str(end - paint, "else if(row.paint)row.paint(node);");
+        // The last site comes first, so that the others keep their distances.
+        for at in self.reuse.into_iter().chain([paint]) {
+            html.insert_str(end - at, "else if(row.paint)row.paint(node);");
+        }
         if let Some(make) = self.make {
             html.insert_str(end - make, "row.make?.()??");
         }
@@ -165,10 +173,9 @@ fn holds_mark(plan: &Plan) -> bool {
         .any(|s| marks.iter().any(|mark| s.contains(mark)))
 }
 
-/// Whether the split's weight is all that keeps an unsplit app off it. An app whose visit the split
-/// cannot see gets no waiver.
+/// Whether the split's weight is all that keeps an unsplit app off it.
 pub(crate) fn only_weight(plan: &Plan) -> bool {
-    !(holds_mark(plan) || relays_move(plan)) && blockers(plan) == [WEIGHT]
+    !holds_mark(plan) && blockers(plan) == [WEIGHT]
 }
 
 /// Every rule of the plan's own that keeps it off this splitter. The weight is measured only
@@ -206,19 +213,6 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         rules.push(WEIGHT);
     }
     rules
-}
-
-/// Whether a component's own action calls one that its caller passes, in an app whose actions
-/// change the route. `action_targets` does not follow that call, so the split would take a press
-/// that fetches no module.
-pub(crate) fn relays_move(plan: &Plan) -> bool {
-    let bodies = || plan.actions.iter().map(|action| action.body).collect();
-    plan.any_instruction(bodies(), |op| op.op == Opcode::CallActionProp)
-        && (plan.any_instruction(bodies(), |op| regions::changes_router(plan, op))
-            || plan.actions.iter().any(|action| {
-                let mut writes = action.writes.iter();
-                writes.any(|w| Some(plan.write(w).slot) == plan.router)
-            }))
 }
 
 fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {

@@ -3,7 +3,7 @@
 mod support;
 use exact_linux::Rect;
 use exact_windows::{
-    frames::{Measured, Shown},
+    frames::{Heard, Measured, Shown},
     Display, Input,
 };
 use exact_windows_api::describe;
@@ -12,7 +12,12 @@ use std::{path::Path, sync::Arc};
 use support::*;
 
 fn page() -> Display<Standard> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame");
+    open("frame")
+}
+
+fn open(fixture: &str) -> Display<Standard> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root = root.join(fixture);
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let plan = contract::compile(&source).unwrap();
     launch(&root, describe(&root, false).unwrap(), plan, None, || {})
@@ -26,11 +31,17 @@ fn shown(display: &mut Display<Standard>, name: &str) -> Shown {
 
 fn measure(display: &mut Display<Standard>, shown: &Shown, height: f32) {
     let (document, width) = (shown.document, shown.width);
-    let message = display.targets().measured(Measured {
+    let inside = (shown.area.w as f32, height);
+    let measured = Measured {
         document,
         width,
-        inside: (shown.area.w as f32, height),
-    });
+        inside,
+    };
+    hear(display, Heard::Measured(measured));
+}
+
+fn hear(display: &mut Display<Standard>, heard: Heard) {
+    let message = display.targets().heard(heard);
     display.deliver(message, |frame, _| Ok(frame)).unwrap();
 }
 
@@ -142,4 +153,43 @@ fn seeded_what_lies_over_a_frame_is_cut_out_of_it() {
     click(&mut app, "yes");
     assert_eq!(shown(&mut app, "terms"), terms);
     assert!(says(&mut app, "Notes 1"));
+}
+
+#[test]
+fn seeded_a_document_with_scripts_talks_with_the_app() {
+    let mut app = open("talk");
+    let talk = shown(&mut app, "talk");
+    let html = talk.html.unwrap();
+    assert!(html.contains("script-src 'unsafe-inline'") && html.contains("chrome.webview"));
+    let still = shown(&mut app, "still");
+    assert!(talk.scripts && !still.scripts);
+    assert!(!still.html.unwrap().contains("script"));
+
+    hear(&mut app, Heard::Said(talk.document, "ready".into()));
+    assert!(says(&mut app, "Last: ready") && says(&mut app, "Heard 1"));
+    click(&mut app, "greet");
+    assert_eq!(app.posts(), [(talk.document, "hello".to_owned())]);
+    assert!(app.posts().is_empty());
+
+    // What one action posts goes to the document that it opens. One without scripts hears nothing.
+    let first = shown(&mut app, "note").document;
+    click(&mut app, "replace");
+    let posts = app.posts();
+    let second = shown(&mut app, "note").document;
+    assert_ne!(first, second);
+    assert_eq!(
+        posts,
+        [(second, "one".to_owned()), (second, "two".to_owned())]
+    );
+    hear(&mut app, Heard::Said(first, "late".into()));
+    assert!(says(&mut app, "Heard 1"));
+    hear(&mut app, Heard::Said(second, "new".into()));
+    assert!(says(&mut app, "Last: new"));
+    click(&mut app, "spoil");
+    let spoiled = shown(&mut app, "note");
+    assert!(spoiled.html.is_none() && !spoiled.scripts);
+    assert!(app.posts().is_empty());
+
+    hear(&mut app, Heard::Closed(talk.document));
+    assert!(says(&mut app, "Ended 1"));
 }

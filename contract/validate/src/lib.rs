@@ -271,7 +271,11 @@ fn eval_ast_stmts(
                     .into_iter()
                     .map(|arg| eval_ast_expr(arena, ctx, arg.unwrap_or(&none)))
                     .collect::<Result<_, _>>()?;
-                eff.push((pc, EffectObs::Command(name.clone(), vs)));
+                let effect = match contract_lower::local_effect(ctx.px.plan, name) {
+                    Some(mutation) => EffectObs::Send(mutation.0, name.clone(), vs),
+                    None => EffectObs::Command(name.clone(), vs),
+                };
+                eff.push((pc, effect));
             }
             Stmt::Send { key: Some(_), .. } => return Err("keyed send outside Stage 2".into()),
             Stmt::Send {

@@ -9,6 +9,7 @@ pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod heif;
+mod hints;
 mod images;
 mod local;
 mod metadata;
@@ -34,7 +35,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, Plan};
+use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
@@ -69,6 +70,9 @@ pub struct App {
     pub images: Images,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub vectors: std::collections::BTreeMap<u32, Vec<u8>>,
+    /// How long hover and keyboard focus wait before they open a hint.
+    #[serde(default, skip_serializing_if = "hints::unset")]
+    pub hint_delays: hints::Delays,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -197,7 +201,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL,
+};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -223,7 +229,13 @@ fn describe_inner(
     payload: Option<Payload>,
 ) -> Result<App, String> {
     if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(plan, root, payload.is_some(), "Linux", false)?;
+        exact_core_link::reader::documents(
+            plan,
+            root,
+            payload.is_some(),
+            "Linux",
+            &[EventKind::Load],
+        )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
         );
@@ -275,6 +287,7 @@ fn describe_inner(
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
         vectors,
+        hint_delays: hints::delays(&json, plan)?,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -517,6 +530,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
+    if context_menus(p) && (collection || !presenter.context_menus()) {
+        return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+    }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -595,6 +611,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
+    let hints = hints::named(p);
     // Linux shows the resting style, so it draws no row of a hover or focus look.
     let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
     let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
@@ -615,7 +632,18 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     == Some(value)
             })
         };
-        let root = prop_value(PropId::Popover).is_some();
+        let text = |id: PropId| {
+            prop_value(id)
+                .and_then(|b| exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str))
+                .map(|id| p.str(exact_plan::StrId(id)))
+        };
+        let hint = presenter != Provider::Regions
+            && matches!(kind, NodeType::View | NodeType::Text)
+            && text(PropId::Id).is_some_and(|id| hints.contains(id))
+            && (literal(PropId::Popover, "hint")
+                || (literal(PropId::Popover, "manual")
+                    && literal(PropId::AccessibilityRole, "tooltip")));
+        let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();
         let popup = prop_value(PropId::AccessibilityHasPopup).is_some();
@@ -643,7 +671,26 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
             }
         }
-        if root || target || action || popup || area.is_some() {
+        if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
+            hints::check_target(p, &b, &hints)?;
+        }
+        let placed = area.is_none_or(|b| {
+            exact_core_plan::literal_value(p, &b)
+                .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
+                .is_some()
+        });
+        if hint && !placed {
+            return Err("Give a Linux hint a literal position-area".into());
+        }
+        if hint {
+            // The popover around a hint draws the platform's surface.
+            let surface = |k: &exact_plan::BindingsId| {
+                let b = p.binding(*k);
+                b.kind == BindingKind::Prop && b.id == PropId::DefaultSurface as u16
+            };
+            checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
+        }
+        if root || target || action || popup || (area.is_some() && !hint) {
             if collection {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
@@ -654,12 +701,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         || !literal(PropId::AccessibilityRole, "menu")
                         || prop_value(PropId::Id).is_none()))
                 || !root && !target
-                || area.is_some_and(|b| {
-                    !root
-                        || exact_core_plan::literal_value(p, &b)
-                            .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
-                            .is_none()
-                })
+                || (area.is_some() && !(root && placed))
                 || (target
                     && (!button
                         || prop_value(PropId::Href).is_some()
@@ -1029,7 +1071,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Popover
                         | Popovertarget
                         | Popovertargetaction
+                        | ContextPopover
                         | AccessibilityHasPopup
+                        | AccessibilityDescribedBy
+                        | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
                         | ViewportFit

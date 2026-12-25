@@ -357,3 +357,88 @@ fn an_open_menu_tracks_logical_alignment() {
         host.press(turn).unwrap();
     }
 }
+
+#[test]
+fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
+    let (dir, _) = super::app("hello");
+    let source = SOURCE.replace(
+        "text chosen testId=\"selection\"",
+        "text chosen testId=\"selection\" contextmenu=tick contextPopover=\"layout\"",
+    );
+    assert_ne!(source, SOURCE);
+    let plan = contract::compile(&source).unwrap();
+    let app = describe(&dir, &plan, false).unwrap();
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+
+    // Only the window with commands carries the code. An older presenter would never run the action.
+    let header = |source: &str| {
+        let source = source.replace(" aria-keyshortcuts=\"Escape\"", "");
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(&dir, &plan, false).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        let protocol = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        let protocol = String::from_utf8(protocol.to_vec()).unwrap();
+        (app.provider(&plan), protocol.contains("-context\""))
+    };
+    let action = source.replace(" contextPopover=\"layout\"", "");
+    assert_eq!(header(SOURCE), (Provider::Plain, false));
+    assert_eq!(header(&action), (Provider::Commands, true));
+    assert_eq!(header(&source), (Provider::Commands, true));
+}
+
+#[test]
+fn a_hint_is_admitted_with_its_delays() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      text "Saves a copy" id="tip" role="tooltip" popover="hint" position-area="top"
+      button "Layout" popovertarget="menu"
+      column id="menu" popover="auto" role="menu":
+        button "Small" role="menuitem"
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let describe = |source: &str, tooltips: &str| {
+        let json = format!(r#"{{"app":{{"id":"org.example.hints","name":"Hints"}}{tooltips}}}"#);
+        std::fs::write(root.path().join("app.json"), json).unwrap();
+        let plan = contract::compile(source).unwrap();
+        describe(root.path(), &plan, false).map(|app| (app, plan))
+    };
+    let delays = r#","web_tooltips":{"hover_delay_ms":200}"#;
+    let (app, plan) = describe(source, delays).unwrap();
+    let read = decode(&encode(&app, &plan).unwrap()).unwrap().0;
+    assert_eq!(read.hint_delays, [Some(200), None]);
+    describe(&source.replace(r#""hint""#, r#""manual""#), "").unwrap();
+    let refused = |source: &str, tooltips: &str| describe(source, tooltips).unwrap_err();
+    let error = refused(source, r#","web_tooltips":{"focus_delay_ms":65536}"#);
+    assert!(error.contains("web_tooltips.focus_delay_ms"), "{error}");
+    for settings in ["\"bad\"", "null", "[]"] {
+        let error = refused(source, &format!(r#","web_tooltips":{settings}"#));
+        assert!(error.contains("Check web_tooltips in app.json"), "{error}");
+    }
+    let target = |value: &str| {
+        let source = source.replace("popovertarget=\"menu\"", &format!("popovertarget={value}"));
+        source.replace("  view:\n", "  state n = 0\n  view:\n")
+    };
+    describe(&target(r#"(n == 0 ? "menu" : "other")"#), "").unwrap();
+    for (value, why) in [
+        (r#""tip""#, "only `interestfor` opens a hint"),
+        (
+            r#"(n == 0 ? "menu" : "tip")"#,
+            "only `interestfor` opens a hint",
+        ),
+        ("`menu${n}`", "can name a hint"),
+    ] {
+        let error = refused(&target(value), "");
+        assert!(
+            error.contains("popovertarget") && error.contains(why),
+            "{error}"
+        );
+    }
+
+    // An app without a hint carries no delays.
+    let plain = source.replace(r#" interestfor="tip""#, "");
+    let plain = plain.replace(r#" popover="hint" position-area="top""#, "");
+    let (app, _) = describe(&plain, delays).unwrap();
+    assert!(!serde_json::to_string(&app).unwrap().contains("hint_delays"));
+}

@@ -20,11 +20,11 @@ macro_rules! controller_entry {
     ($prefix:literal, $session:ty, $export:meta) => {
         $crate::window_entries!(@reports $prefix, $session, $export;
             exact_session_update_owner(owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample)
-                => "update_owner", -1, Some(owner) => update_owner(owner, sample.as_ref().copied());
+                => "update_owner", -1 => update_owner(owner, sample.as_ref().copied());
             exact_session_update_owner_with_keyboard(
                 owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample, keyboard: f32
-            ) => "update_owner_with_keyboard", -1,
-                Some(owner) => update_owner_with_keyboard(owner, sample.as_ref().copied(), keyboard);
+            ) => "update_owner_with_keyboard", -1
+                => update_owner_with_keyboard(owner, sample.as_ref().copied(), keyboard);
         );
         $crate::controller_entry!(@forward $prefix, $export, "update_controller",
             exact_session_update_controller() => ::core::ptr::null(), ::core::ptr::null(), 0
@@ -62,7 +62,7 @@ macro_rules! controller_entry {
                 let Some(entries) = $crate::native_report(chain, count, reserved) else {
                     return -1;
                 };
-                s.report_layout(Some(owner), |engine| {
+                s.report_layout(|engine| {
                     engine.update_controller_native(
                         owner,
                         report,

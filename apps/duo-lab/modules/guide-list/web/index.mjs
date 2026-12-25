@@ -41,8 +41,20 @@ class GuideSearch {
   destroy() { this.input.remove(); }
 }
 
+class GuideQuery extends GuideSearch {
+  constructor({element, props, events}) {
+    super({element, props});
+    this.input.oninput = () => events.emit('typed', this.input.value);
+  }
+  setProps(props) {
+    super.setProps(props);
+    if (this.input.value !== props.text) this.input.value = props.text;
+  }
+}
+
 export const roster = {
   'guide-list': {view: GuideList},
   'guide-segments': {view: GuideSegments},
   'guide-search': {view: GuideSearch},
+  'guide-query': {view: GuideQuery},
 };

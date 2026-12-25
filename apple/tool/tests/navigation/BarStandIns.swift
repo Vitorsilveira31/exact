@@ -5,5 +5,8 @@ import UIKit
 @MainActor func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32)
   -> Bool
 { false }
+@MainActor func barRole(_ flags: UInt32) -> (item: UIBarButtonItem.SystemItem, word: String)? {
+  nil
+}
 @MainActor func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}
 @MainActor func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }

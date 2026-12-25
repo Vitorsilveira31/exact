@@ -1,0 +1,23 @@
+type Results = { rows: string[] }
+
+component App:
+  state query = ""
+  state other = "x"
+  resource found = search(query) as shape Results else empty(rows=[])
+  resource also = search(other) as shape Results else empty(rows=[])
+  mutation saved as shape string
+  action save:
+    send saved = store(query)
+  view:
+    column:
+      input(testId="query", bind=query, aria-label="Search")
+      input(testId="other", bind=other, aria-label="Search too")
+      if pending(found):
+        text "Loading" testId="search-skeleton"
+      if pending(also):
+        text "Loading" testId="other-skeleton"
+      text found.rows.join(", ") testId="found"
+      text also.rows.join(", ") testId="also"
+      button("Save", press=save, disabled=pending(saved), testId="save")
+      if failed(saved):
+        text "Not saved" testId="save-error"

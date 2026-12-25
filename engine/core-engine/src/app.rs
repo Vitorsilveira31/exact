@@ -471,7 +471,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Verdict::Idle
                 }
             }
-            Err(_) => Verdict::CommitRefused,
+            Err(error) => {
+                self.explain_measure(exact_core_plan::ActionError::Core(error));
+                Verdict::CommitRefused
+            }
         }
     }
 

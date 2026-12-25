@@ -387,6 +387,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if crate::scroll_start::opens_at_end(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
+        }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);

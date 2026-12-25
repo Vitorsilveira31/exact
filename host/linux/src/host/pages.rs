@@ -1,7 +1,8 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
-use super::Host;
+use super::{editor_node, Host};
 use crate::{Calls, Http};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use exact_plan::{EventKind, NodesId};
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
 
@@ -13,6 +14,8 @@ pub struct Page {
     /// The number of its declaration. A bundled document is known by it.
     pub declaration: u32,
     pub source: Arc<str>,
+    /// Its `sandbox` allows scripts. The check then asks for a `message` handler.
+    pub scripts: bool,
 }
 
 impl Page {
@@ -22,10 +25,14 @@ impl Page {
         place(self) == place(other) && self.source == other.source
     }
 
-    /// The document with the policy of an empty `sandbox`: it runs nothing, and shows only the
-    /// styles and pictures that it contains.
-    pub fn html(&self, bundled: &HashMap<u32, Arc<str>>) -> Option<String> {
-        const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+    /// The document with the policy of its `sandbox`: it uses only what it contains, and
+    /// without scripts it runs nothing. `first` comes before it.
+    pub fn html(&self, bundled: &HashMap<u32, Arc<str>>, first: &str) -> Option<String> {
+        const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
+        let scripts = match self.scripts {
+            true => "; script-src 'unsafe-inline'",
+            false => "",
+        };
         let given;
         let body = match bundled.get(&self.declaration) {
             Some(body) => &**body,
@@ -37,7 +44,7 @@ impl Page {
         // Standards mode keeps the body's height independent of the viewport.
         (!body.contains('\0')).then(|| {
             format!(
-                r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{POLICY}">{body}"#
+                r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{POLICY}{scripts}">{first}{body}"#
             )
         })
     }
@@ -94,9 +101,13 @@ impl<
             let item = self.snapshot.item(id);
             item.is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::WebView))
         });
+        let plan = self.engine.plan();
         let page = |node| {
             let (target, declaration, source) = self.engine.webview_grant(node)?;
+            let handlers = plan.node(NodesId(declaration - 1)).handlers;
+            let events = handlers.iter().map(|id| plan.handler(id).event);
             Some(Page {
+                scripts: events.into_iter().any(|event| event == EventKind::Message),
                 session,
                 target,
                 declaration,
@@ -104,6 +115,26 @@ impl<
             })
         };
         nodes.into_iter().map(|node| (node, page(node))).collect()
+    }
+
+    /// What actions posted since the last call, in order, each with the one `iframe` that has
+    /// the `id`. The others have nowhere to go.
+    pub fn take_posts(&mut self) -> Vec<(u32, String)> {
+        let posts = std::mem::take(&mut self.posts).into_iter();
+        let companion = &self.companion;
+        let sent = posts.filter_map(|(id, text)| Some((editor_node(companion, &id)?, text)));
+        sent.collect()
+    }
+
+    /// A shown document sent the app a text, or none when it has ended its messages.
+    pub fn page_said(&mut self, page: &Page, text: Option<&str>) -> Result<(), String> {
+        let (session, target, declaration) = (page.session, page.target, page.declaration);
+        let (engine, source) = (&mut self.engine, &*page.source);
+        match text {
+            Some(text) => engine.webview_message(session, target, declaration, source, text)?,
+            None => engine.webview_closed(session, target, declaration, source)?,
+        }
+        self.settle()
     }
 
     /// Give the engine the height of a shown document at the width of its frame. The

@@ -15,6 +15,7 @@ import {policyOf} from './route-loading/publication-host.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {once} from './support/differential.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const fixture = join(root, 'web/tests/auth-cookie');
@@ -224,10 +225,9 @@ function partitionOf(subject, issuer = ISSUER) {
   return 'account-' + createHash('sha256').update(APP + '\n' + key).digest('hex').slice(0, 32);
 }
 
-// One edit of a published page, which must find its text exactly once.
+// One edit of a published page, which must find its text exactly once, however the page breaks and indents its lines.
 function mutate(html, from, to) {
-  assert.equal(html.split(from).length, 2, from);
-  return html.replace(from, to);
+  return once(html, new RegExp(from.trim().split(/\s*\n\s*/).map(RegExp.escape).join('\\s*')), () => to);
 }
 
 // A new tab at `path`, `before(tab)` run before it loads.
@@ -1409,7 +1409,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       [], /read before confirmation/],
     'routed history preserves a private answer': [routed, edit('else accountFenceTurn();', ''),
       [], /cached a private answer/],
-    'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n', ''), [], /prior answer at cookie change/],
+    'routed sign-in keeps prior answers': [changing, edit('accountFence();\n    request.change=change;', 'request.change=change;'), [], /prior answer at cookie change/],
     'routed sign-in commits its buffered draft': [changing, edit('if(!accountLeaving(true))', ''),
       [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),

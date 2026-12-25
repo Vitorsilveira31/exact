@@ -97,7 +97,11 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
+// An Android build without this link carries no player that can report.
+const AUDIO_REPORTS: bool = cfg!(any(
+    exact_audio_reports,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -127,8 +131,8 @@ pub use sites::literal_text;
 pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, handles, keyboard_dismissal, mount_parents, needs_clips,
-    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    enclosing_row, file_inputs, follows_box_around, handles, keyboard_dismissal, mount_parents,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
     permanent_title, plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles,
     BindingKey, Site,
 };
@@ -427,6 +431,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether a header button takes its words from the system.
+pub fn button_role(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ButtonRole)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
@@ -631,7 +640,9 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
+            || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
@@ -748,7 +759,7 @@ impl Links {
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
-                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,

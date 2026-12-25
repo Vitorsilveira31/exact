@@ -841,6 +841,7 @@ fn style_entries<const EMIT: bool>(
                         }
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),

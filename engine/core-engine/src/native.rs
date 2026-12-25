@@ -55,6 +55,7 @@ pub(super) struct NavProps {
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
     search_control: bool,
+    button_role: u32,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -193,6 +194,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
@@ -231,6 +233,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
+                button_role,
                 bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
@@ -377,8 +380,16 @@ impl Navigation {
             };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
-            let shape = header_bar(&tree, r.node, pushed);
-            let bar = Bar::of(r.mode == 1, shape.is_some(), pushed, true) as u32;
+            // The navigation root can carry the key of its top page. Only a page has a bar, so the
+            // root draws its own header and toolbar. A Mac window has a toolbar without a page.
+            let page = r
+                .key
+                .and_then(|key| sides.entries.get(&key))
+                .is_none_or(|(entry, _)| {
+                    entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
+                });
+            let shape = page.then(|| header_bar(&tree, r.node, pushed)).flatten();
+            let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let heading = shape.as_ref().and_then(|s| s.heading);
@@ -447,7 +458,7 @@ impl Navigation {
                     }
                 }
             }
-            if !self.drawn_bars {
+            if page && !self.drawn_bars {
                 let search =
                     bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
                 self.publish_toolbar(reader, numbers, sides, r.node, search);

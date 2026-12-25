@@ -445,6 +445,56 @@ impl Staged {
     }
 }
 
+impl<const SELECT: u32> Sites<SELECT> {
+    /// Resolve the corners that follow the box around, and remember the box that has them.
+    pub(super) fn round(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        paint: &mut exact_core_plan::paint::PaintInputs<'_>,
+    ) {
+        let declared = |id| Some(self.site(core, id)?.1.declaration);
+        if let Some(code) = paint.round(core, &declared, row) {
+            let held = self.concentric.take();
+            let mut held = held.unwrap_or_else(|| Box::new((code, Vec::new())));
+            held.1.push(row.id);
+            self.concentric.set(Some(held));
+        }
+    }
+
+    /// Add the boxes whose corners change with a box around them, which the delta does not name.
+    /// Without a delta every row is published. The boxes stay known in case that is refused.
+    pub(crate) fn add_concentric(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        change: Option<(&Projection, &mut Vec<TextNode>)>,
+    ) {
+        let Some(mut held) = self.concentric.take() else {
+            return;
+        };
+        let (code, boxes) = &mut *held;
+        let (last, changed) = change.unzip();
+        let declared = |id| Some(self.site(core, id)?.1.declaration);
+        let shown = |id| {
+            // A node can have its number before it is published.
+            last?.rows.index(id)?;
+            let node = u64::from(numbers.held(id)?);
+            let paint = last?.tables.sides.paints.get(&node);
+            Some(paint.map_or([[0.; 2]; 4], |(p, _)| {
+                [
+                    [p.top_left_x, p.top_left_y],
+                    [p.top_right_x, p.top_right_y],
+                    [p.bottom_right_x, p.bottom_right_y],
+                    [p.bottom_left_x, p.bottom_left_y],
+                ]
+            }))
+        };
+        (code.refresh)(core, &declared, &shown, boxes, changed);
+        self.concentric.set(Some(held));
+    }
+}
+
 #[cfg(exact_native)]
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn scene_wide(&self) -> bool {

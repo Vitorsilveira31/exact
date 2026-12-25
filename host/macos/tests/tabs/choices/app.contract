@@ -1,0 +1,71 @@
+component App:
+  state shown = "list"
+  state presses = 0
+  state renamed = false
+  state worded = false
+  state locked = false
+  state missing = false
+  state until = ""
+  state busy = false
+  state quiet = false
+  state reloads = 0
+  state listed = true
+  action show(name: string):
+    shown = name
+    presses = presses + 1
+  action rename:
+    renamed = !renamed
+  action word:
+    worded = !worded
+  action lock:
+    locked = !locked
+  action lose:
+    missing = !missing
+  action set:
+    until = "2026-03-04"
+  action clear:
+    until = ""
+  action reload:
+    reloads = reloads + 1
+    busy = !quiet
+  action start:
+    busy = true
+  action finish:
+    busy = false
+  action hush:
+    quiet = !quiet
+  action leave:
+    listed = false
+  view:
+    column width=320 padding=16 gap=8:
+      row role="radiogroup" aria-label="View":
+        button role="radio" aria-label=(renamed ? "Rows" : "List") aria-checked=(shown == "list") press=show("list"):
+          if worded:
+            text (renamed ? "Rows" : "List")
+          else:
+            image (renamed ? "symbol:sf/list.dash" : "symbol:sf/list.bullet")
+        button role="radio" aria-label="Grid" aria-checked=(shown == "grid") disabled=locked press=show("grid"):
+          image (missing ? "symbol:sf/exact.unavailable" : "symbol:sf/square.grid.2x2")
+      input type="date" bind=until aria-label="Read by" testId="until"
+      button "Rename" press=rename
+      button "Word" press=word
+      button "Lock" press=lock
+      button "Lose" press=lose
+      button "Set" press=set
+      button "Clear" press=clear
+      text `${shown} ${presses}`
+      button "Start" press=start
+      button "Finish" press=finish
+      button "Hush" press=hush
+      button "Leave" press=leave
+      text `reloads ${reloads}`
+      if listed:
+        list virtualized=true listStyle="none" width=280 height=160 testId="rows" refresh=reload refreshing=busy:
+          for i in range(60) key=i:
+            row height=24:
+              text `Row ${i}`
+      row role="radiogroup" aria-label="Flag":
+        button role="radio" aria-label="Red" aria-checked=(shown != "none") press=show("red"):
+          image "symbol:sf/flag" -exact-tint-color="red"
+        button role="radio" aria-label="None" aria-checked=(shown == "none") press=show("none"):
+          image "symbol:sf/flag.slash"

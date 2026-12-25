@@ -611,12 +611,24 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             true,
         ),
         ("text:\n      Pill()", true),
+        (
+            "text:\n      text \"A\" role=\"link\" press=go\n      text \"B\"",
+            true,
+        ),
+        (
+            "text:\n      text \"A\" role=\"link\"\n      text \"B\"",
+            true,
+        ),
+        (r#"text "A" role="link" press=go"#, false),
     ] {
-        let source = format!("component App:\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
+        let source = format!("component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
         let plan = contract::compile(&source).unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
+            if view.contains("role=") {
+                assert_eq!(features.native_hints, view.contains("press=go"), "{view}");
+            }
             let reader = view.contains("markdown");
             assert_eq!(features.archive_plan.markdown_runs, reader);
             if reader {
@@ -633,7 +645,7 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             );
             assert_eq!(
                 links.contains(include_str!("../swift/InlineLinks.swift")),
-                expected && view.contains("href="),
+                expected && (view.contains("href=") || view.contains("press=go")),
                 "{view}"
             );
             assert_eq!(
@@ -653,13 +665,15 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
 fn tooltips_on_inline_links_link_for_a_titled_link_beside_runs() {
     let config = MacosAppConfig::defaults_for("Inline");
     let link = r#"text "A" href="https://example.test/""#;
+    let role = r#"text "A" role="link" press=go"#;
     for (view, expected) in [
         (format!("text:\n      {link} title=\"More\"\n      text \"B\""), true),
+        (format!("text:\n      {role} title=\"More\"\n      text \"B\""), true),
         (format!("text:\n      {link}\n      text \"B\""), false),
         (format!("column:\n      text \"B\" title=\"More\"\n      text:\n        {link}\n        text \"C\""), false),
         (format!("{link} title=\"More\""), false),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let plan = contract::compile(&format!("component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    {view}\n")).unwrap();
         for release in [false, true] {
             let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
             let tooltips = include_str!("../swift/InlineToolTips.swift");

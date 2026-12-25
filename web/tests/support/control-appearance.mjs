@@ -10,8 +10,11 @@ export function controlAppearance(publish,visit){
         input type="number" aria-label="Count" value="3" width=64 height=30 appearance="textfield"
         input type="number" aria-label="Custom" value="3" width=64 height=30 appearance="none" background-color="#eeeeee"
   `, false);
-    expect(html.match(/::-webkit-inner-spin-button/g)?.length).toBe(2);
-    expect(html.match(/::-webkit-outer-spin-button/g)?.length).toBe(2);
+    // One rule can name both fields.
+    const hidden = part => [...html.matchAll(new RegExp(`input([^{}]*)\\[type=number\\]::-webkit-${part}-spin-button\\{`, 'g'))]
+      .flatMap(([, fields]) => fields.match(/\[data-exact-control="\d+"\]/g));
+    expect(hidden('inner')).toHaveLength(2);
+    expect(hidden('outer')).toEqual(hidden('inner'));
     await visit(html, async (page, url) => {
       await page.goto(url.href);
       for (const name of ['Default','Count','Custom']) {

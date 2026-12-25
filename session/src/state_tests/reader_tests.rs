@@ -227,9 +227,12 @@ component App:
             slot: "saved".into(),
             defer: true,
         },
-        Op::TestDeferFetch(("https://example.org/".into(), None)),
-        Op::TestReleaseFetch {
-            selector: ("https://example.org/".into(), None),
+        Op::TestDefer(api::ReplySelector::Fetch(
+            "https://example.org/".into(),
+            None,
+        )),
+        Op::TestRelease {
+            selector: api::ReplySelector::Call("save".into()),
             times: None,
         },
         Op::TestViewport(size, None, false, None, Default::default()),
@@ -341,6 +344,18 @@ component App:
 
 #[test]
 fn seeded_reopening_a_superseded_send_reuses_its_deferred_result() {
+    for deferral in [
+        Op::TestSend {
+            slot: "saved".into(),
+            defer: true,
+        },
+        Op::TestDefer(api::ReplySelector::Call("writeItem".into())),
+    ] {
+        reopen_a_superseded_send(deferral);
+    }
+}
+
+fn reopen_a_superseded_send(deferral: Op) {
     let (_app, mut state) = clock_fixture(
         "send-rewind",
         r#"component App:
@@ -352,7 +367,7 @@ fn seeded_reopening_a_superseded_send_reuses_its_deferred_result() {
 "#,
     );
     state.enable_test_work(&Default::default());
-    state.test_send("saved".into(), true).unwrap();
+    state.handle(deferral).unwrap();
     let press = |state: &mut State<CapturedEngine>| {
         let node = state.test_node("save").unwrap();
         assert_eq!(

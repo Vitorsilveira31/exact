@@ -226,7 +226,7 @@ extension SceneTextView {
     shortened: Bool, height: CGFloat, dark: Bool, in: CGContext) {}
 }
 "#);
-    swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
+    swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
@@ -576,7 +576,7 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacDatePicker.swift"),
                 "extension MacDatePicker: MacFormControl {}\n"
             ];
-            selected.time_picker || selected.date_time_picker => [
+            selected.archive_plan.date_picker => [
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
@@ -601,7 +601,7 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
-            (selected.day_picker, "date", "MacDatePicker", frame),
+            (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (
                 selected.archive_plan.file_picker,
@@ -638,8 +638,11 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
 "#];
         }
         for (_, kind, view, args) in controls {
-            let case = format_args!("  case SceneKind.{kind}.rawValue");
-            writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
+            let made = match kind {
+                "date" => "macDateView(old, id, scene)".to_owned(),
+                _ => format!("old as? {view} ?? {view}({args})"),
+            };
+            writeln!(swift, "  case SceneKind.{kind}.rawValue: return {made}").unwrap();
         }
         swift.push_str("  default: return nil\n  }\n}\n");
     } else {

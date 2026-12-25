@@ -386,21 +386,7 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### Buttons made by a loop are refused
 
-`web.repeated-active-site` means the page’s script can’t distinguish the buttons or changing text in a `for` loop. Pass the row to the action so each button selects its own value.
-
-```contract
-component App:
-  state size = "Small"
-  action pick(v: string):
-    size = v
-  view:
-    column:
-      for s in ["Small", "Large"] key=s:
-        button s press=pick(s)
-      text size
-```
-
-If the action needs nothing from the row, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
+`web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
 
 ### A route has no page
 

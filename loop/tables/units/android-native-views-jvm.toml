@@ -4,6 +4,7 @@ RUSTFLAGS='--cfg exact_native --cfg exact_native_views' cargo test -p exact-andr
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::recording_level_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::location_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::network_changes_through_generated_calls
+cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::reminders_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::rust_through_generated_calls
 '''
 
@@ -16,6 +17,6 @@ gate = false
 
 package = "exact-android"
 
-paths = ["android/hybrid", "android/tool", "js/native-cache", "modules/android-runtime", "modules/packages/device/android", "modules/packages/device/tests", "modules/packages/location/android", "modules/packages/location/tests", "modules/packages/media/android", "modules/packages/media/tests/android", "modules/packages/media/tests/meter", "modules/rust-runtime", "modules/schema", "scene"]
+paths = ["android/hybrid", "android/tool", "js/native-cache", "modules/android-runtime", "modules/packages/device/android", "modules/packages/device/tests", "modules/packages/location/android", "modules/packages/location/tests", "modules/packages/media/android", "modules/packages/media/tests/android", "modules/packages/media/tests/meter", "modules/packages/notifications/android", "modules/packages/notifications/tests/android", "modules/packages/notifications/tests/ring", "modules/rust-runtime", "modules/schema", "scene"]
 
-reason = "Run the native view host against Android framework doubles with event numbers from the Rust scene. Run the staged recording calls with a delayed microphone and a frame clock, and the staged location calls with a held permission reply and a late position. Run the staged network changes with a reconnect inside one frame and callbacks after the last reader leaves. Run the calls of a module in Rust with a full queue, a cancelled call and a panic."
+reason = "Run the native view host against Android framework doubles with event numbers from the Rust scene. Run the staged recording calls with a delayed microphone and a frame clock, and the staged location calls with a held permission reply and a late position. Run the staged network changes with a reconnect inside one frame and callbacks after the last reader leaves. Run the staged reminder calls with notifications off, a refused request and a finished activity. Run the calls of a module in Rust with a full queue, a cancelled call and a panic."

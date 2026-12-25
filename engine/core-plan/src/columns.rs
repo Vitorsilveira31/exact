@@ -168,6 +168,26 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
+    // Without the start edges, its place beside the button would limit its width.
+    if cfg!(any(
+        not(exact_core_product),
+        exact_interest,
+        target_os = "linux"
+    )) && column == crate::vocab::PropId::Popover as u16
+        && turn.is_text(id)
+    {
+        use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
+        const ABSOLUTE: V = V::Keyword(2);
+        for (property, edge) in [
+            (P::POSITION, ABSOLUTE),
+            (P::TOP, V::Length(0)),
+            (P::LEFT, V::Length(0)),
+        ] {
+            let edge = value.map(|_| StyleOperand::Implied(edge));
+            turn.set_style_value(id, property, edge)?;
+        }
+    }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
     {

@@ -10,12 +10,15 @@ use exact_schema::PropId;
 /// request itself changes.
 pub(super) type Requests = BTreeMap<exact_core::SlotId, [Option<u64>; 2]>;
 
-/// Whether a plan binds either offset. An engine for one that binds neither keeps no
-/// requests and walks no scrollers.
+/// Whether a plan binds an offset or says where a scroll opens. An engine for one that
+/// does neither keeps no requests and walks no scrollers.
 pub(super) fn bound(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && [PropId::ScrollLeft as u16, PropId::ScrollTop as u16].contains(&b.id)
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::ScrollLeft | PropId::ScrollTop | PropId::ScrollStart)
+            )
     })
 }
 
@@ -79,7 +82,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Column::Float(bits) => Some(*bits),
                 _ => None,
             };
-            let asked = [request(PropId::ScrollLeft), request(PropId::ScrollTop)];
+            let mut asked = [request(PropId::ScrollLeft), request(PropId::ScrollTop)];
+            if bounds.travel().0 > 0.
+                && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
+            {
+                asked[0] = Some(f64::MAX.to_bits());
+            }
             if asked != [None; 2] {
                 requests.insert(id, asked);
             }

@@ -353,6 +353,7 @@ const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
         Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Message,
     ]
 };
 
@@ -371,6 +372,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("saveFile", 4),
     ("setScheme", 1),
     ("setLocale", 1),
+    // The third argument says that it goes to an `iframe`.
+    ("postMessage", 3),
 ];
 
 /// The commands that app.json must allow.

@@ -1,7 +1,7 @@
 //! What the build of a Rust provider may read, and what its library names.
 use super::*;
 use crate::local::rust::{
-    build::{recorded, Provider},
+    build::{recorded, variables, Provider},
     inputs,
 };
 use std::collections::BTreeMap;
@@ -13,6 +13,32 @@ fn provider(app: &Path, others: &[&str]) -> Provider {
     let mut inputs = inputs(dir.parent().unwrap()).unwrap();
     inputs.extend(others.iter().map(PathBuf::from));
     Provider::new(dir, inputs).unwrap()
+}
+
+#[test]
+fn cargo_gets_only_the_variables_that_it_needs() {
+    let kept = |windows| {
+        let names = [
+            "Cargo_Home",
+            "http_proxy",
+            "LIB",
+            "MY_TOKEN",
+            "Path",
+            "PATH",
+            "RUSTUP_TOOLCHAIN",
+            "rustup_toolchain",
+            "UserProfile",
+        ];
+        let all = names.map(|name| (name.into(), "".into()));
+        variables(all.into_iter(), windows)
+            .into_keys()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(false), ["PATH", "http_proxy"]);
+    assert_eq!(
+        kept(true),
+        ["CARGO_HOME", "HTTP_PROXY", "LIB", "PATH", "USERPROFILE"]
+    );
 }
 
 #[test]

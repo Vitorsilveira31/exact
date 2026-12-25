@@ -331,6 +331,7 @@ record_variants! {
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
         DeferFetch { prefix, method, span }, ReleaseFetch { prefix, method, times, span },
+        DeferCall { source, span }, ReleaseCall { source, times, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
@@ -640,6 +641,8 @@ impl Step {
             | Step::ReleaseEmit { span, .. }
             | Step::DeferFetch { span, .. }
             | Step::ReleaseFetch { span, .. }
+            | Step::DeferCall { span, .. }
+            | Step::ReleaseCall { span, .. }
             | Step::PassFetch { span, .. }
             | Step::Request { span, .. }
             | Step::Type { span, .. }

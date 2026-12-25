@@ -79,6 +79,9 @@ extension ExactMacAppDelegate {
     require(scriptAppScroll(host, tall.nodeId, 0) && scriptAppScrollSettle(host, tall.nodeId))
     wait("scroll away from authored top") { tallClip.scrollPosition.y == 0 && coversTallClip() }
     require(pane.bounds.origin == CGPoint(x: 25, y: 40))
+    let chart = (view("chart") as! SceneScrollView).contentView
+    require(chart.scrollPosition.x == 400, "chart opened at \(chart.scrollPosition)")
+    chart.scrollToPosition(CGPoint(x: 150, y: 0))
     pane.scrollToPosition(CGPoint(x: 120, y: 160))
     press("across")
     wait("left zero, got \(pane.scrollPosition)") { pane.scrollPosition == CGPoint(x: 0, y: 160) }
@@ -156,6 +159,7 @@ extension ExactMacAppDelegate {
     press("append")
     wait("append") { text("count") == "110" && clip.scrollRange.height == 9540 }
     require(clip.scrollPosition.y == 900)
+    require(chart.scrollPosition.x == 150, "a new count moved the chart to \(chart.scrollPosition)")
     require(scriptAppScroll(host, list.nodeId, 990))
     press("start")
     wait("request during drag") { text("request") == "0" }

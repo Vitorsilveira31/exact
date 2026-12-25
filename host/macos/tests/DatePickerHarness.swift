@@ -132,16 +132,18 @@ MainActor.assumeIsolated {
     name: NSPopover.willShowNotification, object: nil)
   defer { NotificationCenter.default.removeObserver(shown) }
   var elements = NSDatePicker.ElementFlags.hourMinute
-  @MainActor func open(button title: String = String(localized: "Done")) -> (NSDatePicker, NSButton)
-  {
+  @MainActor func open(
+    _ control: NSButton = time, button title: String = String(localized: "Done")
+  ) -> (NSDatePicker, NSButton) {
     shown.panel = nil
-    tap(time)
+    tap(control)
     precondition(shown.panel?.isShown == true)
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
     let all = views(shown.panel!.contentViewController!.view)
     let field = all.compactMap { $0 as? NSDatePicker }.first!
     let button = all.compactMap { $0 as? NSButton }.first { $0.title == title }!
-    precondition(field.datePickerElements == elements && field.timeZone == .gmt)
+    precondition(field.datePickerElements == elements)
+    precondition(field.timeZone == (control === time ? .gmt : .current))
     return (field, button)
   }
   @MainActor func tap(_ button: NSButton) {
@@ -320,4 +322,57 @@ MainActor.assumeIsolated {
   precondition(host.events == ["input 3 2027-01-09T00:30", "change 3 2027-01-09T00:30"])
   update("", disabled: true)
   precondition(!time.isEnabled)
+
+  time.removeFromSuperview()
+  elements = .yearMonthDay
+  scene.kind = SceneKind.date.rawValue
+  scene.limits = nil
+  host.events.removeAll()
+  var face: NSView?
+  // Replaces the view as the host does when its class changes.
+  @MainActor func show(_ value: String) -> NSView {
+    scene.value = value
+    let next = macDateView(face, 5, scene)
+    if next !== face {
+      face?.removeFromSuperview()
+      next.frame = NSRect(x: 40, y: 40, width: 150, height: 32)
+      window.contentView!.addSubview(next)
+      face = next
+    }
+    host.views[5] = next
+    host.snapshot = scene
+    (next as? MacDatePicker)?.configure(host, 5, scene, false, "Read by", "until")
+    (next as? MacDayButton)?.configure(host, 5, scene, false, "Read by", "until")
+    return next
+  }
+  @MainActor func unset() -> MacDayButton {
+    guard let button = show("") as? MacDayButton else { fatalError("an empty date shows a day") }
+    precondition(button.title == "" && button.image != nil)
+    precondition(
+      button.cell?.accessibilityLabel() == "Read by" && button.cell?.accessibilityValue() == nil)
+    return button
+  }
+  let today = PickerValue.display(Date(), .day)!
+  let button = unset()
+  let (offered, dismiss) = open(button, button: String(localized: "Cancel"))
+  let calendar = offered.window!
+  precondition(PickerValue.display(offered.dateValue, .day) == today)
+  tap(dismiss)
+  wait { !calendar.isVisible }
+  precondition(unset() === button && host.events.isEmpty)
+  precondition(window.makeFirstResponder(button))
+  let (_, choose) = open(button)
+  tap(choose)
+  tap(choose)
+  precondition(host.events == ["input 5 " + today, "change 5 " + today])
+  host.events.removeAll()
+  let dated = show(today) as! MacDatePicker
+  precondition(PickerValue.display(dated.dateValue, .day) == today)
+  wait { window.firstResponder === dated }
+  let cleared = unset()
+  wait { window.firstResponder === cleared }
+  scene.limits = ExactSceneFormControl(flags: 24, min: 19723, max: 20088)
+  let (nearest, _) = open(unset())
+  precondition(PickerValue.display(nearest.dateValue, .day) == "2024-12-31")
+  precondition(host.events.isEmpty)
 }

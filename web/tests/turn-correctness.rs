@@ -1004,10 +1004,10 @@ fn covered_members_fixture_publishes() {
         // `-window`, `-scroller` and `member-routed`.
         for (name, source, release, dev) in [
             ("member-shared", shared, 13765, 21321),
-            ("member-shared-window", &shared_window, 15830, 23390),
-            ("member-shared-scroller", &shared_scroller, 14754, 22303), // Task placement adds 12 Brotli bytes.
+            ("member-shared-window", &shared_window, 15868, 23390),
+            ("member-shared-scroller", &shared_scroller, 14779, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13466, 21327),
+            ("member-shared-equal", &shared_equal, 13511, 21327),
             (
                 "member-routed",
                 routed,

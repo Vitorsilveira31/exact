@@ -98,7 +98,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       rows=next;pending.clear();dirty.clear();invalid=true;
     }/*}else{*//*}window-kept*/
     /*window-element{*/
-    if(travel){
+    /*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
       if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented)travel=null;
       else travel.y=actual;
     }
@@ -215,7 +215,24 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     state.scrolling=false;
     queue();
   },options);
-  scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);
+  /*glides{*/
+  // A browser can carry a smooth scroll on after the reader's own.
+  const stop=()=>{
+    if(!state.glide)return;
+    state.glide=null;
+    port.scrollTo({top:port.scrollTop,behavior:'instant'});
+  };
+  for(const name of ['wheel','pointerdown'])scrollTarget.addEventListener(name,stop,{...options,capture:true});
+  // Only a key that would scroll the list counts. The window hears it after every handler that can take it.
+  addEventListener('keydown',event=>{
+    const {key,target}=event;
+    if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.altKey||
+      !/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(key)||port===node&&!node.contains(target)||
+      target.closest('input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])'+
+        (key===' '?',input,button,summary':'')))return;
+    stop();
+  },options);
+  /*}else{*//*}glides*/scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);
   /*pins{*/node.addEventListener('focusin',()=>{anchor=undefined;},{signal});/*}else{*//*}pins*/
   for(const name of ['pointerup','pointercancel','dragend'])addEventListener(name,()=>{
     if(state.pressed){state.pressed=false;queue();}

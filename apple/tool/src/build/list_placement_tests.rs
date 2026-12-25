@@ -150,3 +150,14 @@ fn the_hooks_call_the_captured_entries() {
         "func applyListPlacementsHook(_ view: SessionView) { view.applyListPlacements() }"
     ));
 }
+
+#[test]
+fn a_scroll_that_opens_at_its_end_selects_the_native_catalogue_by_itself() {
+    for (start, wanted) in [("end", true), ("start", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-start={start:?}:\n      view width=600 height=80\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), wanted, "{start}");
+    }
+}

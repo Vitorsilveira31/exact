@@ -411,6 +411,13 @@ component App:
   answer call "normalize" with "BAZ"
   tap "run"
   expect text "result" == "BAZ"
+  answer call "normalize" with "LATE"
+  defer call "normalize"
+  tap "run"
+  clock settle
+  expect text "result" == "BAZ"
+  release call "normalize"
+  expect text "result" == "LATE"
   expect no failures
 "#;
     write("app.test.contract", steps);

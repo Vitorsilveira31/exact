@@ -325,10 +325,12 @@ fn named_buttons_hide_only_their_decorative_symbols() {
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(files);
     let findings = crate::check_source(&request.app.join("app.contract"), files);
-    assert_eq!(findings.len(), 5, "{findings:?}");
-    assert!(findings
-        .iter()
-        .all(|f| f.message.contains("no text alternative")));
+    let count = |words| {
+        let found = findings.iter().filter(|f| f.message.contains(words));
+        found.count()
+    };
+    let (unnamed, mixed) = (count("no text alternative"), count("separate image nodes"));
+    assert_eq!((unnamed, mixed, findings.len()), (5, 2, 7), "{findings:?}");
 }
 
 #[test]

@@ -132,7 +132,7 @@ fn caltrain_cover_and_sheet_clear_once() {
     engine.post(exact_engine_api::Event::Press { node: close.node });
     assert_eq!(
         engine.update_owner(sheet, Some(report)),
-        Verdict::AppRefused
+        Verdict::StaleGeneration
     );
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(engine.local_safe_area(bleed), None);

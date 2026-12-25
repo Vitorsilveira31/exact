@@ -5009,6 +5009,25 @@ component App:
     box -exact-hit-slop=12:
       input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
 ---
+== lower-scroll-start
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+---
+== lower-scroll-start
+component App:
+  view:
+    scroll overflow-x="scroll" overflow-y="hidden" scrollLeft=40 scroll-start="end":
+      view width=600 height=80
+---
+== lower-attr-value
+component App:
+  state side = "end"
+  view:
+    scroll overflow-x="scroll" overflow-y="hidden" scroll-start=side:
+      view width=600 height=80
+---
 == lower-details
 component App:
   state expanded = false

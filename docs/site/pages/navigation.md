@@ -109,8 +109,10 @@ The web keeps the header at the top of the page, and Android and Linux draw it a
 
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
+- In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. The iOS bar of a pushed screen would cover it, so set `navigationBar="none"` on the screens.
 
 ### Put actions and search at the bottom
 
@@ -311,6 +313,55 @@ Two other route options change the presentation.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 
+### Close, Cancel and Done with the system's words
+
+On iOS and macOS, a button directly in a route's `header` can say what it is for, and the system names it. Give it `-exact-button-role` and leave out the title and the image.
+
+```contract
+routes nav:
+  home "/":
+    editor "/editor" modal
+
+component App:
+  state draft = ""
+  action edit:
+    draft = ""
+    nav = push(nav, "/editor")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="leave" position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          if e.name == "home":
+            button "Edit" press=edit
+          else:
+            header:
+              if draft == "":
+                button id="leave" -exact-button-role="close" press=leave
+              else:
+                button id="leave" -exact-button-role="cancel" commandfor="discard" command="show-modal"
+              h1 "Editor"
+              button press=leave disabled=(draft == "") -exact-button-role="confirm" -exact-return-presses="default"
+            input bind=draft aria-label="Name"
+            dialog id="discard" role="alertdialog" aria-label="Discard changes?":
+              button "Keep Editing" commandfor="discard" command="close"
+              button "Discard Changes" destructive=true commandfor="discard" command="close" press=leave
+```
+
+| Role | iOS 26 and later | Earlier iOS | macOS |
+| --- | --- | --- | --- |
+| `close` | An × | An × in a circle | "Close" |
+| `cancel` | An × | "Cancel" | "Cancel" |
+| `confirm` | A prominent checkmark | A bold "Done" | "Done" |
+
+- The words are in the app's language, on the button, in VoiceOver and in the overflow menu.
+- A title replaces what the button shows, as in `button "Save Deck" press=save -exact-button-role="confirm"`. Without a title, an `aria-label` such as "Close Preview" keeps the symbol on iOS and gives the button that name in VoiceOver and in the overflow menu. The Mac shows it.
+- The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
+- The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
+- Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
+- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+
 ## Test it
 
 Save this test in `app.test.contract` beside the mail app and run `exact test`. The `size` step sets the window width and height.
@@ -334,7 +385,7 @@ test "a wide window shows the list, then the message beside it":
 | --- | --- |
 | `lower-header-unplaced` | The bar has no place for something in the `header`. |
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
-| `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"` becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
+| `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
 | `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |

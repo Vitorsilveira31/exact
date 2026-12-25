@@ -30,14 +30,19 @@ source sendMessage(body: string) -> Reply:
 
 component Chat:
   state draft = ""
+  state last = ""
   resource thread = loadThread() as shape Message[] else empty()
   mutation sent as shape Reply refreshes thread then toEnd
+    on failed(e):
+      if draft == "":
+        draft = last
   derive lastId = match thread.at(-1) { case some(m) => m.id, case none => "" }
   action edit(v: string):
     draft = v
   action post:
     if draft.trim() != "" && !pending(sent):
       send sent = sendMessage(draft.trim())
+      last = draft
       draft = ""
     focus("composer")
   action toEnd:
@@ -59,6 +64,10 @@ component Chat:
                   background-color=(m.mine ? "AccentColor" : "-exact-fill")
                   color=(m.mine ? "AccentColorText" : "-exact-label")
                   testId=`message-${m.id}`
+          if failed(sent):
+            text "Not sent. Check the connection and try again." role="status"
+              margin="0 12px"
+              testId="not-sent"
           row align-items="flex-end"
             margin="6px 12px"
             padding="0 4px 0 12px"
@@ -104,8 +113,18 @@ test "a send lands":
   clock data
   expect text "composer" == ""
   expect text "message-1" == "Yes, at noon"
+
+test "a message that is not sent comes back":
+  clock data
+  answer fetch "https://chat.example/messages" method POST with 503 { }
+  type "composer" "Yes, at noon"
+  tap "send"
+  clock data
+  expect text "composer" == "Yes, at noon"
+  expect text "not-sent" == "Not sent. Check the connection and try again."
 ```
 
 - `interactive-widget` keeps the composer over the keyboard; Send keeps it up.
+- A failed send puts the text back unless something new was typed.
 - A send scrolls to the end; `scrollFollowEnd` follows only from there.
 - `pre-wrap` keeps line breaks; `break-word` breaks a URL. Yours: no name; groups name others'.

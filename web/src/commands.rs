@@ -39,7 +39,9 @@ pub(crate) struct Selection {
     request_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
-    seek: bool,
+    pub(crate) seek: bool,
+    /// `scrollIntoView` names a row and asks for a smooth scroll.
+    pub(crate) smooth_seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
     /// `scrollBy(x, y)`, which moves the window.
@@ -95,22 +97,12 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
     if !selected(plan).event_commands {
         return names;
     }
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        for target in plan.action_targets(vec![action]) {
-            if !seen.insert(target.0) {
-                continue;
-            }
-            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
-                match i.op {
-                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
-                    Opcode::Command => {
-                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
-                        if matches!(name, "preventDefault" | "stopPropagation") {
-                            names.insert(name);
-                        }
-                    }
-                    _ => {}
+    for target in plan.action_targets(vec![action]) {
+        for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+            if i.op == Opcode::Command {
+                let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                if matches!(name, "preventDefault" | "stopPropagation") {
+                    names.insert(name);
                 }
             }
         }
@@ -248,6 +240,20 @@ pub(crate) fn played_sounds<'a>(plan: &'a Plan) -> Vec<&'a exact_plan::SoundsRow
         .collect()
 }
 
+/// `behavior` is a literal, and the row of an outer list, `None` here, follows it.
+fn smooth_seek(plan: &Plan, ops: &[exact_plan::bytecode::Instruction]) -> bool {
+    let named = |op: &exact_plan::bytecode::Instruction, name| {
+        plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    };
+    let reveals = ops
+        .iter()
+        .any(|op| op.op == Opcode::Command && op.args[1] == 7 && named(op, "scrollIntoView"));
+    reveals
+        && ops.windows(2).any(|pair| {
+            pair[0].op == Opcode::Str && named(&pair[0], "smooth") && pair[1].op == Opcode::None
+        })
+}
+
 /// The instructions that leave the first argument of the command `ops[at]`, when no branch
 /// builds the arguments.
 fn first_argument<'a>(
@@ -317,6 +323,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         crate::active::visit(plan, roots, |ops, _| {
             let runs =
                 |&at: &usize| !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
+            seen.smooth_seek |= smooth_seek(plan, ops);
             instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
         });
         for instruction in instructions {
@@ -1029,9 +1036,18 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            let row = select_template(include_str!("reveal-row.js"), "development", development);
             let holds = crate::list_window::holds_end(plan);
-            script.push_str(&select_template(&row, "holds-end", holds));
+            let mut row =
+                select_template(include_str!("reveal-row.js"), "development", development);
+            // `glides` contains the others.
+            for (choice, taken) in [
+                ("holds-end", holds),
+                ("padded", crate::list_window::padded(plan)),
+                ("glides", crate::list_window::glides(plan)),
+            ] {
+                row = select_template(&row, choice, taken);
+            }
+            script.push_str(&row);
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {

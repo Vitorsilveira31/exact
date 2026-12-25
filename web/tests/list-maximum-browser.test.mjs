@@ -1350,6 +1350,8 @@ test('first legend controls keep press feedback, drags and reorder', async () =>
       await drag(id,0,30);
       await page.mouse.up();
     }
+    // Text that is still selected must not start a drag of its own in place of the swipe.
+    await page.evaluate(() => getSelection().selectAllChildren(document.body));
     await drag('swipe',150,0);
     await page.mouse.up();
     await drag('photo',60,0);

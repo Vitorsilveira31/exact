@@ -578,6 +578,28 @@ fn the_opening_document_guards_gestures_in_later_fieldsets() {
     assert!(home.contains(":is([disabled],:disabled):not(fieldset)"));
 }
 
+/// A press that reaches a route change through a component's own action fetches no module, so
+/// the page must hold every route.
+#[test]
+fn a_component_that_calls_a_route_change_keeps_the_routes_together() {
+    for (action, split) in [("nav = go(nav, \"/second\")", false), ("taps = 1", true)] {
+        let state = format!("  state taps = 0\n  action show:\n    {action}\n");
+        let mut source = two_pages("", "", &state, "        text `${taps}`\n");
+        // A component with one use is drawn in place, without a call.
+        source.push_str(concat!(
+            "      Opener(go=show)\n",
+            "      Opener(go=show)\n",
+            "component Opener(go: action()):\n",
+            "  action open:\n    go()\n",
+            "  view:\n    button \"Open\" press=open\n",
+        ));
+        let (_dir, _out, built) = build_app(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let second = &built.result["regions"]["templates"]["second"];
+        assert_eq!(second.is_string(), split, "{action}");
+    }
+}
+
 /// The names that a script reads and that neither it nor the browser defines. A read behind
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {

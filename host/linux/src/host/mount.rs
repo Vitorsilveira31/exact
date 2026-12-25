@@ -161,6 +161,8 @@ impl<
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
+            #[cfg(feature = "pages")]
+            posts: Vec::new(),
             editor: None,
             blur: None,
             closed: false,

@@ -74,6 +74,7 @@ internal class ExactAudioHost(
 
     private val sounds = HashMap<Int, Sound>(4)
     private var onScreen = false
+    private val reports get() = stories.reports
 
     init {
         if (BACKGROUND_PLAYBACK) stories.follow(::lead, ::system)
@@ -142,9 +143,13 @@ internal class ExactAudioHost(
         val src = if (bundled) sound.src.removePrefix("app:") else sound.src
         val player = MediaPlayer()
         sound.player = player
+        if (PLAYER_REPORTS) reports?.watch(sound.node, sound.generation, sound.src, sound.flags) {
+            sound.player?.takeIf { sound.prepared }?.currentPosition
+        }
         player.setOnPreparedListener {
             if (sound.player === it) {
                 sound.prepared = true
+                if (PLAYER_REPORTS) reports?.loads(sound.node, it.duration)
                 sync(sound)
             }
         }
@@ -153,6 +158,7 @@ internal class ExactAudioHost(
                 sound.started = false
                 sound.ended = true
                 stories.releaseStory(it)
+                if (PLAYER_REPORTS) reports?.ends(sound.node)
             }
         }
         player.setOnErrorListener { failed, what, extra ->
@@ -197,6 +203,7 @@ internal class ExactAudioHost(
                 }
             }
             publish(sound, player)
+            if (PLAYER_REPORTS) reports?.follow(sound.node, sound.started, !sound.wanted)
         } catch (e: RuntimeException) {
             fail(sound, "refused ${e.javaClass.simpleName}")
         }
@@ -223,6 +230,7 @@ internal class ExactAudioHost(
         }
         if (claimed) return true
         sound.userPaused = true
+        if (PLAYER_REPORTS && !sound.started) reports?.refuses(sound.node)
         return false
     }
 
@@ -243,10 +251,12 @@ internal class ExactAudioHost(
     /** An address can hold a token, so the log only names the node. */
     private fun fail(sound: Sound, reason: String) {
         Log.w("Exact", "audio node=${sound.node} $reason")
+        if (PLAYER_REPORTS) reports?.fails(sound.node)
         release(sound)
     }
 
     private fun release(sound: Sound) {
+        if (PLAYER_REPORTS) reports?.drop(sound.node)
         stories.releaseStory(sound.player)
         sound.player?.release()
         sound.player = null

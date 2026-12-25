@@ -889,34 +889,27 @@ fn location_fields_do_not_capture_query_or_fragment_at_build() {
 }
 
 #[test]
-fn repeated_active_site_is_refused_with_its_range_and_fix() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repeated-active");
-    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    let request = crate::tests::options(&app, &temp.path().join("site"));
+fn a_snapshot_refuses_a_repeated_active_site_with_its_range_and_fix() {
+    let loops = include_str!("../tests/fixtures/repeated-active/app.contract");
+    let source =
+        format!("routes nav:\n  home \"/\" render=build\n  notfound render=build\n{loops}");
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = &result.findings[0];
     assert_eq!(d.id, "web.repeated-active-site");
     assert!(d.message.contains("Node"), "{d:?}");
     let range = d.range.as_ref().unwrap();
-    assert_eq!(range.line, 10);
+    assert_eq!(range.line, 13);
     assert_eq!(
         &source[range.start..range.end],
         "button press=increment testId=\"repeated-press\":\n              text `${count}`"
     );
     assert!(d.fixes[0].title.contains("instance"), "{d:?}");
     assert!(!request.out.exists());
-}
-
-#[test]
-fn repeated_binding_without_a_repeated_handler_is_refused() {
-    let source = "component App\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      button press=increment\n        text \"Add\"\n      for item in [1, 2] key=item\n        text `${count}`\n";
-    let (_temp, request) = fixture(source);
-    let result = build(&request);
-    assert_eq!(result.verdict, Verdict::Findings);
-    assert_eq!(result.findings[0].id, "web.repeated-active-site");
-    assert_eq!(result.findings[0].range.as_ref().unwrap().line, 10);
 }
 
 #[test]

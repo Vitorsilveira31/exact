@@ -557,6 +557,8 @@ defer send saved
 release send saved
 defer fetch "/a" method GET
 release fetch "/a" method GET times 1
+defer call "op"
+release call "op" times 1
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -660,6 +662,8 @@ tap "id" mediasession "play"
                 | Step::ReleaseSend { .. }
                 | Step::DeferFetch { .. }
                 | Step::ReleaseFetch { .. }
+                | Step::DeferCall { .. }
+                | Step::ReleaseCall { .. }
                 | Step::Emit { .. }
                 | Step::ReleaseEmit { .. }
                 | Step::FailCall { .. }
@@ -667,6 +671,7 @@ tap "id" mediasession "play"
             assert!([
                 "send saved",
                 "fetch \"/a\" method GET",
+                "call \"op\"",
                 "emit \"id\" done with 1",
                 "release emit first",
                 "fail call",
