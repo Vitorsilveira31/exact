@@ -97,7 +97,11 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
+// An Android build without this link carries no player that can report.
+const AUDIO_REPORTS: bool = cfg!(any(
+    exact_audio_reports,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
