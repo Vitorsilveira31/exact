@@ -1,3 +1,4 @@
+use super::build_modules;
 use crate::{
     hybrid_verify::{verify_hybrid_with, HybridExpectation, HybridVerifyOptions},
     hybrid_verify_tests::MockTools,
@@ -6,7 +7,7 @@ use crate::{
     tests::{elf, zip},
     PAGE,
 };
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
 const LIBRARY: &str = "lib/arm64-v8a/libexact_module_my_notes.so";
 
@@ -26,6 +27,16 @@ fn app(root: &Path, declaration: &str) -> exact_plan::Plan {
         fs::write(root.join(path), text).unwrap();
     }
     contract::compile_path(&root.join("app.contract")).unwrap()
+}
+
+/// Builds an app's modules in Rust for the Java VM of this computer.
+pub(crate) fn build_for_java(plan: &exact_plan::Plan, app: &Path, dir: &Path) {
+    let libraries = dir.join("libraries");
+    fs::create_dir(&libraries).unwrap();
+    let mut rustc = Command::new("rustc");
+    let host = rustc.args(["--print", "host-tuple"]).output().unwrap();
+    let host = String::from_utf8(host.stdout).unwrap();
+    build_modules(plan, app, &dir.join("cache"), host.trim(), &libraries).unwrap();
 }
 
 #[test]

@@ -244,4 +244,4 @@ pub(crate) fn check_libraries(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
