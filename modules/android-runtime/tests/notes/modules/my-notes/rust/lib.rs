@@ -1,14 +1,20 @@
 use super::api::{Context, CountArgs, FailArgs, KeepArgs, Note, Operations, WaitArgs};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    thread::{self, ThreadId},
+};
 
 #[derive(Default)]
 pub struct Provider {
     calls: u32,
     folder: PathBuf,
+    thread: Option<ThreadId>,
 }
 
 impl Provider {
     fn open(&mut self, context: &Context) -> Result<(), String> {
+        self.thread = Some(thread::current().id());
         self.folder = context.data_dir()?.into();
         fs::create_dir_all(&self.folder).map_err(|e| e.to_string())
     }
@@ -35,7 +41,7 @@ impl Operations for Provider {
         self.open(context)?;
         fs::write(self.folder.join("waits"), "").map_err(|e| e.to_string())?;
         while !context.cancelled() {
-            std::thread::yield_now();
+            thread::yield_now();
         }
         Ok(())
     }
@@ -52,6 +58,11 @@ impl Operations for Provider {
 /// The test looks for this file to know that the session dropped its provider.
 impl Drop for Provider {
     fn drop(&mut self) {
-        let _ = fs::write(self.folder.join("closed"), self.calls.to_string());
+        let closed = if self.thread == Some(thread::current().id()) {
+            self.calls.to_string()
+        } else {
+            "on another thread".into()
+        };
+        let _ = fs::write(self.folder.join("closed"), closed);
     }
 }

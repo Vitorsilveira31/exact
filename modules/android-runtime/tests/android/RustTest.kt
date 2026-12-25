@@ -4,13 +4,10 @@ import android.content.Context
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
-import exact.android.app.RustModule
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.*
 
 internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
@@ -137,26 +134,12 @@ private fun aPanicEndsTheProvider() {
     check(session.counted() == "1")
 }
 
-private class Freed : RustModule("my-notes") {
-    val on = AtomicReference<Thread>()
-    override fun open(folder: ByteArray) = 1L
-    override fun invoke(provider: Long, operation: ByteArray, arguments: ByteArray, cancelled: ByteBuffer) = byteArrayOf()
-    override fun cancel(cancelled: ByteBuffer) = Unit
-    override fun free(provider: Long) = check(on.compareAndSet(null, Thread.currentThread()))
-}
-
-/** The idle thread ends at the same time as `close` returns, so try both orders. */
-private fun theThreadOfTheCallsFreesTheProvider() = repeat(500) {
-    val module = Freed()
-    val answer = CompletableFuture<Thread>()
-    val lease = ExactModuleContext(androidContext = Context(File("freed")))
-    suspend { module.call(lease, "any", byteArrayOf()) }.startCoroutine(Continuation(EmptyCoroutineContext) {
-        answer.complete(Thread.currentThread())
-    })
-    val calls = answer.get(20, TimeUnit.SECONDS)
-    module.close()
-    calls.join(20_000)
-    check(module.on.get() === calls) { "${module.on.get()} freed the provider" }
+/** That can take long, and the thread that closes a session is the app's own. */
+private fun aProviderEndsOnItsOwnThread() = repeat(300) {
+    val session = Session("thread$it")
+    session.keep()
+    session.close()
+    check(session.counted() == "0") { session.counted() }
 }
 
 fun main() {
@@ -168,5 +151,5 @@ fun main() {
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()
-    theThreadOfTheCallsFreesTheProvider()
+    aProviderEndsOnItsOwnThread()
 }

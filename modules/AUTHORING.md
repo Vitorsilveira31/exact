@@ -1009,8 +1009,7 @@ with the message `native provider declined the request` on iOS and
 standard error on iOS and to the log on Android, under the tag `Exact`. That
 log does not have the panic’s line. To log it, set a panic hook in the
 provider. After a panic, the module’s later calls in that session fail too.
-Save files under
-`context.data_dir()`. Create the directory first.
+Save files under `context.data_dir()`. Create the directory first.
 
 Arguments are those of a Linux operation. A result can also hold lists,
 optional fields and other records, as in
@@ -1022,7 +1021,8 @@ The build needs [Rust](https://rustup.rs) and the target `aarch64-apple-ios`,
 also needs the NDK, where the `cc` crate finds the compiler for C code. An
 Android module can link the [libraries of the NDK](https://developer.android.com/ndk/guides/stable_apis)
 that Android 10 has, such as `liblog` and `libz`. Link any other library
-statically.
+statically. The build refuses a crate with a function that Android itself can
+call, such as `JNI_OnLoad`.
 
 Each module in Rust brings its own copy of the standard library, so keep
 related operations in one module. On iOS, two modules cannot use the same

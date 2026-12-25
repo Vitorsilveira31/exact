@@ -109,15 +109,17 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         min_sdk: 29,
         allow_cleartext: false,
     };
-    // What the built library exports last, and one more library that it needs.
-    let tools = |export: &str, needed: &str| {
+    // The last exports of the built library, and one more library that it needs.
+    let tools = |exports: &str, needed: &str| {
         let mut tools = MockTools::plain(&expected.package, false);
         for call in ["take", "complete", "sample"] {
             let name = format!("Java_exact_android_LocalCalls_{call}");
             tools.android_symbols += &format!("0000000000001100 T {name}\n");
         }
-        for call in ["open", "invoke", "cancel", export] {
-            let name = format!("Java_exact_local_my_1notes_RustProvider_{call}");
+        let class = "Java_exact_local_my_1notes_RustProvider";
+        for name in
+            format!("{class}_open {class}_invoke {class}_cancel {class}_{exports}").split(' ')
+        {
             tools.android_exports += &format!("{name} T 00001000 00000010\n");
         }
         tools.android_needed += &format!(" 0x01 (NEEDED) Shared library: [{needed}]\n");
@@ -155,7 +157,8 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
     let verify = |tools, class: &str, libraries: &[_]| package(tools, class, libraries, None);
 
     let (class, library) = ("Lexact/local/my_notes/RustProvider;", (LIBRARY, 0));
-    let sizes = verify(tools("free", "libz.so"), class, &[library]).unwrap();
+    let exported = "free cxxbridge1$string$new";
+    let sizes = verify(tools(exported, "liblog.so"), class, &[library]).unwrap();
     assert_eq!(sizes.android_library, 2 * elf.len() as u64);
 
     // An approved library of an Android archive lies in the same folder and has a check of its own.
@@ -181,7 +184,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
     }
 
     let other = "lib/arm64-v8a/libexact_module_other.so";
-    for (export, needed, class, libraries, expected) in [
+    for (exports, needed, class, libraries, expected) in [
         (
             "free",
             "liblog.so",
@@ -218,8 +221,22 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
             "does not export Java_exact_local_my_1notes_RustProvider_free",
         ),
         ("free", "libssl.so", class, &[library], "needs libssl.so"),
+        (
+            "free JNI_OnLoad",
+            "liblog.so",
+            class,
+            &[library],
+            "exports JNI_OnLoad",
+        ),
+        (
+            "free Java_exact_local_other_RustProvider_open",
+            "liblog.so",
+            class,
+            &[library],
+            "exports Java_exact_local_other_RustProvider_open",
+        ),
     ] {
-        let refusal = verify(tools(export, needed), class, libraries).unwrap_err();
+        let refusal = verify(tools(exports, needed), class, libraries).unwrap_err();
         assert!(
             refusal.starts_with("lib/arm64-v8a/libexact_module_"),
             "{refusal}"
