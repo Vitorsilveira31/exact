@@ -11,8 +11,6 @@ pub(super) struct Autofocus {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn focus_mount(&self, id: SlotId) -> Option<Mount> {
         let session = self.session.as_ref()?;

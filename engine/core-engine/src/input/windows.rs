@@ -19,8 +19,6 @@ impl WindowCommit {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(crate) fn project_changes(&mut self, slots: &[SlotsId], offset_only: bool) -> WindowCommit {
         self.project_window(self.router_changed(slots), offset_only)

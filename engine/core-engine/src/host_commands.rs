@@ -374,8 +374,6 @@ fn reveal<const DATA: bool, const SELECT: u32>(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.

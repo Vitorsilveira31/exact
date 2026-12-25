@@ -1,9 +1,9 @@
-#[path = "support/interim_plan.rs"]
-mod interim_plan;
-use interim_plan::INTERIM_TEXT_PLAN;
 extern crate alloc;
 use exact_core as engine;
-use exact_core::{layout_seam::*, style_ir::*, vm::*, CoreFault, CoreSession, CoreVerdict, SlotId};
+use exact_core::{
+    launch::LaunchScene, layout_seam::*, style_ir::*, CoreFault, CoreSession, CoreVerdict,
+    RefusalCause, SlotId,
+};
 #[path = "layout_seam/font_range.rs"]
 mod font_range;
 #[path = "layout_seam/limits.rs"]
@@ -32,11 +32,11 @@ fn observed(s: &CoreSession, id: SlotId) -> LayoutOutput {
 }
 
 #[test]
-fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() {
+fn launch_styles_reach_published_geometry_and_a_refused_reload_is_atomic() {
     let mut dynamic = property(StylePropId::HEIGHT, StyleValue::Length(3200));
     dynamic.selector.focus = true;
     dynamic.order = 2;
-    let style = StyleIr::compile(&[
+    let rules = [
         property(
             StylePropId::WIDTH,
             StyleValue::Calc(CalcExpr {
@@ -46,22 +46,15 @@ fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() 
         ),
         property(StylePropId::HEIGHT, StyleValue::Length(1024)),
         dynamic,
-    ])
-    .unwrap();
-    let bytes = compile_layout_plan(
-        INTERIM_TEXT_PLAN,
-        &text_opcode_table(),
-        &[LayoutDescriptor {
-            kind: LayoutKind::Text,
-            parent: None,
-            space: Constraints::new(12800, 6400),
-            style: &style,
-        }],
-    )
-    .unwrap();
+    ];
+    let mut launch = LaunchScene::new(Constraints::new(12800, 6400));
+    launch
+        .push(LayoutKind::Text, None, "Hello world", &rules)
+        .unwrap();
+    let launch = launch.check().unwrap();
     let mut s = CoreSession::new(3);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
-    s.boot_plan(&bytes).unwrap();
+    s.boot_named(&launch, |_| false).unwrap();
     let node = s.reader().node_at(0).unwrap();
     let initial = node.layout.unwrap();
     assert_eq!(
@@ -97,15 +90,53 @@ fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() 
     #[cfg(debug_assertions)]
     assert_eq!(s.counters().published_bytes as usize, encoded.len() * 2 + 4);
     let epoch = s.reader().epoch();
-    let mut bad = bytes.clone();
-    let start = bad.windows(4).position(|m| m == b"SIR1").unwrap();
-    bad[start + 3] = b'2';
+    let fault = CoreFault::StaleBase;
     assert_eq!(
-        s.reload_plan(&bad),
-        Err(CoreVerdict::InvalidPlan(CoreFault::MalformedStyle))
+        s.reload(|t| t.mount_launch(&launch, |_, _, _| Err(fault))),
+        Err(CoreVerdict::Refused(RefusalCause::Fault(fault)))
     );
     assert_eq!(s.reader().epoch(), epoch);
     assert_eq!(observed(&s, node.id).rect.height, 3200);
+}
+
+#[test]
+fn a_launch_refuses_a_misplaced_parent_and_a_negative_root() {
+    use LayoutKind::{Container, Text};
+    let refused = |space, boxes: &[(LayoutKind, Option<u32>)]| {
+        let mut launch = LaunchScene::new(space);
+        for &(kind, parent) in boxes {
+            launch.push(kind, parent, "", &[]).unwrap();
+        }
+        launch.check().err()
+    };
+    let root = Constraints::new(64, 64);
+    assert_eq!(refused(root, &[(Container, None), (Text, Some(0))]), None);
+    for (space, boxes) in [
+        (root, &[(Container, Some(0))][..]),
+        (root, &[(Text, Some(1)), (Container, None)]),
+        (root, &[(Text, None), (Container, Some(0))]),
+        (Constraints::new(-1, 64), &[(Container, None)]),
+        (Constraints::new(64, -1), &[(Container, None)]),
+    ] {
+        assert_eq!(refused(space, boxes), Some(CoreFault::InvalidPlan));
+    }
+}
+
+#[test]
+fn mounting_an_unchecked_launch_refuses_a_parent_that_is_not_mounted() {
+    let mut launch = LaunchScene::new(Constraints::new(64, 64));
+    launch
+        .push(LayoutKind::Container, Some(0), "", &[])
+        .unwrap();
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    assert_eq!(
+        s.boot_named(&launch, |_| false).err(),
+        Some(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
+    assert!(s.reader().is_empty());
 }
 
 #[test]

@@ -2,7 +2,6 @@
 use super::Host;
 use crate::{Calls, Http};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use exact_core_engine::{CoreEngine, DataPath};
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
 
@@ -74,8 +73,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Another value after every turn that can have changed an `iframe`. A new source
     /// alone publishes no revision of the scene.

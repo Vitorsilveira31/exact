@@ -100,8 +100,6 @@ pub(super) fn advance_to<const DATA: bool, const SELECT: u32>(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn session_id(&self) -> u64 {
         self.view.scene.session()

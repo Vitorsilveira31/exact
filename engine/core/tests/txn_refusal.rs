@@ -1,7 +1,7 @@
 //! Returned faults at the document and publication boundaries.
-#[path = "support/interim_plan.rs"]
-mod interim_plan;
-use interim_plan::INTERIM_TEXT_PLAN;
+#[path = "support/greeting.rs"]
+mod greeting;
+use greeting::greeting;
 extern crate alloc;
 use exact_core as engine;
 #[path = "txn_refusal/support.rs"]
@@ -355,7 +355,7 @@ fn backward_and_disjoint_seeks_keep_the_window_between_its_siblings() {
         let rev = s.take_revision().unwrap();
         s.acknowledge(rev.epoch).unwrap();
     }
-    s.reload_plan(INTERIM_TEXT_PLAN).unwrap();
+    s.reload(greeting).unwrap();
     assert!(s.window(parent).is_none());
     assert_eq!(s.reader().len(), 1);
 }

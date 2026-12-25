@@ -69,8 +69,6 @@ pub(super) fn from_core_env(env: &LayoutEnv, font: f32) -> ViewportSample {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Install the launch sample before opening, or consume it with the next resize.
     #[cfg(exact_material_type)]
@@ -881,8 +879,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> EnvViewport
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
         CoreEngine::resize_with_sample(self, sample)

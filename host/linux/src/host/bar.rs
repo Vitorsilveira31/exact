@@ -97,8 +97,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// The rows of the menu bar now. A closed dialog has none, and an open one
     /// disables those outside it.

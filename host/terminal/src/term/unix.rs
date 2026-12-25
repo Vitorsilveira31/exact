@@ -9,7 +9,7 @@ use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::image::Protocol;
 use crate::inline::Inline;
 use crate::keys::{Decoder, Key, TermInput};
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::termios::{self, InputModes, LocalModes, OptionalActions, Termios};
 use std::fs::File;
@@ -357,10 +357,7 @@ pub fn run_interactive<
     const SELECT: u32,
 >(
     host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
-) -> io::Result<()>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-{
+) -> io::Result<()> {
     run_interactive_with_driver(host, &mut ())
 }
 
@@ -377,10 +374,7 @@ pub fn run_interactive_with_driver<
 >(
     host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
     driver: &mut D,
-) -> io::Result<()>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-{
+) -> io::Result<()> {
     let colors = ColorDepth::detect();
     let image_protocol = Protocol::detect();
     let sz = TerminalSize::query();

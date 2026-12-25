@@ -86,8 +86,6 @@ pub trait CoreLifecycle: Engine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> CoreLifecycle
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn lifecycle_session(&self) -> u64 {
         self.session_id()

@@ -1,6 +1,6 @@
 //! The active surface for authored taps, dialog commands and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
-use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
+use super::{CoreEngine, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::native_tables::is_popover_hide_action;
@@ -127,8 +127,6 @@ impl<'a> Surface<'a> {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn top_modal(&self) -> Option<&str> {
         self.session

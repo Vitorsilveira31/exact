@@ -53,8 +53,6 @@ impl DialogState {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Select native dialog presentation when the plan uses it,
     /// and enable `navigationBack` guard dispatch whenever the plan declares back guards.
@@ -426,8 +424,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> DialogCommands
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn acknowledge_dialogs(
         &mut self,

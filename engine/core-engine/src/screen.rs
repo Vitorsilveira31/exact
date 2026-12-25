@@ -38,8 +38,6 @@ pub(super) fn dialog(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// Whether a node hides itself and its subtree: `display: none`, a `dialog` that is not
     /// open, or the content of a hidden route entry.

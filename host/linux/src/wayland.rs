@@ -7,7 +7,6 @@
 
 use crate::host::{After, Calls, Host, Http};
 use crate::keys::Held;
-use exact_core_engine::{CoreEngine, DataPath};
 use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
@@ -59,10 +58,7 @@ pub fn run<
 >(
     host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
     name: &str,
-) -> Result<After, String>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-{
+) -> Result<After, String> {
     let connection = Connection::connect_to_env().map_err(|e| format!("no Wayland display: {e}"));
     let hint =
         |e| format!("{e}; start the app under a Wayland compositor, with WAYLAND_DISPLAY set");
@@ -219,10 +215,7 @@ impl Surface {
         &mut self,
         host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         handle: &QueueHandle<Self>,
-    ) -> Result<(), String>
-    where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) -> Result<(), String> {
         let painted = host.stage();
         // A denser display is given each pixel as a square of its own pixels.
         let dense = (self.output.scale > 1).then(|| painted.frame.scaled(self.output.scale));

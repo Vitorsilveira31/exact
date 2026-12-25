@@ -12,7 +12,7 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+use exact_core_engine::{Capability, CoreEngine, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
@@ -451,8 +451,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn boot_product(
         plan: Plan,

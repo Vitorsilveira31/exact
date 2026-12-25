@@ -1,12 +1,12 @@
-#[path = "support/interim_plan.rs"]
-mod interim_plan;
+#[path = "support/greeting.rs"]
+mod greeting;
 use exact_core::CoreSession;
-use interim_plan::INTERIM_TEXT_PLAN;
+use greeting::greeting;
 
 #[test]
-fn interim_text_plan_through_publication() {
+fn a_first_text_through_publication() {
     let mut session = CoreSession::new(1);
-    session.boot_plan(INTERIM_TEXT_PLAN).unwrap();
+    session.turn(greeting).unwrap();
     let revision = session.take_revision().unwrap();
     let records: Vec<_> = revision.delta.records().collect();
     assert!(
@@ -24,8 +24,7 @@ use exact_core::{
     },
     scene_delta::{NodeEdit, ReaderProjection},
     slot::{PagedColumn, SlotId, PAGE_SIZE, SLOT_LIMIT},
-    vm::{arithmetic_opcode_table, text_opcode_table, PlanLoader, VmBudget},
-    CoreFault, CoreVerdict, RefusalCause,
+    CoreFault, CoreVerdict, RefusalCause, Turn,
 };
 
 fn refused(fault: CoreFault) -> CoreVerdict {
@@ -380,7 +379,7 @@ fn seeded_busy_identity_scope_sequence_and_suspension() {
         ..seq
     };
     s.deliver(next, reply(next), |_| Ok(())).unwrap();
-    s.reload_plan(INTERIM_TEXT_PLAN).unwrap();
+    s.reload(greeting).unwrap();
     assert_eq!(s.reader().node_at(0).unwrap().text, "Hello world");
     assert_eq!(
         s.deliver(ui, reply(ui), |_| Ok(())),
@@ -420,91 +419,18 @@ fn seeded_busy_identity_scope_sequence_and_suspension() {
     );
 }
 
-// Keep the malformed input mutations outside the loader.
-fn program(ops: &[(u8, u32)]) -> Vec<u8> {
-    let mut bytes = INTERIM_TEXT_PLAN.to_vec();
-    bytes.truncate(bytes.len() - 10);
-    bytes[8..12].copy_from_slice(&34u32.to_le_bytes());
-    let mut ints = vec![2];
-    ints.extend_from_slice(&7i64.to_le_bytes());
-    ints.push(2);
-    ints.extend_from_slice(&0i64.to_le_bytes());
-    bytes.splice(36..36, ints);
-    bytes[16..20].copy_from_slice(&(5 * ops.len() as u32).to_le_bytes());
-    for (op, arg) in ops {
-        bytes.push(*op);
-        bytes.extend_from_slice(&arg.to_le_bytes());
-    }
-    bytes
-}
-
 #[test]
-fn seeded_invalid_opcode_and_malformed_sections() {
-    let table = text_opcode_table();
-    for length in 0..INTERIM_TEXT_PLAN.len() {
-        assert!(PlanLoader::load(&INTERIM_TEXT_PLAN[..length], &table).is_err());
-    }
-    let mut s = CoreSession::new(6);
-    for (at, byte, expected) in [
-        (0, 0, CoreFault::InvalidPlan),
-        (4, 2, CoreFault::InvalidPlan),
-        (8, 255, CoreFault::InvalidPlan),
-        (16, 9, CoreFault::InvalidPlan),
-        (20, 0, CoreFault::InvalidPlan),
-        (25, 255, CoreFault::InvalidPlan),
-        (36, 9, CoreFault::InvalidPlan),
-        (37, 255, CoreFault::InvalidOpcode),
-        (38, 1, CoreFault::OutOfBounds),
-        (43, 1, CoreFault::OutOfBounds),
-        (37, 2, CoreFault::UnsupportedOpcode),
-    ] {
-        let mut bytes = INTERIM_TEXT_PLAN.to_vec();
-        bytes[at] = byte;
-        assert_eq!(s.boot_plan(&bytes), Err(CoreVerdict::InvalidPlan(expected)));
-    }
-    assert!(s.outcomes().is_empty());
-    assert!(s.reader().is_empty());
-    let mut bytes = INTERIM_TEXT_PLAN.to_vec();
-    bytes.push(0);
-    assert!(PlanLoader::load(&bytes, &table).is_err());
-}
-
-#[test]
-fn seeded_vm_traps_after_create_leave_no_scene_or_effects() {
-    let table = arithmetic_opcode_table();
+fn seeded_faults_after_create_leave_no_scene_or_effects() {
     let mut s = CoreSession::new(7);
     let existing = create(&mut s, "committed");
-    let normal = VmBudget::default();
-    for (tail, budget, fault) in [
-        (vec![(0, 1), (0, 2), (2, 0)], normal, CoreFault::DivByZero),
-        (
-            vec![(0, 1)],
-            VmBudget { steps: 2, ..normal },
-            CoreFault::StepBudgetExceeded,
-        ),
-        (
-            vec![(3, 2)],
-            VmBudget { depth: 1, ..normal },
-            CoreFault::DepthBudgetExceeded,
-        ),
-        (vec![(2, 0)], normal, CoreFault::StackUnderflow),
-        (vec![(0, 1), (1, 0)], normal, CoreFault::TypeMismatch),
-        (
-            vec![(0, 1), (0, 2)],
-            VmBudget { stack: 1, ..normal },
-            CoreFault::AllocationRefused,
-        ),
-    ] {
-        let mut ops = vec![(0, 0), (1, 0)];
-        ops.extend(tail);
-        let bytes = program(&ops);
-        let plan = PlanLoader::load(&bytes, &table).unwrap();
+    for fault in [CoreFault::DivByZero, CoreFault::AllocationRefused] {
         let cap = ticket(&mut s, Timer);
         assert_eq!(
             s.deliver(cap, reply(cap), |t| {
                 t.propose_effect(30)?;
                 t.set_text(existing, "wrong")?;
-                t.execute(&plan, &table, budget)
+                greeting(t)?;
+                Err::<(), _>(fault)
             }),
             Err(refused(fault))
         );
@@ -717,11 +643,8 @@ fn reload_trap_preserves_ui_scope_and_mounted_nodes() {
     let mut s = CoreSession::new(53);
     let a = create(&mut s, "before reload");
     let cap = ticket(&mut s, Timer);
-    let bytes = program(&[(0, 0), (1, 0), (1, 0)]);
-    assert_eq!(
-        s.reload_plan(&bytes),
-        Err(refused(CoreFault::StackUnderflow))
-    );
+    let trap = |t: &mut Turn<'_>| greeting(t).and(Err(CoreFault::DivByZero));
+    assert_eq!(s.reload(trap), Err(refused(CoreFault::DivByZero)));
     assert_eq!(s.reader().get(a).unwrap().text, "before reload");
     s.deliver(cap, reply(cap), |t| t.set_text(a, "delivered"))
         .unwrap();

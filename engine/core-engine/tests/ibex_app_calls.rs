@@ -1,7 +1,7 @@
 #![cfg(feature = "ibex-carrier")]
 
 use exact_core_engine::ibex_carrier::drive_ibex_calls;
-use exact_core_engine::{CoreEngine, DataPath, HostInputs};
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{
     Acknowledgement, Engine, Event, Metrics, StyledPlatform, Verdict, Viewport,
 };

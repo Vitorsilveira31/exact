@@ -18,8 +18,6 @@ fn source(reader: &Reader<'_>, row: &TextNode) -> Option<Source> {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Enable simulated failures for this authored test before it opens the app.
     pub fn test_offline_images(&mut self) {

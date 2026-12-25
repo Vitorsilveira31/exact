@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Whether the app takes `event` from this mounted player.
     pub fn hears_player(&self, node: u32, generation: u32, event: EventKind) -> bool {

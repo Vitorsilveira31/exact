@@ -2183,6 +2183,7 @@ grow = [
   [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
   [21, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
+  [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
 ]
 
 [[piece]]
@@ -3130,6 +3131,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [-304, "Hand the core typed launch boxes and gate data delivery on one constant instead of a trait with two implementations (LLP 1190)."],
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
@@ -4328,6 +4330,7 @@ grow = [
   [106, "Share sorted pages of host numbers and scroll offsets across staged revisions (LLP 1190 C9.2)."],
   [34, "Compute the paragraph trim and edge in the existing typography row (LLP 1186.000)."],
   [18, "Share space between live values and free links and verify pool growth, refusal and reuse across the full slot range (LLP 1190 C1)."],
+  [-758, "Mount a launch from typed boxes and remove the bytecode, its loader and the record codec (LLP 1190)."],
   [63, "Resolve Mac inline spaces across runs for Tier 1 measurement while retaining source offsets (LLP 1186.005 D1)."],
   [12, "Resolve UIKit line pitch at the body size only for named styles (LLP 1115 D3)."],
   [54, "Preserve hairlines and compute border widths in physical pixels for opted-in hosts (LLP 1115.000)."],

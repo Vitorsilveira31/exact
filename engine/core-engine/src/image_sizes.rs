@@ -44,8 +44,6 @@ fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Resolve the picture and list through the live scene before reading ahead.
     pub fn next_image_sources(&self, list: u32, image: u32, forward: bool) -> Option<Vec<&str>> {

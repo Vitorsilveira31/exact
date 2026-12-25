@@ -1,7 +1,7 @@
 //! The model owns the fixture's transport ledger. Core owns admission, scalar
 //! state, issued capabilities, document publication and the refusal cause.
-#[path = "../support/interim_plan.rs"]
-mod interim_plan;
+#[path = "../support/greeting.rs"]
+mod greeting;
 use exact_core::{
     demand::{CellId, DemandValue::Int},
     door::{
@@ -15,7 +15,7 @@ use exact_model::{
     Answer, Call, Command, DoorSubject, Intent, Kind, Model, Observation, Ordering, OwnerId,
     Record, Recovery, Response, Ticket, Verdict, Write,
 };
-use interim_plan::INTERIM_TEXT_PLAN;
+use greeting::greeting;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Subject {
     pub fn new(fixture: Fixture, host: Host) -> Self {
         let mut core = CoreSession::new(100);
         core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
-        core.boot_plan(INTERIM_TEXT_PLAN).unwrap();
+        core.turn(greeting).unwrap();
         let values = std::array::from_fn(|_| core.source(Int(0)).unwrap());
         Self {
             core,
@@ -179,7 +179,7 @@ impl Subject {
                 }
             }
             Command::Reload => {
-                self.core.reload_plan(INTERIM_TEXT_PLAN).unwrap();
+                self.core.reload(greeting).unwrap();
                 if self.host == Host::Discard {
                     self.bindings
                         .retain(|_, c| c.owner_kind == OwnerKind::Durable);

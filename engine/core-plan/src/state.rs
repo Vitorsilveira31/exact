@@ -12,7 +12,6 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::{
     demand::{Expr, RootKind},
     layout_seam::Constraints,
-    vm::{text_opcode_table, PlanLoader, VmBudget},
     CoreFault, CoreSession, CoreVerdict, SlotId, Turn,
 };
 use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};

@@ -6,7 +6,7 @@ use exact_core::door::{CapabilityClass, Completion};
 use exact_core_data::{Capability, Failure, Target, TicketState};
 use exact_core_eval::ResourcePart;
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Commit an opening, or an event with its callback's writes. The request stays live.
     pub fn stream_event(
         &mut self,

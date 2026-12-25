@@ -8,7 +8,7 @@
 
 use contract_syntax::{Expanded, File, Node};
 use exact_scene::{flag, Role, Snapshot};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Scroller live-offset lookup matching `Snapshot::hit`.
 pub type Offset<'a> = &'a dyn Fn(u32) -> (f32, f32);
@@ -87,8 +87,39 @@ fn is_descendant_or_self(snapshot: &Snapshot, candidate: u32, ancestor: u32) -> 
     false
 }
 
+/// Where `node` stands after each scroller around it moved to show it, and how far each moved.
+/// `align` puts the node at the start (0) or the end (1) of a scroller, as far as the content goes.
+fn scrolled(snapshot: &Snapshot, node: u32, align: f32) -> ((f32, f32), BTreeMap<u32, (f32, f32)>) {
+    let mut offsets = BTreeMap::new();
+    let Some((mut x, mut y, w, h)) = snapshot.window_frame(node) else {
+        return ((0., 0.), offsets);
+    };
+    let mut at = node;
+    while let Some(id) = snapshot.parent(at) {
+        at = id;
+        let (Some(item), Some(port)) = (snapshot.item(id), snapshot.window_frame(id)) else {
+            break;
+        };
+        if item.node.flags & flag::SCROLLS == 0 {
+            continue;
+        }
+        let end = item
+            .children
+            .iter()
+            .filter_map(|child| snapshot.window_frame(*child))
+            .fold((x + w, y + h), |end, (x, y, w, h)| (end.0.max(x + w), end.1.max(y + h)));
+        let travel = |at: f32, size: f32, start: f32, length: f32, end: f32| {
+            (at - start - (length - size) * align).clamp(0., (end - start - length).max(0.))
+        };
+        let moved = (travel(x, w, port.0, port.2, end.0), travel(y, h, port.1, port.3, end.1));
+        (x, y) = (x - moved.0, y - moved.1);
+        offsets.insert(id, moved);
+    }
+    ((x, y), offsets)
+}
+
 /// Check pointer/input reachability for all visible, enabled interactive controls using
-/// `Snapshot::hit` at 5 sampled interior points (not center-only).
+/// `Snapshot::hit` at 5 sampled interior points (not center-only), where it stands and scrolled into view.
 pub fn check_pointer_reachability(snapshot: &Snapshot, offset: Offset) -> ReachabilityReport {
     let mut checked_controls = 0usize;
     let mut occluded = Vec::new();
@@ -114,16 +145,23 @@ pub fn check_pointer_reachability(snapshot: &Snapshot, offset: Offset) -> Reacha
             continue;
         }
         checked_controls += 1;
+        // A person can scroll a control into view, and further, out from under a floating bar.
         let mut hits = Vec::with_capacity(SAMPLES.len());
-        let mut any_reachable = false;
-        for (fx, fy) in SAMPLES {
-            let hit = snapshot.hit(x + w * fx, y + h * fy, offset);
-            if hit.is_some_and(|h_id| is_descendant_or_self(snapshot, h_id, id)) {
-                any_reachable = true;
-                break;
-            }
-            hits.push(hit);
-        }
+        let any_reachable = [None, Some(1.), Some(0.5), Some(0.)].into_iter().any(|align| {
+            let moved = align.map(|align| scrolled(snapshot, id, align));
+            let (x, y) = moved.as_ref().map_or((x, y), |(at, _)| *at);
+            let offset = |id| {
+                let moved = moved.as_ref().and_then(|(_, offsets)| offsets.get(&id));
+                moved.copied().unwrap_or_else(|| offset(id))
+            };
+            SAMPLES.iter().any(|(fx, fy)| {
+                let hit = snapshot.hit(x + w * fx, y + h * fy, &offset);
+                if align.is_none() {
+                    hits.push(hit);
+                }
+                hit.is_some_and(|h_id| is_descendant_or_self(snapshot, h_id, id))
+            })
+        });
         if !any_reachable {
             occluded.push(OccludedControl { node: id, bounds: (x, y, w, h), hits_observed: hits });
         }

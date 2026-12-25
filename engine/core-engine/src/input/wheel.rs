@@ -1,6 +1,6 @@
 //! AppKit wheel and swipe samples in Contract field order.
 use super::back_guard::BackGuard;
-use crate::{CoreEngine, DataPath};
+use crate::CoreEngine;
 use exact_core::scene_delta::columns;
 use exact_engine_api::{Verdict, Write};
 use exact_plan::{EventKind, Value};
@@ -80,8 +80,6 @@ impl History {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn history_directions(&self) -> u32 {
         let (Some(&id), Some(session)) = (self.view.sites.roots.first(), &self.session) else {

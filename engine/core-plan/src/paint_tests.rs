@@ -950,23 +950,6 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
 }
 
 #[test]
-fn translation_borrows_the_plan_when_checking_for_paint() {
-    for (style, needs_session) in [("", false), (" opacity=0.5", true)] {
-        let mut p = plan(&format!("component App\n  view\n    view{style}\n"));
-        p.strings.push("x".repeat(128 * 1024));
-        let (_, bytes) = state::work_tests::allocation_work(|| {
-            let result = translate(&p, Constraints::new(640, 640), DYNAMIC);
-            if needs_session {
-                assert!(result.unwrap_err().contains("host style rows"));
-            } else {
-                result.unwrap();
-            }
-        });
-        assert!(bytes < 128 * 1024, "translation allocated {bytes} bytes");
-    }
-}
-
-#[test]
 fn layout_only_rows_do_not_call_the_paint_parser() {
     let p = plan(
         "component App:\n  state wide = true\n  view:\n    view:\n      if wide:\n        view width=(wide ? 24 : 12) height=16\n",

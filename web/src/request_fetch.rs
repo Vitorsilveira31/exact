@@ -1,6 +1,6 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
 use super::{io, Answer, Instant, Read, Reply, Request};
-use exact_core_engine::{CoreEngine, DataPath, HttpOwner};
+use exact_core_engine::{CoreEngine, HttpOwner};
 use exact_engine_api::FailureKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;

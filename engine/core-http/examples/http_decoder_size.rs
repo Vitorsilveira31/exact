@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-#[path = "../../core/tests/support/interim_plan.rs"]
-mod interim_plan;
+#[path = "../../core/tests/support/greeting.rs"]
+mod greeting;
 use core::hint::black_box;
 use exact_core::{
     codec::{FieldDesc, TypeDesc, WireKind},
@@ -8,12 +8,12 @@ use exact_core::{
     CoreSession,
 };
 use exact_core_http::StreamingJsonDecoder;
-use interim_plan::INTERIM_TEXT_PLAN;
+use greeting::greeting;
 use std::process::ExitCode;
 
 fn probe() -> Option<()> {
     let mut session = CoreSession::new(1);
-    session.boot_plan(black_box(INTERIM_TEXT_PLAN)).ok()?;
+    session.turn(greeting).ok()?;
     black_box(session.take_revision())?;
     let root = session.reader().node_at(0)?.id;
     let fields = &[FieldDesc {

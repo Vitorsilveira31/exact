@@ -1231,29 +1231,21 @@ fn only_measurement_typography_selects_the_layout_payload() {
 }
 
 #[test]
-fn review_standalone_translation_refuses_session_layout_operands() {
-    for (style, operand) in [
-        ("grid-template-columns=\"1fr 1fr\"", "grid template"),
-        (
-            "padding-top=\"env(safe-area-inset-top)\"",
-            "safe-area inset",
-        ),
-        ("line-clamp=1", "measurement typography"),
-        ("letter-spacing=2", "measurement typography"),
-        (r#"text-transform="uppercase""#, "measurement typography"),
-        ("white-space=\"nowrap\"", "measurement typography"),
-        ("text-overflow=\"ellipsis\"", "measurement typography"),
+fn session_layout_operands_boot() {
+    for style in [
+        "grid-template-columns=\"1fr 1fr\"",
+        "padding-top=\"env(safe-area-inset-top)\"",
+        "line-clamp=1",
+        "letter-spacing=2",
+        r#"text-transform="uppercase""#,
+        "white-space=\"nowrap\"",
+        "text-overflow=\"ellipsis\"",
     ] {
         let source = format!("component App\n  view\n    view {style}\n      text \"abc\"\n");
         let plan = contract::compile(&source).unwrap();
         assert!(
             exact_core_link::admit(&plan).unwrap().missing.is_empty(),
             "{style}"
-        );
-        let error = exact_core_link::translate(&plan, Default::default()).unwrap_err();
-        assert!(
-            error.contains(operand) && error.contains("use boot"),
-            "{error}"
         );
         exact_core_link::boot(
             &plan,

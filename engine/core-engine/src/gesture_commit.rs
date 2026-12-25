@@ -187,8 +187,6 @@ mod tests;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// A release can follow a movement which covered or disabled its own target
     /// before the canvas received the resulting scene.

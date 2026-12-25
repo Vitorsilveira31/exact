@@ -277,8 +277,6 @@ impl Holders {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// A read never guesses the observed orientation from the desired one.
     pub fn orientationlock(&self) -> Orientation {

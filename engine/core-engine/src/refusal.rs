@@ -1,6 +1,6 @@
 //! A refusal belongs to the recorded turn. An action keeps the evaluator's diagnostic,
 //! including the operand and byte offset when the fault came from its body.
-use crate::{data::DataPath, CoreEngine};
+use crate::CoreEngine;
 use alloc::{format, string::String};
 use exact_core::{layout_seam::LayoutRefusalKey, CoreFault};
 use exact_core_plan::{ActionError, ReadSite, Trap};
@@ -37,8 +37,6 @@ pub struct ActionRefusal {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The refusal of the last resize, by the solver's name and with its fix, if it was
     /// refused so: as `open` refuses the same layout at boot.

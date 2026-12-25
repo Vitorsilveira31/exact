@@ -333,7 +333,7 @@ pub(super) fn stage_reply(
     Ok(())
 }
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// What the target of a reply holds.
     #[inline(always)]
     fn held(&self, target: Target) -> Option<&Value> {

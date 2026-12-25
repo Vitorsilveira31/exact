@@ -21,8 +21,6 @@ pub(super) fn bound(plan: &Plan) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn apply_authored_offsets(&mut self) {
         let Some(dev) = self.inspect.dev.as_mut() else {

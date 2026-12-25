@@ -251,24 +251,6 @@ fn subscription(entry: &[u8]) -> Result<(Input, usize), CoreFault> {
     };
     Ok((input, u32::from_le_bytes(bytes(&mut cursor)?) as usize))
 }
-fn indexed(index: &[u8], target: (Input, usize)) -> Result<bool, CoreFault> {
-    let (mut low, mut high) = (0, index.len() / 8);
-    while low < high {
-        let mid = low + (high - low) / 2;
-        match subscription(&index[mid * 8..])?.cmp(&target) {
-            core::cmp::Ordering::Less => low = mid + 1,
-            core::cmp::Ordering::Greater => high = mid,
-            core::cmp::Ordering::Equal => return Ok(true),
-        }
-    }
-    Ok(false)
-}
-fn read_selector(input: &mut &[u8]) -> Result<Selector, CoreFault> {
-    let n = short(input)?;
-    let mut r = take(input, usize::from(n))?;
-    let _ = take(&mut r, 8)?;
-    read_selector_body(&mut r)
-}
 impl StyleIr {
     pub fn encode(&self) -> Result<Vec<u8>, CoreFault> {
         let mut out = Vec::new();
@@ -335,17 +317,7 @@ impl StyleIr {
         out[8..12].copy_from_slice(&len.to_le_bytes());
         Ok(out)
     }
-    pub(crate) fn validate(input: &[u8]) -> Result<(), CoreFault> {
-        Self::read::<false>(input).map(drop)
-    }
-
-    pub fn decode(input: &[u8]) -> Result<Self, CoreFault> {
-        Self::read::<true>(input)
-    }
-
-    // Plan preflight reads borrowed bytes without allocating. Decode keeps the
-    // rules so it can check each subscription as it arrives.
-    fn read<const DECODE: bool>(mut input: &[u8]) -> Result<Self, CoreFault> {
+    pub fn decode(mut input: &[u8]) -> Result<Self, CoreFault> {
         if take(&mut input, 4)? != b"SIR1" {
             return Err(MalformedStyle);
         }
@@ -356,14 +328,11 @@ impl StyleIr {
             return Err(MalformedStyle);
         }
         let mut rules = Vec::new();
-        if DECODE {
-            rules.try_reserve_exact(count)?;
-        }
-        let mut index = input;
+        rules.try_reserve_exact(count)?;
         let mut expected = 0usize;
         let mut previous = None;
         for _ in 0..count {
-            let rule = read_rule(&mut index)?;
+            let rule = read_rule(&mut input)?;
             let rank = (rule.specificity, rule.order);
             if previous.is_some_and(|p| p > rank) {
                 return Err(MalformedStyle);
@@ -372,41 +341,26 @@ impl StyleIr {
             expected = expected
                 .checked_add(rule.selector.inputs().count())
                 .ok_or(MalformedStyle)?;
-            if DECODE {
-                rules.push(rule);
-            }
+            rules.push(rule);
         }
-        if expected.checked_mul(8) != Some(index.len()) {
+        if expected.checked_mul(8) != Some(input.len()) {
             return Err(MalformedStyle);
         }
         let mut subscriptions = Vec::new();
-        if DECODE {
-            subscriptions.try_reserve_exact(expected)?;
-        }
+        subscriptions.try_reserve_exact(expected)?;
         let mut previous = None;
-        for entry in index.chunks_exact(8) {
+        for entry in input.chunks_exact(8) {
             let sub = subscription(entry)?;
             if previous.is_some_and(|p| p >= sub) || sub.1 >= count {
                 return Err(MalformedStyle);
             }
             previous = Some(sub);
-            if DECODE {
-                // Strict order excludes duplicates. With the exact count, membership
-                // in the named rule proves that no selector input is missing.
-                if !rules[sub.1].selector.inputs().any(|key| key == sub.0) {
-                    return Err(MalformedStyle);
-                }
-                subscriptions.push(sub);
+            // Strict order excludes duplicates. With the exact count, membership
+            // in the named rule proves that no selector input is missing.
+            if !rules[sub.1].selector.inputs().any(|key| key == sub.0) {
+                return Err(MalformedStyle);
             }
-        }
-        if !DECODE && expected != 0 {
-            for i in 0..count {
-                for key in read_selector(&mut input)?.inputs() {
-                    if !indexed(index, (key, i))? {
-                        return Err(MalformedStyle);
-                    }
-                }
-            }
+            subscriptions.push(sub);
         }
         Ok(Self {
             rules,
@@ -441,7 +395,7 @@ impl StyleIr {
 }
 
 #[test]
-fn style_preflight_and_decode_agree_on_each_changed_bit() {
+fn a_changed_bit_is_refused_or_reads_back_as_written() {
     let mut rule = StyleRule::initial_content_box();
     rule.selector.hover = true;
     rule.selector.attribute = Some((7, 3));
@@ -453,15 +407,12 @@ fn style_preflight_and_decode_agree_on_each_changed_bit() {
     second.order = 1;
     let ir = StyleIr::compile(&[rule, second]).unwrap();
     let mut bytes = ir.encode().unwrap();
-    assert_eq!(StyleIr::validate(&bytes), Ok(()));
     assert_eq!(StyleIr::decode(&bytes).unwrap(), ir);
     for bit in 0..8 * bytes.len() {
         bytes[bit / 8] ^= 1 << (bit % 8);
-        assert_eq!(
-            StyleIr::validate(&bytes),
-            StyleIr::decode(&bytes).map(drop),
-            "bit {bit}"
-        );
+        if let Ok(ir) = StyleIr::decode(&bytes) {
+            assert_eq!(ir.encode().unwrap(), bytes, "bit {bit}");
+        }
         bytes[bit / 8] ^= 1 << (bit % 8);
     }
 }

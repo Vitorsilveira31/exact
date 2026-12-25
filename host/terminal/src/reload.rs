@@ -6,7 +6,7 @@ use crate::host::{CallHandler, Host, HttpHandler};
 use crate::measure::cluster_cols;
 use crate::paint::{inner_content_rect, snap_rect};
 use crate::surface::SurfaceStore;
-use exact_core_engine::{CarryReport, CoreEngine, DataPath, TerminalCompanion};
+use exact_core_engine::{CarryReport, CoreEngine, TerminalCompanion};
 use exact_engine_api::Engine;
 use exact_plan::{Plan, Value};
 use exact_scene::{Paint, Snapshot};
@@ -91,8 +91,6 @@ pub struct StagedPlanReload<
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     StagedPlanReload<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Inspect the staged plan (e.g. for verifying TS exports before committing).
     pub fn plan(&self) -> &Plan {
@@ -108,8 +106,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Stage a fresh `CoreEngine` for `new_plan` completely off-`self`, carrying mutated
     /// root state, route URL, open modals, synchronous `exactSurface("terminal")`, and settled

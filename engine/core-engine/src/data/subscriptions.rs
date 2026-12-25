@@ -15,9 +15,7 @@ type IssuedCall = (
     Option<exact_engine_api::ContentOwnerId>,
 );
 
-type Session<const SELECT: u32> = exact_core_plan::Session<true, SELECT>;
-
-fn reads<const SELECT: u32>(session: &Session<SELECT>, reader: &Capability) -> bool {
+fn reads<const D: bool, const S: u32>(session: &Session<D, S>, reader: &Capability) -> bool {
     matches!(session.work_state(reader.record), TicketState::Live)
 }
 
@@ -34,7 +32,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn open<const SELECT: u32>(&self, session: &Session<SELECT>) -> bool {
+    fn open<const D: bool, const S: u32>(&self, session: &Session<D, S>) -> bool {
         self.readers.iter().any(|(_, r)| reads(session, r))
     }
 }
@@ -52,7 +50,7 @@ impl Streams {
         shared.iter().position(|s| s.call.ticket() == cap.ticket())
     }
 
-    fn end_unread<const SELECT: u32>(&mut self, session: Option<&Session<SELECT>>) {
+    fn end_unread<const D: bool, const S: u32>(&mut self, session: Option<&Session<D, S>>) {
         let ended = &mut self.ended;
         self.shared.retain(|stream| {
             let open = session.is_some_and(|s| stream.open(s));
@@ -64,12 +62,15 @@ impl Streams {
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// UIKit can take the calls of several turns together, including due timers.
     /// AppKit and hosts without captured input supply their own activation.
     pub fn take_module_calls(&mut self, activated: bool) -> Vec<IssuedCall> {
+        if !DATA {
+            return Vec::new();
+        }
         if !SHARED {
             return self.issued_calls(activated);
         }
@@ -212,6 +213,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// A provider lost its presenting owner while the mutation itself was still live.
     pub fn retire_module_call(&mut self, cap: &Capability) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
         self.record_reply(cap, None, None, false)
     }
 
@@ -224,6 +228,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sequence: u64,
         value: exact_plan::Value,
     ) -> Verdict {
+        if !DATA {
+            return Verdict::AppRefused;
+        }
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }

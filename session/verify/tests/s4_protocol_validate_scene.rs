@@ -761,3 +761,58 @@ component Counter
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A control is judged where a person can scroll it to, not where it stands before any scroll.
+#[test]
+fn d5b_a_control_is_judged_after_scrolling_to_it() {
+    let judged = |name: &str, view: &str| {
+        let dir = std::env::temp_dir().join(format!("exact3-1196-d5b-scroll-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = format!(
+            r#"
+component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    column width="100%" height="100%" position="relative":
+{view}"#
+        );
+        std::fs::write(dir.join("app.contract"), source).unwrap();
+        let receipt = exact_session_verify::verify(
+            &dir,
+            &exact_session_verify::Options::default(),
+            exact_session::built_carrier(),
+            None,
+        )
+        .expect("verify scrolled app");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut claims = receipt.properties().iter();
+        !claims.any(|p| p.to_string().starts_with("pointer-reachability:"))
+    };
+    let rows = |padding: &str| {
+        format!(
+            r#"      scroll flex=1 min-height=0:
+        column{padding}:
+          for i in range(20) key=i:
+            button `Runner ${{i}}` height=60 flex-shrink=0 press=pick(i)
+"#
+        )
+    };
+    let footer =
+        |place: &str| format!("      button \"Reset\" min-height=76{place} press=pick(0)\n");
+    let floating = " position=\"absolute\" left=0 right=0 bottom=0";
+    // The footer stands below the rows.
+    assert!(judged("below", &(rows("") + &footer(""))));
+    // It floats over them, and the rows end above it.
+    assert!(judged("clear", &(rows(" padding-bottom=80") + &footer(floating))));
+    // It covers them wherever they scroll.
+    let over = floating.to_owned() + " top=0";
+    assert!(!judged("covered", &(rows("") + &footer(&over))));
+    let nested = format!(
+        "      scroll flex=1 min-height=0:\n        column:\n          row height=900 flex-shrink=0\n          scroll height=200 flex-shrink=0:\n            column:\n{}",
+        "              row height=300 flex-shrink=0\n              button \"Deep\" height=40 flex-shrink=0 press=pick(1)\n"
+    );
+    assert!(judged("nested", &(nested + &footer(""))));
+}

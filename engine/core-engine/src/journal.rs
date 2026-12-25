@@ -31,8 +31,6 @@ pub(super) fn write(plan: &Plan, slot: SlotsId, value: &Value) -> Write {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Capture each write's source before the next handler replaces the write PCs.
     pub(super) fn append_writes(&mut self, slots: &[SlotsId], writes: &mut Vec<Write>) {

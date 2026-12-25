@@ -17,8 +17,6 @@ pub(super) fn scroll_binding(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Enable or disable opt-in virtualized list row replacement pairs (`LLP 1251.000`).
     #[cfg(not(target_os = "android"))]

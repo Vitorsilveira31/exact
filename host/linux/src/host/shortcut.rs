@@ -33,8 +33,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn shortcut_owner(&self, node: u32) -> Option<Owner> {
         if !self.enabled(node) || self.inert(node) {

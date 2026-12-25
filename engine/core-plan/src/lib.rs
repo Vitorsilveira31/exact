@@ -899,7 +899,6 @@ pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
-use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;
 
@@ -931,11 +930,9 @@ mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;
 pub(crate) use admission_support::boot_refused;
+use admission_support::inspect_selected;
 pub use admission_support::AdmissionSite;
-use admission_support::{inspect, inspect_selected};
-pub use admission_support::{
-    needs_data, needs_failure_records, require_supported, translate, uses_data,
-};
+pub use admission_support::{needs_data, needs_failure_records, require_supported, uses_data};
 
 mod tabs;
 mod tier2;
@@ -945,6 +942,8 @@ mod optional;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
+#[cfg(test)]
+use exact_core::layout_seam::Constraints;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     DeliveredRegion, DELIVERED,

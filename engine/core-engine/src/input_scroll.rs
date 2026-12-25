@@ -17,8 +17,6 @@ struct ScrollOutcome {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the retained host offset after a refused scroll without sending another input.
     #[cfg(debug_assertions)]
@@ -707,14 +705,13 @@ where
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;
                     let reason = match error {
-                        ActionError::Core(
-                            CoreVerdict::Refused(RefusalCause::Fault(f))
-                            | CoreVerdict::InvalidPlan(f),
-                        ) => refusal::Reason::Named(match f {
-                            CoreFault::IntegerOverflow => "list.extent-range",
-                            CoreFault::LayoutRefused(k) => k.key(),
-                            _ => "list.window-layout",
-                        }),
+                        ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(f))) => {
+                            refusal::Reason::Named(match f {
+                                CoreFault::IntegerOverflow => "list.extent-range",
+                                CoreFault::LayoutRefused(k) => k.key(),
+                                _ => "list.window-layout",
+                            })
+                        }
                         ActionError::Core(_) => refusal::Reason::Named("list.window-layout"),
                         _ => refusal::Reason::delivery(None, error).0,
                     };

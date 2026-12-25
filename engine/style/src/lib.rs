@@ -1,5 +1,5 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
-use exact_core_engine::{CoreEngine, DataPath, DevStyleSnapshot};
+use exact_core_engine::{CoreEngine, DevStyleSnapshot};
 use exact_engine_api::Node;
 use exact_kernel_style::{row_json::row_json, PropId, RowValue, StyleId};
 use exact_plan::Plan;
@@ -77,8 +77,6 @@ pub trait StyleRead {
 }
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> StyleRead
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String> {
         let bytes = self.read_development(|_, app| {

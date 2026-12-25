@@ -133,6 +133,22 @@ fn mounted_handlers_keep_distinct_programs_across_slot_pages() {
     }
 }
 
+fn inspect(
+    p: &Plan,
+    lookup: impl Fn(&str) -> Option<Lower>,
+    scan: &mut code::Scan,
+    links: Links,
+) -> Result<Admission, String> {
+    inspect_selected::<true, { u32::MAX }, false>(
+        p.into(),
+        lookup,
+        links.admission_host(),
+        scan,
+        links,
+        |_, _| {},
+    )
+}
+
 fn hello() -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
@@ -252,14 +268,15 @@ fn seeded_opcode_claim_is_refused_by_translation() {
         &plan,
         Constraints::new(640, 640),
         support::lookup,
-        &mut code::Scan::default(),
         claimed,
         false,
         &translate::mount_order(&plan, claimed.regions),
     )
-    .unwrap_err();
-    assert_eq!(reason, "translation lacks opcode.CurrentResource");
-    println!("{reason}");
+    .err();
+    assert_eq!(
+        reason.as_deref(),
+        Some("translation lacks opcode.CurrentResource")
+    );
 }
 
 const APPKIT_WHEEL_KEYS: &str =
@@ -829,7 +846,7 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
         p.bindings.to_mut().resize(n, one);
         p.nodes.to_mut()[0].bindings.len = n as u32;
         // The census recognizes a scalar directly. Only the literal check walks
-        // its two instructions per binding. Translation walks them once more.
+        // its two instructions per binding.
         let mut scan = code::Scan::default();
         let probes = std::cell::Cell::new(0);
         let lookup = |key: &str| {
@@ -856,16 +873,6 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             !within_admission(&scan),
             "walking every scalar again exceeds the binding budget"
         );
-        let mut scan = code::Scan::default();
-        translate::with_support(
-            &p,
-            Constraints::new(640, 640),
-            support::lookup,
-            &mut scan,
-            DYNAMIC,
-        )
-        .unwrap();
-        assert_eq!(scan.instructions, 4 * n);
     }
 }
 

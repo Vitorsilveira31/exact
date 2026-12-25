@@ -135,8 +135,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Draw this app's symbols and vectors with `artist`, and tell its images what loaded.
     pub fn artwork_with(&mut self, artist: Box<dyn Artist>) -> Result<(), String> {

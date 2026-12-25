@@ -2,7 +2,6 @@
 //!
 //! Runtime-only (zero `ibex-compile`/Oxc) and session-owned (zero global state; P9, P12).
 
-use crate::data::DataPath;
 use crate::CoreEngine;
 use exact_engine_api::Verdict;
 use exact_js_api::EngineConfig;
@@ -37,7 +36,7 @@ pub fn drive_ibex_calls<
 ) -> Vec<Verdict>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>:
-        DataPath + exact_engine_api::Engine<Capability = crate::data::Capability>,
+        exact_engine_api::Engine<Capability = crate::data::Capability>,
 {
     drive_ibex_calls_with_fence(engine, carrier).0
 }
@@ -55,7 +54,7 @@ pub fn drive_ibex_calls_with_fence<
 ) -> (Vec<Verdict>, bool)
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>:
-        DataPath + exact_engine_api::Engine<Capability = crate::data::Capability>,
+        exact_engine_api::Engine<Capability = crate::data::Capability>,
 {
     let mut verdicts = Vec::new();
     let mut fenced = false;
@@ -63,7 +62,7 @@ where
         if engine.sync_auth_fence() {
             fenced = true;
         }
-        let calls = DataPath::released_calls(engine);
+        let calls = engine.released_calls();
         if calls.is_empty() {
             break;
         }
@@ -72,7 +71,7 @@ where
                 fenced = true;
                 break;
             }
-            if DataPath::check_reply_admitted(engine, &call.capability).is_err() {
+            if engine.check_reply_admitted(&call.capability).is_err() {
                 continue;
             }
             let reply = carrier.answer(&call, call.capability.info().kind());
