@@ -310,16 +310,23 @@ impl Library {
         // not for a vendored crate or a local one that only downloads use.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
         let downloads = ["registry/src", "git/checkouts"].map(|folder| cargo.join(folder));
-        let sources = core_product::artifacts(messages, "")
-            .filter_map(|row| row["target"]["src_path"].as_str().map(PathBuf::from));
-        for source in sources.collect::<BTreeSet<_>>() {
+        // Cargo builds the app's code in this folder. What it builds elsewhere runs in the build and
+        // can read any file of its crate.
+        let app = record.ancestors().nth(2).unwrap_or(record);
+        let place = |path: &Path| path.canonicalize().unwrap_or_default();
+        for row in core_product::artifacts(messages, "") {
+            let path = |at| Path::new(row.pointer(at).and_then(|v| v.as_str()).unwrap_or_default());
+            let source = path("/target/src_path");
             let pinned = downloads.iter().any(|folder| source.starts_with(folder));
-            let listed = source
-                .canonicalize()
-                .is_ok_and(|path| reported.contains(&path));
-            if !(pinned || listed || source.starts_with(stage)) {
+            if pinned || source.starts_with(stage) {
+                continue;
+            }
+            let runs = !path("/filenames/0").starts_with(app);
+            let folder = path("/manifest_path").parent().map(place);
+            let whole = folder.is_some_and(|folder| self.inputs.contains(&folder));
+            if !reported.contains(&place(source)) || (runs && !whole) {
                 return Err(format!(
-                    "{}: the release cannot cover {}, because Cargo does not report what it reads. Take the crate from its registry, or name it by path in the dependencies of Cargo.toml",
+                    "{}: the release cannot cover {}, because Cargo does not report what it reads. Take the crate from its registry, or name it by path in the dependencies of Cargo.toml, not in a Cargo configuration",
                     self.directory.display(),
                     source.display()
                 ));

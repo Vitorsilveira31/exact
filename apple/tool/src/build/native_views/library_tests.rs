@@ -444,6 +444,15 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
                 "modules/notes/rust/inner/src/lib.rs",
                 "pub const WORD: &str = \"a\";",
             ),
+            (
+                "words/Cargo.toml",
+                &(package("words") + &uses(&["inner"]) + "[lib]\nproc-macro = true\n"),
+            ),
+            (
+                "words/src/lib.rs",
+                "use proc_macro::TokenStream;\n#[proc_macro]\n\
+                 pub fn word(_: TokenStream) -> TokenStream { inner::WORD.parse().unwrap() }",
+            ),
             // Cargo treats a crate in a folder that replaces the registry as a download.
             (
                 "modules/notes/rust/crates/outer/Cargo.toml",
@@ -461,8 +470,8 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
     );
     let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
     let build = |names: &[&str], config: &str, manifest: &str| {
-        let manifest = package("notes") + &uses(names) + manifest;
-        let lock = format!(
+        let manifest = package("notes") + manifest;
+        let mut lock = format!(
             "version = 4\n{}{}dependencies = {names:?}\n",
             locked("inner"),
             locked("notes")
@@ -470,7 +479,12 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
         let outer = locked("outer")
             + "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
                dependencies = [\"inner\"]\n";
-        let lock = lock + if names.contains(&"outer") { &outer } else { "" };
+        let words = locked("words") + "dependencies = [\"inner\"]\n";
+        for (name, package) in [("outer", outer), ("words", words)] {
+            if names.contains(&name) {
+                lock += &package;
+            }
+        }
         let config = "[source.crates-io]\nreplace-with = \"folder\"\n\
                       [source.folder]\ndirectory = \"modules/notes/rust/crates\"\n"
             .to_owned()
@@ -488,36 +502,44 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
     let local = patch("../../../inner");
+    let path = |name: &str| format!("{name} = {{ path = \"../../../{name}\" }}\n");
     for (names, config, manifest, expected) in [
         (
             &["inner"][..],
-            patch("inner").as_str(),
-            "",
+            patch("inner"),
+            uses(&["inner"]),
             "inner/src/lib.rs, which the release does not cover",
         ),
         (
             &["inner"],
-            patch("modules/notes/rust/inner").as_str(),
-            "",
+            patch("modules/notes/rust/inner"),
+            uses(&["inner"]),
             "rust/inner/src/lib.rs, which the release does not cover",
+        ),
+        // The provider names this crate by path, but a configuration makes a macro use it.
+        (
+            &["inner", "words"],
+            patch("inner"),
+            uses(&[]) + &path("inner") + &path("words"),
+            "inner/src/lib.rs, because Cargo does not report",
         ),
         (
             &["outer"],
-            "",
-            &local,
+            String::new(),
+            uses(&["outer"]) + &local,
             "inner/src/lib.rs, because Cargo does not report",
         ),
         (
             &["inner", "outer"],
-            "",
-            &local,
+            String::new(),
+            uses(&["inner", "outer"]) + &local,
             "outer/src/lib.rs, because Cargo does not report",
         ),
     ] {
-        let error = build(names, config, manifest).unwrap_err();
+        let error = build(names, &config, &manifest).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
-    build(&["inner"], "", &local).unwrap();
+    build(&["inner"], "", &(uses(&["inner"]) + &local)).unwrap();
 }
 
 #[cfg(target_os = "macos")]
