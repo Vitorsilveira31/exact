@@ -69,13 +69,19 @@ internal class PlayerReports(
         players[node]?.loads(length)
     }
 
-    /** The app hears of a move once, also of one to the time that it knows. */
+    /** The app hears of a move once, when it arrives, also of one to the time that it knows. */
     fun moves(node: Int) {
-        players[node]?.time = -1
+        players[node]?.run {
+            moving = true
+            time = -1
+        }
     }
 
     fun arrives(node: Int) {
-        players[node]?.tell()
+        players[node]?.run {
+            moving = false
+            tell()
+        }
     }
 
     fun ends(node: Int) {
@@ -97,6 +103,7 @@ internal class PlayerReports(
         var running = false
         var failed = false
         var ticking = false
+        var moving = false
         var length = 0
         var time = 0
 
@@ -149,15 +156,17 @@ internal class PlayerReports(
             report(ERROR)
         }
 
+        /** A new player is ready. A move that the last one was making is over. */
         fun loads(next: Int) {
             failed = false
+            moving = false
             if (next <= 0 || next == length) return
             length = next
             report(DURATION, next)
         }
 
         fun tell(known: Int = 0) {
-            if (!ticks) return
+            if (!ticks || (moving && known == 0)) return
             val at = if (known > 0) known else try {
                 // A playhead can pass the end by a few milliseconds.
                 position()?.let { if (length > 0) minOf(it, length) else it }

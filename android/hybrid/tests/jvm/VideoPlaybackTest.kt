@@ -148,12 +148,20 @@ internal object VideoPlaybackTest {
             clip.player.finishSeek(2_000)
             heard.expect("timeupdate 2.0", "move $step to the same time")
         }
+        clip.row(PLAYING or TICKS, position = 4f)
+        heard.strike(clip.player, 2_100)
+        clip.player.finishSeek(4_000)
+        heard.expect("play, timeupdate 4.0", "the clock strikes before a move arrives")
+        clip.row(PLAYING or TICKS, position = 0f)
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        heard.strike(clip.player, 250)
+        heard.expect("timeupdate 0.25", "a move that the last player did not end")
 
-        clip.row(PLAYING or TICKS)
         clip.player.complete()
         check(!heard.ticking) { "the clock of a finished video runs" }
         clip.row(PAUSED or TICKS)
-        heard.expect("play, timeupdate 60.0, ended", "the end")
+        heard.expect("timeupdate 60.0, ended", "the end")
         clip.row(PLAYING or TICKS)
         clip.player.finishSeek(0)
         heard.expect("play, timeupdate 0.0", "Play after the end")
