@@ -320,20 +320,18 @@ fn inherits(value: &Toml) -> bool {
 /// Whether a walk leaves out `path`, which is `depth` folders below its start.
 type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
 
-/// What is not the provider's in its own folder, where it can also keep crates. Each crate can
-/// have a lock, but the provider's alone counts.
+/// What no crate compiles in its folder: hidden files, another package, and the lock, which
+/// counts for the provider alone.
 fn foreign(path: &Path, name: &str, depth: u8) -> bool {
     (name.starts_with('.') && name != ".cargo")
         || generated(path, name, depth)
         || (name == "Cargo.lock" && path.with_file_name("Cargo.toml").exists())
+        || path.join("Cargo.toml").exists()
 }
 
-/// What a crate does not compile: the targets that only its own tests build, and another
-/// package inside its folder.
+/// What a local crate does not compile: also the targets that only its own tests build.
 fn uncompiled(path: &Path, name: &str, depth: u8) -> bool {
-    foreign(path, name, depth)
-        || matches!((depth, name), (0, "tests" | "benches" | "examples"))
-        || path.join("Cargo.toml").exists()
+    foreign(path, name, depth) || matches!((depth, name), (0, "tests" | "benches" | "examples"))
 }
 
 /// What Git, Finder, Exact and Cargo keep in a folder.

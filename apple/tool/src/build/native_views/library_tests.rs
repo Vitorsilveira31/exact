@@ -439,6 +439,11 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
         &[
             ("inner/Cargo.toml", &package("inner")),
             ("inner/src/lib.rs", "pub const WORD: &str = \"a\";"),
+            ("modules/notes/rust/inner/Cargo.toml", &package("inner")),
+            (
+                "modules/notes/rust/inner/src/lib.rs",
+                "pub const WORD: &str = \"a\";",
+            ),
             // Cargo treats a crate in a folder that replaces the registry as a download.
             (
                 "modules/notes/rust/crates/outer/Cargo.toml",
@@ -489,6 +494,12 @@ fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
             patch("inner").as_str(),
             "",
             "inner/src/lib.rs, which the release does not cover",
+        ),
+        (
+            &["inner"],
+            patch("modules/notes/rust/inner").as_str(),
+            "",
+            "rust/inner/src/lib.rs, which the release does not cover",
         ),
         (
             &["outer"],

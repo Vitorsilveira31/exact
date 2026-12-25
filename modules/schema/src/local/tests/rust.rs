@@ -114,7 +114,6 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
     for file in [
         "apps/shop/modules/barcode/rust/digits.rs",
         "apps/shop/modules/barcode/rust/Cargo.lock",
-        "apps/shop/modules/barcode/rust/vendor/bars/src/lib.rs",
         "apps/shop/.cargo/config.toml",
         "apps/shop/rust-toolchain.toml",
         ".cargo/config.toml",
@@ -134,9 +133,9 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
     }
     for file in [
         "apps/shop/modules/barcode/rust/target/debug/out",
-        "apps/shop/modules/barcode/rust/vendor/bars/target/debug/out",
-        "apps/shop/modules/barcode/rust/vendor/bars/Cargo.lock",
+        "apps/shop/modules/barcode/rust/vendor/bars/src/lib.rs",
         "apps/shop/modules/barcode/web/index.mjs",
+        "crates/reader/Cargo.lock",
         "crates/reader/tests/read.rs",
         "crates/samples/src/lib.rs",
     ] {
