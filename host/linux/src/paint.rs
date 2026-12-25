@@ -360,11 +360,15 @@ impl Quad {
 }
 
 /// One word stands for the whole surface until something draws on part of it, so an
-/// opaque root background replaces the ground instead of covering it.
+/// opaque root background replaces the ground instead of covering it. A colour without
+/// alpha leaves the frame clear.
 fn ground(frame: &mut Frame, color: u32) {
     frame.pixels.clear();
     frame.pixels.reserve((frame.width * frame.height) as usize);
-    frame.pixels.push(crate::frame::opaque(color));
+    frame.pixels.push(match color & 0xff {
+        0 => 0,
+        _ => crate::frame::opaque(color),
+    });
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
@@ -449,7 +453,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     } else if let Some(base) = base.take() {
         frame = base;
     } else {
-        ground(&mut frame, palette.canvas());
+        ground(&mut frame, palette.ground());
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
@@ -582,7 +586,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else if let Some(base) = base.take() {
             out.frame = base;
         } else {
-            ground(&mut out.frame, palette.canvas());
+            ground(&mut out.frame, palette.ground());
         }
     }
     if full && !out.frame.pixels.is_empty() {

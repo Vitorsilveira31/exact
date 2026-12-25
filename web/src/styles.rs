@@ -967,7 +967,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::OutlineStyle | S::WritingMode | S::TextWrapStyle | S::FontOpticalSizing
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
-        S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
+        S::Fit => Print(Text),
         S::Zoom => NotYet("zoom needs a web preview size and zoom projection"),
         S::OutlineWidth | S::OutlineOffset => Print(Px),
         S::OutlineColor => Print(Color),
@@ -1199,6 +1199,10 @@ pub(crate) fn value(
                 RowValue::RotateAxis(axis) if axis.is_3d() => format!("{} {angle}", axis.css()),
                 _ => angle,
             }
+        }
+        (Printer::Text, RowValue::Number(100.)) if id == StyleId::Fit => "none".into(),
+        (Printer::Text, RowValue::Number(limit)) if id == StyleId::Fit => {
+            format!("shrink {}%", crate::css_sheet::fmt_css_num(limit))
         }
         (Printer::Text, RowValue::PositionTryFallbacks(v)) => v.css(),
         (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),

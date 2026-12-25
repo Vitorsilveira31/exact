@@ -791,8 +791,16 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
         ),
         (r#"text "**Updated**" markup="markdown""#, true),
         (r#"text "Today" markup="none""#, false),
+        ("text \"A\" background-color=\"red\"", false),
+        ("text background-color=\"red\":\n      text \"A\"", true),
+        (
+            "text:\n      text background-color=\"red\":\n        text \"A\"",
+            true,
+        ),
+        ("text:\n      Pill()", true),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let source = format!("component App:\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
+        let plan = contract::compile(&source).unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
@@ -818,6 +826,11 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             assert_eq!(
                 links.contains(include_str!("../swift/InlineRuns.swift")),
                 expected
+            );
+            assert_eq!(
+                links.contains(include_str!("../swift/InlinePills.swift")),
+                view.contains(":\n      text background") || view.contains("Pill()"),
+                "{view}"
             );
         }
     }

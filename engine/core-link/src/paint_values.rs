@@ -361,6 +361,16 @@ pub(super) fn parse(
     v: &Value,
     allow_roles: bool,
 ) -> Option<PaintOp> {
+    // The vector catalogue bakes these literals, so the scene carries neither.
+    // Admission limits a percentage to a gradient, and a reference to a host that draws one.
+    let baked = b.direct_text(p).filter(|&t| v.as_str() == Some(t));
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(i @ (0 | 3 | 4)), Some(text)) = (f, baked) {
+        let number = text.trim().strip_suffix('%').map(str::parse::<f32>);
+        if number.is_some_and(|n| n.is_ok_and(f32::is_finite)) {
+            return Some(PaintOp::vector_metric(i, 0));
+        }
+    }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),
@@ -426,6 +436,7 @@ pub(super) fn parse(
                 SvgPaint::CurrentColor => VectorColor::Current,
                 SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
                 SvgPaint::Color(c) => VectorColor::Pair(pair(*c)?),
+                SvgPaint::Url(..) if baked.is_some() => VectorColor::None,
                 _ => return None,
             };
             if f == F::Fill {
@@ -447,6 +458,7 @@ pub(super) fn parse(
         F::GlassTint => PaintOp::glass_tint(literal_pair(patch.rare.glass_tint.fallback())?),
         F::ScrollEdgeEffect => PaintOp::scroll_edge_effect(patch.scroll_edge_effect.into()),
         F::ScrollEdgeHidden => PaintOp::scroll_edge_hidden(patch.scroll_edge_effect_hidden.into()),
+        F::Cursor => PaintOp::cursor(patch.cursor as u32),
         F::Translate => PaintOp::translate(point(patch.translate.x, patch.translate.y)),
         F::TranslatePercent => {
             let t = patch.translate_percent;

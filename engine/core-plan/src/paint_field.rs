@@ -88,6 +88,7 @@ paint_fields! {
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
+    "cursor" => Cursor(open),
 }
 
 impl PaintField {

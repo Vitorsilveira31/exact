@@ -184,9 +184,9 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `rotate`, `row-gap`, `rx`, `ry`, `scale`, `scroll-behavior`, `scroll-margin-bottom`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top`, `scroll-padding-bottom`, `scroll-padding-left` | CSS property of the same name |
 | `scroll-padding-right`, `scroll-padding-top`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-axis`, `scroll-timeline-name`, `scrollbar-width`, `shape-margin`, `stop-color`, `stop-opacity`, `stroke-dasharray` | CSS property of the same name |
 | `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge`, `text-box-trim`, `text-decoration-line` | CSS property of the same name |
-| `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition` | CSS property of the same name |
-| `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `writing-mode`, `x`, `y` | CSS property of the same name |
-| `z-index` | CSS property of the same name |
+| `text-fit`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform` | CSS property of the same name |
+| `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `writing-mode`, `x` | CSS property of the same name |
+| `y`, `z-index` | CSS property of the same name |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |
@@ -201,7 +201,6 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `vertical-align` | Refused by the CSS projector (inline image and atom paint rows need the paragraph atom projection) |
 | `-exact-drag-timeline`, `-exact-translate-velocity` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
-| `-exact-fit` | Refused by the CSS projector (text shrinking needs measured font scaling; CSS has no equivalent property) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
 | `line-clamp` | `-webkit-line-clamp` |

@@ -1,4 +1,5 @@
 [package]
+build = "../manifest.rs"
 name = "exact-windows-app"
 description = "The prebuilt programs that run a packaged app on Windows (LLP 1271.000)."
 edition.workspace = true

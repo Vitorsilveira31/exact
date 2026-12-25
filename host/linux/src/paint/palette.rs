@@ -44,6 +44,8 @@ pub struct Palette {
     pub(crate) system_accent: Option<u32>,
     #[cfg(feature = "contrast")]
     pub(crate) contrast: Option<Contrast>,
+    #[cfg(feature = "clear-ground")]
+    pub(crate) clear: bool,
 }
 
 /// A control with the host's look shows the focus in reverse, not with a ring.
@@ -52,6 +54,15 @@ pub(super) const REVERSED: bool = !cfg!(feature = "contrast");
 impl Palette {
     pub fn canvas(self) -> u32 {
         self.role(exact_scene::ColourRole::Canvas).unwrap()
+    }
+
+    /// What a frame shows where the page paints nothing.
+    pub(super) fn ground(self) -> u32 {
+        #[cfg(feature = "clear-ground")]
+        if self.clear {
+            return 0;
+        }
+        self.canvas()
     }
 
     pub(crate) fn canvas_text(self) -> u32 {

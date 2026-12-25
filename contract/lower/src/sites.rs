@@ -161,6 +161,8 @@ pub struct Sites {
     pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First mutation that needs per-send keys.
+    pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
@@ -586,6 +588,7 @@ impl Sites {
             textarea_dismissal: None,
             default_focus: None,
             svg_filters: Default::default(),
+            send_key: None,
             return_default: None,
             scale_pair: None,
             system_spacing: None,

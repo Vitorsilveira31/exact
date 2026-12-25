@@ -238,6 +238,7 @@ selection_flags! {
         file_cancel: false,
         slider_text: false,
         vector_clips: false,
+        vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
@@ -412,6 +413,7 @@ selection_flags! {
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
+        inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),

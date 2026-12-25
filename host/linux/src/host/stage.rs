@@ -142,6 +142,8 @@ where
             window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
+            #[cfg(feature = "clear-ground")]
+            clear: self.clear,
             ..Default::default()
         }
     }
@@ -162,6 +164,13 @@ where
             self.contrast = contrast;
             self.recolour();
         }
+    }
+
+    /// Leave the frame clear where the page paints nothing.
+    #[cfg(feature = "clear-ground")]
+    pub fn clear_ground(&mut self) {
+        self.clear = true;
+        self.recolour();
     }
 
     fn recolour(&mut self) {

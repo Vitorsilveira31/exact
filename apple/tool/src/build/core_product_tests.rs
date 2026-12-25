@@ -335,6 +335,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_canvas_images",
         "exact_bound_path",
         "exact_vector_clips",
+        "exact_vector_gradients",
         "exact_file_input",
         "exact_file_cancel",
         "exact_arrangement",
@@ -1038,12 +1039,24 @@ component App:
 "#,
     )
     .unwrap();
+    let live = contract::compile(
+        r#"source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#,
+    )
+    .unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
+        (&live, true),
         (&place, true),
         (&catalog, true),
     ] {

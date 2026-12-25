@@ -87,7 +87,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.player-target", "On iOS, only `audio` reports its playback. Remove this handler from the `video`."),
+        ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
@@ -279,6 +279,8 @@ pub struct Playback {
     pub audio_reports: bool,
     pub audio_ticks: bool,
     pub video_seek: bool,
+    pub video_reports: bool,
+    pub video_ticks: bool,
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
@@ -286,12 +288,21 @@ pub struct Playback {
     pub artwork: bool,
 }
 
+impl Playback {
+    /// Whether an action moves a video or hears of its playback.
+    pub(crate) fn drives_video(self) -> bool {
+        self.video_seek || self.video_reports
+    }
+}
+
 pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<Playback, (&'static str, &'static str)> {
-    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy, unlinked_video_seek};
+    use exact_apple_stamp::classify::{
+        unlinked_audio, unlinked_video_events, unlinked_video_policy, unlinked_video_seek,
+    };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
         return Err((
@@ -309,7 +320,8 @@ pub(crate) fn playback(
         "Give fastSeek the id of a video or an audio.",
     ));
     let policy = unlinked_video_policy(plan);
-    let_or_return!(Some(reason) = policy.or(audio).or(video_seek) => Ok(Playback::default()));
+    let events = unlinked_video_events(plan);
+    let_or_return!(Some(reason) = policy.or(audio).or(video_seek).or(events) => Ok(Playback::default()));
     reject_if!(!standalone => reason);
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
         return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
@@ -323,15 +335,17 @@ pub(crate) fn playback(
     if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
         return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
+    let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
     Ok(Playback {
         audio: audio.is_some(),
         audio_reports: seeks && audio.is_some()
             || players().any(|n| {
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
-        audio_ticks: players()
-            .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
+        audio_ticks: players().any(|n| ticks(&n)),
         video_seek: video_seek.is_some(),
+        video_reports: events.is_some(),
+        video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),

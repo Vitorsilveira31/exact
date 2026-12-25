@@ -792,7 +792,7 @@ where
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, exact_android_frames))]
-                    ReloadFrame(_) => continue,
+                    Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekMedia(..) => continue,
                     // The terminal collects its own scroll commands.

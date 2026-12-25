@@ -784,6 +784,17 @@ fn parse_scalar(
                         .find(|s| raw.eq_ignore_ascii_case(s.name()))?;
                     return paint(PaintOp::color_scheme(scheme as u32));
                 }
+                #[cfg(any(not(exact_core_product), exact_host_appkit))]
+                F::Cursor => {
+                    let raw = text()?;
+                    if css_wide(raw, &["initial"]) {
+                        return Some(Clear);
+                    }
+                    let cursor = exact_schema::Cursor::ALL
+                        .into_iter()
+                        .find(|c| raw.eq_ignore_ascii_case(c.name()))?;
+                    return paint(PaintOp::cursor(cursor as u32));
+                }
                 F::ScrollEdgeEffect | F::ScrollEdgeHidden => {
                     let raw = text()?;
                     if raw.is_empty() || raw.eq_ignore_ascii_case("unset") {

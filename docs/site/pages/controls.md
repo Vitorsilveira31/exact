@@ -118,7 +118,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS, Linux and Windows refuse `input type="radio"`. Android accepts it but does not draw it yet.
 
 On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -158,6 +158,24 @@ component App:
 ```
 
 On Android, macOS, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+
+### Limit a time to an overnight range
+
+On `input type="time"`, a `min` later than `max` sets a range that runs past midnight. This app keeps a time from 23:00 through 02:00:
+
+```contract
+component App:
+  state start = "23:30"
+  action setStart(v: string):
+    if v >= "23:00" || (v != "" && v <= "02:00"):
+      start = v
+  view:
+    input type="time" min="23:00" max="02:00" value=start change=setStart aria-label="Start"
+```
+
+The macOS and Linux pickers accept only times in the range. In a browser, a person can still type a time outside it, so check the value in the action as shown. The `v != ""` test ignores a cleared field.
+
+iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android accepts this app but does not draw a time input yet, and Windows refuses time inputs.
 
 ### State-bound attributes on the web
 
@@ -249,7 +267,7 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-On Android, a `label` can wrap a text field, a checkbox or a switch. Put `aria-label` directly on any other control.
+On Android, a `label` can wrap a text field, a `textarea`, a checkbox or a switch. Put `aria-label` directly on any other control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 

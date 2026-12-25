@@ -99,6 +99,29 @@ A hidden window has no taskbar button. Opening the app again shows it, and so do
 
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
+## Cover every display
+
+For a tool that marks or measures the screen, open the window over all displays. It has no frame, stays above other windows and has no taskbar button:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "kind": "overlay", "keepRunning": true } } }
+}
+```
+
+The person sees the desktop wherever the page paints nothing. The window still takes every click, also there. Give the root a `background-color` to cover the desktop.
+
+Nothing on the window closes it, so write a way out:
+
+```text
+button "Done" aria-keyshortcuts="Escape" press=leave
+```
+
+Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app. Opening the app again, or `focus()` without an argument, shows the window over the displays that are connected then.
+
+One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar.
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -125,7 +148,9 @@ The values are `file`, `app`, `edit`, `view`, `go`, `window`, `help`, `about` an
 
 In an app with a text field, Edit also has Undo, Redo, Cut, Copy, Paste and Select All for the focused field. Alt and F10 move to the bar, and Windows underlines a letter of each row to choose it by.
 
-`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key, and Alt with a letter opens a menu.
+`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key and F10, and Alt with a letter opens a menu.
+
+The check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, such as `Mod+S`. Alt with an arrow key, as in `aria-keyshortcuts="Alt+ArrowLeft"`, works while no text field has the focus.
 
 The titles of the standard menus and the field's commands are in English. The bar is light in a dark window too.
 

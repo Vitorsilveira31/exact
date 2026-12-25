@@ -1391,6 +1391,9 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/provider_tests.rs"]
+mod providers;
+
 #[test]
 fn location_asks_for_the_approximate_permission_it_explains() {
     let dir = tempfile::tempdir().unwrap();
@@ -1426,6 +1429,12 @@ fn location_asks_for_the_approximate_permission_it_explains() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn recording_level_through_generated_calls() {
     run_generated_calls("media", "meter", "exact.android.RecordingTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn network_changes_through_generated_calls() {
+    run_generated_calls("device", "reconnect", "exact.android.DeviceTestKt");
 }
 
 #[test]

@@ -35,6 +35,8 @@ impl crate::Links {
                 "style.transform" => false,
                 #[cfg(any(not(exact_core_product), exact_vector_clips))]
                 "style.clip_path" | "style.svg_mask" => false,
+                #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+                "style.stop_color" | "style.stop_opacity" => false,
                 "style.scroll_behavior"
                 | "style.visibility"
                 | "style.filter"

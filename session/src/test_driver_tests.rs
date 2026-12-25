@@ -27,6 +27,8 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_fetch_tests.rs"]
+mod defer_fetch_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]

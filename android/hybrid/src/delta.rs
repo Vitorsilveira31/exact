@@ -1282,7 +1282,7 @@ fn push_u16(buf: &mut Vec<u8>, v: u16) {
 }
 
 #[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
+pub(crate) fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 

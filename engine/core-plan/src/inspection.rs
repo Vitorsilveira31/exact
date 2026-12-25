@@ -597,6 +597,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || b.id == StyleId::Cursor as u16
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -839,7 +840,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = AUDIO_REPORTS && uikit && native_tables::is_audio(p, &n);
+        let player = AUDIO_REPORTS && uikit && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
@@ -1108,7 +1109,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
+            if let Some(reason) =
+                selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host == UIKit)
+            {
                 mark(location, reason, true);
             }
             if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))

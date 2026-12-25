@@ -191,6 +191,7 @@ pub struct PaintInputs<'a> {
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
+    pub cursor: exact_schema::Cursor,
 }
 
 impl PaintInputs<'_> {
@@ -319,6 +320,10 @@ impl PaintOp {
     scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
+    scalar!(cursor, Cursor, Fit, |n| exact_schema::Cursor::from_wire(
+        n as u8
+    )
+    .unwrap_or_default());
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
 
     pub fn z_index(value: Option<i32>) -> Self {
@@ -1014,10 +1019,14 @@ fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
 
 fn dynamic_paint<const ROWS: u32>(p: &Plan, b: &BindingsRow) -> bool {
     use crate::support::Lower::{Paint, PlaceholderColour};
-    matches!(
-        crate::support::binding(b.kind, b.id),
-        Some(Paint(_) | PlaceholderColour)
-    ) && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
+    use crate::{vocab::StyleId, BindingKey};
+    // A build tool admits AppKit plans from a table that calls the cursor metadata.
+    (b.is_style(StyleId::Cursor)
+        || matches!(
+            crate::support::binding(b.kind, b.id),
+            Some(Paint(_) | PlaceholderColour)
+        ))
+        && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
 }
 
 fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(

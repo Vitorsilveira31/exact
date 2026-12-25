@@ -114,13 +114,15 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
 /// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
+/// Whether the host tells the hours that a person chose.
+pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
-    has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    share_required, surface_resource_reads, uses_range_frame,
+    dialog_commands_required, direct_dialog_commands_required, frame_command,
+    haptic_commands_required, has_app_sources, list_seek_required, modal_back_required,
+    needs_dialogs, never_wakes, open_url_required, paste_html_required, root_font_command_required,
+    share_html_required, share_required, surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod mounts;
 mod regions;
@@ -719,8 +721,9 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
+                let reader = appkit || host == AdmissionHost::Portable;
                 return metadata(
-                    SELECT & STATEFUL != 0 && (appkit || host == AdmissionHost::Portable),
+                    SELECT & STATEFUL != 0 && (reader || uikit && key == "header.format"),
                 );
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
@@ -740,6 +743,8 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
+                    "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(uikit && AUDIO_REPORTS
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
@@ -754,6 +759,7 @@ impl Links {
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))
@@ -926,6 +932,8 @@ pub use admission_support::{
 mod tabs;
 mod tier2;
 pub use tier2::*;
+#[cfg(test)]
+mod optional;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;

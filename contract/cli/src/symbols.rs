@@ -1074,11 +1074,12 @@ impl<'a> Resolver<'a> {
                     target,
                     source,
                     args,
+                    key,
                     span,
                 } => {
                     self.target(&["mutation"], target, self.file.names.name(*span));
                     self.graph.source(source, self.file.names.sources[span]);
-                    for arg in args {
+                    for arg in args.iter().chain(key) {
                         self.expr(arg);
                     }
                 }

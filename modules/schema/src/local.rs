@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/device/src/identity.rs"]
+pub mod device;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
@@ -777,6 +779,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | device::PACKAGE_ID
             | location::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -795,9 +798,10 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | location::PACKAGE_ID | translation::PACKAGE_ID => {
-                Some((name, id))
-            }
+            browser::PACKAGE_ID
+            | device::PACKAGE_ID
+            | location::PACKAGE_ID
+            | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
@@ -832,7 +836,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+            | (device::PACKAGE_ID, device::CORE, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
@@ -862,6 +867,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn device_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(device::CORE, device::CALLS)],
+        include_bytes!("../../registry/declarations/device.json"),
     )
 }
 
