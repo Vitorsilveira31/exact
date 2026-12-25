@@ -275,7 +275,7 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Playback {
     pub audio: bool,
     /// The app follows or moves the player, which then watches its item.

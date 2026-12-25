@@ -161,6 +161,25 @@ fn value_names(c: &Component) -> BTreeSet<String> {
         .collect()
 }
 
+/// `expr`, which the root evaluates, inside the view `let`s that it reads.
+fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+    // The type of a state is read from the outermost expression.
+    if let Expr::Typed(value, ty, span) = expr {
+        return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
+    }
+    for (name, value) in lets.iter().rev() {
+        if expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
+            expr = Expr::Let {
+                name: name.clone(),
+                value: Box::new(value.clone()),
+                span: expr.span(),
+                body: Box::new(expr),
+            };
+        }
+    }
+    expr
+}
+
 /// Protect file data only where the destination would capture its name.
 fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
@@ -356,6 +375,7 @@ fn prepare_use<'a>(
     else {
         unreachable!("prepare_use only receives uses")
     };
+    let unknown = std::mem::take(&mut ctx.copied);
     if ctx.depth > 32 {
         ctx.refuse(
             "syntax-inline-depth",
@@ -447,6 +467,9 @@ fn prepare_use<'a>(
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
     let instance = ctx.instances.len() as u32;
+    if unknown {
+        ctx.bodies.insert(instance);
+    }
     ctx.instances.push(Instance {
         component: name.clone(),
         parent: Some(ctx.instance),
@@ -976,7 +999,7 @@ fn prepare_use<'a>(
         }
     }
     for st in &c.states {
-        let expr = subst_expr(&st.expr, &mut child);
+        let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {
             super::owned::refuse_framed_state(c, &expr, st, ctx);
         }
@@ -1000,6 +1023,7 @@ fn prepare_use<'a>(
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            unknown,
             local_ids: Node::has_local_id_calls(children)
                 || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,

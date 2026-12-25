@@ -91,15 +91,15 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   in minutes. Keep the spelling and punctuation of these standalone names.
 - For calendar columns, use `formatDate(key, 0, "weekday-short")`.
   December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
+  Let a screen reader say the whole date with `aria-label=formatDate(key, 0, "full")`,
+  which is `Thursday, December 24, 2026` in English and `2026年12月24日 木曜日` in Japanese.
 - Show a streak with `formatDateRange(first, last, "medium")`. It prints
   `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
   `Dec 29, 2026 – Jan 4, 2027`.
-- The web, iOS, macOS and Windows print standalone month and weekday names in
-  the selected language. If the app has a strings table that formats differently
-  from `en-US`, such as `de`, the web refuses every other `formatDate` style
-  (including `"iso"`), as well as `formatDateRange`, `formatDay`, `formatTime`
-  and `formatNumber`.
-- With such a table, Android and Linux refuse every `formatDate`,
+- The web, iOS, macOS and Windows print dates, times and numbers in the
+  selected language.
+- If the app has a strings table that formats differently from `en-US`, such as
+  `de`, Android and Linux refuse every `formatDate`,
   `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` call,
   including `"iso"`. To translate the names there, remove those calls, put the
   names in the strings tables and read them with `t`, as in
@@ -119,6 +119,77 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `some(-2)`. An invalid key gives `none`.
 - `utcOffset` is the current offset. Subtracting 86400000 milliseconds can miss a local day
   when clocks change. Pin `epoch` and `time-zone` in tests. Without them the date is 1970-01-01 UTC.
+
+## Start the week on the person’s first day
+
+`time.firstDayOfWeek` is 1 for Monday through 7 for Sunday. January 1 of year 1
+was a Monday, so the number of days since then tells how far back the week
+starts. On Sunday, January 3, 2027 a week that starts on Sunday begins on
+January 3, and one that starts on Monday begins on December 28, 2026.
+
+**Targets** Web, iOS, Android, macOS
+
+```contract
+fn weekStart(day: string, first: number) -> string =
+  calendarAdd(day, -(((calendarDiff("0001-01-01", day, "days") ?? 0) + 8 - first) % 7), "days") ?? day
+
+component Week:
+  resource time = exactTime()
+  derive today = formatDate(time.epochAtZero, time.utcOffset, "iso")
+  derive start = weekStart(today, time.firstDayOfWeek)
+  view:
+    row gap=8:
+      for i in range(7) key=i:
+        let key = calendarAdd(start, i, "days") ?? start
+        text formatDate(key, 0, "weekday-short") testId=`day${i}`
+          aria-label=formatDate(key, 0, "full")
+      text weekStart(today, 1) testId="monday"
+```
+
+```contract-test
+test "a week that starts on Sunday, and one that starts on Monday":
+  epoch "2027-01-03T12:00:00Z"
+  time-zone "UTC"
+  expect text "day0" == "Sun"
+  expect text "monday" == "2026-12-28"
+```
+
+## Start a day at another hour
+
+A reading day can run from 5 AM to the next 5 AM. `timestampAt(day, "05:00",
+zone)` gives the instant at which clocks in a named zone show that time, and
+the next start comes from `calendarAdd`. In New York the day that starts on
+March 7, 2026 has 23 hours and the one that starts on October 31 has 25.
+
+A local time can be missing or occur twice on the day the clocks change, and
+then the result is `none`. On March 8 New York has no 02:30, and on November 1
+it has two at 01:30. Choose another time for those after `??`.
+
+**Targets** Web, iOS, Android, macOS
+
+```contract
+component ReadingDay:
+  state day = "2026-03-07"
+  derive zone = "America/New_York"
+  derive start = timestampAt(day, "05:00", zone) ?? 0
+  derive next = timestampAt(calendarAdd(day, 1, "days") ?? day, "05:00", zone) ?? 0
+  action autumn:
+    day = "2026-10-31"
+  view:
+    column:
+      text `${start} to ${next}` testId="range"
+      text `Hours: ${(next - start) / 3600000}` testId="hours"
+      button "Autumn" press=autumn testId="autumn"
+```
+
+```contract-test
+test "a day around a clock change":
+  expect text "range" == "1772877600000 to 1772960400000"
+  expect text "hours" == "Hours: 23"
+  tap "autumn"
+  expect text "range" == "1793437200000 to 1793527200000"
+  expect text "hours" == "Hours: 25"
+```
 
 ## Compare days across a clock change
 

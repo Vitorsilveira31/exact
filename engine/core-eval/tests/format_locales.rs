@@ -137,6 +137,7 @@ fn day_keys_use_the_table_s_date_formats() {
                 "month",
                 "month-short",
                 "weekday-short",
+                "full",
             ] {
                 let want = formatting(
                     Stdlib::FormatDate,

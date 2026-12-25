@@ -1,6 +1,6 @@
 use crate::{sources::Sources, CompileError, Manifest, SourceMap};
 use contract_lower::{
-    termination::{Check, Coverage, Finding},
+    termination::{Check, Coverage, Finding, Stop},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
@@ -33,6 +33,39 @@ struct Open<'a> {
     /// The warning at each file, line, column and site.
     places: BTreeMap<(String, u32, u32, String), &'a CompileError>,
     advice: Vec<&'static str>,
+    /// Where it takes the fewest rows to pass the limit.
+    stop: Option<&'a Stop>,
+}
+
+/// One warning for the findings over the limit that repeat the same derive, in full at the
+/// worst place. The other places follow with how many times the limit each takes.
+fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<CompileError> {
+    let times = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.times);
+    let mut over: Vec<_> = findings.iter().filter(|f| times(f).is_some()).collect();
+    // Of two equal ones, a derive or an action has a name to look for.
+    over.sort_by_key(|f| (std::cmp::Reverse(times(f)), f.site.starts_with("render")));
+    let mut groups: Vec<(&Finding<_>, Vec<String>)> = Vec::new();
+    for finding in over {
+        let derive = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.repeated.clone());
+        let known = (groups.iter_mut()).find(|(first, _)| derive(first) == derive(finding));
+        let Some((_, others)) = known else {
+            groups.push((finding, Vec::new()));
+            continue;
+        };
+        let span = finding.error.span;
+        let place = place(&file(&finding.error, source, app), span.line, span.col);
+        let times = times(finding).unwrap_or_default();
+        others.push(format!("{place} {} ({times} times)", finding.site));
+    }
+    let message = |(first, others): (&Finding<CompileError>, Vec<String>)| {
+        let mut error = first.error.clone();
+        if !others.is_empty() {
+            let others = others.join(", ");
+            error.message += &format!(" Also over the limit: {others}.");
+        }
+        error
+    };
+    groups.into_iter().map(message).collect()
 }
 
 fn place(file: &str, line: u32, col: u32) -> String {
@@ -89,7 +122,7 @@ impl Termination {
 
     /// The warnings that name no input, then one for each input at the first of its places.
     fn grouped(&self, source: &str, app: &Path) -> (Vec<CompileError>, Vec<CompileError>) {
-        let mut alone = Vec::new();
+        let mut alone = worst(&self.warnings, source, app);
         let mut open: Vec<(&str, Open<'_>)> = Vec::new();
         // Next to an input that no edit bounds, the advice also covers code that the
         // compiler writes for it. Prefer the advice from other findings.
@@ -103,20 +136,21 @@ impl Termination {
             let error = &finding.error;
             let (line, col) = (error.span.line, error.span.col);
             let file = file(error, source, app);
-            if finding.causes.is_empty() {
+            if finding.causes.is_empty() && finding.stop.is_none() {
                 alone.push(error.clone());
             }
             for cause in &finding.causes {
                 let index = open.iter().position(|(input, _)| *input == cause.input);
                 let index = index.unwrap_or_else(|| {
                     let editable = cause.editable;
-                    let (places, advice) = Default::default();
+                    let (places, advice, stop) = Default::default();
                     open.push((
                         &cause.input,
                         Open {
                             editable,
                             places,
                             advice,
+                            stop,
                         },
                     ));
                     open.len() - 1
@@ -125,6 +159,12 @@ impl Termination {
                 entry
                     .places
                     .insert((file.clone(), line, col, finding.site.clone()), error);
+                let rows = |stop: &Stop| stop.rows.unwrap_or(u64::MAX);
+                if let Some(stop) = &finding.stop {
+                    if entry.stop.is_none_or(|known| rows(stop) < rows(known)) {
+                        entry.stop = Some(stop);
+                    }
+                }
                 if own || entry.advice.is_empty() {
                     for advice in &cause.advice {
                         if !entry.advice.contains(advice) {
@@ -151,8 +191,10 @@ impl Termination {
                 1 => String::new(),
                 n => format!("{n} places: "),
             };
+            let stop = open.stop.map(|stop| format!("{} ", stop.sentence));
             let message = format!(
-                "{input}: nothing limits the resulting rows or list steps at {count}{}.{}",
+                "{}{input}: nothing limits the resulting rows or list steps at {count}{}.{}",
+                stop.unwrap_or_default(),
                 places.join(", "),
                 open.advice.concat()
             );
@@ -321,6 +363,7 @@ fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Findi
             error: sources.resolve(CompileError::warning(finding.error)),
             site: finding.site,
             causes: finding.causes,
+            stop: finding.stop,
         });
     });
     warnings

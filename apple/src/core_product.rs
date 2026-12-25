@@ -416,7 +416,7 @@ fn wall_clock(
     #[cfg(target_vendor = "apple")]
     {
         let (zone, locale) = clock_place::device();
-        clock_place::apply(facts, &zone, &locale);
+        clock_place::apply(facts, (&zone, &locale, clock_place::first_weekday()));
     }
     #[cfg(not(target_vendor = "apple"))]
     let _ = facts;

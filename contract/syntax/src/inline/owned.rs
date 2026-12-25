@@ -388,7 +388,9 @@ impl Ctx<'_> {
                             pending.push((&c.view, popover));
                         }
                     }
-                    Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
+                    Node::Children { .. } | Node::Slot { .. }
+                        if self.fill.as_ref().is_some_and(|fill| !fill.unknown) =>
+                    {
                         return true
                     }
                     _ => {}

@@ -1,4 +1,8 @@
 use super::*;
+
+#[path = "list_steps_tests.rs"]
+mod list_steps;
+
 fn prelude(plan: &Plan) -> String {
     let definitions = plan
         .facts
@@ -7,8 +11,13 @@ fn prelude(plan: &Plan) -> String {
         .values()
         .cloned()
         .collect::<String>();
+    // A development page's derives count their list steps.
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers
+        .definitions(plan, plan.facts.development, true)
+        .unwrap();
     format!(
-        "{}{}{}{definitions}",
+        "{}{}{}{helpers}{definitions}",
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js")

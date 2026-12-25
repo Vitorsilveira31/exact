@@ -193,9 +193,55 @@ component Bounds:
         assert!(error.is_warning() && error.file.is_some());
     }
     assert!(
-        items.message.starts_with("The reply to `items`: nothing limits the resulting rows or list steps at 2 places: app.contract:9:"),
+        items.message.starts_with("On iOS, macOS, Android, Linux and Windows the page can stop updating or show nothing here at about 65,000 rows of `items`; a published web page only gets slow. The reply to `items`: nothing limits the resulting rows or list steps at 2 places: app.contract:9:"),
         "{items}"
     );
     assert!(items.message.contains(", app.contract:10:"), "{items}");
     assert!(more.message.contains(" at app.contract:11:"), "{more}");
+}
+
+#[test]
+fn check_reports_the_places_that_pass_the_list_step_limit_once_for_each_repeated_derive() {
+    let app = App::new("render-list-worst");
+    let path = app.write(
+        "app.contract",
+        r#"component App:
+  state on = false
+  state rows: string[200] = []
+  state terms: string[450] = []
+  action start:
+    on = !on
+  view:
+    column:
+      button "Start" press=start
+      if on:
+        Desk(rows=rows, terms=terms)
+
+component Desk(rows: string[200], terms: string[450]):
+  derive whole = rows.map(r => r.trim()).join(" ")
+  derive found = terms.filter(t => whole.includes(t))
+  derive pairs = terms.map(t => rows.map(r => r + t).length)
+  view:
+    column:
+      for t in found key=t:
+        text `${t} ${whole.length} ${pairs.length}`
+"#,
+    );
+    let report = contract::check_path(&path);
+    let bounds: Vec<_> = (report.diagnostics.iter().map(|d| &d.error))
+        .filter(|e| e.id == "lower-termination-bound")
+        .collect();
+    let [whole, pairs] = bounds.as_slice() else {
+        panic!("{bounds:#?}")
+    };
+    // Each is full at its worst place and names the others, a named one before the view's.
+    assert_eq!((whole.span.line, pairs.span.line), (15, 16), "{bounds:#?}");
+    for part in [
+        "derive `found` takes 180,450 list steps, 3 times the limit",
+        "Derive `whole` is charged again for each item",
+        " Also over the limit: app.contract:19:7 render loop (3 times).",
+    ] {
+        assert!(whole.message.contains(part), "missing {part:?}: {whole}");
+    }
+    assert!(!pairs.message.contains("charged again"), "{pairs}");
 }

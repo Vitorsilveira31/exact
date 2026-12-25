@@ -73,6 +73,7 @@ pub use preflight::{module_findings, preflight, PreflightDiagnostic};
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
 mod fact_enums;
+mod image_sources;
 mod map;
 mod scrolling;
 pub use scrolling::target_links;
@@ -138,17 +139,18 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
+pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
     Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
-    ResolvedStream, TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX,
+    ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
-    uses_image_data, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;

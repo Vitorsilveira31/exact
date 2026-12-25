@@ -635,6 +635,36 @@ mod native {
     }
 
     #[test]
+    fn a_line_shrinks_to_its_box_before_it_is_cut_off() {
+        let line = |styles: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text "WWWWWWWWWWWW" width=150 height=40 font-size=21 white-space="nowrap" {styles}
+"##
+            ))
+        };
+        let extent = |frame: &Frame| {
+            let inked = frame.pixels.iter().enumerate();
+            let inked = inked.filter(|(_, pixel)| **pixel != 0xffffffff);
+            inked.map(|(i, _)| i as u32 % frame.width).max().unwrap()
+        };
+        let cut = r#"overflow="hidden" text-overflow="ellipsis""#;
+        assert!(extent(&line("")) > 150);
+        let shrunk = line(r#"text-fit="shrink 30%""#);
+        assert!(
+            (140..=150).contains(&extent(&shrunk)),
+            "{}",
+            extent(&shrunk)
+        );
+        assert!(line(&format!(r#"{cut} text-fit="shrink 30%""#)) == shrunk);
+        // Still too wide at its limit, so it is cut off there.
+        let limit = line(&format!(r#"{cut} text-fit="shrink 90%""#));
+        assert!(limit != shrunk && limit != line(cut));
+    }
+
+    #[test]
     fn measured_and_painted_lines_share_the_authored_height() {
         let source = r##"component App:
   view:

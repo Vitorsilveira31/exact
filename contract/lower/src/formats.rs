@@ -39,6 +39,7 @@
 //! | `time2Digit`, `time2Digit12`, `time2Digit23` | `formatTime`'s `"2-digit"` (`{ hour: "2-digit", minute: "2-digit" }`), as `time`: a locale's own pattern and day periods, not the short time's hour padded |
 //! | `weekdaysNarrow`, `months`, `monthsShort`, `weekdaysShort` | Standalone names, January or Sunday first. Unused fields are empty and trailing empty fields are omitted. |
 //! | `ranges` | `formatDateRange`'s forms, only when it is used: `"medium"`, `"month-year"` and `"month-day"`, each for two dates in one month, in one year and in two years; a template for the first date and one for the second, with the month names of the style |
+//! | `full` | `formatDate`'s `"full"`, only when it is used: a template, then its twelve month names and its seven weekday names, Sunday's first |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -90,7 +91,7 @@ pub(crate) fn time_zones(
 }
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 43] = [
+pub const FIELDS: [&str; 44] = [
     "digits",
     "decimal",
     "group",
@@ -134,6 +135,7 @@ pub const FIELDS: [&str; 43] = [
     "monthsShort",
     "weekdaysShort",
     "ranges",
+    "full",
 ];
 
 #[derive(Default, Clone, Copy)]
@@ -230,10 +232,13 @@ pub fn record(tag: &str) -> String {
 fn record_for(tag: &str, selected: DateFields) -> String {
     let fields = fields(lookup(tag).unwrap_or("en"));
     let mut out = String::new();
-    let ranges = 1 + exact_plan::DATE_STYLES.len();
-    let optional = FIELDS.len() - 1 - ranges;
-    let mask =
-        u8::from(selected.ranges) << ranges | selected.styles << 1 | u8::from(selected.narrow);
+    // The last style, "full", has its form after the ranges.
+    let names = exact_plan::DATE_STYLES.len() - 1;
+    let optional = FIELDS.len() - names - 3;
+    let mask = u8::from(selected.narrow)
+        | (selected.styles & ((1 << names) - 1)) << 1
+        | u8::from(selected.ranges) << (names + 1)
+        | (selected.styles >> names) << (names + 2);
     let count = optional + (u8::BITS - mask.leading_zeros()) as usize;
     for (i, name) in FIELDS[..count].iter().enumerate() {
         if i > 0 {

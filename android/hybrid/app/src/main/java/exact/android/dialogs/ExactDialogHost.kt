@@ -3,7 +3,6 @@ package exact.android
 import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.app.Dialog
-import android.content.DialogInterface
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -13,13 +12,10 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.TextView
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -60,7 +56,7 @@ internal object DialogNative {
  * and [ExactFieldHost] for the authored subtree.
  */
 internal class ExactDialogHost(
-    private val activity: ExactActivity,
+    internal val activity: ExactActivity,
     private val scene: SceneState,
     private val measurer: TextMeasurer,
     private val images: ImageStore,
@@ -73,7 +69,7 @@ internal class ExactDialogHost(
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     private val onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
-    private val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?, () -> Boolean) -> ExactFieldHost,
+    internal val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?, () -> Boolean) -> ExactFieldHost,
     private val onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     private val onSheetLocalScroll: () -> Unit,
     private val onCaptureHostFieldFocus: () -> ExactFieldHost.SavedFieldFocus? = { null },
@@ -113,7 +109,7 @@ internal class ExactDialogHost(
         fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, routed)
     }
 
-    private class PreservedRestore(
+    internal class PreservedRestore(
         val parentDialogId: Int,
         val fieldFocus: ExactFieldHost.SavedFieldFocus?,
         val axFocus: Long,
@@ -125,7 +121,7 @@ internal class ExactDialogHost(
         val ownSelectedDetent: SheetDetent? = null,
     )
 
-    private class PresentedDialog(
+    internal class PresentedDialog(
         val dialog: Dialog,
         val isAlert: Boolean,
         var spec: DialogSpec,
@@ -177,9 +173,9 @@ internal class ExactDialogHost(
 
     private val specs = HashMap<Int, DialogSpec>(4)
     private val openOrder = ArrayList<Int>(4)
-    private val presented = LinkedHashMap<Int, PresentedDialog>(4)
+    internal val presented = LinkedHashMap<Int, PresentedDialog>(4)
     private var lastDarkMode: Boolean = false
-    private var activityActive: Boolean = false
+    internal var activityActive: Boolean = false
     // Holds the target topmost dialog during `sync()` so lower dialogs re-presented in a stack
     // do not transiently treat themselves as topmost before upper dialogs finish presenting.
     private var syncTargetTopmostId: Int = 0
@@ -219,7 +215,7 @@ internal class ExactDialogHost(
     private fun topmostPresentedId(): Int =
         openOrder.lastOrNull(presented::containsKey) ?: presented.keys.lastOrNull() ?: 0
 
-    private fun restoreFocusAfterDismiss(record: PresentedDialog) {
+    internal fun restoreFocusAfterDismiss(record: PresentedDialog) {
         if (activity.isFinishing || activity.isDestroyed) return
         if (record.restoreParentDialogId == 0) {
             if (presented.isEmpty() && !hasDesiredOpenDialog()) {
@@ -236,7 +232,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun isTopmostDialog(nodeId: Int): Boolean {
+    internal fun isTopmostDialog(nodeId: Int): Boolean {
         val topId = if (syncTargetTopmostId != 0) syncTargetTopmostId else topmostPresentedId()
         return topId == nodeId
     }
@@ -257,7 +253,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun notifyAllSurfaceActivity() {
+    internal fun notifyAllSurfaceActivity() {
         notifySheetSurfaceActivity()
         onSurfaceActivityChanged()
     }
@@ -333,7 +329,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun chooseAlertAction(record: PresentedDialog, act: AlertActionSpec?) {
+    internal fun chooseAlertAction(record: PresentedDialog, act: AlertActionSpec?) {
         if (presented[record.spec.node] !== record) return
         // Neither a press nor Return blurs the editor, and only a blur commits a `change` draft.
         // The draft can enable the action, so the engine decides after it runs `change`.
@@ -355,7 +351,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0, light: Boolean = true) {
+    internal fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0, light: Boolean = true) {
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
@@ -636,7 +632,7 @@ internal class ExactDialogHost(
 
     private fun isNativeAlert(kind: Int): Boolean = kind == 0 || kind == 2
 
-    private fun hasEditableDescendant(dialogNodeId: Int): Boolean {
+    internal fun hasEditableDescendant(dialogNodeId: Int): Boolean {
         if (scene.editableIds.isEmpty()) return false
         for (eid in scene.editableIds) {
             var cur = eid
@@ -661,7 +657,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun resolveRestoreTarget(preserved: PreservedRestore?): PreservedRestore {
+    internal fun resolveRestoreTarget(preserved: PreservedRestore?): PreservedRestore {
         val parentDialogId = topmostPresentedId()
         if (preserved != null && preserved.parentDialogId == parentDialogId) {
             return preserved
@@ -680,7 +676,7 @@ internal class ExactDialogHost(
         return PreservedRestore(parentDialogId, restoreField, restoreAx)
     }
 
-    private fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
+    internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP &&
@@ -798,7 +794,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun detachBackHandler(record: PresentedDialog) {
+    internal fun detachBackHandler(record: PresentedDialog) {
         record.backCallbackGen++
         record.cancelRunnable?.let { record.sheetCard?.removeCallbacks(it) }
         record.cancelRunnable = null
@@ -814,7 +810,7 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun installOutsideTouchInterceptor(dialog: Dialog, record: PresentedDialog) {
+    internal fun installOutsideTouchInterceptor(dialog: Dialog, record: PresentedDialog) {
         val win = dialog.window ?: return
         val base = win.callback ?: return
         win.callback = object : Window.Callback by base {
@@ -838,233 +834,6 @@ internal class ExactDialogHost(
                 }
                 return base.dispatchTouchEvent(event)
             }
-        }
-    }
-
-    private fun presentAlert(spec: DialogSpec, darkMode: Boolean, preserved: PreservedRestore? = null) {
-        val density = activity.resources.displayMetrics.density
-        val theme = if (darkMode) {
-            android.R.style.Theme_DeviceDefault_Dialog_Alert
-        } else {
-            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
-        }
-        val builder = AlertDialog.Builder(activity, theme)
-        if (spec.title.isNotEmpty()) builder.setTitle(spec.title)
-        // We intercept Back and outside-touch ourselves so `cancel` + `preventDefault()` never
-        // auto-dismisses the Android dialog before Rust decides.
-        builder.setCancelable(false)
-
-        val useList = alertUsesList(spec)
-        val hasPromptField = hasEditableDescendant(spec.node)
-        var messageView: TextView? = null
-        var adapter: AlertActionAdapter? = null
-        var promptFieldFrame: FrameLayout? = null
-        var promptFields: ExactFieldHost? = null
-        var recordRef: PresentedDialog? = null
-
-        if (useList || hasPromptField) {
-            val container = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                val padH = (20 * density).roundToInt()
-                val padTop = (8 * density).roundToInt()
-                setPadding(padH, padTop, padH, padTop)
-            }
-            if (spec.message.isNotEmpty()) {
-                val tv = TextView(activity).apply {
-                    text = spec.message
-                    textSize = 15f
-                    setPadding(0, 0, 0, (12 * density).roundToInt())
-                }
-                messageView = tv
-                container.addView(
-                    tv,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
-            }
-            if (hasPromptField) {
-                val fieldFrame = FrameLayout(activity)
-                val fh = onCreateSheetFieldHost(fieldFrame, null) {
-                    activityActive && recordRef != null && presented[spec.node] === recordRef && isTopmostDialog(spec.node)
-                }
-                promptFieldFrame = fieldFrame
-                promptFields = fh
-                val hPx = ceil(fh.promptStackHeightDp(spec.node) * density)
-                    .toInt()
-                    .coerceIn((48 * density).roundToInt(), (240 * density).roundToInt())
-                container.addView(
-                    fieldFrame,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, hPx),
-                )
-            }
-            if (useList) {
-                adapter = AlertActionAdapter(activity, activity.packageName) { act ->
-                    recordRef?.let { chooseAlertAction(it, act) }
-                }
-                adapter.replaceAll(spec.actions)
-                val listView = ListView(activity).apply {
-                    this.adapter = adapter
-                }
-                container.addView(
-                    listView,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
-            }
-            builder.setView(container)
-        } else if (spec.message.isNotEmpty()) {
-            builder.setMessage(spec.message)
-        }
-
-        if (!useList) {
-            val (cancelAction, regular) = spec.buttons()
-            // Pass null listeners to AlertDialog.Builder and bind non-dismissing click listeners
-            // on `dialog.getButton(which)` after `show()` so Rust controls alert dismissal and a
-            // stale/refused activation never closes the dialog or wipes prompt input.
-            if (cancelAction != null) {
-                builder.setNegativeButton(cancelAction.title, null)
-            }
-            regular.getOrNull(0)?.let { act ->
-                builder.setPositiveButton(act.title, null)
-            }
-            regular.getOrNull(1)?.let { act ->
-                builder.setNeutralButton(act.title, null)
-            }
-        }
-
-        val restore = resolveRestoreTarget(preserved)
-        val dialog = builder.create()
-        dialog.setCanceledOnTouchOutside(false)
-        val record = PresentedDialog(
-            dialog = dialog,
-            isAlert = true,
-            spec = spec,
-            hasPromptField = hasPromptField,
-            sheetFieldHost = promptFields,
-            promptFieldFrame = promptFieldFrame,
-            alertMessageView = messageView,
-            alertAdapter = adapter,
-            restoreParentDialogId = restore.parentDialogId,
-            restoreFieldFocus = restore.fieldFocus,
-            restoreAxFocus = restore.axFocus,
-        )
-        recordRef = record
-        // Return presses the first action that is not destructive (LLP 1115 D6).
-        promptFields?.onPromptReturn = {
-            chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })
-        }
-        installAlertListeners(dialog, record)
-        presented[spec.node] = record
-        // AlertDialog checks for text editors once, when show installs the content. An inert field
-        // has no editor yet, and the window would refuse the keyboard for good.
-        promptFields?.syncPromptDialogFields(spec.node, darkMode)
-        dialog.show()
-        if (hasPromptField) dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        installOutsideTouchInterceptor(dialog, record)
-        if (!useList) bindAlertButtons(dialog, record)
-        if (preserved != null && preserved.generation == spec.generation) {
-            preserved.ownFieldFocus?.let { promptFields?.restoreFocusIfLive(it) }
-        } else {
-            promptFields?.autofocusDialog(spec.node)
-        }
-    }
-
-    private fun installAlertListeners(dialog: AlertDialog, record: PresentedDialog) {
-        attachBackAndShowListeners(dialog, record)
-        dialog.setOnCancelListener {
-            if (!record.programmaticDismiss && presented[record.spec.node] === record) {
-                dispatchDismissDialog(record.spec.node, record.spec.generation)
-            }
-        }
-        dialog.setOnDismissListener {
-            detachBackHandler(record)
-            record.sheetFieldHost?.destroy()
-            record.sheetCanvas?.destroyGestures()
-            if (presented[record.spec.node] === record) {
-                presented.remove(record.spec.node)
-            }
-            notifyAllSurfaceActivity()
-            if (!record.replacedByRecreation) {
-                restoreFocusAfterDismiss(record)
-            }
-        }
-    }
-
-    private fun updateAlert(record: PresentedDialog, spec: DialogSpec, darkMode: Boolean) {
-        val dialog = record.dialog as AlertDialog
-        dialog.setTitle(spec.title)
-        if (record.alertMessageView != null) {
-            record.alertMessageView.text = spec.message
-            record.alertMessageView.visibility = if (spec.message.isNotEmpty()) View.VISIBLE else View.GONE
-        } else if (spec.message.isNotEmpty()) {
-            dialog.setMessage(spec.message)
-        }
-        record.sheetFieldHost?.let { fh ->
-            fh.syncPromptDialogFields(spec.node, darkMode)
-            record.promptFieldFrame?.let { frame ->
-                val density = activity.resources.displayMetrics.density
-                val hPx = ceil(fh.promptStackHeightDp(spec.node) * density)
-                    .toInt()
-                    .coerceIn((48 * density).roundToInt(), (240 * density).roundToInt())
-                val lp = frame.layoutParams
-                if (lp != null && lp.height != hPx) {
-                    lp.height = hPx
-                    frame.layoutParams = lp
-                }
-            }
-        }
-        if (record.alertAdapter != null) {
-            record.alertAdapter.replaceAll(spec.actions)
-            return
-        }
-        bindAlertButtons(dialog, record)
-    }
-
-    private fun DialogSpec.buttons(): Pair<AlertActionSpec?, List<AlertActionSpec>> {
-        val cancel = actions.firstOrNull { it.style == 1 }
-        return cancel to if (cancel == null) actions else actions - cancel
-    }
-
-    private fun bindAlertButtons(dialog: AlertDialog, record: PresentedDialog) {
-        val (cancelAction, regular) = record.spec.buttons()
-        bindAlertButton(dialog, record, DialogInterface.BUTTON_NEGATIVE, cancelAction)
-        bindAlertButton(dialog, record, DialogInterface.BUTTON_POSITIVE, regular.getOrNull(0))
-        bindAlertButton(dialog, record, DialogInterface.BUTTON_NEUTRAL, regular.getOrNull(1))
-    }
-
-    private fun bindAlertButton(
-        dialog: AlertDialog,
-        record: PresentedDialog,
-        which: Int,
-        spec: AlertActionSpec?,
-    ) {
-        val btn = dialog.getButton(which) ?: return
-        if (spec == null) return
-        btn.isEnabled = spec.enabled
-        btn.alpha = if (spec.enabled) 1f else 0.38f
-        if (spec.style == 2) {
-            btn.setTextColor(destructiveButtonColorStateList())
-        }
-        btn.setOnClickListener {
-            chooseAlertAction(record, spec)
-        }
-        if (spec.testId.isNotEmpty()) {
-            val tid = spec.testId
-            btn.accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(
-                    host: View,
-                    info: android.view.accessibility.AccessibilityNodeInfo,
-                ) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.viewIdResourceName = "${activity.packageName}:id/$tid"
-                }
-            }
-        } else {
-            btn.accessibilityDelegate = null
         }
     }
 
@@ -1484,7 +1253,7 @@ internal class ExactDialogHost(
 }
 
 /** An opened dialog starts in its first `autofocus` field, which can have mounted with the page. */
-private fun ExactFieldHost.autofocusDialog(dialogNodeId: Int) {
+internal fun ExactFieldHost.autofocusDialog(dialogNodeId: Int) {
     if (bindings.isEmpty()) return
     val found = ArrayList<Int>(4)
     collectPromptFieldsInOrder(dialogNodeId, found, 0)

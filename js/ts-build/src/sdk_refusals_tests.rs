@@ -120,14 +120,7 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
                 &inputs,
                 Bundle::confined_stateless(&raw).unwrap(),
             );
-            let kept: String = sites
-                .split_inclusive('\n')
-                .filter(|row| {
-                    !matches!(row.split('\t').nth(1), Some("[<dynamic>]" | ".constructor"))
-                })
-                .collect();
-            assert_eq!(confined, kept, "{name} changed an independent refusal");
-            print!("{confined}");
+            assert!(confined.is_empty(), "{name}: {confined}");
             rows.set(format!("# {name} sha256 {digest}\n{sites}"))
                 .unwrap();
         }
@@ -136,6 +129,18 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
     .unwrap_err();
     if let Some(case) = entry {
         assert!(err.message.contains(&case.first), "{name}: {err}");
+    }
+    if matches!(name, "zod" | "viem" | "viem/utils") {
+        let (esm, _, bytes) = crate::stateless_product(&req, &Default::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(esm.is_none() && bytes.starts_with(b"XSC1"));
+        if let Some(dir) = env::var_os("SDK_RELEASE_BUNDLES") {
+            fs::write(
+                Path::new(&dir).join(format!("{}.ibc", name.replace('/', "-"))),
+                bytes,
+            )
+            .unwrap();
+        }
     }
     if matches!(name, "viem" | "viem/utils") {
         assert_eq!(err.code, "contract-ts-bundle", "{err}");

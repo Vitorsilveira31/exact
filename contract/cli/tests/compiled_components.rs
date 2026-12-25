@@ -17,12 +17,16 @@ use exact_runner::{Kernel, ViewId};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[path = "compiled_components/page_components.rs"]
+mod page_components;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
 #[path = "compiled_components/svg_tint_and_selective.rs"]
 mod svg_tint_and_selective;
+#[path = "compiled_components/uses.rs"]
+mod uses;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

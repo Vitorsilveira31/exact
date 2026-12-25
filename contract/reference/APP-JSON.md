@@ -94,7 +94,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
 | `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push. |
-| `watch` | `{ source, component, sync? }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
+| `watch` | `{ source, component, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. On Android and in a standalone iOS app, `playback` also lets an `audio` element, or a `video` whose policy asks for it, [keep playing in the background](../../modules/BUILTINS.md#keep-listening-in-the-background). iOS also needs `"audio"` in `host.ios.backgroundModes`, and accepts `playback-mix` for this too. On the web, both values let an audible `audio` play on while its page is hidden, where it otherwise pauses. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
@@ -215,15 +215,36 @@ On iOS, background tasks require a standalone app. Handlers run only bundled byt
 
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
 
-### watchOS simulator trial
+### An Apple Watch app
 
-Keep `app.ts` on the phone. In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`.
-Put `watch.contract` beside `app.contract` and declare `Workout` first. Use plain text, a column
-and buttons with one text child each. The watch owns its state. Mark a root state `persist` to keep
-it when the app closes, as the example does for its current set. A value whose
-JSON text is over 256 KiB is not saved.
-watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points between
-buttons with `height=44`.
+In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
+`watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
+Contract alone, also with the iPhone out of reach. `app.ts` stays on the phone.
+
+```contract
+component Workout:
+  state step = 0 persist
+  action advance:
+    step = step + 1
+  view:
+    column gap=18 padding=6:
+      text `Set ${step + 1}`
+      button press=advance height=44:
+        text "Done"
+```
+
+- The watch app draws `column`, `row`, `text`, and `button` with one `text`. `if`, `match` and
+  `for` work. It scrolls the whole view.
+- A `button` shows the platform's button. Choose between its texts with `if`. Set its size,
+  `margin` and `padding`, and put other layout on a `column` around it.
+- Set `font-size` on `text`. Lay out boxes with sizes, `padding`, `margin`, `gap`, flex and grid.
+  Colours and other styles follow the system.
+- `exact check ios` refuses anything else at its line and names what to write. For `list`, write
+  a `column` and a `for`. For `progress`, show the value as text.
+- Mark a root state `persist` to keep it when the app closes. A value whose JSON text is over
+  256 KiB is not saved.
+- watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points
+  between buttons with `height=44`.
 
 To send phone state to the watch, name it in `"watch": {…, "sync": {"state": ["routine"]}}`.
 Declare each name as a root `persist` state of one type in both entries. The phone writes it and
@@ -245,17 +266,27 @@ it sends. The watch advances through the rep targets on each Done press and keep
 a workout started with. Between two sets it counts down a 60-second rest and plays a haptic at the
 end. A watch call to an app source in a TypeScript project fails the build with the source name.
 
-From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
-[TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
+Build from an Exact checkout on an Apple silicon Mac with Xcode and the
+[TypeScript tools](../../docs/site/pages/start.md#typescript-tools). In your app's directory, run
 
 ```sh
 rustup target add aarch64-apple-watchos-sim
-make -f host/trials/watchos/Makefile companion project=host/trials/watchos/workout
+exact build ios --sdk simulator
 ```
 
-Replace the example directory with your app directory. Install `target/watch-trial/Phone.app`
-on the iPhone simulator and its `Watch/WatchTrial.app` on the watch simulator. The trial
-signs both bundles ad hoc. Device builds and archives do not include the watch app.
+`Watch/<Name>.app` in the iPhone app then has the bundle id `<id>.watchkitapp`, the iPhone app's
+name and versions, and `<id>` as its companion. It runs on watchOS 26 or later on an arm64 watch.
+Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired watch simulator with
+`xcrun simctl install`. `exact open ios` and `exact dev ios` run the iPhone app without the watch
+app.
+
+For a watch, run `rustup target add aarch64-apple-watchos` and
+`exact build ios --sdk device --unsigned`. `<id>.watchkitapp` needs a provisioning profile of its
+own. Sign `Watch/<Name>.app` with that profile and `watch-entitlements.plist`, then sign the iPhone
+app with `entitlements.plist`. Both files are beside the iPhone app. For the App Store, build with
+`mobile_worker.py ios-payload` or your own archive, sign it, and import it with
+[`ios-archive`](../../toolchain/guides/store.md#prepare-on-a-mac). The build gives the watch app no
+icon of its own.
 
 ### Tool metadata on iOS
 

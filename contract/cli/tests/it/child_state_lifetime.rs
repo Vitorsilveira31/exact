@@ -885,8 +885,8 @@ component Send:
         (ask, 8, "Twice():\n        Send()", 0, 1),
         // An arm owns the result of its mutation, so this page expands too.
         (ask, 8, "Fold(start=false):\n        Send()", 0, 1),
-        // A state at the root cannot start from a view `let`.
-        (ask, 8, "Fold(start=shut):\n        Ask()", 9, 10),
+        // A state takes the value of a view `let` with it, so this page expands.
+        (ask, 8, "Fold(start=shut):\n        Ask()", 0, 1),
         // A state that a request reads cannot start from another request's answer.
         (ask, 8, "Fold(start=late.length > 0):\n        Ask()", 9, 10),
         // A request that keeps its answer cannot read the state of the arm around it.

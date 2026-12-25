@@ -1433,3 +1433,22 @@ fn parameterless_streams_keep_their_wire_format() {
         );
     }
 }
+
+#[test]
+fn apple_picked_files_require_a_temporary_read_grant() {
+    let app = App::new();
+    for target in [Target::Ios, Target::Macos] {
+        for (scope, allowed) in [("app:/tmp", true), ("doc:/", false), ("app:/data", false)] {
+            let grant = format!("fs.read {scope}");
+            app.file(
+                "app.json",
+                &serde_json::json!({"grants":[grant]}).to_string(),
+            );
+            let required = [GrantSpec::Capability {
+                name: "fs.read".into(),
+            }];
+            let result = apple_access(&app.0, "local/scanner", target, &required);
+            assert_eq!(result.is_ok(), allowed, "{} {grant}", target.as_str());
+        }
+    }
+}

@@ -146,8 +146,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint?, runs: MacInlineRuns,
-    insets: NSEdgeInsets
+    clamp: Int, ellipsis: Bool, keepsEnd: Bool, whitespace: UInt32, paint: ExactScenePaint?,
+    runs: MacInlineRuns, insets: NSEdgeInsets
   ) {
     configurations += 1
   }

@@ -573,6 +573,10 @@ pub(super) fn finite_lower(
         } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
+            let row = match id {
+                exact_kernel_style::StyleId::PlaceholderColor => "::placeholder color",
+                _ => name,
+            };
             // The page checks #RRGGBB. Every other colour the app writes is checked here.
             let mut names = crate::assets::literals(cx.plan, cx.code, *arm);
             let digits = |v: &str| v.bytes().skip(1).all(|b| b.is_ascii_hexdigit());
@@ -584,14 +588,14 @@ pub(super) fn finite_lower(
             for text in names {
                 let css = map(&Value::str(&text)).map_err(|e| {
                     format!(
-                        "{name} can receive {text:?}; write a colour such as \"transparent\" ({e})"
+                        "{row} can receive {text:?}; write a colour such as \"transparent\" ({e})"
                     )
                 })?;
                 let key = crate::resource::quote(&text);
                 arms.push_str(&format!("if(v==={key})return {css};"));
             }
             Ok(format!(
-                "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {name}, got '+v);return '{name}:'+v+';{reset}'}})({})",
+                "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
         } else {

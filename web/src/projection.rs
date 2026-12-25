@@ -286,6 +286,8 @@ pub(crate) fn project_plan<'p>(
             census.mixed = true;
         }
     }
+    // Reading a style's choices lowered it before the page was known to run turns.
+    plan.facts.transactional.take();
     census.local_turn |= plan.facts.local_turn();
     let live = live || plan.facts.local_turn();
     if live {

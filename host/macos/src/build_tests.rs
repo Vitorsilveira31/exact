@@ -271,12 +271,37 @@ fn routed_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     (config, selected)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plain_scroller_typechecks_with_minimal_scene() {
+    let config = super::MacosAppConfig::defaults_for("Log");
+    let page = "component App:\n  view:\n    scroll height=100:\n      text \"Log\"\n";
+    let selected = super::select_for_plan(&contract::compile(page).unwrap(), &config, true);
+    assert!(selected.scroll && !selected.native_hints);
+    typecheck_host(&config, selected);
+}
+
 #[test]
 fn releases_select_image_events_and_a_router_without_native_header() {
     let events = image_events_release().1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
     assert!(routed.router && !routed.native_hints);
+}
+
+#[test]
+fn a_contained_scroller_selects_the_native_header() {
+    let config = super::MacosAppConfig::defaults_for("Log");
+    for (policy, contained) in [("", false), ("overscroll-behavior-y=\"contain\"", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll height=100 {policy}:\n      text \"Log\"\n"
+        ))
+        .unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.native_hints, contained);
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("extent?.overscroll_y"), contained);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1382,5 +1407,58 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
         ] {
             assert_eq!(swift.contains(token), expected, "{attribute}: {token}");
         }
+    }
+}
+
+#[test]
+fn finder_drop_links_picked_files_for_a_granted_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let reader = app.join("modules/reader");
+    fs::create_dir_all(reader.join("macos")).unwrap();
+    fs::write(reader.join("macos/Reader.swift"), "import ExactAppModules").unwrap();
+    fs::write(
+        reader.join("module.contract"),
+        r#"type Inspection = { size: int }
+
+module:
+  requires fs.read
+  async inspect(path: string) -> Inspection
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use inspect, Inspection from "local/reader"
+
+component App:
+  mutation result as shape Inspection
+  action receive(event: DragEvent):
+    let path = match event.files.at(0) { case some(f) => f, case none => "" }
+    if path != "":
+      send result = inspect(path=path)
+  view:
+    view dropAccept="x-exact/file" drop=receive:
+      text "Inspect"
+"#,
+    )
+    .unwrap();
+    for scope in ["app:/data", "app:/tmp"] {
+        let manifest = serde_json::json!({
+            "app": {"name":"Import", "id":"org.example.import"},
+            "packages":["local/reader"], "grants":[format!("fs.read {scope}")]
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let compiled = super::compile_presented_app(app, None, false);
+        if scope == "app:/data" {
+            let message = compiled.err().unwrap().to_string();
+            assert!(message.contains("fs.read app:/tmp"), "{message}");
+            continue;
+        }
+        let mut config = super::MacosAppConfig::load(app).unwrap();
+        let selected = compiled.unwrap().select(&mut config, true);
+        assert!(super::emit_links(&selected)
+            .1
+            .contains("services.registerPickedFiles"));
     }
 }

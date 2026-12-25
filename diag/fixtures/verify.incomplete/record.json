@@ -1,5 +1,5 @@
 {
-  "actual": "termination: main entry `app`: Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.",
+  "actual": "termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating once a list is long enough; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.",
   "class": "finding",
   "consequences": [],
   "doc": "diag/REFERENCE.md#verify.incomplete",

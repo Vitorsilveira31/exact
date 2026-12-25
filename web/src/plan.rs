@@ -293,7 +293,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
-    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
+    pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,

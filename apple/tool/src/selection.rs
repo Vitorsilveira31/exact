@@ -527,15 +527,15 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 
 mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
-pub use exact_origin_state::time::reads_wall_clock;
+pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
-    alert_default, bare_field, block_moves, date_picker, field_submit, field_without_value,
-    growing_textarea, header_default, markdown_editor, password_field, prompt_fields, search_field,
-    spaced_field, textarea, textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
+    field_without_value, growing_textarea, header_default, markdown_editor, password_field,
+    prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
-    field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
-    DatePickers,
+    field_completion, field_handles, field_insets, field_policy, field_refuses, markdown_menu,
+    secure_field_text, DatePickers,
 };
 
 pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
@@ -987,6 +987,13 @@ pub fn typography(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// Whether a text can keep both ends of a line that is too long for its box.
+pub fn middle_ellipsis(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
 pub use exact_core_plan::needs_dialogs as alerts;

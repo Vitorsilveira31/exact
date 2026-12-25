@@ -784,7 +784,9 @@ when the user clicks the reminder. A running app presents its window
 and handles the path as an external navigation. Install the Debian
 package for launch after exit. Its desktop entry and D-Bus service
 open the app directly at the path. This requires xdg-desktop-portal
-1.20 or later. Each click target works once. If an upgrade removed the
+1.20 or later. Each click target works once and expires after seven days
+or when the desktop clears the user runtime directory. The installed app
+keeps up to 128 of the newest targets across exits. If an upgrade removed the
 destination, the app launches at its start page. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
 

@@ -18,6 +18,7 @@ pub const FIELDS: &[&str] = &[
     "resolvedLocale",
     "timeZone",
     "seed",
+    "firstDayOfWeek",
 ];
 
 /// The launch seed is a whole number below this, 2^32, on every host
@@ -416,6 +417,14 @@ impl Place {
             } else {
                 &self.format_locale
             })),
+            "firstDayOfWeek" => Some(Value::Number(
+                exact_plan::strings::first_day_of_week(if self.format_locale.is_empty() {
+                    &self.locale
+                } else {
+                    &self.format_locale
+                })
+                .into(),
+            )),
             "timeZone" => Some(Value::str(&self.time_zone)),
             "seed" => Some(Value::Number(self.seed)),
             _ => None,
@@ -430,6 +439,18 @@ pub fn reads_wall_clock(plan: &exact_plan::Plan) -> bool {
             .resources
             .iter()
             .any(|row| plan.str(row.source) == SOURCE)
+}
+
+/// Whether the app reads `exactTime().firstDayOfWeek`.
+pub fn reads_first_day(plan: &exact_plan::Plan) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == SOURCE && plan.field_index(row.ty, "firstDayOfWeek").is_some()
+    })
+}
+
+/// Whether the app follows the regional settings of the device.
+pub fn reads_region(plan: &exact_plan::Plan) -> bool {
+    plan.locale.is_some() || reads_first_day(plan)
 }
 
 /// Add host facts to the current launch without discarding facts already supplied to it.

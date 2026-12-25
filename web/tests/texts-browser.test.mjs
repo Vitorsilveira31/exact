@@ -284,31 +284,50 @@ const speak = tags => {
   return document.documentElement.lang;
 };
 
-test('calendar labels follow the selected table and keep the day key in every time zone', async () => {
+// Every call that the native formats are checked with, in every language.
+test.each([
+  ['dates', ['formatDate', 'formatDateRange'], ['America/Los_Angeles', 'Pacific/Kiritimati'], 126],
+  ['numbers, times and day labels', ['formatNumber', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 336],
+])('%s follow the selected table in every time zone', async (name, functions, zones, count) => {
   const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
-  const labels = oracle.rows.filter(([, fn, [key]]) => fn === 'formatDate' && typeof key === 'string');
-  const columns = labels.filter(([tag]) => tag === 'en').map(([, , [key, , style]]) => [key, style]);
-  expect(columns.length).toBe(12 * 2 + 7 * 3);
-  const tags = Object.keys(oracle.records);
-  const calls = columns.map(([key, style], i) =>
-    `      text formatDate("${key}", -1080, "${style}") testId="label${i}"`);
-  const app = localized('calendar', {}, `component App:
+  const rows = oracle.rows.filter(([, fn]) => functions.includes(fn));
+  const columns = rows.filter(([tag]) => tag === 'en');
+  expect(columns.length).toBeGreaterThanOrEqual(count);
+  const tags = Object.keys(oracle.records).filter(tag => rows.some(([l]) => l === tag));
+  expect(tags.length).toBeGreaterThan(25);
+  const literal = value => value === '-0' ? '-0' : JSON.stringify(value);
+  const calls = columns.map(([, fn, args], i) => {
+    // A day key ignores the offset.
+    const given = fn === 'formatDate' && typeof args[0] === 'string' ? [args[0], -1080, args[2]] : args;
+    const shown = given.filter(value => value !== '').map(literal).join(', ');
+    return `      text ${fn}(${shown}) testId="label${i}"`;
+  });
+  const app = localized(name, {}, `component App:
   view:
     column:
 ${calls.join('\n')}
       text formatDate("2026-02-29", 0, "month") testId="invalid"
+      text formatDate("2026-02-29", 0, "full") testId="invalid-date"
+      text formatDateRange("2026-02-29", "2026-03-01", "medium") testId="invalid-range"
+      text formatDate("2026-12-24", 0, "iso") testId="key"
+      text formatTime(0, -0.00001, "2-digit") testId="before-midnight"
 `, Object.fromEntries(tags.map(tag => [tag, {}])));
-  const server = publish(app, 'calendar-site');
+  const server = publish(app, name + '-site');
   try {
-    for (const timezoneId of ['America/Los_Angeles', 'Pacific/Kiritimati']) {
+    for (const timezoneId of zones) {
       const page = await browser.newPage({ locale: 'en', timezoneId });
       try {
         await page.goto(server.url.href);
         for (const tag of tags) {
           await page.evaluate(speak, tag);
           await page.waitForFunction(t => document.documentElement.lang === t, tag);
-          const expected = labels.filter(([l]) => l === tag).map(row => row[3]);
-          expect(await texts(page), tag).toEqual([...expected, '']);
+          const shown = await texts(page);
+          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', expect.stringContaining(new Intl.NumberFormat(tag).format(59))]);
+          // Some languages have fewer rows.
+          const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
+          const drawn = columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]]));
+          expect(known.length, tag).toBeGreaterThan(50);
+          expect(known.filter(row => !drawn.includes(row)), tag).toEqual([]);
         }
       } finally {
         await page.context().close();
@@ -317,7 +336,7 @@ ${calls.join('\n')}
   } finally {
     server.stop(true);
   }
-}, 60000);
+}, 90000);
 
 const spoken = page => page.getByTestId('hi').evaluate(hi => {
   const root = document.documentElement;
@@ -506,6 +525,83 @@ component App:
     server.stop(true);
   }
 }, 60000);
+
+test('a week moves on in the language of the page', async () => {
+  const app = localized('week', {}, `component App:
+  state day = "2026-12-24"
+  state pages = 1234.5
+  action next:
+    day = calendarAdd(day, 1, "days") ?? day
+    pages = pages * 10
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      text formatDate(day, 0, "medium") aria-label=formatDate(day, 0, "full") testId="day"
+      text formatDateRange(day, calendarAdd(day, 6, "days") ?? day, "month-day") testId="week"
+      text formatNumber(pages, "decimal") testId="pages"
+      text formatNumber(pages, "compact") testId="short"
+      button "Next" press=next
+      button "English" press=choose("en")
+`, { en: {}, de: {} });
+  const server = publish(app, 'week-site'), errors = [];
+  const page = await browser.newPage({ locale: 'de-DE' });
+  page.on('pageerror', error => errors.push(error.message));
+  const labels = async () => [await page.getByTestId('day').getAttribute('aria-label'), ...await texts(page)];
+  try {
+    await page.goto(server.url.href);
+    await page.getByText('24.12.2026').waitFor();
+    expect(await labels()).toEqual(['Donnerstag, 24. Dezember 2026', '24.12.2026', '24.–30. Dez.', '1.234,5', '1234']);
+    await page.getByText('Next').click();
+    expect(await labels()).toEqual(['Freitag, 25. Dezember 2026', '25.12.2026', '25.–31. Dez.', '12.345', '12.345']);
+    await page.getByText('English').click();
+    expect(await labels()).toEqual(['Friday, December 25, 2026', 'Dec 25, 2026', 'Dec 25 – 31', '12,345', '12K']);
+    await page.getByText('Next').click();
+    expect(await labels()).toEqual(['Saturday, December 26, 2026', 'Dec 26, 2026', 'Dec 26, 2026 – Jan 1, 2027', '123,450', '123K']);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 30000);
+
+test.each(['alone', 'cold route'])('an app with one language writes its dates in that language (%s)', async kind => {
+  const name = 'one-language-' + kind;
+  const shown = `text formatDate(day, 0, "full") testId="day"
+      text formatDate("2026-12-24", 0, "month-year") testId="month"
+      button "Next" press=next`;
+  const app = localized(name, { strings: { base: 'ja' } }, `${kind === 'alone' ? '' : `routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+
+`}component App:
+  state day = "2026-12-24"
+  action next:
+    day = calendarAdd(day, 1, "days") ?? day
+${kind === 'alone' ? '' : `  action follow(url: string):
+    nav = go(nav, url)
+`}  view:
+    ${kind === 'alone' ? `column:
+      ${shown}` : `main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        ${shown.replaceAll('\n', '\n  ')}
+        link "Detail" href=path("detail")
+      else:
+        text "There"`}
+`, { ja: {} });
+  const server = publish(app, name + '-site');
+  const page = await browser.newPage({ locale: 'en-US' });
+  try {
+    await page.goto(server.url.href);
+    expect(await texts(page)).toEqual(['2026年12月24日 木曜日', '2026年12月']);
+    await page.getByText('Next').click();
+    await page.getByText('2026年12月25日 金曜日').waitFor();
+    expect(await texts(page)).toEqual(['2026年12月25日 金曜日', '2026年12月']);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 30000);
 
 test('a link that waits for its page requests the language once', async () => {
   const app = localized('waiting-link', {}, `routes nav:

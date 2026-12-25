@@ -10,8 +10,7 @@ extension LocalLinkTransfer {
       && host.snapshot?.row(id, .droptarget) as ExactSceneDropTarget? != nil
   }
 
-  // A preview reads only the app-local item. The engine checks the live exclusion
-  // list again when it consumes the drop, even if the scene has not caught up.
+  // Only a local item has an id to exclude. The engine checks membership again at drop.
   func accepted(by row: ExactSceneDropTarget, in scene: Snapshot) -> Bool {
     let id = row.node
     let effect: ExactSceneEffect? = scene.row(id, .effect)
@@ -24,8 +23,9 @@ extension LocalLinkTransfer {
     else { return false }
     let bytes = UnsafeBufferPointer(start: start, count: count)
     let end = Int(row.type_end)
-    guard end <= count, type.utf8.elementsEqual(bytes[..<end]) else { return false }
-    if end == count { return true }
+    let acceptedType = type == "Files" ? "x-exact/file" : type
+    guard end <= count, acceptedType.utf8.elementsEqual(bytes[..<end]) else { return false }
+    if end == count || type == "Files" { return true }
     let allowed = CharacterSet(
       charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
     guard let encoded = data.addingPercentEncoding(withAllowedCharacters: allowed) else {
@@ -39,9 +39,9 @@ extension LocalLinkTransfer {
     return begin == count
   }
 
-  func dropValue(_ visit: DropPath.Visit) -> String {
+  func dropValue(_ visit: DropPath.Visit, files: String? = nil) -> String {
     let (client, offset) = (visit.client, visit.offset)
-    return "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(data)"
+    return "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(files ?? data)"
   }
 }
 
@@ -203,7 +203,8 @@ extension LocalLinkTransfer {
     current.update(path.listeners)
   }
 
-  func commit(_ path: DropPath, on host: SessionView, scene: Snapshot) -> Bool {
+  func commit(_ path: DropPath, on host: SessionView, scene: Snapshot, files: String? = nil) -> Bool
+  {
     guard !ended else { return false }
     let current = end() as? LinkPreview
     defer { current?.finish() }
@@ -212,7 +213,9 @@ extension LocalLinkTransfer {
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true
     let kind: SceneNativeEvent = previewed ? .localdroppreviewed : .localdrop
-    guard host.postLocalDrag(visit.row.node, kind, dropValue(visit), scene) else { return false }
+    guard host.postLocalDrag(visit.row.node, kind, dropValue(visit, files: files), scene) else {
+      return false
+    }
     // Once queued, the engine decides whether the receiver gets drop or leave.
     if previewed, let current {
       current.listeners.removeAll(where: visit.matches)

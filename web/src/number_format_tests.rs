@@ -1,4 +1,4 @@
-use super::{add_format_locales, check_source, fixture, refused, DECIMAL_COUNTER};
+use super::{add_format_locales, check_source, fixture, Verdict, DECIMAL_COUNTER};
 use crate::expr::Helper;
 use crate::expr_tests::{build, days::BUILD_ROUTE};
 
@@ -38,12 +38,11 @@ fn live_number_styles_select_only_the_required_formatter() {
             request.development = false;
             add_format_locales(&request);
             let findings = check_source(&entry, &source);
-            let fix = "default en-US locale";
-            assert!(
-                findings.iter().any(|d| d.message.contains(fix)),
-                "{findings:?}"
-            );
-            refused(&request, fix);
+            assert!(findings.is_empty(), "{findings:?}");
+            let result = crate::build(&request);
+            assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(html.contains(Helper::LocalNumber.source()), "{source}");
         }
     }
 }

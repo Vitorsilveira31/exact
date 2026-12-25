@@ -123,6 +123,23 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 }
 
 #[test]
+fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
+    let text = "Wednesday";
+    let width = exact_linux::font::width(text);
+    let render = |styles: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      text \"{text}\" width={width} height=40 line-height=\"40px\" white-space=\"nowrap\" overflow=\"hidden\" {styles}\n"
+        );
+        painted(&source, (160, 48))
+    };
+    // The line is as wide as its box at 16 px.
+    let fits = render("font-size=16");
+    assert!(render("font-size=32") != fits);
+    assert!(render("font-size=32 text-fit=\"shrink 50%\"") == fits);
+    assert!(render("font-size=32 text-fit=\"shrink 100%\"") == render("font-size=32"));
+}
+
+#[test]
 fn seeded_joined_runs_break_and_scale_like_one_label() {
     let width = exact_linux::font::width("wwwww");
     let page = |text: String| {

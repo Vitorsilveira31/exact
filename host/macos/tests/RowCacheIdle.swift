@@ -1,5 +1,6 @@
 let macosHasScroll = true
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macCoreOffMain = true
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }

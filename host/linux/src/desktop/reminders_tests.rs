@@ -64,6 +64,10 @@ component App:
         let token = glib::uuid_string_random().to_string();
         let tickets = notifications::tickets(&data_dir(&app).unwrap());
         fs::create_dir_all(&tickets).unwrap();
+        if name == "notes" {
+            seed(&tickets, 129, 60);
+            seed(&tickets, 1, 8 * 86400);
+        }
         let ticket = tickets.join(&token);
         fs::write(&ticket, serde_json::to_vec(&("one", path)).unwrap()).unwrap();
         let id = app.id.clone();
@@ -94,9 +98,46 @@ component App:
             .unwrap()
             .unwrap();
         assert!(!ticket.exists());
+        if name == "notes" {
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while fs::read_dir(&tickets).unwrap().count() != 128 {
+                assert!(std::time::Instant::now() < limit, "launch kept old tickets");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
         let mut host: crate::Host =
             crate::Host::boot(plan.clone(), entry.url(), (), (), (540, 480)).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("page").as_deref(), Some(expected));
     }
+}
+
+fn seed(folder: &std::path::Path, count: usize, age: u64) {
+    let posted = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+    for _ in 0..count {
+        std::fs::File::create(folder.join(glib::uuid_string_random().as_str()))
+            .unwrap()
+            .set_modified(posted)
+            .unwrap();
+    }
+}
+
+#[test]
+fn seeded_portable_launch_keeps_the_installed_copys_recent_tickets() {
+    if !crate::providers::portal_tests::private_session() {
+        return;
+    }
+    let (_, requests) = unbounded();
+    let receiver = Receiver {
+        directory: glib::user_data_dir().join("org.example.shared"),
+        requests,
+        app: None,
+        signal: None,
+    };
+    let folder = notifications::tickets(&receiver.directory);
+    std::fs::create_dir_all(&folder).unwrap();
+    seed(&folder, 129, 60);
+    seed(&folder, 1, 8 * 86400);
+    glib::MainContext::new().block_on(receiver.sweep()).unwrap();
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 129);
 }

@@ -353,9 +353,9 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
-/// Each rule for the standard program that no list above holds. A program built
-/// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay"];
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay", "text-fit"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
@@ -462,6 +462,12 @@ impl Report<'_> {
                 }
             }
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                    self.refuse(FIT.into(), Some(site));
+                }
+                continue;
+            }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
                 Some(prop) => self.status(node, *prop, site),
                 None => self.binding(kind, &binding, site),
@@ -646,6 +652,9 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 
 const FONT: &str =
     "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
+
+const FIT: &str =
+    "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";

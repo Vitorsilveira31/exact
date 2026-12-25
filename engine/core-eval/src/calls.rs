@@ -125,7 +125,8 @@ pub fn text_of(v: &Value) -> Option<Value> {
 }
 
 #[cfg(exact_time_zones)]
-fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f64> {
+fn zone_seconds(plan: &exact_plan::Plan, epoch_ms: f64, name: &str) -> Option<i32> {
+    let epoch_ms = exact_stdlib::time::wall_ms(epoch_ms, 0.0)? as i64;
     let index = plan
         .time_zones
         .binary_search_by(|row| {
@@ -136,7 +137,7 @@ fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f6
         .ok()?;
     let zone = tz::TimeZone::from_tz_data(plan.bytes(plan.time_zones[index].rules)).ok()?;
     let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
-    Some(f64::from(local.ut_offset()) / 60.0)
+    Some(local.ut_offset())
 }
 
 fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
@@ -189,6 +190,7 @@ roster! {
         CalendarDiff => calendar_diff,
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
+        TimestampAt => timestamp_at,
         FormatDecimal => format_decimal,
         FormatShortcut => format_shortcut,
         FormatDate => format_date,
@@ -390,11 +392,26 @@ impl Args<'_> {
     }
     #[cfg(exact_time_zones)]
     fn utc_offset_at(&self) -> Result<Value, Trap> {
-        let ms = self.number(0)?;
-        let zone = self.text(1)?;
-        let minutes = exact_stdlib::time::wall_ms(ms, 0.0)
-            .and_then(|ms| zone_minutes(self.plan, ms as i64, zone));
-        Ok(minutes.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
+        let seconds = zone_seconds(self.plan, self.number(0)?, self.text(1)?);
+        Ok(seconds.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(f64::from(n) / 60.0))
+        }))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "timestampAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        let zone = self.text(2)?;
+        let offset = |at: i64| zone_seconds(self.plan, at as f64 * 1000.0, zone).map(i64::from);
+        let at = exact_stdlib::time::timestamp_at(self.text(0)?, self.text(1)?, offset);
+        Ok(at.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(n as f64 * 1000.0))
+        }))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
         use exact_stdlib::time::calendar_diff;

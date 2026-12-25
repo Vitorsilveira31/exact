@@ -79,6 +79,24 @@ pub unsafe extern "C" fn exact_mac_block_move(
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// Return the UTF-16 ranges of the blocks that a move can take as `{"blocks":[[start,end],…]}`.
+///
+/// # Safety
+/// The source points to `len` readable bytes. Release a non-null result exactly once with
+/// `exact_mac_markdown_free`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_markdown_blocks(
+    source: *const c_char,
+    len: usize,
+) -> *mut c_char {
+    let bytes = unsafe { std::slice::from_raw_parts(source.cast(), len) };
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return std::ptr::null_mut();
+    };
+    let json = format!("{{\"blocks\":{}}}", wire::blocks(source));
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
 /// # Safety
 /// `json` is an outstanding allocation from one of the functions above.
 #[no_mangle]

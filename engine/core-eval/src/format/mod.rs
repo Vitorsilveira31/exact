@@ -100,6 +100,13 @@ pub(super) fn format_date(args: &[Value]) -> Option<Value> {
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
+        "full" if exact_plan::FULL_DATES => {
+            return Some(Value::str(&wall.map_or(String::new(), |w| {
+                let (year, month, day) = civil(day_index(w));
+                let (month, weekday) = (MONTHS[month as usize - 1], WEEKDAYS[name_index(w, false)]);
+                format!("{weekday}, {month} {day}, {year}")
+            })));
+        }
         _ => return None,
     };
     Some(match wall {
@@ -474,7 +481,7 @@ fn compact(n: f64) -> Value {
 /// `Intl.NumberFormat("en-US", { style: "currency", currency })` (ICU 78.1)
 /// prints them. A symbol that ends in a letter is set apart from the number
 /// by a no-break space (`CHF 5.00`), as ICU's currency spacing does.
-const CURRENCIES: [(&str, &str, u32); 24] = [
+pub const CURRENCIES: [(&str, &str, u32); 24] = [
     ("USD", "$", 2),
     ("EUR", "€", 2),
     ("GBP", "£", 2),

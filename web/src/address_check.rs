@@ -80,9 +80,9 @@ pub(crate) fn carries(function: Stdlib) -> bool {
         | FormatDate | FormatDateRange | FormatNumber | Frame | Measure | At | Slice
         | ReplaceAll | EscapeHtml | ToLowerCase | Concat | Split | ElementFromPoint
         | ElementsFromPoint | QuerySelectorAll | ParseNumber | Ceil | Round | CalendarDiff
-        | CalendarAdd | UtcOffsetAt | ToFixed | FormatDecimal | FormatDay | Sin | Cos | Sqrt
-        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Sum | SortBy | ToUpperCase | Range
-        | Flat | RangeFrame | SharedFiles | Fragment => true,
+        | CalendarAdd | UtcOffsetAt | TimestampAt | ToFixed | FormatDecimal | FormatDay | Sin
+        | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Sum | SortBy
+        | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => true,
     }
 }
 

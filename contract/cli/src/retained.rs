@@ -283,8 +283,8 @@ mod tests {
   n: number,
 }}
 component App:
+  resource late = wait() as shape P[]
   view:
-    let shut = false
     column:
 {}{last}component Fold(start: bool):
   slot
@@ -305,10 +305,11 @@ component Ask:
             )
         };
         let path = Path::new("app.contract");
-        let shut = "      Fold(start=shut):\n        Ask()\n";
+        // Expansion refuses a state that a request reads and another request's answer starts.
+        let late = "      Fold(start=late.length > 0):\n        Ask()\n";
         // Lowering refuses the exclusion in the column of `Fold`, after the types are checked.
         let wrap = "      column(position=\"relative\"):\n        Fold(start=false):\n          Ask()\n          view(position=\"absolute\", wrap-flow=\"both\")\n";
-        for (last, shared, checked_shared) in [("", 0, false), (shut, 9, true), (wrap, 9, false)] {
+        for (last, shared, checked_shared) in [("", 0, false), (late, 9, true), (wrap, 9, false)] {
             let mut session = CompileSession::new();
             session.set_contract_overlay(path, page(last));
             let plan = session.compile_path(path).unwrap();

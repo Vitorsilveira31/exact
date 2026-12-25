@@ -516,12 +516,23 @@ fn emit(name: &str, source: &str, development: bool) {
             result.findings
         );
         if let Some(out) = std::env::var_os("EXACT_VIEWPORT_OUTPUT") {
-            std::fs::create_dir_all(&out).unwrap();
-            std::fs::write(
-                Path::new(&out).join(format!("{name}{}.html", if two { "-two" } else { "" })),
-                std::fs::read(temp.path().join("site/index.html")).unwrap(),
-            )
-            .unwrap();
+            let out = Path::new(&out);
+            let name = format!("{name}{}", if two { "-two" } else { "" });
+            std::fs::create_dir_all(out).unwrap();
+            let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+            // Scripts that the pages of a site share are files of their own.
+            for file in std::fs::read_dir(temp.path().join("site/regions"))
+                .into_iter()
+                .flatten()
+            {
+                let file = file.unwrap();
+                if html.contains(file.file_name().to_str().unwrap()) {
+                    let regions = out.join(&name).join("regions");
+                    std::fs::create_dir_all(&regions).unwrap();
+                    std::fs::copy(file.path(), regions.join(file.file_name())).unwrap();
+                }
+            }
+            std::fs::write(out.join(format!("{name}.html")), html).unwrap();
         }
     }
 }

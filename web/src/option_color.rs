@@ -77,10 +77,7 @@ fn prove(
     let mut before = vec![Vec::new(); ops.len()];
     for (index, op) in ops.iter().enumerate() {
         use Opcode as O;
-        if matches!(
-            op.op,
-            O::Jump | O::JumpIfFalse | O::JumpIfNone | O::Map | O::Filter
-        ) {
+        if crate::expr::fns::target(op.op) {
             let target = ops
                 .binary_search_by_key(&(op.args[0] as usize), |op| op.pc)
                 .ok()?;

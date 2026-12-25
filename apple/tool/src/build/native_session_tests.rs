@@ -95,6 +95,30 @@ fn letter_spacing_links_only_the_editor_that_draws_it() {
 }
 
 #[test]
+fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
+    for (cut, linked) in [("ellipsis", false), ("-exact-middle", true)] {
+        let view = format!(
+            r#"text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="{cut}""#
+        );
+        let swift = host_without("").emit(&plan(&view)).unwrap().swift;
+        assert_eq!(swift.contains("func cutsMiddle("), linked, "{cut}");
+    }
+    // An update can bring the value to an app that takes updates.
+    for reloadable in [false, true] {
+        let hosts = super::super::swift_link::select_opt_in_hosts(
+            &plan("text \"lesson-01.pdf\""),
+            &super::super::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut Vec::new(),
+            &super::super::core_product::Selected::of(&super::super::BuildAction::Link),
+        );
+        assert_eq!(hosts.unwrap().middle_ellipsis, reloadable);
+    }
+}
+
+#[test]
 fn seeded_each_missing_need_is_refused_by_name() {
     let views = [
         (
@@ -484,5 +508,41 @@ fn seeded_maxlength_installs_field_policy_for_an_input_only_editor() {
         .any(|p| p.ends_with("FieldLength.swift")));
     for flags in [["-D", "FIELD_POLICY"], ["-Xcc", "-DNATIVE_HINTS"]] {
         assert!(linked.required_flags.windows(2).any(|pair| pair == flags));
+    }
+}
+
+#[test]
+fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
+    for (attributes, paste, limited) in [
+        ("value=text input=edit", false, false),
+        ("value=text input=edit maxlength=4", true, true),
+        ("value=text input=edit readonly=true", true, false),
+        ("value=text", true, false),
+        ("value=\"fixed\"", false, false),
+        ("", false, false),
+    ] {
+        let linked = Host::default()
+            .field()
+            .field_input()
+            .native_hints()
+            .command_drain()
+            .emit(&plan(&format!("input {attributes} aria-label=\"Draft\"")))
+            .unwrap();
+        let sources = &linked.required_sources;
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
+            paste,
+            "{attributes}"
+        );
+        assert_eq!(
+            linked
+                .swift
+                .contains("typealias PlatformTextField = LimitedTextField")
+                && linked
+                    .swift
+                    .contains("final class LimitedTextField: UITextField {"),
+            limited,
+            "{attributes}"
+        );
     }
 }

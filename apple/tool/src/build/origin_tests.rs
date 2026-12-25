@@ -1159,9 +1159,16 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
+    let weekly = ORIGIN
+        .replace("  view:", "  resource clock = exactTime()\n  view:")
+        .replace(
+            "    column:",
+            "    column:\n      text `${clock.firstDayOfWeek}`",
+        );
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
         (app, &["-localized"]),
+        (App::new("weekly-origin", &weekly), &["-localized"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("cards", &cards), &["-list-selection"]),
         (

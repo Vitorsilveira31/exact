@@ -41,6 +41,7 @@ fn key_lists_require_a_locale_provider() {
     for src in [
         r#"const methods = ["toLocaleDateString", "toLocaleTimeString"]; new Date(ms)[methods[i]]("fr-FR")"#,
         r#"var methods = ["toString", "toLocaleDateString"]; new Date(ms)[methods[i]]("fr-FR")"#,
+        r#"const m = ["toLocaleDateString"]; d[m[i]].call(d, "fr-FR")"#,
         r#"n[["toString", "toLocaleString"][i]]()"#,
         r#"const key = ["toString", "toLocaleString"][i]; key + "=" + n[key]()"#,
     ] {
@@ -70,6 +71,10 @@ fn uncertain_method_lists_need_a_provider() {
         r#"const m = ["toString"]; m[i] = name; const key = m[i]; d[key]()"#,
         r#"const m = ["toString"]; function f(m) { return d[m[i]]() }"#,
         r#"const m = [name]; d[m[i]]()"#,
+        "d[k]?.apply(d, args)",
+        "d[k]['call'](d)",
+        "const Symbol = custom; d[Symbol()]()",
+        "Symbol = custom; d[Symbol()]()",
         r#"const Symbol = custom; const key = Symbol.for("x"); d[key]()"#,
     ] {
         let bundle = Bundle::confined_stateless(src).unwrap();
@@ -85,5 +90,82 @@ fn uncertain_method_lists_need_a_provider() {
     ] {
         let bundle = Bundle::confined_stateless(src).unwrap();
         assert_eq!(bundle.intl(), (false, None), "{src}");
+    }
+}
+
+#[test]
+fn symbol_keys_cannot_select_a_formatter() {
+    for src in ["d[Symbol()]()", "const k = Symbol('x'); d[k].call(d)"] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        bundle
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .unwrap();
+        assert_eq!(bundle.intl(), (false, None), "{src}");
+    }
+}
+
+#[test]
+fn confined_data_and_disabled_compiler_stay_in_the_guest() {
+    for src in [
+        "function probe(){let F = Function; return new F('')}",
+        "var t; (t = globalThis).__zod_globalConfig ?? (t.__zod_globalConfig = {});",
+        "const registry = globalThis.__zod_globalRegistry",
+    ] {
+        let run = |bundle: Bundle<'_>, origin| {
+            bundle
+                .admit_segment(0..src.len(), origin, Default::default())
+                .map(|(_, report)| report.runtime_keys)
+        };
+        assert!(run(Bundle::new(src), NodeModules).is_err());
+        assert!(run(Bundle::confined_stateless(src).unwrap(), AppAuthored).is_err());
+        assert_eq!(
+            run(Bundle::confined_stateless(src).unwrap(), NodeModules).unwrap(),
+            [1],
+            "{src}"
+        );
+    }
+    for src in [
+        "new Function('')",
+        "function probe(){return Function('')}",
+        "function probe(){let F = Function; return F}",
+        "const registry = globalThis.crypto",
+        "const clock = globalThis.__ibex_now_ms",
+        "const t = globalThis; t.__zod_globalConfig",
+        "globalThis.__zod_globalConfig()",
+        "var t; (t = globalThis).__zod_globalRegistry ?? (t.crypto = {});",
+        "var t; (t = globalThis).__zod_globalConfig ?? (t.__zod_globalConfig = {}); leak(t)",
+        "function f(t){ (t = globalThis).__zod_globalConfig ?? (t.__zod_globalConfig = {}) }",
+    ] {
+        assert!(
+            Bundle::confined_stateless(src)
+                .unwrap()
+                .admit_segment(0..src.len(), NodeModules, Default::default())
+                .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn private_arrow_dispatch_needs_no_locale_provider() {
+    let dispatch =
+        "const f = () => 1, g = x => () => x, table = {a: f, b: g(2), c: () => 3}; table[k]?.()";
+    assert_eq!(
+        Bundle::confined_stateless(dispatch).unwrap().intl(),
+        (false, None)
+    );
+    for src in [
+        "const t = {a: () => 1}; leak(t); t[k]()",
+        "const t = {a: f}; t[k]()",
+        "const t = {a() {return this}}; t[k]()",
+        "const t = {__proto__: x}; t[k]()",
+        "const t = {a: () => 1}; t[k].call(n)",
+        "const t = { ...obj }; t[k]()",
+    ] {
+        Bundle::confined_stateless(src)
+            .unwrap()
+            .intl()
+            .1
+            .expect(src);
     }
 }

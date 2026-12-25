@@ -136,6 +136,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macosHasScroll = false
 typealias MacTextBase = SceneBitmapView

@@ -38,17 +38,6 @@ func exact_mac_markdown(
 }
 func exact_mac_markdown_free(_ result: UnsafeMutablePointer<CChar>) { free(result) }
 
-// These take the place of the length check that an app links.
-@MainActor func fieldLimit(_ row: ExactSceneFieldHints?) -> Int? {
-  row.flatMap { $0.max_length_plus_one > 0 ? Int($0.max_length_plus_one) - 1 : nil }
-}
-
-extension SessionView {
-  func acceptFieldLength(_: TextInputView, _ edit: (NSRange, String)?) -> Bool {
-    edit == nil || !refusesEdits
-  }
-}
-
 extension TextAreaProbeMain {
   // One drag over text of both directions can select two ranges.
   @available(iOS 26.0, *)
@@ -56,6 +45,7 @@ extension TextAreaProbeMain {
     let source = "one two three"
     let formatted = "**one** two **three**"
     let split = [NSRange(0..<3), NSRange(8..<13)]
+    let id = UInt32(editor.tag)
     let after = [NSRange(2..<5), NSRange(14..<19)]
     func bold() -> UIAction? {
       let menu = host.textView(
@@ -78,9 +68,9 @@ extension TextAreaProbeMain {
     check(editor.text == source, "stale split command formatted the enclosing range")
 
     editor.selectedRanges = split
-    host.refusesEdits = true
+    host.snapshot!.hints[id]!.max_length_plus_one = 15
     UIControl().sendAction(command)
-    host.refusesEdits = false
+    host.snapshot!.hints[id]!.max_length_plus_one = 0
     check(editor.text == source, "a refused edit produced \(editor.text.debugDescription)")
     check(editor.selectedRanges == split, "a refused edit selected \(editor.selectedRanges)")
     check(editor.undoManager?.canUndo == false, "a refused edit left an undo step")

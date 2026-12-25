@@ -16,6 +16,7 @@ let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 
 private enum FirstSave: ExactQuitDelay {

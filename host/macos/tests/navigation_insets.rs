@@ -4,6 +4,10 @@ use exact_macos::{
 };
 use std::{path::Path, sync::LazyLock};
 
+#[cfg(target_os = "macos")]
+#[path = "scroll/sources.rs"]
+mod scroll_sources;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -177,39 +181,17 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         ..links.find("struct ScrollPositionWrites").unwrap()];
     let script = &links[links.find("func scriptAppScroll(").unwrap()
         ..links.find("func scriptAppScrollSettle(").unwrap()];
-    run_appkit(&[
-        script,
-        &format!("enum Plain {{\n{stub}\n}}"),
-        include_str!("../swift/PageZoom.swift"),
-        include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
-        "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
-        include_str!("../../../apple/list-placement/SwipeRow.swift"),
-        include_str!("../swift/Swipe.swift"),
-        &scroll,
-        include_str!("../swift/GeometryClip.swift"),
-        include_str!("../swift/InspectorReader.swift"),
-        include_str!("../swift/IdentifiedView.swift"),
-        include_str!("../swift/ScrollReports.swift"),
-        include_str!("../swift/WheelDelta.swift"),
-        include_str!("../swift/LineWheel.swift"),
-        "typealias ListPlacementRow = ExactSceneScrollPlacement",
-        include_str!("../../../apple/list-placement/AppliedPlacement.swift"),
-        include_str!("../swift/StripReader.swift"),
-        include_str!("../swift/DeferredDisplays.swift"),
-        include_str!("../../../apple/list-placement/SectionPinning.swift"),
-        include_str!("../swift/SectionHeaders.swift"),
-        include_str!("../swift/Reveal.swift"),
-        include_str!("../swift/MacRefresh.swift"),
+    let links = [script, &format!("enum Plain {{\n{stub}\n}}"), &scroll];
+    let tests = [
         include_str!("Pull.swift"),
-        include_str!("../swift/Hover.swift"),
         include_str!("ScrollInsets.swift"),
         include_str!("NestedWheels.swift"),
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
         include_str!("ListPlacementRows.swift"),
-    ]);
+    ];
+    run_appkit(&[&links[..], &scroll_sources::sources(), &tests].concat());
 }
 
 #[cfg(target_os = "macos")]
@@ -217,6 +199,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
 fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     run_appkit(&[
         include_str!("../swift/WindowHit.swift"),
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
         include_str!("../swift/SpringLinks.swift"),
@@ -962,4 +945,26 @@ component App
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("let readsAuxiliary = true"), area);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_drop_copies_regular_files_for_the_live_receiver() {
+    let copy = include_str!("../../../apple/scene/PickedFiles.swift").replace(
+        "try manager.copyItem(at: url, to: destination)",
+        "try copyForTest(url, destination)",
+    );
+    let drops = include_str!("../swift/FinderDrop.swift").replace(
+        "try? FileManager.default.removeItem(at: directory)",
+        "removals.remove(directory)",
+    );
+    run_appkit(&[
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
+        &drops,
+        include_str!("../../../apple/motion/LocalDrop.swift"),
+        &copy,
+        include_str!("../swift/DropLinks.swift"),
+        include_str!("FileDrag.swift"),
+        include_str!("FinderDrop.swift"),
+    ]);
 }

@@ -906,6 +906,9 @@ impl Session {
                     };
                     #[cfg(exact_typography)]
                     {
+                        if ts.overflow == 2 {
+                            text_align |= 0x40;
+                        }
                         if ts.line_height_set != 0 {
                             line_height = ts.line_height;
                         }
@@ -948,7 +951,8 @@ impl Session {
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
-                // The alignment byte announces an optional spacing after the line limit.
+                // The alignment byte also has the place of the ellipsis, and announces an optional
+                // spacing after the line limit.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));

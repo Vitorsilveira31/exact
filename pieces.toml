@@ -635,6 +635,11 @@ grow = [
   [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
+  [51, "The placeholder of a field can take its colour from state, a theme or a row, and shows it before the page's script runs."],
+  [41, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
+  [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
+  [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
 ]
 
 [[piece]]
@@ -846,6 +851,8 @@ grow = [
   [1, "Show the steps of an Android build while it runs."],
   [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
   [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
+  [20, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
   [1, "The check of an Android app names the elements that can have a player event."],
 ]
 
@@ -854,7 +861,7 @@ path = "diag"
 check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
-ceiling = 900
+ceiling = 903
 
 [[piece]]
 path = "scene"
@@ -1003,6 +1010,7 @@ grow = [
   [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
 ]
 
 [[piece]]
@@ -2027,6 +2035,16 @@ grow = [
   [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
   [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
   [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
+  [20, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
+  [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
+  [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [39, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [701, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [7, "Build a fixed text for the store on the shared text session. The store recipe, build device core, compiled apps/hello as a general session with a generated record."],
+  [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
+  [5, "The code for drags inside an app also carries the files of a drop from Finder."],
+  [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -3118,6 +3136,13 @@ grow = [
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [17, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
+  [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
+  [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [10, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
+  [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
+  [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [17, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
 ]
 
@@ -4391,6 +4416,7 @@ grow = [
   [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
   [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
 ]
 
 [[piece]]
@@ -4558,6 +4584,7 @@ grow = [
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
+  [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
 ]
 
@@ -4920,7 +4947,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1234
+ceiling = 1242
 
 [[piece]]
 path = "host/windows/app"
@@ -5119,6 +5146,7 @@ grow = [
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -5443,6 +5471,9 @@ grow = [
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
+  [1, "Linux and Windows apps can shrink a line of text to fit its box."],
+  [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -5539,6 +5570,7 @@ grow = [
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
+  [1, "Linux and Windows apps can shrink a line of text to fit its box."],
 ]
 
 [[piece]]
@@ -6058,6 +6090,13 @@ grow = [
   [501, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
   [129, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [32, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
+  [28, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [1, "Build a fixed text for the store on the shared text session. The store recipe, build device core, compiled apps/hello as a general session with a generated record."],
+  [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
+  [1, "A Mac app with a scroll view and no other native feature builds again."],
+  [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -6135,7 +6174,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3253
+ceiling = 3270
 
 [[piece]]
 path = "game/fixtures/vector-swarm"

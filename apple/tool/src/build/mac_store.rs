@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     manifest: PathBuf,
     package: String,

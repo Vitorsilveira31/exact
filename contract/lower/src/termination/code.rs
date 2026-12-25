@@ -421,9 +421,11 @@ impl Pass<'_> {
                 Opcode::LoadDerive => {
                     let id = DerivesId(a);
                     if self.plan.derive(id).unsettled {
-                        work.steps =
-                            self.graph
-                                .pair(Op::Sum, work.steps, self.derives[a as usize].steps);
+                        let mut steps = self.derives[a as usize].steps;
+                        if depth > 0 {
+                            steps = self.graph.repeat(steps, id);
+                        }
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
                     }
                     self.derives[a as usize].value
                 }
@@ -863,7 +865,7 @@ impl Pass<'_> {
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };

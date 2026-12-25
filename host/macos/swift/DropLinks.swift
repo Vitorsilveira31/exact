@@ -12,8 +12,10 @@ extension SessionView {
   // AppKit supplies window coordinates. Conversion through the actual views
   // accounts for flipped coordinates, enclosing scroll views and the toolbar.
   func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? {
-    guard let source = sender.draggingSource as? LinkSource, let item = source.localTransfer
-    else { return nil }
+    guard let item = macLocalTransfer(sender) else {
+      return fileDrops.route(sender, on: self, commit: commit)
+    }
+    fileDrops.begin()
     guard !item.ended, let root = activePointerRoot(in: sender.draggingDestinationWindow)
     else { return false }
     func leave() {
@@ -33,7 +35,21 @@ extension SessionView {
       leave()
       return false
     }
-    let point = sender.draggingLocation
+    guard let path = dropPath(sender.draggingLocation, root, scene, item) else {
+      leave()
+      return nil
+    }
+    if commit {
+      let taken = item.commit(path, on: self, scene: scene)
+      return path.hasReceiver ? taken : nil
+    }
+    item.propose(path, on: self, root: root, scene: scene)
+    return path.hasReceiver ? path.receiver != nil : nil
+  }
+
+  func dropPath(_ point: NSPoint, _ root: NSView, _ scene: Snapshot, _ item: LocalLinkTransfer)
+    -> DropPath?
+  {
     let client = root.convert(point, from: nil)
     var hit = LocalLinkTransfer.hitOwner.withValue(ObjectIdentifier(self)) {
       contentHit(at: point)
@@ -41,7 +57,6 @@ extension SessionView {
     var path = DropPath(hitRoot: hit != nil)
     while let current = hit, current !== root {
       if macFieldNodeId(current) != nil {
-        leave()
         return nil
       }
       let owner =
@@ -55,19 +70,15 @@ extension SessionView {
       }
       hit = current.superview
     }
-    if commit {
-      let taken = item.commit(path, on: self, scene: scene)
-      return path.hasReceiver ? taken : nil
-    }
-    item.propose(path, on: self, root: root, scene: scene)
-    return path.hasReceiver ? path.receiver != nil : nil
+    return path
   }
 
   func exitLocalDrag(_ sender: NSDraggingInfo?) {
+    fileDrops.exit(sender)
     // Entering a registered spring link also exits the window destination.
     // Let that handoff update the existing path before treating it as an exit.
     guard let root = sender?.draggingDestinationWindow?.contentView,
-      let item = (sender?.draggingSource as? LinkSource)?.localTransfer
+      let item = macLocalTransfer(sender)
     else { return }
     (item.preview as? LinkPreview)?.exitAfterHandoff(from: root)
   }

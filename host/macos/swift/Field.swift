@@ -435,8 +435,13 @@ class SceneTextAreaView: NSTextView {
   }
 
   func applyContentBox(_ padding: NSEdgeInsets, in scroll: SceneTextAreaScroll) {
-    let custom = scroll.borderType == .noBorder || !NSEdgeInsetsEqual(padding, NSEdgeInsets())
+    let gutter = blockGutter(self)
+    let native = scroll.borderType != .noBorder && NSEdgeInsetsEqual(padding, NSEdgeInsets())
+    let custom = !native || gutter > 0
     var edges = padding
+    // The same room that a native box has around its text.
+    if native, custom { edges = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11) }
+    edges.left = max(edges.left, gutter)
     creditEditorPadding(self, scroll.contentView.contentInsets, &edges)
     if contentEdges.map({ custom && NSEdgeInsetsEqual($0, edges) }) ?? !custom { return }
     contentEdges = custom ? edges : nil
@@ -689,6 +694,9 @@ extension NSTextView {
 }
 
 private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout NSEdgeInsets) {}
+
+// BlockHandle.swift takes this over for a plan that shows handles.
+@inline(__always) private func blockGutter(_: some NSTextView) -> CGFloat { 0 }
 
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?

@@ -217,3 +217,36 @@ component App:
         );
     }
 }
+
+#[test]
+#[ignore = "loads a complete image URL supplied through an AppKit input in a release window"]
+fn image_source_from_input() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Picture","id":"org.example.picture"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state url = ""
+  action edit(value: string):
+    url = value
+  view:
+    column:
+      input value=url input=edit aria-label="Image URL" testId="source"
+      column width=224 height=178 padding=16 gap=8 background-color="white" testId="card":
+        text "Preview" color="black" font-size=14
+        image (url) width=192 height=128 alt="Preview" testId="preview"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-image-input"),
+        "Picture",
+        include_str!("ImageInput.swift"),
+        false,
+    );
+}

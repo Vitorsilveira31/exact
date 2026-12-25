@@ -210,8 +210,9 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var answers: [(node: UInt32, offset: Double, cancelled: Bool)] = []
   struct Report { let interactive: Bool }
-  var reports = (pending: [UInt32: Report](), applying: false)
-  func flushReports(finishedOnly: Bool) { fatalError("no queued scroll reports") }
+  var reports = (pending: [UInt32: Report](), skipped: Set<UInt32>(), applying: false)
+  func enqueueScroll(_: UIScrollView, allowQuiet: Bool, interactive: Bool) {}
+  func flushReports(finishedOnly: Bool = false) { fatalError("no queued scroll reports") }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
@@ -419,7 +420,7 @@ final class MeasuredScroll: UIScrollView {
   host.applyListPlacements()
   require(scroll20.contentOffset.y == 135, "bumped generation must accept fresh sequence 1")
 
-  // A drag supersedes an earlier end placement.
+  // A drag supersedes an earlier end placement that moved no row.
   scroll30.contentOffset.y = 123
   snap.placements[30] = ExactSceneScrollPlacement(
     node: 30, sequence: 2, input_epoch: 0, kind: 0, run: 0, total: 0)

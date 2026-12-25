@@ -9,7 +9,9 @@ extension SessionView {
     }
 
     func flushCanvasImageSizes() {
-      if !pendingImageSizes.isEmpty { reportImageSizes() }
+      guard !pendingImageSizes.isEmpty else { return }
+      reportListsHook(self, above: pendingImageSizes.keys)
+      reportImageSizes()
     }
   #else
     func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
@@ -45,7 +47,11 @@ extension SessionView {
     if buttonFace && !flushingButtonFaceSizes { buttonFaceSizePending = true }
     guard !imageSizePosted else { return }
     imageSizePosted = true
-    DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      reportListsHook(self, above: pendingImageSizes.keys)
+      reportImageSizes()
+    }
   }
 
   func reportButtonFaceSize(_ node: UInt32, _ gen: UInt32, _ source: String, _ size: CGSize?) {
@@ -282,6 +288,10 @@ extension SessionView {
       var r = record
       r.source_offset = UInt32(arena.count)
       r.source_count = UInt32(source.utf8.count)
+      #if CANVAS
+        // A list's position can have changed the scene since the picture loaded.
+        r.revision = snapshot.header.revision
+      #endif
       arena.append(contentsOf: source.utf8)
       records.append(r)
     }
@@ -304,6 +314,7 @@ extension SessionView {
   }
 }
 
+@MainActor private func reportListsHook(_: some UIView, above _: some Sequence<UInt32>) {}
 @MainActor func syncImageLoadSourceHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}

@@ -10,6 +10,7 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -23,6 +24,7 @@ pub(super) struct Snapshot {
 
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
+    pub(super) package_condition: Cell<Option<&'static str>>,
     pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,

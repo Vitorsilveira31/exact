@@ -15,6 +15,8 @@ pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 
 /// Fixed products only read the date style extension when their plan requires it.
 pub const DATE_STYLES: &str = "// standalone date styles\n";
+/// The whole date with its weekday is a form of its own.
+pub const FULL_DATES: &str = "// full dates\n";
 
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
@@ -75,12 +77,16 @@ pub struct Archive {
     pub scalars: bool,
     /// Format standalone month and weekday names.
     pub dates: bool,
+    /// Format whole dates with their weekday.
+    pub full_dates: bool,
+    /// Read the first day of the person's week.
+    pub first_day: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 8] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 10] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -89,8 +95,19 @@ impl Archive {
             (&mut self.timeouts, TIMEOUT_SUFFIX),
             (&mut self.scalars, SCALAR_SUFFIX),
             (&mut self.dates, DATE_SUFFIX),
+            (&mut self.full_dates, "+full-dates"),
+            (&mut self.first_day, "+first-day"),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
+    }
+
+    /// Whether the archive has the code that `marker` selects in a fixed product.
+    pub fn links(&self, marker: &str) -> bool {
+        match marker {
+            FULL_DATES => self.full_dates,
+            FIRST_DAY => self.first_day,
+            _ => true,
+        }
     }
 
     /// Reject unknown, repeated and out-of-order archive markers.
@@ -152,6 +169,9 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
 /// The host reads the hours that a person chose only for a plan that writes or shows them.
 pub const FORMAT_HOURS: &str = "// format hours\n";
+
+/// The week's first day needs the regions' table and the person's setting.
+pub const FIRST_DAY: &str = "// first day of the week\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";

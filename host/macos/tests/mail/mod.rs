@@ -3,6 +3,7 @@ mod bar;
 mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod file_drop;
 mod interrupted;
 mod leaves;
 mod live;

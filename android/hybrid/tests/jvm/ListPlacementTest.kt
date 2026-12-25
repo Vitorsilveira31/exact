@@ -281,6 +281,22 @@ object ListPlacementTest {
             check(reports.single { it.completed }.offset == 600f)
         }
 
+        for ((row, above) in listOf(10 to true, 30 to false)) with(Trace()) {
+            wrappers = listOf("10 1 0 40", "20 1 40 40", "30 1 80 40").map { it.split(' ') }
+            publish(quietHi = 100f)
+            begin(Any())
+            reports.clear()
+            node.scrollY = 60f
+            check(scene.placements.move(scene, node, false) && reports.isEmpty())
+            scene.placements.report(scene, above = listOf(row + 100000))
+            check(reports.map { it.offset } == if (above) listOf(60f) else emptyList()) {
+                "a picture in row $row loaded for a reader at 60: $reports"
+            }
+            reports.toList().forEach { scene.placements.delivered(scene, it) }
+            scene.placements.report(scene, above = listOf(row + 100000))
+            check(reports.size == if (above) 1 else 0) { "sent a known position again: $reports" }
+        }
+
         with(Trace()) {
             publish()
             val wheel = CanvasHitResult()

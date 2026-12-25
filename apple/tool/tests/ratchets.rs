@@ -138,16 +138,23 @@ fn check_notes_overlap(unlocked_owner: bool, unlocked_contender: bool) -> Result
 }
 
 #[test]
-#[ignore = "links the default device session for a fixed text root"]
+#[ignore = "links a fixed text root for a device by the default and the store recipe"]
 fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
     let _builds = lock_byte_builds(BYTE_BUILD_LOCK, &|_| {})?;
-    let product = build::build(Options {
+    let options = Options {
         simulator: false,
         development: false,
         reference: false,
-    })?;
-    let map = product_link_map(&product)?;
-    check_collection_window("hello", &product, &map)?;
+    };
+    fixed_text_product("hello", &build::build(options)?)?;
+    fixed_text_product("hello-store", &build::build_core(options)?)?;
+    let text = build::catalogue_archive(false, "rust", "session")?;
+    catalogue_engine(&archive_symbols(&text), TEXT_ENGINE).map_err(Into::into)
+}
+
+fn fixed_text_product(row: &str, product: &build::Product) -> Result<()> {
+    let map = product_link_map(product)?;
+    check_collection_window(row, product, &map)?;
     let mut unexpected = Vec::new();
     for name in ledger::live_symbols(&map)? {
         let name = String::from_utf8_lossy(name);
@@ -183,8 +190,6 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
         }
     }
     assert!(unexpected.is_empty(), "fixed text retained {unexpected:#?}");
-    let text = build::catalogue_archive(false, "rust", "session")?;
-    catalogue_engine(&archive_symbols(&text), TEXT_ENGINE)?;
     for group in [
         "exact_core_regions",
         "exact_core_route",
@@ -199,7 +204,7 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
             "retained {group}"
         );
     }
-    ratchets::check_product("hello", &product)
+    ratchets::check_product(row, product)
 }
 
 #[test]

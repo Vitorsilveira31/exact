@@ -111,7 +111,15 @@ impl Receiver {
                 None => return Ok(None),
             }
         }
+        // An activating ticket can be older than the ones this keeps.
+        drop(receiver.sweep());
         Ok(Some(receiver))
+    }
+
+    fn sweep(&self) -> gio::JoinHandle<()> {
+        let folder = notifications::tickets(&self.directory);
+        let installed = self.app.is_some();
+        gio::spawn_blocking(move || notifications::prune(&folder, installed))
     }
 
     async fn next(&mut self) -> Option<Option<String>> {

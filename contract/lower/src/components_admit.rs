@@ -2,7 +2,8 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{
-    component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
+    component_inputs, component_reads, declares, reads_outer, reads_own_name, ContextKey,
+    SiteContexts,
 };
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
@@ -859,7 +860,7 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
-        &mut false,
+        &mut BTreeSet::new(),
         work,
     )
 }
@@ -892,8 +893,8 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
-/// With `apart`, the components that draw `children` at more than one place expand. Without it,
-/// admission sets `apart` when only that can give the page's types.
+/// The components in `apart` expand. When only that can give the page's types, admission adds those
+/// that draw `children` at more than one place and returns `None`.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -901,7 +902,7 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
-    apart: &mut bool,
+    apart: &mut BTreeSet<String>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -990,7 +991,7 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let placed_vars = crate::var_tokens::placed(file);
     let repeats = crate::components_frames::draw_children_twice(&file.components);
-    let expands = |name: &str| *apart && repeats.contains(name);
+    let expands = |name: &str| repeats.contains(name) && apart.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -1028,8 +1029,8 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if expands(&c.name) {
-            Err("repeated-children")
+        let candidate = if apart.contains(&c.name) {
+            Err("apart")
         } else if placed_vars.contains(c.name.as_str()) {
             Err("scoped-property")
         } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
@@ -1102,6 +1103,11 @@ pub(crate) fn prepare_with_expanded_tier(
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
+    let router_of = |c: &Component| {
+        let routed = types.shapes.route_components.contains(&c.name);
+        types.shapes.route_slot.as_deref().filter(|_| routed)
+    };
+    let reads_router = |c: &Component| router_of(c).is_some_and(|name| reads_outer(c, name));
     if allow_frames && strict {
         let kept = file.components.iter().filter(|c| keep.contains(&c.name));
         let held: BTreeSet<&str> = kept
@@ -1110,11 +1116,7 @@ pub(crate) fn prepare_with_expanded_tier(
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
             // Only the root owns the router, which a component that a route names can read.
             if !held.contains(c.name.as_str())
-                || types.shapes.route_components.contains(&c.name)
-                    && file
-                        .routes
-                        .as_ref()
-                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || reads_router(c)
                 || !crate::components_frames::copyable(c, classes)
             {
                 continue;
@@ -1156,17 +1158,39 @@ pub(crate) fn prepare_with_expanded_tier(
         // A wheel veto depends on the caller's action, even through a wrapper.
         let wheel = |a: &Attr| a.name == "wheel";
         let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
-        let bodies = file.components.iter().zip(&types.components);
-        let plain = bodies.filter(|(c, ct)| {
+        let plain = file.components.iter().zip(&types.components);
+        let plain = plain.filter(|(c, ct)| {
             !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
         });
         copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
+    // A child copied into a shared wrapper also loses the caller's ancestors.
+    copied.retain(|name| !placed_vars.contains(name) && !expands(name));
+    // A copy reads the router by name, so a body that gives the name to another value cannot
+    // hold one. A router that the body declares under the name serves the copy.
+    let bodies = || file.components.iter().zip(&types.components);
+    let readers: BTreeSet<&str> = bodies()
+        .filter(|(c, _)| copied.contains(c.name.as_str()) && reads_router(c))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    let router = (types.shapes.route_slot.as_deref()).filter(|_| !readers.is_empty());
+    let hides = |c: &Component, ct: &contract_types::ComponentTypes, name: &str| {
+        declares(c, name)
+            && !matches!(
+                types.component_scope(c, ct).lookup(name),
+                Some((_, contract_types::Ty::Record(record))) if record == "Router"
+            )
+    };
+    let hiders: BTreeSet<&str> = bodies()
+        .filter(|(c, ct)| router.is_some_and(|name| hides(c, ct, name)))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    let may_copy = |holder: &str, child: &str| {
+        copied.contains(child) && !(readers.contains(child) && hiders.contains(holder))
+    };
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        // A child copied into a shared wrapper also loses the caller's ancestors.
-        copied.retain(|name| !placed_vars.contains(name) && !expands(name));
-        crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
+        crate::components_frames::prune_nested_dag(file, &mut keep, &may_copy);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
@@ -1191,8 +1215,9 @@ pub(crate) fn prepare_with_expanded_tier(
             continue;
         }
         if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
-            // The caller that builds the merged label cannot see a child's resource names.
-            if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
+            // The caller that builds the merged label cannot see these names of a child.
+            let router = router_of(c).filter(|name| !declares(c, name));
+            if !tmpl.as_ref().is_some_and(|e| reads_own_name(c, router, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
         }
@@ -1226,6 +1251,18 @@ pub(crate) fn prepare_with_expanded_tier(
             &untyped_actions,
             strict,
         );
+        // A key on another call can keep the frame of a page's component. The page's own call still
+        // expands, so that its root element carries the visit's key.
+        if let Some(routes) = &file.routes {
+            for (name, at) in crate::components_frames::page_calls(&ex.root.view, &routes.slot) {
+                let sites = contexts.get_mut(name).filter(|_| page_roots.contains(name));
+                for (span, context, why) in sites.into_iter().flatten() {
+                    if *span == at {
+                        (*context, *why) = (None, Some("page-root"));
+                    }
+                }
+            }
+        }
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
@@ -1332,7 +1369,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+            crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
@@ -1361,7 +1398,7 @@ pub(crate) fn prepare_with_expanded_tier(
             SiteStep::Inline { names, nested } => {
                 next_keep.retain(|name| !names.contains(name.as_str()));
                 if allow_frames {
-                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
                 }
                 let dropped = keep.difference(&next_keep);
                 if keep.len() == next_keep.len()
@@ -1411,7 +1448,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 cs.reject_all_unset("type-projection-fallback");
             }
             // A kept call holds its `children` once, however many places draw them.
-            *apart = !*apart && !repeats.is_empty();
+            apart.extend(repeats.into_iter().map(str::to_owned));
             return None;
         };
         return Some(Prepared {

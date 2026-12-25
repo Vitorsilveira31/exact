@@ -65,6 +65,9 @@ pub use family_name::is_css_family_name;
 pub use units::Units;
 pub use unsettled::is_literal;
 
+/// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
+
 impl Plan {
     /// Whether any code counts the scalars of a string.
     pub fn counts_scalars(&self) -> bool {
@@ -78,7 +81,20 @@ impl Plan {
         }
     }
 
-    /// Whether any code formats a standalone month or weekday name.
+    /// Whether any code uses `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+    pub fn has_full_dates(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            let full = 1 << (DATE_STYLES.len() - 1);
+            self.date_styles.iter().any(|row| row.mask & full != 0)
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code uses one of [`DATE_STYLES`].
     pub fn has_date_styles(&self) -> bool {
         #[cfg(exact_date_styles)]
         {

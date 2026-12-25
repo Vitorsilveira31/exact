@@ -56,7 +56,7 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
-    /// Segment-relative lines of computed keys and constructor reads needing confinement.
+    /// Segment-relative lines of keys and reads needing confinement.
     pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
@@ -469,17 +469,19 @@ fn inspect(
             }
         }
 
+        if origin == ModuleOrigin::NodeModules
+            && bundle
+                .locals
+                .get()
+                .is_some_and(|p| p.confined_reads.contains(&(base + tok.start)))
+        {
+            report.runtime_keys.push(tok.line);
+            i += 1;
+            continue;
+        }
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if origin == ModuleOrigin::NodeModules
-                    && prop == "constructor"
-                    && bundle
-                        .locals
-                        .get()
-                        .is_some_and(|p| p.constructor_reads.contains(&(base + tok.start)))
-                {
-                    report.runtime_keys.push(tok.line);
-                } else if restricted_property(prop)
+                if restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons

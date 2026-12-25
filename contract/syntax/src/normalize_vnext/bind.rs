@@ -44,7 +44,7 @@ impl Bindings<'_> {
         pos: usize,
         prop: &str,
         event: &str,
-        ty: &TypeExpr,
+        ty: Option<&TypeExpr>,
     ) -> Result<(), SyntaxError> {
         let bind = &mut attrs[pos];
         let span = bind.span;
@@ -69,7 +69,10 @@ impl Bindings<'_> {
         let next = self.setters.len();
         let setter = self
             .setters
-            .entry((path.clone(), ty.to_string()))
+            .entry((
+                path.clone(),
+                ty.map_or("string".into(), ToString::to_string),
+            ))
             .or_insert_with(|| {
                 // The update reads its base on dispatch. Its parameter must never hide that base.
                 let param = if field.is_some() {
@@ -87,7 +90,10 @@ impl Bindings<'_> {
                     },
                 };
                 let name = match ty {
-                    TypeExpr::Named(n, _) if matches!(n.as_str(), "string" | "number" | "bool") => {
+                    None => format!("@__bind_{path}_string"),
+                    Some(TypeExpr::Named(n, _))
+                        if matches!(n.as_str(), "string" | "number" | "bool") =>
+                    {
                         format!("@__bind_{path}_{n}")
                     }
                     _ => format!("@__bind_{path}@{next}"),
@@ -96,7 +102,7 @@ impl Bindings<'_> {
                     name,
                     params: vec![crate::Param {
                         name: param.into(),
-                        ty: Some(ty.clone()),
+                        ty: ty.cloned(),
                         span,
                     }],
                     requires: Vec::new(),
@@ -108,6 +114,10 @@ impl Bindings<'_> {
                     span,
                 }
             });
+        // A text control and a `select` on one state share its setter, which then takes a string.
+        if let (Some(ty), [param]) = (ty, setter.params.as_mut_slice()) {
+            param.ty.get_or_insert_with(|| ty.clone());
+        }
         bind.name = prop.into();
         attrs.insert(
             pos + 1,
@@ -199,8 +209,8 @@ impl Bindings<'_> {
                             self.list_row(&attrs[pos], children)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
-                            let ty = TypeExpr::Named(ty.into(), span);
-                            self.expand(attrs, pos, prop, event, &ty)?;
+                            let ty = ty.map(|ty| TypeExpr::Named(ty.into(), span));
+                            self.expand(attrs, pos, prop, event, ty.as_ref())?;
                         }
                     }
                     self.nodes(children)?;
@@ -230,7 +240,7 @@ impl Bindings<'_> {
                                     "`bind=` supplies both `{prop}` and `{event}`. Remove `{}` or pass both props explicitly", arg.name
                                 )));
                             }
-                            self.expand(args, pos, prop, event, ty)?;
+                            self.expand(args, pos, prop, event, Some(ty))?;
                             args[pos].written = false;
                             args[pos + 1].written = false;
                         }
@@ -291,14 +301,16 @@ fn refuse_explicit_pair(tag: &str, attrs: &[Attr], span: crate::Span) -> Result<
     Ok(())
 }
 
+/// The value attribute, its event and the setter's parameter type. A `select` leaves the type
+/// to inference: its options carry a string or the state's `Id<T>` (LLP 1196 D2a).
 fn control_pair(
     tag: &str,
     attrs: &[Attr],
     span: crate::Span,
-) -> Result<(&'static str, &'static str, &'static str), SyntaxError> {
+) -> Result<(&'static str, &'static str, Option<&'static str>), SyntaxError> {
     Ok(match tag {
-        "textarea" => ("value", "input", "string"),
-        "select" => ("value", "change", "string"),
+        "textarea" => ("value", "input", Some("string")),
+        "select" => ("value", "change", None),
         "input" => {
             let kind = match attrs.iter().find(|a| a.name == "type").map(|a| &a.value) {
                 None => "text",
@@ -311,10 +323,10 @@ fn control_pair(
                 }
             };
             match kind.to_ascii_lowercase().as_str() {
-                "checkbox" => ("checked", "change", "bool"),
-                "range" => ("value", "input", "number"),
-                "date" | "time" | "datetime-local" => ("value", "change", "string"),
-                "text" | "search" | "email" | "url" | "tel" | "password" => ("value", "input", "string"),
+                "checkbox" => ("checked", "change", Some("bool")),
+                "range" => ("value", "input", Some("number")),
+                "date" | "time" | "datetime-local" => ("value", "change", Some("string")),
+                "text" | "search" | "email" | "url" | "tel" | "password" => ("value", "input", Some("string")),
                 _ => return Err(bind_error(span, format!("`bind=` does not support `input type=\"{kind}\"`. Use `value` or `checked` and an explicit setter"))),
             }
         }

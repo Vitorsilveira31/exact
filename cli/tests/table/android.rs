@@ -85,7 +85,7 @@ component App:
         let message = &out.findings[0].message;
         for detail in [
             "local/recorder -> AndroidManifest.xml",
-            "application/service example.RecorderService",
+            "the service example.RecorderService in the module's package",
             "LLP 1172.008.003 D2–D3",
         ] {
             assert!(message.contains(detail), "{command}: {message}");

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
-    pub(in crate::build) picked_files: bool,
+    pub picked_files: bool,
     documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,

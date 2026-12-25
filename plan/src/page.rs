@@ -85,6 +85,14 @@ impl Plan {
         Ok(())
     }
 
+    /// Drop the binding after the last resource with a `platform` field has gone.
+    #[cfg(not(exact_no_page))]
+    pub fn unbind_unread_page_target(&mut self) {
+        if self.page_platform_types().next().is_none() {
+            self.page_targets.clear();
+        }
+    }
+
     pub(super) fn validate_page_target(&self) -> Result<(), PlanError> {
         #[cfg(not(exact_no_page))]
         if let Some(target) = self.page_platform() {

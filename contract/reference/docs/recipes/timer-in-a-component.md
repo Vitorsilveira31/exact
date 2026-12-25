@@ -19,8 +19,9 @@ from outside the arm.
 To restart a child's state and timer together, give its call a key.
 With `Card(id=selected, title=title) key=selected`, a title edit keeps the
 deadline of a `mount` task. Switching cards starts a fresh timer, even on a
-return to the first card. This requires a child with local state and
-`after`, `every`, `every(frame)` or `change`, without scheduling options.
+return to the first card. This requires a child with local state, no mutation
+or data resource, and `after`, `every`, `every(frame)` or `change`, without
+scheduling options.
 
 Here, the button starts the charge, and a second press pauses it.
 
@@ -109,9 +110,12 @@ Use `when` to run a timer only while a condition holds or `key=` on the
 task to restart it when a value changes. Tasks due together run in mount
 order and share a presentation. One clock advance allows 4,096 fires.
 
-For row tasks with scheduling options, rows without local state,
-or a child in an optional `match` arm, tab panel or route screen, keep the task at
-the root and pass values and actions as props.
+Keep the task at the root and pass values and actions as props for:
+
+- a row task with scheduling options;
+- a row without local state;
+- a row that also owns a mutation or a data resource;
+- a child in an optional `match` arm, tab panel or route screen.
 
 ## Run an action in each row when a value changes
 

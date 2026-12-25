@@ -39,6 +39,7 @@ impl Selection {
             scalars: links.contains("op::count_scalars")
                 || links.contains("lower: exact_core_eval::lower"),
             zones: links.contains("calls::utc_offset_at")
+                || links.contains("calls::timestamp_at")
                 || links.contains("lower: exact_core_eval::lower"),
             timeouts: links.contains(code_links::TIMEOUTS),
             dates: links.contains(code_links::DATE_STYLES),
@@ -148,6 +149,8 @@ fn readers(plan: &str) -> Selection {
             timeouts,
             scalars,
             dates,
+            full_dates: dates,
+            first_day: true,
             shared_derives: true,
         };
         return Selection {
@@ -164,17 +167,24 @@ fn readers(plan: &str) -> Selection {
     Selection::fixed(&links)
 }
 
-/// Set `flag` when the product's links have `marker`. A build without links serves every plan.
+/// Set `flag` when the product's links or its archive have `marker`. A build without either
+/// serves every plan.
 #[allow(dead_code)]
 pub fn marked(flag: &str, marker: &str) -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rustc-check-cfg=cfg({flag})");
-    let enabled = std::env::var_os("EXACT_CORE_LINKS").is_none_or(|path| {
+    let enabled = if let Some(path) = std::env::var_os("EXACT_CORE_LINKS") {
         let path = std::path::Path::new(&path);
         println!("cargo:rerun-if-changed={}", path.display());
         let links = std::fs::read_to_string(path).expect("read the generated core links");
         links.contains(marker)
-    });
+    } else {
+        std::env::var("EXACT_ORIGIN_CODE")
+            .ok()
+            .and_then(|code| code_links::Archive::parse(&code))
+            .is_none_or(|archive| archive.links(marker))
+    };
     if enabled {
         println!("cargo:rustc-cfg={flag}");
     }

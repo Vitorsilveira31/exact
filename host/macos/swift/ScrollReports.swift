@@ -60,6 +60,10 @@ struct MacPlacementAnswer {
   weak var view: SceneScrollView?
   let node: UInt32
   let reply: AppliedPlacement.Answer
+  /// The movement of the current epoch ended.
+  let rests: Bool
+  /// The reader's last step before this placement, unless a report carried it.
+  var step: (offset: Double, maximum: Double)?
 }
 
 struct MacScrollReport {
@@ -69,6 +73,8 @@ struct MacScrollReport {
   let target: ExactSceneTarget
   let offset: Double, maximum: Double
   let across: Bool, interactive: Bool
+  /// The reader moved the list since the last report.
+  let moved: Bool
   var completed: Bool
 }
 
@@ -173,6 +179,14 @@ extension SessionView {
     refreshPointerTarget()
   }
 
+  /// Whether the reader moved the list since its last report.
+  func owesMovement(_ scroll: SceneScrollView) -> Bool {
+    let held = scrollReports.pending[scroll.nodeId]
+    return scroll.movementNoticed
+      || (scroll.isLiveScrolling && scrollReports.due[scroll.nodeId] == .quiet)
+      || (held?.moved == true && held?.target.generation == scroll.nodeGeneration)
+  }
+
   /// Send placement answers in order with the offset a report of each list carries,
   /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
   func flushMacListPlacements() -> Bool {
@@ -182,14 +196,26 @@ extension SessionView {
     var consumed = 0
     for pending in scrollReports.answers {
       let answer = pending.reply
+      // Core reads the last step before the end of its movement.
+      if pending.rests, scrollReports.pending[pending.node]?.moved == true { break }
       if let view = pending.view, views[pending.node] === view, view.nodeId == pending.node,
         snapshot.node(pending.node)?.generation == answer.generation
       {
         var target = ExactSceneTarget(
           revision: h.revision, node: pending.node, generation: answer.generation)
-        let placed = appListPlaced(
-          session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
-          answer.applied, view.mainAxis().offset, answer.cancelled)
+        var placed = true
+        if let step = pending.step {
+          setAppScrollInteractive(session, true)
+          placed = postAppScrolled(
+            session, h.session, h.generation, &target, step.offset, step.maximum, false)
+          setAppScrollInteractive(session, false)
+          if placed { scrollReports.answers[consumed].step = nil }
+        }
+        placed =
+          placed
+          && appListPlaced(
+            session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
+            answer.applied, view.mainAxis().offset, answer.cancelled)
         // A direct session records its refusal for the next take.
         guard placed || !macCoreOffMain else { break }
         sent = sent || placed
@@ -198,5 +224,163 @@ extension SessionView {
     }
     scrollReports.answers.removeFirst(consumed)
     return sent
+  }
+}
+
+extension SessionView {
+  func enqueueMacScroll(_ scroll: SceneScrollView, allowQuiet: Bool, interactive: Bool) {
+    let id = scroll.nodeId
+    guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
+    if interactive { editorIdle.activity() }
+    let header = snapshot.header
+    let axis = scroll.mainAxis()
+    guard axis.valid else { return }
+    let offset = axis.offset
+    let previous = scroll.lastClipOffset
+    // Leave a moving row before reuse. A range change alone can leave it in place.
+    if interactive || axis.position != previous {
+      leaveHover { hovered in
+        let path = Swift.sequence(first: hovered) { UInt32(exactly: snapshot.parent($0)) }
+        return path.dropFirst().contains(id)
+      }
+    }
+    // A larger clip can bring the end closer without any scroll motion.
+    let delta = offset - min(axis.maximum, Double(axis.across ? previous.x : previous.y))
+    scroll.lastClipOffset = axis.position
+    // Clip scaling can leave subpixel roundoff at the constrained edge.
+    if abs(delta) > 1e-7 && !scroll.adjustingGeometry && scroll.movedGeneration == nil {
+      scroll.movedGeneration = node.generation
+      // Relative commands can move the clip outside a live gesture.
+      if axis.across {
+        scroll.stripReader.cancel()
+      } else {
+        scroll.inspectorReader.moved(scroll.contentView)
+      }
+    }
+    // Keep pending motion live across repeated changes of geometry during a drag.
+    let reports = scrollReports
+    let prior = interactive || reports.pending.isEmpty ? nil : reports.pending[id]
+    let same =
+      prior?.view === scroll && prior?.session == header.session
+      && prior?.publicationGeneration == header.generation
+      && prior?.target.generation == node.generation
+    let live = interactive || (scroll.isLiveScrolling && same && prior?.interactive == true)
+    // One report can cover a step of the reader and a change of layout.
+    let moved = interactive || owesMovement(scroll)
+    var completed = false
+    if !interactive && !scroll.isLiveScrolling {
+      let listEnd = scroll.listRowCount > 0 && axis.maximum > 0 && offset == axis.maximum
+      if node.flags & SceneFlag.scrollCompletion != 0 || listEnd {
+        completed =
+          scroll.movedGeneration == node.generation
+          || (same && prior?.target.revision == header.revision && prior?.completed == true)
+      }
+      scroll.movedGeneration = nil
+    }
+    if allowQuiet && !completed, let session {
+      var q = reports.quiet[id]
+      if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
+        var lo = 0.0
+        var hi = 0.0
+        let ok = queryAppScrollQuiet(session, id, &lo, &hi)
+        q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
+        reports.quiet[id] = q
+      }
+      if let q, offset >= q.lo && offset <= q.hi {
+        // A jump widens the quiet interval. Anticipate its edge only inside the document.
+        let last = scroll.lastReportedOffset
+        let next = min(axis.maximum, max(0, offset + delta))
+        // Refill before the projected step needs views beyond the mounted edge.
+        let leavingEdge =
+          (q.lo <= 0 && next > q.hi) || (q.hi >= axis.maximum && next < q.lo)
+        let refill =
+          macCoreOffMain && interactive && !axis.across
+          && (leavingEdge || abs(next - last) >= 0.45 * scroll.contentView.bounds.height)
+          && ((delta > 0 && offset >= last && q.hi < axis.maximum)
+            || (delta < 0 && offset <= last && q.lo > 0))
+        if !refill && (reports.pending.isEmpty || reports.pending[id] == nil) {
+          reports.due[id] = .quiet
+          reports.quietHitCount += 1
+          return
+        }
+      }
+    }
+    reports.due[id] = live ? .interactive : nil
+    reports.pending[id] = MacScrollReport(
+      view: scroll, session: header.session, publicationGeneration: header.generation,
+      target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
+      offset: offset, maximum: axis.maximum, across: axis.across, interactive: live,
+      moved: moved, completed: completed)
+    armMacScrollFlush()
+  }
+
+  func flushMacScrollReports(finishedOnly: Bool = false) {
+    var sent = flushMacListPlacements()
+    defer { if sent { take() } }
+    let reports = scrollReports
+    // Live reports can coalesce. A refused answer holds the matching position.
+    var pending = reports.pending
+    if finishedOnly && pending.count > 1 && pending.values.contains(where: { $0.interactive }) {
+      pending = pending.filter { !$0.value.interactive }
+      for id in pending.keys { reports.pending[id] = nil }
+    } else {
+      reports.cancel()
+    }
+    var first: Set<UInt32> = []
+    for answer in reports.answers where first.insert(answer.node).inserted && !answer.rests {
+      if let held = pending.removeValue(forKey: answer.node) { reports.pending[answer.node] = held }
+    }
+    guard let session, !pending.isEmpty else { return }
+    func send(_ id: UInt32, _ report: MacScrollReport) {
+      guard let scroll = report.view, views[id] === scroll, let snapshot,
+        snapshot.header.session == report.session,
+        snapshot.header.generation == report.publicationGeneration,
+        snapshot.node(id)?.generation == report.target.generation
+      else { return }
+      var (offset, maximum, across) = (report.offset, report.maximum, report.across)
+      let revised = snapshot.header.revision != report.target.revision
+      let rangeChanged = scroll.reportedRange.map { $0 != (across, maximum) } ?? false
+      let owesPosition = rangeChanged || scroll.movementNoticed
+      var target = ExactSceneTarget(
+        revision: snapshot.header.revision, node: id, generation: report.target.generation)
+      // Several resizes can share one revision without moving the clip.
+      if revised || rangeChanged || !report.interactive {
+        let axis = scroll.mainAxis()
+        guard axis.valid else { return }
+        // A new scene can arrive before a relative scroll is reported. Keep a
+        // still-current movement, but never carry its completion across revisions.
+        if revised && !report.interactive && !owesPosition
+          && (axis.across != across || axis.offset != offset || offset == scroll.lastReportedOffset)
+        {
+          return
+        }
+        (offset, maximum, across) = (axis.offset, axis.maximum, axis.across)
+      }
+      setAppScrollInteractive(session, report.moved)
+      if postAppScrolled(
+        session, report.session, report.publicationGeneration, &target, offset, maximum,
+        report.completed && !revised)
+      {
+        sent = true
+        if scroll.movementNoticed { scroll.endMovement() }
+        scroll.lastReportedOffset = offset
+        scroll.reportedRange = (across, maximum)
+        reports.postedCount += 1
+      } else if macCoreOffMain && (!report.completed || owesPosition || revised) {
+        // A refused jump may still owe the worker its new range.
+        var retry = report
+        retry.completed = false
+        reports.pending[id] = retry
+        reports.needsFlushAfterDrain = true
+      }
+    }
+    if pending.count == 1, let one = pending.first {
+      send(one.key, one.value)
+    } else {
+      let placed = pending.map { (snapshot?.place($0.key) ?? Int.max, $0.key, $0.value) }
+      for (_, id, report) in placed.sorted(by: { $0.0 < $1.0 }) { send(id, report) }
+    }
+    setAppScrollInteractive(session, false)
+    if flushMacListPlacements() { sent = true }
   }
 }

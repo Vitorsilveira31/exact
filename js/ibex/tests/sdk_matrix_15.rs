@@ -498,8 +498,8 @@ fn pinned_sdk_matrix_on_ibex3() {
     ledger::run_matrix();
 }
 
-/// Run below release admission to distinguish a build refusal from a VM
-/// mismatch. The stateless engine gets no replay host or extra grants.
+/// Run the admitted bytecode and the raw reference bundles without
+/// a replay host or extra grants.
 #[test]
 #[ignore = "set SDK_RELEASE_BUNDLES to the same directory for release_refusals and this test"]
 fn pinned_stateless_entries() {
@@ -517,6 +517,29 @@ fn pinned_stateless_entries() {
     let mut engine = exact_js_ibex::IbexEngine::new(EngineConfig::default()).unwrap();
     for case in replay::matrix().release {
         let name = case.name;
+        let products: &[&str] = match name.as_str() {
+            "viem" => &["viem", "viem-utils"],
+            "zod" => &["zod"],
+            _ => &[],
+        };
+        for product in products {
+            let module = CompiledModule {
+                name: product.to_string(),
+                format: BytecodeFormat::Ibex,
+                bytes: std::fs::read(dir.join(format!("{product}.ibc"))).unwrap(),
+            };
+            for _ in 0..2 {
+                let out = engine
+                    .call_stateless(&module, "run", &[Value::str(&case.input)], None)
+                    .unwrap();
+                assert_eq!(out.entropy_draws, 0);
+                assert_eq!(
+                    Value::from_bytes(&out.value_bytes).unwrap(),
+                    Value::str(case.answer.as_str().unwrap()),
+                    "{product}"
+                );
+            }
+        }
         if name == "viem" {
             assert!(ledger.contains("viem\tNode "));
             continue;

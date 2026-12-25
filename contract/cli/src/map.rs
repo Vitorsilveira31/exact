@@ -26,7 +26,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses, uses_image_data};
+pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
@@ -843,6 +843,14 @@ impl SourceMap {
             .filter(|node| node.button.as_ref().is_some_and(|b| b.migrate))
             .map(|node| (self.sources.path(node.span), node.span))
             .collect()
+    }
+
+    /// Buttons that lowering drew as a bare box, each with its reason.
+    pub(crate) fn bare_buttons(&self) -> impl Iterator<Item = (&Path, Span, &str)> {
+        self.sites.nodes.iter().filter_map(|node| {
+            let reason = node.button.as_ref()?.bare_reason.as_deref()?;
+            Some((self.sources.path(node.span), node.span, reason))
+        })
     }
 
     /// The authored declaration of a resource, including lifted component instances.

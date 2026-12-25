@@ -388,14 +388,14 @@ open class TextMeasurer(
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        linePaint: TextPaint = paint,
+        linePaint: TextPaint = paint, cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
-            if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
+            if (ellipsize) builder.setEllipsize(cut)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()

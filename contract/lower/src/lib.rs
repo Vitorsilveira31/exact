@@ -925,6 +925,10 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
+        l.cx.apart = l.drawn_apart(prep, full_ex);
+        if !l.cx.apart.is_empty() {
+            return Err(Vec::new());
+        }
         l.declare_component_defs(
             &prep.called,
             &prep.defs,

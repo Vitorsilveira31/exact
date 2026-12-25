@@ -986,6 +986,11 @@ fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
         ("counter".into(), Ref::Slot(0), Ty::Number),
         ("place".into(), Ref::Slot(1), Ty::Record("Place".into())),
         ("size".into(), Ref::Slot(2), Ty::Enum(vec!["Small".into()])),
+        (
+            "pick".into(),
+            Ref::Action(0),
+            Ty::Action(Some(vec![Ty::Enum(vec!["night".into()])])),
+        ),
     ]);
     let mut shapes = crate::Shapes::default();
     shapes
@@ -1003,6 +1008,7 @@ fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
             Box::new(Expr::Str("Smll".into(), span)),
             span,
         ),
+        Expr::Call("pick".into(), vec![Expr::Str("nigth".into(), span)], span),
     ] {
         let missed = crate::infer(&expr, &probe, &shapes).unwrap_err();
         let report = crate::infer(&expr, &scope, &shapes).unwrap_err();

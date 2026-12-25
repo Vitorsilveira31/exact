@@ -3,12 +3,15 @@
 //! as `snapshot` does for a widget; absence refuses it at bake, with the edit
 //! to make, so the watch never meets a node it cannot place.
 
-use crate::CompileError;
+use crate::{sources::Sources, CompileError, WatchEntry};
 use contract_lower::tags::{attr_valued, AttrTarget};
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::Plan;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
+
+mod drawn;
+pub use drawn::compile_drawn;
 
 /// The elements the driver draws: the snapshot driver's, and what a live
 /// session adds (a scroller, a button, a text field).
@@ -180,16 +183,26 @@ fn classes(file: &File, own: &[Attr], errors: &mut Vec<CompileError>) {
                 continue;
             }
         };
-        for name in names.into_iter().flatten() {
-            for style in file.styles.iter().filter(|s| s.name == name) {
-                let rows = style
-                    .attrs
-                    .iter()
-                    .filter(|r| !own.iter().any(|o| o.name == r.name));
-                attrs(&format!("style {name}"), rows, errors);
-            }
+        for (name, rows) in class_rows(file, own, names) {
+            attrs(&format!("style {name}"), rows, errors);
         }
     }
+}
+
+/// The rows of each named style, after the node's own overrides.
+fn class_rows<'a>(
+    file: &'a File,
+    own: &'a [Attr],
+    names: Vec<Option<&'a str>>,
+) -> impl Iterator<Item = (&'a str, impl Iterator<Item = &'a Attr>)> {
+    names.into_iter().flatten().flat_map(move |name| {
+        let named = file.styles.iter().filter(move |s| s.name == name);
+        named.map(move |style| {
+            let rows = style.attrs.iter();
+            let rows = rows.filter(move |r| !own.iter().any(|o| o.name == r.name));
+            (style.name.as_str(), rows)
+        })
+    })
 }
 
 /// Every refusal in a watch entry's file, each with the edit that admits it.
@@ -234,7 +247,7 @@ pub fn check(file: &File) -> Result<(), Vec<CompileError>> {
                 if !TAGS.contains(&tag.as_str()) {
                     errors.push(refusal(
                         "watch-tag",
-                        format!("`{tag}` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller"),
+                        format!("`{tag}` has no watch drawing; {}", drawn::replacement(tag)),
                         *span,
                     ));
                 }
@@ -257,7 +270,7 @@ pub fn check(file: &File) -> Result<(), Vec<CompileError>> {
 pub(crate) fn check_app_sources(
     file: &File,
     plan: &Plan,
-    sources: &crate::sources::Sources,
+    sources: &Sources,
 ) -> Result<(), Vec<CompileError>> {
     let sites =
         std::cell::LazyCell::new(|| contract_syntax::scope::source_sites(&mut file.clone()));
@@ -283,32 +296,33 @@ pub(crate) fn check_app_sources(
 /// component is the root, refused by the watch's admission (D9) and then
 /// compiled as a whole live plan with the main plan's checks, as a terminal
 /// entry is its own file (LLP 1101 D2).
-pub fn compile_watch(
-    app: &Path,
-    entry: &crate::manifest::WatchEntry,
-) -> Result<Plan, Vec<CompileError>> {
+pub fn compile_watch(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<CompileError>> {
     compile_watch_with_sites(app, entry, contract_lower::CaptureSites::None).map(|(plan, _)| plan)
 }
 
 pub(crate) fn compile_watch_with_sites(
     app: &Path,
-    entry: &crate::manifest::WatchEntry,
+    entry: &WatchEntry,
     capture: contract_lower::CaptureSites,
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
+    let (file, sources) = load(app, entry)?;
+    compile_loaded_watch(app, entry, capture, file, sources)
+}
+
+fn load(app: &Path, entry: &WatchEntry) -> Result<(File, Sources), Vec<CompileError>> {
     let path = app.join(&entry.source);
     let src = crate::read_source(&path).map_err(|e| vec![e])?;
     // The app directory's manifest and packages, wherever the source sits.
     let root = crate::app_root(&app.join("app.json"))?;
-    let (file, sources) = crate::sources::load(&path, &src, &root)?;
-    compile_loaded_watch(app, entry, capture, file, sources)
+    crate::sources::load(&path, &src, &root)
 }
 
 pub(crate) fn compile_loaded_watch(
     app: &Path,
-    entry: &crate::manifest::WatchEntry,
+    entry: &WatchEntry,
     capture: contract_lower::CaptureSites,
     file: File,
-    mut sources: crate::sources::Sources,
+    mut sources: Sources,
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
     let path = app.join(&entry.source);
     check(&file).map_err(|all| {
@@ -466,9 +480,9 @@ mod tests {
     }
 
     /// An app directory holding `files`, removed on drop.
-    struct App(std::path::PathBuf);
+    pub(super) struct App(pub(super) std::path::PathBuf);
     impl App {
-        fn new(files: &[(&str, &str)]) -> Self {
+        pub(super) fn new(files: &[(&str, &str)]) -> Self {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!("exact-watch-{}-{n}", std::process::id()));

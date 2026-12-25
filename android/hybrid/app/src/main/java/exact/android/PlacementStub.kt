@@ -8,6 +8,7 @@ typealias PlacementOwner = KeyboardOwner
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun SceneState.shownScrollY(node: SceneNode) = keyboardMotion.shownScrollY(node, node.scrollY)
 internal val SceneState.placements get() = PlacementStub
+internal fun SceneState.reportLists(above: List<Int>) {}
 internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}
     fun resetOnDecodeFailure() {}

@@ -166,7 +166,7 @@ function record(l) {
     let out = "", names = [], days = [];
     for (const p of f.formatToParts(UTC(2026, 9, 5, 13, 2))) {
       const v = toAscii(p.value);
-      if (p.type === "literal") out += literal(p.value);
+      if (p.type === "literal" || p.type === "era") out += literal(p.value);
       else if (p.type === "year") out += v === "2026" ? "{y}" : v === "26" ? "{yy}" : fail(`year ${v}`);
       else if (p.type === "day") out += v === "5" ? "{d}" : v === "05" ? "{dd}" : fail(`day ${v}`);
       // A numeric month only when every month is written in September's digits: `dz` writes December's `12` in
@@ -326,6 +326,7 @@ function record(l) {
     weekdaysShort: weekdays("short"),
     ranges: [[{ dateStyle: "medium" }, medium], [{ month: "long", year: "numeric" }, monthYear], [{ month: "short", day: "numeric" }, monthDay]]
       .flatMap(([o, own]) => ranges(o, own)).concat(rangeMonths),
+    full: date({ dateStyle: "full" }).flat(),
   };
 }
 
@@ -465,6 +466,11 @@ function oracle() {
   }
   const labels = [...LOCALES, "cs", "en-AU", "ht", "ht-HT"];
   for (const l of labels) {
+    const full = new Intl.DateTimeFormat(l, { dateStyle: "full", calendar: "gregory", timeZone: "UTC" });
+    for (let i = 1; i <= 12; i++) {
+      const d = UTC(2026, i, 2 * i);
+      rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, "full"], full.format(d)]);
+    }
     for (const [style, options] of [
       ["month", { month: "long" }], ["month-short", { month: "short" }],
       ["weekday", { weekday: "long" }], ["weekday-short", { weekday: "short" }],

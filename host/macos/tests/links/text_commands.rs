@@ -209,6 +209,8 @@ fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
             moves,
             "{command}{markup}"
         );
+        let handles = markup.contains("handles");
+        assert_eq!(swift.contains("class MacBlockHandle"), handles, "{markup}");
     }
 }
 

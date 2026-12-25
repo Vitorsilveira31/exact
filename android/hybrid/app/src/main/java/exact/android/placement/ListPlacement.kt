@@ -14,6 +14,8 @@ open class PlacementOwner : KeyboardOwner() {
 internal fun SceneState.shownScrollY(node: SceneNode) =
     keyboardMotion.shownScrollY(node, placements.shownScrollY(this, node))
 
+internal fun SceneState.reportLists(above: List<Int>) = placements.report(this, above)
+
 internal object PlacementNative {
     @JvmStatic external fun scale(h: Long, density: Float)
     @JvmStatic external fun answer(
@@ -67,6 +69,8 @@ internal class ListPlacement {
         var request: Request? = null
         var maximum: Float? = null
         var liveReport: ListReport? = null
+        // The last position sent during a gesture.
+        var reported = 0f
         var restReport: ListReport? = null
         val holding get() = gesture != null || restReport != null
 
@@ -297,7 +301,16 @@ internal class ListPlacement {
         state.gesture = gesture
         state.scrolled = false
         state.epoch++
-        send(report(scene, node).copy(sequence = 0, epoch = state.epoch))
+        val start = report(scene, node)
+        state.reported = start.offset
+        send(start.copy(sequence = 0, epoch = state.epoch))
+    }
+
+    private fun sendLive(state: Mount, position: ListReport) {
+        val report = position.copy(live = true)
+        state.liveReport = report
+        state.reported = report.offset
+        send(report)
     }
 
     fun move(scene: SceneState, node: SceneNode, force: Boolean): Boolean {
@@ -312,11 +325,25 @@ internal class ListPlacement {
         } else if (state.liveReport == null &&
             shouldWakeForScroll(shownScrollY(scene, node), node.quietLo, node.quietHi, force)
         ) {
-            val report = report(scene, node).copy(live = true)
-            state.liveReport = report
-            send(report)
+            sendLive(state, report(scene, node))
         }
         return true
+    }
+
+    /** Core keeps a list's rows in place if a picture loads above the position it knows.
+     * Report one that a drag held back if the picture is above the screen. */
+    fun report(scene: SceneState, above: List<Int>) {
+        for ((id, state) in mounts) {
+            val list = scene.nodes[id]?.takeIf { it.generation == state.generation && state.gesture != null } ?: continue
+            val top = shownScrollY(scene, list)
+            val passed = above.any { picture ->
+                var row = scene.nodes[picture]
+                while (row != null && row.parentId != id) row = scene.nodes[row.parentId]
+                row != null && row.y < top
+            }
+            val position = report(scene, list)
+            if (passed && position.offset != state.reported) sendLive(state, position)
+        }
     }
 
     fun delivered(scene: SceneState, report: ListReport) {

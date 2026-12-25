@@ -229,7 +229,7 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    || (ios_development && m.frame_health_core())
+                    || (ios_development && (m.frame_health_core() || m.json.get("watch").is_some()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }

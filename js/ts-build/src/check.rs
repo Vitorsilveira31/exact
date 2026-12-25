@@ -41,7 +41,7 @@ pub fn types(
         let key = serde_json::json!(name);
         writeln!(harness, "const check{i}: TypeScriptSources[{key}] = app[{key}]; const shape{i}: true = null as unknown as Shape<typeof app[{key}], TypeScriptSources[{key}]>;").unwrap();
     }
-    let config = serde_json::json!({
+    let mut config = serde_json::json!({
         "compilerOptions": {
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
             "allowImportingTsExtensions": work.allow_ts_extensions,
@@ -52,6 +52,9 @@ pub fn types(
         },
         "files": [req.entry_file, "app.contract.d.ts", "__exact_check.ts"]
     });
+    if let Some(condition) = work.package_condition.get() {
+        config["compilerOptions"]["customConditions"] = serde_json::json!([condition]);
+    }
     let small = work.small(req.contract_dts.len(), harness.len());
     fs::write(stage.join("__exact_check.ts"), harness)?;
     fs::write(stage.join("__exact_tsconfig.json"), config.to_string())?;

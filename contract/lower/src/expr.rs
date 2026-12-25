@@ -885,8 +885,8 @@ fn compile_call(
             }
         }
     }
-    if f == Stdlib::UtcOffsetAt {
-        crate::formats::time_zones(&mut l.b, &args[1]);
+    if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+        crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
     }
     if f.platform() {
         match l.cx.shortcut_platform {

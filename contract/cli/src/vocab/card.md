@@ -27,7 +27,7 @@ filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatShortcut: formatShortcut(chord) -> string
-formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
+formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34"; literal digits)
@@ -53,6 +53,7 @@ select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 split: text.split(sep) -> string[]
 t: t("key", name=value) -> string
+timestampAt: timestampAt(day, "05:00", timeZone) -> number?
 toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?

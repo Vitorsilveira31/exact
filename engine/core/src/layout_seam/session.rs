@@ -412,12 +412,14 @@ enum HostText {
 pub struct TextSource {
     host: Option<Rc<HostText>>,
     /// The size in 1/64 px and the first line of a text that its last measurement shrank.
+    /// The size is 0 if it shrank none.
     #[cfg(exact_text_fit)]
-    pub shrunk: Cell<Option<[i32; 2]>>,
+    pub shrunk: Cell<[i32; 2]>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
+    /// The size of the host's switch, or 0 for the size of the control table.
     #[cfg(exact_switch_control)]
-    pub switch_size: Option<[i32; 2]>,
+    pub switch_size: [i32; 2],
     #[cfg(all(exact_host_appkit, exact_select_control))]
     pub popup_font: BodyFont,
 }
@@ -592,7 +594,7 @@ impl SessionInputs {
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]
-            switch_size: self.switch_size,
+            switch_size: self.switch_size.unwrap_or_default(),
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
         };

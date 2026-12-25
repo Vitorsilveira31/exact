@@ -1064,7 +1064,7 @@
               "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
             }
           },
-          "description": "What the phone sends to the watch. Only the watchOS simulator trial carries it."
+          "description": "What the iPhone app sends to the watch app."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",

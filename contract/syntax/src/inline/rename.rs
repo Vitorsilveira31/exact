@@ -22,7 +22,7 @@ pub(super) fn rename_nodes(
     n: u32,
     discarded_slots: &BTreeSet<String>,
 ) -> Vec<Node> {
-    let binder = |name: &str| format!("{name}#view{n}");
+    let binder = |name: &str| vnext::view_binder(name, map, n);
     nodes
         .iter()
         .map(|node| match node {

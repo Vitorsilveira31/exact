@@ -186,6 +186,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
+        "style-binding.control-inheritance" => "Give this control a fixed `direction` and `appearance`. A native text field follows the direction of the words in it.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",

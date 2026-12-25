@@ -2594,7 +2594,8 @@
     "TextOverflow": {
       "values": [
         "clip",
-        "ellipsis"
+        "ellipsis",
+        "-exact-middle"
       ],
       "default": "clip"
     },

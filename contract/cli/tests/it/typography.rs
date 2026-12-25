@@ -560,6 +560,22 @@ fn a_text_that_shrinks_names_a_limit_and_a_terminal_cuts_it_off_instead() {
 }
 
 #[test]
+fn a_terminal_refuses_a_cut_in_the_middle_of_a_line() {
+    let source = |cut: &str| {
+        format!("component App:\n  state short = true\n  view:\n    text \"01.pdf\" white-space=\"nowrap\" overflow=\"hidden\" text-overflow={cut}\n")
+    };
+    contract::compile_terminal(&source("\"ellipsis\"")).unwrap();
+    for cut in [
+        "\"-exact-middle\"",
+        "(short ? \"-exact-middle\" : \"clip\")",
+    ] {
+        let error = contract::compile_terminal(&source(cut)).unwrap_err();
+        assert_eq!(error.id, "terminal-refused", "{cut}");
+        assert!(error.message.contains("a `text` of its own"), "{error}");
+    }
+}
+
+#[test]
 fn text_fit_is_inherited() {
     let r = boot("component App\n  view\n    column text-fit=\"shrink 90%\"\n      text \"Smaller\" testId=\"inherits\"\n      text \"Own\" text-fit=\"none\" testId=\"own\"\n");
     let k = r.kernel();

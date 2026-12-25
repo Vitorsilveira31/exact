@@ -387,3 +387,27 @@ fn a_log_without_a_compiler_error_keeps_its_last_lines() {
     );
     assert_eq!(super::build_log::cause(""), "");
 }
+
+#[test]
+fn a_refused_build_names_the_app_of_an_earlier_one() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("app.contract"),
+        "component App\n  view\n    text missing\n",
+    )
+    .unwrap();
+    let args = ["build", "android"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, root.path()).unwrap();
+    let refused = build(&request).findings;
+    assert!(!refused.is_empty());
+    let out = root.path().join(".exact/build/android");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("app.apk"), "").unwrap();
+    let findings = build(&request).findings;
+    assert_eq!(findings.len(), refused.len() + 1);
+    let last = &findings.last().unwrap().message;
+    assert!(
+        last.ends_with("app.apk is from an earlier build."),
+        "{last}"
+    );
+}

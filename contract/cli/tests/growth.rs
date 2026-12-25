@@ -363,6 +363,11 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
         "all 16 closed slot wrappers must stay unexpanded during typecheck: {:?}",
         checked.expanded.unexpanded
     );
+    let nodes = contract_syntax::Node::walk(&checked.expanded.root.view).count();
+    assert!(
+        nodes < 200,
+        "the checks read each wrapper once, not each leaf, got {nodes} nodes"
+    );
     let t1 = cpu();
     let plan = contract::compile(&src16).expect("Curve D depth-16 must compile to Frames plan");
     let compile_time = cpu() - t1;

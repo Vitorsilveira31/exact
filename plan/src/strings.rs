@@ -134,6 +134,67 @@ pub fn hour_cycle(extension: &str) -> Option<&str> {
     None
 }
 
+// Two letters a code: regions in capitals, and the languages whose tags often name no region.
+// CLDR 48 weekData; every other region starts on Monday.
+const FRIDAY: &str = "MVdv";
+const SATURDAY: &str = "AFBHDJEGIQIRKWLYOMQASDSYarfaps";
+const SUNDAY: &str = "AGASBDBRBSBTBWBZCACNCODMDOETGTGUHKHNIDILINISJMJOJPKEKHKRLAMHMMMOMTMXMZNI\
+NPPAPEPHPKPRPTPYSASGSVTHTTTWUMUSVEVIWSYEZAZWafamasbnbocrdzengnguhehiidiiisiujajvkikmknkokslomlmr\
+mtmyndnenrnvomorpaptqusasdsmsnssstsutatethtitntsugurvexhzazhzu";
+/// The same for the languages of three letters.
+const SATURDAY_3: &str = "ckblrcmidmznsyr";
+const SUNDAY_3: &str =
+    "ainapwbgcbhoblabrxccpcebchochrciccomcrjcrkcrlcrmcstcswcwddavdoiebufilflaguz\
+hawhchhmnisckamkgpkioklnkokkxvlktluolutluymaimasmermghmicmnimohmusneznnpnsoosapqmrajrejrhgsaqsatseh\
+shnshpsrstrvvmwwalxnryrlyue";
+const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// The first day of the week where `tag` is from: 1 for Monday to 7 for Sunday, as
+/// `Temporal.PlainDate`'s `dayOfWeek` counts. The extension `-u-fw-mon` names a person's own.
+pub fn first_day_of_week(tag: &str) -> u8 {
+    let (name, extension) = tag.split_once("-u-").unwrap_or((tag, ""));
+    let mut keys = extension
+        .split('-')
+        .skip_while(|k| !k.eq_ignore_ascii_case("fw"));
+    let chosen = keys.nth(1).unwrap_or("");
+    if let Some(i) = DAYS.iter().position(|day| day.eq_ignore_ascii_case(chosen)) {
+        return i as u8 + 1;
+    }
+    let mut parts = name.split('-');
+    let language = parts.next().unwrap_or("").to_ascii_lowercase();
+    let region = (parts.take_while(|p| p.len() > 1))
+        .find(|p| p.len() == 2 || p.len() == 3 && p.as_bytes()[0].is_ascii_digit())
+        .map(str::to_ascii_uppercase);
+    let code = region.unwrap_or(language);
+    let lists = if code.len() == 2 {
+        [FRIDAY, SATURDAY, SUNDAY]
+    } else {
+        ["", SATURDAY_3, SUNDAY_3]
+    };
+    let width = code.len().max(1);
+    let listed = |list: &str| list.as_bytes().chunks(width).any(|c| c == code.as_bytes());
+    (5..8)
+        .zip(lists)
+        .find_map(|(day, list)| listed(list).then_some(day))
+        .unwrap_or(1)
+}
+
+/// The regional format `tag` with a person's first day of the week, 1 to 7, where the region
+/// starts on another: `en-US-u-fw-mon`.
+pub fn with_first_day(tag: &str, day: u8) -> String {
+    match DAYS.get(usize::from(day).wrapping_sub(1)) {
+        Some(name) if first_day_of_week(tag) != day => match tag.split_once("-u-") {
+            // A tag's keys are in alphabetical order.
+            Some((region, keys)) if keys.starts_with("hc-") => {
+                format!("{region}-u-fw-{name}-{keys}")
+            }
+            None => format!("{tag}-u-fw-{name}"),
+            _ => tag.into(),
+        },
+        _ => tag.into(),
+    }
+}
+
 /// Literal and computed `setLocale` arguments share this bound and tag shape.
 /// The empty string restores the host language.
 pub fn valid_preference(tag: &str) -> bool {

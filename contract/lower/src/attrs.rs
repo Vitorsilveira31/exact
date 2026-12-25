@@ -767,6 +767,15 @@ impl Lowerer<'_> {
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
                 }
+                // A checked choice is a string to the host (LLP 1196 D2a).
+                if prop == PropId::Value && matches!(tag, "select" | "option") {
+                    if let Ty::Id(_, carrier) = ty {
+                        if carrier == contract_syntax::IdCarrier::Number {
+                            asm.call(exact_plan::Stdlib::ToString);
+                        }
+                        ty = Ty::String;
+                    }
+                }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 if let Some(key) = computed_keys {
                     self.computed_shortcuts(&mut asm, value, scope, depth, key)?;

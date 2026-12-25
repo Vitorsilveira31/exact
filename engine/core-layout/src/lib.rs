@@ -731,7 +731,6 @@ impl CoreLayoutDriver {
         }
         self.styled_cached(kind, style, None)
     }
-
 }
 
 impl LayoutDriver for CoreLayoutDriver {

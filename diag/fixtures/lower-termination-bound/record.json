@@ -2,12 +2,12 @@
   "id": "lower-termination-bound",
   "severity": "warning",
   "class": "finding",
-  "message": "The reply to `size` can change the list-step work in action `compute`. The compiler cannot establish that it stays within 65,536 steps. Apply these caps together. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 1)`.",
+  "message": "On iOS, macOS, Android, Linux and Windows an action can stop and undo its changes at about 180 rows of `size`; a published web page only gets slow. The reply to `size`: nothing limits the resulting rows or list steps at app.contract:11:3 action `compute`. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 100)`.",
   "range": {
     "file": "app.contract",
-    "start": 192,
-    "end": 198,
-    "line": 10,
+    "start": 194,
+    "end": 200,
+    "line": 11,
     "column": 3
   },
   "lost": "The compiler cannot establish a bound on this evaluation.",

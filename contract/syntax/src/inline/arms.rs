@@ -7,6 +7,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
     Full,
+    /// [`Self::Full`] with one body of each component it retains ([`Expanded::unexpanded`]).
+    Checked,
     Typed,
     /// Without an arm that a call's argument excludes. Unless `owning`, a taken arm can also
     /// replace its condition ([`Ctx::folds`]).

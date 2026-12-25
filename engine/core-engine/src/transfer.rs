@@ -84,13 +84,19 @@ pub(super) fn payload(
     event: exact_plan::EventKind,
 ) -> Option<exact_plan::Value> {
     use exact_plan::{EventKind, Value};
-    if !kind.starts_with("x-exact/") || kind.len() == 8 || !point.into_iter().all(f64::is_finite) {
+    let external = cfg!(all(exact_native, exact_mac_file_drops)) && kind == "Files";
+    if (!external && (!kind.starts_with("x-exact/") || kind.len() == 8))
+        || !point.into_iter().all(f64::is_finite)
+    {
         return None;
     }
     let [x, y, dx, dy] = point.map(Value::Number);
     // A leave closes a preview even if the item just became ineligible.
     if event != EventKind::Dragleave {
         let allowed = with_drop_policy(props, |accepted, rejected| {
+            if external {
+                return accepted == "x-exact/file";
+            }
             accepts(accepted, rejected, kind, || {
                 exact_route::encode_uri_component(data)
             })
@@ -99,7 +105,14 @@ pub(super) fn payload(
             return None;
         }
     }
-    let items = if event == EventKind::Drop {
+    let files = match (external, event) {
+        #[cfg(all(exact_native, exact_mac_file_drops))]
+        (true, EventKind::Drop) => {
+            crate::input::controls::picked_values(data, true, |path, _, _, _| Value::str(path))?
+        }
+        _ => Value::list(vec![]),
+    };
+    let items = if !external && event == EventKind::Drop {
         vec![Value::record(vec![
             Value::Number(0.),
             Value::str(kind),
@@ -111,7 +124,7 @@ pub(super) fn payload(
     Some(Value::record(vec![
         dx,
         dy,
-        Value::list(vec![]),
+        files,
         Value::Bool(false),
         Value::Bool(false),
         Value::Bool(false),

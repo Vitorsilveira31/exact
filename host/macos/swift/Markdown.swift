@@ -74,11 +74,15 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   // BlockMoves.swift takes this over for a plan that moves blocks.
   @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
   @inline(__always) private func offerMoves<T>(_ menu: T) {}
+  // BlockHandle.swift takes this over for a plan that shows handles.
+  @inline(__always) private func showHandle<T>(_: T) {}
 
   private(set) weak var area: SceneTextAreaView?
   private var paragraphs = false
   /// `-exact-block-handles` offers block moves to a person.
-  private(set) var moves = false
+  private(set) var moves = false {
+    didSet { if moves != oldValue { showHandle(self) } }
+  }
   private var pending = false
   private var generation = 0
   private var paragraph: NSRange?
@@ -110,7 +114,8 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       }
       return
     }
-    if current != nil {
+    if let current {
+      current.moves = false
       (area as? MacMarkdownArea)?.expandImages()
       area.delegate = nil
       area.formatting = nil

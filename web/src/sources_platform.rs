@@ -120,6 +120,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         id += 1;
         keep
     });
+    plan.unbind_unread_page_target();
 }
 
 /// The sources of the guards that a request answers.

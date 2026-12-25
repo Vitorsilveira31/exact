@@ -5,8 +5,7 @@ use alloc::string::String;
 #[cfg(any(exact_wall_clock, test))]
 pub(crate) fn apply(
     facts: &mut exact_core_plan::host_facts::HostFacts,
-    zone: &str,
-    identifier: &str,
+    (zone, identifier, weekday): (&str, &str, isize),
 ) {
     // Match the length and character limits of the origin's Place. Only locale
     // identifiers use underscores as separators. A zone like St_Johns keeps its name.
@@ -18,7 +17,7 @@ pub(crate) fn apply(
     {
         facts.time_zone = zone.into();
     }
-    if let Some((locale, format)) = locales(identifier) {
+    if let Some((locale, format)) = locales(identifier, weekday) {
         facts.format_locale = format;
         facts.resolved_locale = locale.clone();
         facts.locale = locale;
@@ -29,8 +28,38 @@ pub(crate) fn apply(
     }
 }
 
+/// The display tag and the regional format, which names the hours and the week that a person
+/// chose where the region has others.
 #[cfg(any(exact_wall_clock, exact_localized, test))]
-fn locales(identifier: &str) -> Option<(String, String)> {
+fn locales(identifier: &str, weekday: isize) -> Option<(String, String)> {
+    let (locale, format) = regional(identifier)?;
+    if exact_core_plan::FIRST_DAY {
+        let day = chosen_day(weekday, identifier);
+        let format = exact_plan::strings::with_first_day(&format, day);
+        return Some((locale, format));
+    }
+    Some((locale, format))
+}
+
+/// The first day of the week, 1 for Monday to 7 for Sunday, where a person chose another than
+/// the region of the device has. Otherwise 0. `weekday` is 1 for Sunday, as Core Foundation counts.
+#[cfg(any(exact_wall_clock, exact_localized, test))]
+fn chosen_day(weekday: isize, device: &str) -> u8 {
+    let day = match weekday {
+        1 => 7,
+        2..=7 => weekday as u8 - 1,
+        _ => return 0,
+    };
+    let region = device.split('@').next().unwrap_or("").replace('_', "-");
+    if exact_plan::strings::first_day_of_week(&region) == day {
+        0
+    } else {
+        day
+    }
+}
+
+#[cfg(any(exact_wall_clock, exact_localized, test))]
+fn regional(identifier: &str) -> Option<(String, String)> {
     #[cfg(all(exact_host_appkit, exact_localized))]
     if let Some(pair) = mac_locale() {
         return Some(pair);
@@ -54,7 +83,7 @@ pub fn collection_place() -> (String, Option<(String, String, Vec<String>)>) {
     #[cfg(exact_localized)]
     let pair = {
         let languages = cf::languages();
-        locales(&_identifier)
+        locales(&_identifier, first_weekday())
             .or_else(|| Some((languages.first()?.clone(), String::new())))
             .map(|(tag, format)| (tag, format, languages))
     };
@@ -75,6 +104,8 @@ fn valid_tag(tag: &str) -> bool {
 
 #[cfg(target_vendor = "apple")]
 pub use cf::device;
+#[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_localized, test)))]
+pub(super) use cf::first_weekday;
 
 #[cfg(target_vendor = "apple")]
 mod cf {
@@ -91,6 +122,8 @@ mod cf {
         fn CFStringGetLength(text: Ref) -> isize;
         fn CFStringGetCString(text: Ref, dst: *mut c_char, size: isize, encoding: u32) -> u8;
         pub(super) fn CFRelease(object: Ref);
+        fn CFCalendarCopyCurrent() -> Ref;
+        fn CFCalendarGetFirstWeekday(calendar: Ref) -> isize;
         #[cfg(exact_localized)]
         fn CFLocaleCopyPreferredLanguages() -> Ref;
         #[cfg(exact_localized)]
@@ -108,6 +141,25 @@ mod cf {
             let name = string(get(owner));
             CFRelease(owner);
             name
+        }
+    }
+
+    #[cfg(any(exact_wall_clock, exact_localized, test))]
+    /// The day that starts the person's week, 1 for Sunday to 7 for Saturday, or 0 without a
+    /// calendar or in an app that does not read it.
+    pub fn first_weekday() -> isize {
+        if !exact_core_plan::FIRST_DAY {
+            return 0;
+        }
+        // SAFETY: a Copy function returns a retained calendar or null, released once.
+        unsafe {
+            let calendar = CFCalendarCopyCurrent();
+            if calendar.is_null() {
+                return 0;
+            }
+            let day = CFCalendarGetFirstWeekday(calendar);
+            CFRelease(calendar);
+            day
         }
     }
 

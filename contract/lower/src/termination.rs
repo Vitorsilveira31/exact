@@ -24,7 +24,7 @@ mod tests;
 mod values;
 mod warnings;
 pub(crate) use warnings::append as append_warnings;
-pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding};
+pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding, Stop};
 
 /// The runner's per-evaluation list-step limit, held to its VM in the compiler tests.
 pub const LIST_STEP_LIMIT: u64 = 65_536;
@@ -123,6 +123,8 @@ pub struct SiteBound {
     pub assumptions: Assumptions,
     remedies: Remedies,
     row_remedies: Remedies,
+    rows: Option<u64>,
+    repeated: Option<DerivesId>,
 }
 
 /// The scope of a termination estimate.
@@ -300,6 +302,7 @@ impl<'a> Pass<'a> {
                 Form::Typed(row.ty),
                 Input::PlanValue,
             );
+            pass.note_length(value);
             let steps = pass.graph.input(Input::PlanValue);
             pass.derives.push(Evaluation { value, steps });
         }
@@ -394,9 +397,15 @@ impl<'a> Pass<'a> {
                     assumptions: Assumptions::AdmittedValues,
                     remedies: Remedies::default(),
                     row_remedies: self.graph.remedies(instances),
+                    rows: None,
+                    repeated: None,
                 };
                 if !bound.holds_for_all_admitted_values() {
                     bound.remedies = self.graph.step_remedies(steps);
+                    bound.repeated = self.graph.repeated_derive(steps);
+                    if !matches!(bound.steps, Bound::AtMost(_)) {
+                        bound.rows = self.graph.rows_at_limit(steps);
+                    }
                 }
                 bound
             })
@@ -955,7 +964,9 @@ impl<'a> Pass<'a> {
             Some(maximum) => self.graph.number(u64::from(maximum.get())),
             None => self.graph.input(input),
         };
-        Value::measured(size, form, input)
+        let value = Value::measured(size, form, input);
+        self.note_length(value);
+        value
     }
 
     fn opaque(&mut self, input: Input) -> Value {
@@ -1022,11 +1033,16 @@ impl<'a> Pass<'a> {
                 );
             }
         }
-        Value::measured(
-            self.graph.project(value.size, value.input),
-            form,
-            value.input,
-        )
+        let size = self.graph.project(value.size, value.input);
+        let value = Value::measured(size, form, value.input);
+        self.note_length(value);
+        value
+    }
+
+    fn note_length(&mut self, value: Value) {
+        if matches!(value.form, Form::Typed(ty) if self.plan.type_(ty).kind == TypeKind::List) {
+            self.graph.list_length(value.size);
+        }
     }
 
     fn field(&mut self, value: Value, index: usize) -> Value {

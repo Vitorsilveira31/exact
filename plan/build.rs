@@ -594,6 +594,7 @@ fn main() {
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
     }
+    product::marked("exact_full_dates", product::code_links::FULL_DATES);
     println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
     if dates {
         println!("cargo:rustc-cfg=exact_date_styles");
@@ -665,7 +666,7 @@ fn main() {
     );
     let _ = writeln!(w);
     writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
-    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 4] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------

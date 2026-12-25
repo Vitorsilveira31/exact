@@ -838,10 +838,18 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 attrs,
                 children,
                 instance,
+                span,
                 ..
             } => {
                 check_view_element(tag, positional, attrs, *instance, scope, shapes, sink);
-                check_view(children, scope, shapes, sink);
+                match tag.as_str() {
+                    "select" => crate::ids::check_select(attrs, children, scope, shapes, sink),
+                    "option" => {
+                        sink.keep_unit(crate::ids::check_option(attrs, *span, scope, shapes));
+                        check_view(children, scope, shapes, sink);
+                    }
+                    _ => check_view(children, scope, shapes, sink),
+                }
             }
             Node::Use { args, children, .. } => {
                 check_view(children, scope, shapes, sink);

@@ -388,7 +388,7 @@ fn range_and_route_row_remedies_clear_their_findings() {
             route,
             "params(nav, \"id\")",
             "params(nav, \"id\").slice(0, 1)",
-            "slice(0, 1)",
+            "slice(0, 100)",
             "route parameter `id`",
         ),
     ] {
@@ -658,7 +658,10 @@ component Home:
     let [reply, state, counted, visits] = causes.as_slice() else {
         panic!("{causes:#?}")
     };
-    assert!(reply.starts_with("The reply to `list`: "), "{reply}");
+    let stops = "On iOS, macOS, Android, Linux and Windows the page can stop updating";
+    // The outlet makes a list of these replies, one for each visit.
+    assert!(reply.starts_with(stops), "{reply}");
+    assert!(reply.contains(" The reply to `list`: "), "{reply}");
     for place in [
         "app.contract:13:3 derive `long`",
         "app.contract:18:7 render loop",
@@ -668,9 +671,9 @@ component Home:
     }
     // The compiler wrote the `flat()` that holds the outlet's visits.
     assert!(!reply.contains("flat()"), "{reply}");
-    assert!(state.starts_with("State `notes`: "), "{state}");
+    assert!(state.contains("State `notes`: "), "{state}");
     assert!(state.contains("Item[256]"), "{state}");
-    assert!(counted.starts_with("The reply to `counted`: "), "{counted}");
+    assert!(counted.contains("The reply to `counted`: "), "{counted}");
     assert!(visits.contains("retained navigation visits: "), "{visits}");
     assert!(
         visits.contains(" more. An `outlet` keeps every visit"),

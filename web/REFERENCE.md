@@ -849,6 +849,13 @@ when `id` is empty. Exact skips this message if the length check already
 reports the error. A published page prints the error only if the app computes a
 task's delay, and only once while the same error repeats.
 
+A development page also counts list steps, and refuses an evaluation that takes
+more than 65,536 of them with `IterationLimit`, because the other hosts refuse
+it. A published page counts them only in an action that uses `concat` and in
+the requests and root derives of an app with a paged resource. The count of a
+development page can be lower than theirs, since it leaves out the steps of
+`range` and starts again at each outermost list call. It is never higher.
+
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the
 path. Keep the controls that request the item outside the guard.

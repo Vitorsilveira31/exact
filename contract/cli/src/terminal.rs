@@ -58,6 +58,20 @@ pub fn admission(row: StyleId) -> Option<Admission> {
     column().get(row.name()).copied()
 }
 
+/// Whether one of the literals puts the ellipsis in the middle of a line.
+fn cuts_middle(value: &Expr) -> bool {
+    match value {
+        Expr::Str(word, _) => word == "-exact-middle",
+        Expr::Ternary(_, yes, no, _) => cuts_middle(yes) || cuts_middle(no),
+        _ => false,
+    }
+}
+
+/// What to write for a target that cuts a line only at its end.
+pub(crate) fn no_middle_ellipsis(target: &str) -> String {
+    format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
+}
+
 /// Tags with no terminal form, and why.
 fn refused_tag(tag: &str) -> Option<&'static str> {
     Some(match tag {
@@ -199,6 +213,10 @@ impl Scope<'_> {
                         ));
                             break;
                         }
+                    }
+                    Some(_) if *row == StyleId::TextOverflow && cuts_middle(&a.value) => {
+                        let message = no_middle_ellipsis("terminal");
+                        errors.push(refusal("terminal-refused", message, a.span));
                     }
                     Some(Admission::Admit | Admission::Quantize) => {}
                 }

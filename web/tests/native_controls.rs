@@ -325,6 +325,54 @@ fn select_semantics_from_the_copied_runner() {
 }
 
 #[test]
+fn an_id_select_is_the_string_select_in_the_browser() {
+    use exact_kernel_style::PropId;
+    let typed = r#"type Deck = { id: Id<Deck> }
+component App:
+  state deck = parseId<Deck>("a")
+  state more = false
+  action choose(value: Id<Deck>):
+    deck = value
+  action show:
+    more = true
+  view:
+    column:
+      select value=deck change=choose testId="choice" aria-label="Deck":
+        option "Inbox" value=parseId<Deck>("a")
+        option "Travel" value=parseId<Deck>("b")
+        if more:
+          option "More" value=parseId<Deck>("m")
+      button "More" press=show testId="more"
+      text formatId(deck) testId="accepted"
+"#;
+    let string = typed
+        .replace("parseId<Deck>(", "(")
+        .replace("formatId(deck)", "deck")
+        .replace("Id<Deck>", "string");
+    let html = publish("select-id", typed, false);
+    assert!(html.contains("value=\"b\""), "{html}");
+    assert_eq!(html, publish("select-id-string", &string, false));
+
+    let numbered = typed.replace("parseId<Deck>(\"b\")", "parseId<Deck, number>(2)");
+    let plan = contract::compile(&numbered).unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+    let id = runner
+        .kernel()
+        .node_by_key(runner.kernel().find_first_by_test_id("choice").unwrap())
+        .unwrap()
+        .id;
+    let values: Vec<_> = (runner.kernel().select_choices(id).iter())
+        .map(|choice| choice.value.to_string())
+        .collect();
+    assert_eq!(values, ["a", "2"]);
+    runner
+        .dispatch(id, core_engine::TestEvent::Change("2".into()))
+        .unwrap();
+    let node = runner.kernel().node(id).unwrap();
+    assert_eq!(node.props.str(PropId::Value), Some("2"));
+}
+
+#[test]
 fn select_retained_workloads_publish() {
     for n in [8, 64] {
         let source = include_str!("fixtures/native-select.contract").replace("      text choice testId=\"accepted\"", &format!("      text choice testId=\"accepted\"\n      column\n        for i in range({n}) key=i\n          text \"Retained\" testId=\"retained\""));

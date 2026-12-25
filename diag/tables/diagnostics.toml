@@ -726,11 +726,17 @@ severity = "warning"
 title = "An evaluation may exceed the list-step limit"
 rule = """
 An action, derive or render evaluation with work that may exceed 65,536 list
-steps gets a warning. A check gives one warning for each input whose size has
-no established bound, with the places it reaches. Other warnings name the site
-and the upper bound computed from the plan, or the analysis limit that
-prevented a bound. Apply the named caps together when an evaluation combines
-several kinds of work. The plan is still emitted.
+steps gets a warning. Past that limit iOS, macOS, Android, Linux and Windows
+refuse the update, and the page keeps what it showed. A published web page
+usually only gets slow. A development page on the web stops at the same limit.
+A check gives one warning for each input whose size has no established bound,
+with the places it reaches and, where the plan shows it, about how many rows
+it takes. Where every list has a maximum, one warning gives the worst place
+and how many times over the limit it is, then the other places. It names a
+derive that is charged again for each item of a list: pass its value as an
+argument of a `fn`, so that it is charged once. Other warnings name the
+analysis limit that prevented a bound. Apply the named caps together when an
+evaluation combines several kinds of work. The plan is still emitted.
 """
 
 [[diagnostic]]

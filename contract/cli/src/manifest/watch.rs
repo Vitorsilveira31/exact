@@ -85,6 +85,19 @@ impl Manifest {
             sync,
         }))
     }
+
+    /// `watch.sync` and background tasks each need the iPhone app's delegate.
+    pub fn admit_watch_sync(&self) -> Result<(), String> {
+        let syncs = self.watch()?.is_some_and(|watch| !watch.sync.is_empty());
+        let tasks = self.json["background_tasks"].as_array();
+        if syncs && tasks.is_some_and(|tasks| !tasks.is_empty()) {
+            return Err(
+                "An app cannot link both background_tasks and watch.sync; remove one from app.json"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -1421,8 +1421,8 @@
         "field-ignores-policy"
       ],
       "infrastructure": false,
-      "find": "    private func permitsEdit(_ flags: UInt32) -> Bool {\n      if flags & SceneFlag.fieldPolicy == 0 { return true }\n      return flags & SceneFlag.fieldReadonly == 0\n",
-      "replace": "    private func permitsEdit(_ flags: UInt32) -> Bool {\n      if flags & SceneFlag.fieldPolicy == 0 || seeded(\"field-ignores-policy\") { return true }\n      return flags & SceneFlag.fieldReadonly == 0\n"
+      "find": "    func permitsEdit(_ flags: UInt32) -> Bool {\n      if flags & SceneFlag.fieldPolicy == 0 { return true }\n      return flags & SceneFlag.fieldReadonly == 0\n",
+      "replace": "    func permitsEdit(_ flags: UInt32) -> Bool {\n      if flags & SceneFlag.fieldPolicy == 0 || seeded(\"field-ignores-policy\") { return true }\n      return flags & SceneFlag.fieldReadonly == 0\n"
     },
     {
       "file": "Field.swift",
