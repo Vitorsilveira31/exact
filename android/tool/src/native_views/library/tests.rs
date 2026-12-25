@@ -1,13 +1,15 @@
 use super::build_modules;
 use crate::{
-    hybrid_verify::{verify_hybrid_with, HybridExpectation, HybridVerifyOptions},
+    hybrid_verify::{
+        check_play_libraries, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
+    },
     hybrid_verify_tests::MockTools,
     native_views::{check_manifests, stage_android_native_views},
     native_views_tests::multi_class_dex,
     tests::{elf, zip},
     PAGE,
 };
-use std::{fs, path::Path, process::Command};
+use std::{collections::HashSet, fs, path::Path, process::Command};
 
 const LIBRARY: &str = "lib/arm64-v8a/libexact_module_my_notes.so";
 
@@ -192,4 +194,41 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         );
         assert!(refusal.contains(expected), "{refusal}");
     }
+}
+
+#[test]
+fn the_libraries_for_play_are_checked_as_in_an_apk() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = app(
+        &dir.path().join("app"),
+        "module:\n  read count() -> number\n",
+    );
+    let stage = dir.path().join("play");
+    let folder = stage.join("lib/arm64-v8a");
+    let classes = HashSet::from(["exact.local.my_notes.RustProvider".to_owned()]);
+    let check = |needed: &str| {
+        check_play_libraries(&stage, &plan, &classes, |entry| {
+            assert_eq!(entry, LIBRARY);
+            let exports = ["open", "invoke", "cancel", "free"].map(|call| {
+                format!("Java_exact_local_my_1notes_RustProvider_{call} T 00001000 00000010\n")
+            });
+            Ok([
+                format!(" 0x01 (NEEDED) Shared library: [{needed}]\n"),
+                exports.concat(),
+            ])
+        })
+    };
+    let refused = |needed: &str, expected: &str| {
+        let refusal = check(needed).unwrap_err();
+        assert!(refusal.contains(expected), "{refusal}");
+    };
+
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("libexact_android.so"), "core").unwrap();
+    refused("liblog.so", "disagrees with the provider in the DEX");
+    fs::write(stage.join(LIBRARY), "module").unwrap();
+    check("liblog.so").unwrap();
+    refused("libc++_shared.so", "needs libc++_shared.so");
+    fs::write(folder.join("libexact_module_other.so"), "another").unwrap();
+    refused("liblog.so", "belongs to no module of the app");
 }

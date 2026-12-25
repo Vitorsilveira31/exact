@@ -1,6 +1,5 @@
 //! Builds an app's Rust providers and connects each one to Kotlin (LLP 1172.008.003 D3).
 use crate::game::check_platform_needed;
-use crate::hybrid_verify::HybridTools;
 use crate::{verify, Result};
 use exact_module_schema::{
     codegen,
@@ -15,7 +14,7 @@ use exact_module_schema::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashSet},
     env, fs,
     path::Path,
 };
@@ -210,14 +209,14 @@ pub(crate) fn is_library(entry: &str) -> bool {
 }
 
 /// A module in Rust needs its library and the class that calls it. No other library has a place.
-pub(crate) fn check_libraries(
+/// `read` gives what a library needs and what it exports.
+pub(crate) fn check_libraries<'a>(
     modules: &BTreeSet<&str>,
-    entries: &HashMap<&str, &[u8]>,
+    entries: impl Iterator<Item = &'a str>,
     classes: &HashSet<String>,
-    tools: &dyn HybridTools,
+    read: impl Fn(&str) -> Result<[String; 2]>,
 ) -> Result<()> {
-    let mut libraries: BTreeSet<_> = entries.keys().copied().collect();
-    libraries.retain(|name| is_library(name));
+    let mut libraries: BTreeSet<_> = entries.filter(|name| is_library(name)).collect();
     for id in modules {
         let slug = local::slug(id)?;
         let package = identifier(slug);
@@ -228,9 +227,8 @@ pub(crate) fn check_libraries(
         if !called {
             continue;
         }
-        let library = entries[&*entry];
-        check_platform_needed(&entry, &tools.needed(&entry, library)?)?;
-        let exports = tools.exported(&entry, library)?;
+        let [needed, exports] = read(&entry)?;
+        check_platform_needed(&entry, &needed)?;
         for call in ["open", "invoke", "cancel", "free"] {
             let name = format!("{}_{call}", native_class(slug));
             reject_if!(!verify::export_names(&exports).any(|export| export == name) =>

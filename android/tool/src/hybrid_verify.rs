@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
+const LIBRARIES: &str = "lib/arm64-v8a";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
@@ -205,6 +206,13 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
     check_play_providers(stage, &dex)?;
+    check_play_libraries(stage, &plan, &dex, |entry| {
+        let library = stage.join(entry);
+        Ok([
+            sdk.dynamic_section(&library, &format!("read {entry} dynamic section"))?,
+            sdk.dynamic_exports(&library, &format!("read {entry} dynamic exports"))?,
+        ])
+    })?;
     jni::product(
         &plan,
         false,
@@ -227,6 +235,27 @@ fn descriptor_entry(
         text.split_terminator('\n').map(String::from).collect(),
     );
     Ok(())
+}
+
+fn app_modules(plan: &exact_plan::Plan) -> BTreeSet<&str> {
+    let ids = plan.package_extensions().into_values();
+    ids.filter(|id| local::app_owned(id)).collect()
+}
+
+/// Play builds the APKs itself, so no other check reads these libraries.
+pub(crate) fn check_play_libraries(
+    stage: &Path,
+    plan: &exact_plan::Plan,
+    dex: &HashSet<String>,
+    read: impl Fn(&str) -> Result<[String; 2]>,
+) -> Result<()> {
+    let mut names = Vec::new();
+    for file in fs::read_dir(stage.join(LIBRARIES)).map_err(|e| e.to_string())? {
+        let name = file.map_err(|e| e.to_string())?.file_name();
+        names.push(format!("{LIBRARIES}/{}", name.display()));
+    }
+    let names = names.iter().map(String::as_str);
+    library::check_libraries(&app_modules(plan), names, dex, read)
 }
 
 pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Result<()> {
@@ -1105,12 +1134,14 @@ pub(crate) fn verify_hybrid_with(
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
     crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
-    let local_ids = decoded_plan
-        .package_extensions()
-        .into_values()
-        .filter(|id| local::app_owned(id))
-        .collect::<BTreeSet<_>>();
-    library::check_libraries(&local_ids, &entries, &dex_classes, tools)?;
+    let local_ids = app_modules(&decoded_plan);
+    library::check_libraries(&local_ids, entries.keys().copied(), &dex_classes, |entry| {
+        let library = entries[entry];
+        Ok([
+            tools.needed(entry, library)?,
+            tools.exported(entry, library)?,
+        ])
+    })?;
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
