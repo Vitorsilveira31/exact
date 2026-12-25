@@ -134,6 +134,14 @@ private fun aPanicEndsTheProvider() {
     check(session.counted() == "1")
 }
 
+/** That can take long, and the thread that closes a session is the app's own. */
+private fun aProviderEndsOnItsOwnThread() = repeat(300) {
+    val session = Session("thread$it")
+    session.keep()
+    session.close()
+    check(session.counted() == "0") { session.counted() }
+}
+
 fun main() {
     // A failed check must also end the program while a provider's thread runs.
     Thread.setDefaultUncaughtExceptionHandler { _, failure ->
@@ -143,4 +151,5 @@ fun main() {
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()
+    aProviderEndsOnItsOwnThread()
 }

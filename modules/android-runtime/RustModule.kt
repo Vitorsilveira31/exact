@@ -12,13 +12,10 @@ import kotlin.coroutines.suspendCoroutine
 internal abstract class RustModule(private val slug: String) : AutoCloseable {
     private var provider = 0L
 
-    // One call runs and 31 wait. The thread has the stack that Rust gives to its own.
-    private val calls = object : ThreadPoolExecutor(
-        1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(31), { Thread(null, it, slug, 2L shl 20) },
-    ) {
-        override fun terminated() {
-            if (provider != 0L) free(provider)
-        }
+    // One call runs and 31 wait. The thread has the stack that Rust gives to its own, and it frees
+    // the provider as it ends, because that can take long.
+    private val calls = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(31)) {
+        Thread(null, { it.run(); if (provider != 0L) free(provider) }, slug, 2L shl 20)
     }
 
     init {

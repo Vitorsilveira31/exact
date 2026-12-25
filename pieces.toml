@@ -4516,7 +4516,7 @@ grow = [
   [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [45, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [499, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
-  [264, "An Android app can answer the calls of its own module from Rust, and the checks of an APK and of a Play bundle refuse a library without its class."],
+  [269, "An Android app can answer the calls of its own module from Rust, and the checks of an APK and of a Play bundle refuse a library without its class."],
 ]
 
 [[piece]]

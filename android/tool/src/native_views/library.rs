@@ -230,10 +230,16 @@ pub(crate) fn check_libraries<'a>(
         }
         let [needed, exports] = read(&entry)?;
         check_needed(&entry, &needed, &NDK_LIBRARIES)?;
+        let mut exports: BTreeSet<_> = verify::export_names(&exports).collect();
         for call in ["open", "invoke", "cancel", "free"] {
             let name = format!("{}_{call}", native_class(slug));
-            reject_if!(!verify::export_names(&exports).any(|export| export == name) =>
+            reject_if!(!exports.remove(&*name) =>
                 "{entry} does not export {name}. Rebuild the app.");
+        }
+        // The Java VM looks for such a name in every library that it loads.
+        exports.retain(|name| name.starts_with("Java_") || name.starts_with("JNI_On"));
+        if let Some(name) = exports.first() {
+            bail!("{entry} exports {name}, which Android can call without the app's module. Drop the crate or feature that defines it, or add a Kotlin provider in android/");
         }
     }
     if let Some(entry) = libraries.first() {
