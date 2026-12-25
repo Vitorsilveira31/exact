@@ -1,11 +1,10 @@
 use crate::{
-    hybrid_verify::{
-        check_play_libraries, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
-    },
+    hybrid_verify::{verify_hybrid_with, HybridExpectation, HybridVerifyOptions},
     hybrid_verify_tests::MockTools,
     native_views::{
-        check_manifests, library::build_modules, release_class, stage_android_native_views,
-        Services,
+        check_manifests,
+        library::{build_modules, check_stage},
+        release_class, stage_android_native_views, Services,
     },
     native_views_tests::multi_class_dex,
     tests::{elf, zip},
@@ -258,7 +257,7 @@ fn the_libraries_for_play_are_checked_as_in_an_apk() {
     let folder = stage.join("lib/arm64-v8a");
     let classes = HashSet::from(["exact.local.my_notes.RustProvider".to_owned()]);
     let check = |needed: &str| {
-        check_play_libraries(&stage, &plan, &classes, |entry| {
+        check_stage(&stage, &plan, &classes, |entry| {
             assert_eq!(entry, LIBRARY);
             let exports = ["open", "invoke", "cancel", "free"].map(|call| {
                 format!("Java_exact_local_my_1notes_RustProvider_{call} T 00001000 00000010\n")

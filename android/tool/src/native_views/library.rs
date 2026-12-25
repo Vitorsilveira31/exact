@@ -1,7 +1,10 @@
 //! Builds an app's Rust providers and connects each one to Kotlin (LLP 1172.008.003 D3).
 use crate::game::check_needed;
-use crate::hybrid_verify::native::PLATFORM;
-use crate::{verify, Result};
+use crate::hybrid_verify::native::{DIR, PLATFORM};
+use crate::{
+    verify::{self, elf},
+    Result,
+};
 use exact_module_schema::{
     codegen,
     local::{
@@ -207,6 +210,32 @@ pub(crate) fn build_modules(
 
 pub(crate) fn is_library(entry: &str) -> bool {
     entry.starts_with(PREFIX) && entry.ends_with(".so")
+}
+
+/// The modules of the app itself that its plan names.
+pub(crate) fn app_modules(plan: &exact_plan::Plan) -> BTreeSet<&str> {
+    let ids = plan.package_extensions().into_values();
+    ids.filter(|id| local::app_owned(id)).collect()
+}
+
+/// Check the staged directory of a Play build, because Play makes the APKs itself.
+pub(crate) fn check_stage(
+    stage: &Path,
+    plan: &exact_plan::Plan,
+    classes: &HashSet<String>,
+    read: impl Fn(&str) -> Result<[String; 2]>,
+) -> Result<()> {
+    let mut names = Vec::new();
+    for file in fs::read_dir(stage.join(DIR)).map_err(|e| e.to_string())? {
+        let name = file.map_err(|e| e.to_string())?.file_name();
+        names.push(format!("{DIR}{}", name.display()));
+    }
+    for name in names.iter().filter(|name| is_library(name)) {
+        let data = fs::read(stage.join(name)).map_err(|e| format!("Cannot read {name}: {e}"))?;
+        elf(&data).map_err(|e| format!("{name}: {e}"))?;
+    }
+    let names = names.iter().map(String::as_str);
+    check_libraries(&app_modules(plan), names, classes, read)
 }
 
 /// A module in Rust needs its library and the class that calls it. No other library has a place.
