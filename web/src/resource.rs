@@ -49,6 +49,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
         || crate::live_reads::enabled(plan)
+        || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
         || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
@@ -1373,7 +1374,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
-    active::keep_focused_row(plan, &mut template)?;
+    let embedded = census.fragment.is_some() || census.embed.is_some();
+    active::keep_focused_row(plan, embedded, &mut template)?;
     if census.fragment.is_some() && crate::tint::enabled(plan) {
         js.push_str(crate::bindings::MODE_SHEET);
         crate::bindings::skip_sheet(&mut template)?;

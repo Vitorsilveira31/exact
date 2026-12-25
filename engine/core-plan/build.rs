@@ -367,6 +367,9 @@ fn main() {
     if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
     }
+    if !selected.timeouts {
+        tables.retain(|t| t["timeout_extension"] != true);
+    }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }

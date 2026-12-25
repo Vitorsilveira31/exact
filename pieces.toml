@@ -540,6 +540,7 @@ grow = [
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
 ]
 
 [[piece]]
@@ -1814,6 +1815,7 @@ grow = [
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
 ]
 
 [[piece]]
@@ -2805,6 +2807,7 @@ grow = [
   [37, "Move blocks out of two core plan files at the line limit."],
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
 ]
 
 [[piece]]
@@ -4243,6 +4246,7 @@ grow = [
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [3, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]
@@ -5037,6 +5041,7 @@ grow = [
   [457, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [1, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]

@@ -1565,7 +1565,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
-Keep only one `refusal` default on an `api`.
+Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`

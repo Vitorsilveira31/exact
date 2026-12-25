@@ -479,6 +479,7 @@ pub(crate) fn script(
         app_mutations,
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        timeouts: plan.has_timeouts(),
     };
     if transport.mutations {
         stages::mutation_tables(plan, &mut js);
@@ -886,7 +887,8 @@ pub(crate) fn script(
             row_hooks.record.push_str(RECORD_EXIT);
         }
     }
-    row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
+    let embedded = census.fragment.is_some() || census.embed.is_some();
+    row_hooks.stable_focus = crate::active::focus_placement(plan, embedded) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {

@@ -292,6 +292,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_live_reads)]
             lives: false,
+            #[cfg(exact_timeouts)]
+            timeouts: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -340,6 +342,16 @@ impl Decoder {
         #[cfg(exact_live_reads)]
         {
             self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
+        self
+    }
+
+    #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    pub const fn with_timeouts(mut self) -> Self {
+        #[cfg(exact_timeouts)]
+        {
+            self.tables.timeouts = true;
             self.validate = self.tables.validator();
         }
         self
@@ -674,6 +686,10 @@ impl Links {
             }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_timeouts)]
+            if self.decoder.tables.timeouts && key == "table.timeouts" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);

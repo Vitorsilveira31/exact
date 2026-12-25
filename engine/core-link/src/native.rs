@@ -432,6 +432,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if p.has_live_sources() {
         decoder.push_str(exact_plan::code_links::LIVE_READS);
     }
+    if p.has_timeouts() {
+        decoder.push_str(exact_plan::code_links::TIMEOUTS);
+    }
     decoder
 }
 

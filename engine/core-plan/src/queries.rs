@@ -204,6 +204,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
     });
     plan.timers.is_empty()
         && !plan.has_live_sources()
+        && !plan.has_timeouts()
         && plan.mutation_failures.is_empty()
         && plan
             .mutations

@@ -586,18 +586,15 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A mutation holds `none` until its first reply. Use `pending(added)` while waiting.
-A reply reruns the reads in `refreshes` and calls the action in `then`.
-A new send replaces the pending request. Use `queue` for one at a time or
-`parallel` for replies in arrival order (no `then`).
+A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
+rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
+next one, so test `pending(added)` before you read it. A new send replaces the pending
+request. Use `queue` for one at a time or `parallel` for replies in arrival order (no `then`).
 
 ```contract
 type Reply = {
   ok: bool,
 }
-
-source loadItems() -> string[]:
-  url "https://items.example/items"
 
 source addItem(name: string) -> Reply:
   url "https://items.example/items"
@@ -605,17 +602,22 @@ source addItem(name: string) -> Reply:
   body json
 
 component App:
-  resource items = loadItems() as shape string[] else empty()
-  mutation added as shape Reply refreshes items
+  state note = ""
+  mutation added as shape Reply
+    then landed
+    on failed(e):
+      note = "Could not confirm."
+  action landed:
+    note = match added { case some(r) => r.ok ? "Saved" : "Refused", case none => "" }
   action add:
     send added = addItem("Milk")
   view:
-    button press=add disabled=pending(added) testId="add":
-      text `Add (${items.length})`
+    column:
+      button "Add" press=add disabled=pending(added) testId="add"
+      text note testId="note"
 ```
 
-Send once per path unless queued or parallel. Read the reply with
-`match added { case some(r) => r.ok, case none => false }`.
+Send once per path unless queued or parallel.
 
 More: docs/recipes/after-a-write.md
 
@@ -646,7 +648,7 @@ component App
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
-names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live
+names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live, timeout
 
 `source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
 an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
@@ -680,6 +682,8 @@ component App
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs. The source only reads, and its resource has no `for`
   or `pages`.
+- `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
+  its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
   then `extensions.errorCode`. The first nonempty string supplies both `code` and
   `reason`. The same defaults apply if neither qualifies.
