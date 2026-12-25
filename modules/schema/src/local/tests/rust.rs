@@ -130,6 +130,8 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
     }
     for file in [
         "apps/shop/modules/barcode/rust/target/debug/out",
+        "apps/shop/modules/barcode/rust/vendor/bars/target/debug/out",
+        "apps/shop/modules/barcode/rust/vendor/bars/Cargo.lock",
         "apps/shop/modules/barcode/web/index.mjs",
         "crates/reader/tests/read.rs",
         "crates/samples/src/lib.rs",

@@ -311,10 +311,12 @@ fn inherits(value: &Toml) -> bool {
 /// Whether a walk leaves out `path`, which is `depth` folders below its start.
 type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
 
-/// What is not the provider's in its own folder, where it can also keep crates.
-fn foreign(_: &Path, name: &str, depth: u8) -> bool {
+/// What is not the provider's in its own folder, where it can also keep crates. Each crate can
+/// have a lock, but the provider's alone counts.
+fn foreign(path: &Path, name: &str, depth: u8) -> bool {
     (name.starts_with('.') && name != ".cargo")
-        || matches!((depth, name), (0, "target" | "Cargo.lock"))
+        || generated(path, name, depth)
+        || (name == "Cargo.lock" && path.with_file_name("Cargo.toml").exists())
 }
 
 /// What a crate does not compile: the targets that only its own tests build, and another
