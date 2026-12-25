@@ -1,4 +1,4 @@
-//! The fixture `frame` in the packaged program, with the WebView2 of this computer.
+//! The fixtures `frame` and `talk` in the packaged program, with the WebView2 of this computer.
 //! Its pages ask the network for nothing.
 use super::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
@@ -76,7 +76,12 @@ unsafe fn read(window: &Window) -> Result<Vec<String>> {
 }
 
 fn frame(check: unsafe fn(&HSTRING, &Path) -> Result<()>) -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame");
+    packaged("frame", check)
+}
+
+fn packaged(name: &str, check: unsafe fn(&HSTRING, &Path) -> Result<()>) -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root = root.join(name);
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let program = env!("CARGO_BIN_EXE_exact-windows-web");
     installed_from(&root, program, &source, Default::default(), check)
@@ -153,4 +158,65 @@ fn seeded_a_missing_runtime_is_named_in_place_of_the_document() -> Result<()> {
         window.close()
     }
     frame(check)
+}
+
+/// How many messages the fixture `talk` says that it had.
+unsafe fn count(window: &Window) -> Result<u32> {
+    let names = window.names()?.into_iter().map(|name| name.to_string());
+    let mut counts = names.filter_map(|name| name.strip_prefix("Heard ")?.parse().ok());
+    Ok(counts.next().expect("the count of messages"))
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_scripts_of_a_document_talk_with_the_app_alone() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_with(desktop, program, Some(&[QUIET]))?;
+        // Each of the two documents with scripts says a word when it opens.
+        window.shows("Heard 2");
+        window.press("Greet")?;
+        window.shows("Heard hello");
+        window.shows("Last: You said hello");
+        // A minimized window goes on. A longer text and an object do not arrive.
+        let size = |command: u32| {
+            let command = WPARAM(command as usize);
+            PostMessageW(Some(window.hwnd), WM_SYSCOMMAND, command, LPARAM(0))
+        };
+        size(SC_MINIMIZE)?;
+        until("the window to be minimized", || {
+            IsIconic(window.hwnd).as_bool().then_some(())
+        });
+        window.press("Measure")?;
+        window.shows(&format!("Last: {}", "\u{e9}".repeat(2048)));
+        window.shows("Heard 4");
+        size(SC_RESTORE)?;
+        // 64 of 70 in a second, and one in the next.
+        window.press("Hurry")?;
+        window.shows("Last: rested");
+        window.shows("Heard 69");
+        window.press("Leave")?;
+        window.shows("Last: stayed: connect-src false 0");
+        // The posts wait for the document that the same action opens.
+        window.press("Replace")?;
+        window.shows("Last: Second heard two");
+        window.shows("Heard 72");
+        window.press("End")?;
+        window.shows("Ended 1");
+        // The document goes on posting. Neither side hears the other again.
+        let heard = count(&window)?;
+        window.press("Greet")?;
+        window.press("Replace")?;
+        window.shows(&format!("Heard {}", heard + 2));
+        window.shows("Last: Second heard two");
+        assert_eq!(count(&window)?, heard + 2);
+        window.shows("Ended 1");
+        // A source that cannot show ends the last document. The next one starts as before.
+        window.press("Spoil")?;
+        window.shows("This document is unavailable.");
+        window.press("Replace")?;
+        window.shows(&format!("Heard {}", heard + 4));
+        window.shows("Ended 1");
+        close(window)
+    }
+    packaged("talk", check)
 }

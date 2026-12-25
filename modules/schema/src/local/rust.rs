@@ -40,10 +40,9 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut crates = Vec::new();
     if let Some(mut manifest) = provider_manifest(&dir)? {
         files.insert(child(&dir, "Cargo.lock").map_err(|_| {
-            format!(
-                "{0}/Cargo.toml needs a lock. Run cargo generate-lockfile --manifest-path {0}/Cargo.toml",
-                dir.display()
-            )
+            let manifest = dir.join("Cargo.toml");
+            let manifest = manifest.display();
+            format!("{manifest} needs a lock. Run cargo generate-lockfile --manifest-path \"{manifest}\"")
         })?);
         // With Cargo's first resolver, a crate that only the provider's own tests use can turn on
         // features of the others.
@@ -197,7 +196,7 @@ pub fn staged_manifest(dir: &Path, name: &str, kind: &str) -> Result<String, Str
             if let Some(path) = entry.get_mut("path") {
                 let named = dir.join(path.as_str().ok_or("a dependency's path is a string")?);
                 // Cargo reports an absent crate that it needs.
-                let place = named.canonicalize().unwrap_or(named);
+                let place = dunce::canonicalize(&named).unwrap_or(named);
                 *path = Toml::String(utf8(&place)?.into());
             }
         }
@@ -441,8 +440,8 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Res
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, String> {
-    path.canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))
+    // Cargo and the linker on Windows take the plain form of a path.
+    dunce::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn utf8(path: &Path) -> Result<&str, String> {

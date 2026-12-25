@@ -350,6 +350,9 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    /// Why the last measurement was refused, in a development build.
+    #[cfg(exact_names_issuers)]
+    pub(super) measure_error: Option<String>,
 }
 
 impl TurnLog {

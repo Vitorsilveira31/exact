@@ -26,11 +26,14 @@ pub(crate) const TX_VAL_MARK: &str = "/*tx.region.val*/";
 pub(crate) struct Writer {
     make: Option<usize>,
     paint: Option<usize>,
+    /// The writer of rows that a list draws in elements of other rows.
+    reuse: Option<usize>,
 }
 
 impl Writer {
     pub const MAKE: &str = "/*<tx.svg>*/";
     pub const PAINT: &str = "/*<tx.art>*/";
+    pub const REUSE: &str = "/*<tx.reuse>*/";
 
     pub fn record(js: &mut String) -> Self {
         let mut take = |slot: &str| {
@@ -41,17 +44,22 @@ impl Writer {
         Self {
             make: take(Self::MAKE),
             paint: take(Self::PAINT),
+            reuse: take(Self::REUSE),
         }
     }
 
     pub fn relative_to(&mut self, end: usize) {
         self.make = self.make.map(|at| end - at);
         self.paint = self.paint.map(|at| end - at);
+        self.reuse = self.reuse.map(|at| end - at);
     }
 
     fn install(self, html: &mut String, end: usize) -> Result<(), String> {
         let paint = self.paint.ok_or("Missing deferred symbol writer")?;
-        html.insert_str(end - paint, "else if(row.paint)row.paint(node);");
+        // The last site comes first, so that the others keep their distances.
+        for at in self.reuse.into_iter().chain([paint]) {
+            html.insert_str(end - at, "else if(row.paint)row.paint(node);");
+        }
         if let Some(make) = self.make {
             html.insert_str(end - make, "row.make?.()??");
         }

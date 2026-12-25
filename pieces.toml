@@ -653,6 +653,7 @@ grow = [
   [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
   [68, "A sideways scroll, such as a chart whose newest week comes last, opens at its trailing edge before the first frame; the code is only in pages that ask for it."],
+  [107, "Pages with buttons or changing texts in a loop over fixed values and with changing symbols publish and work, and the symbols in a virtualized list stay when it scrolls."],
 ]
 
 [[piece]]
@@ -873,6 +874,7 @@ grow = [
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -3216,6 +3218,8 @@ grow = [
   [20, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
 ]
 
 [[piece]]
@@ -4505,6 +4509,7 @@ grow = [
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
+  [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -5048,7 +5053,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1289
+ceiling = 1292
 
 [[piece]]
 path = "host/windows/app"
@@ -5251,6 +5256,7 @@ grow = [
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
+  [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
 ]
 
 [[piece]]
@@ -5585,6 +5591,8 @@ grow = [
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
 ]
 
 [[piece]]
@@ -5685,6 +5693,7 @@ grow = [
   [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
 ]
 
 [[piece]]
@@ -6228,6 +6237,8 @@ grow = [
   [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
   [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
   [1, "An app whose only native need is a scroll that opens at its end links the scroll position code."],
+  [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
 ]
 
 [[piece]]

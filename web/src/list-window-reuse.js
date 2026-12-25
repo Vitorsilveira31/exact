@@ -20,7 +20,7 @@ function windowReuse(node,row){
       if(node._text){if(node._text.data!==value)node._text.data=value;}
       else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}
     }
-  }else{
+  }/*list.artwork*/else{
     if(node._text){node._text.remove();node._text=null;}
     const kids=row.children||[],dom=node.children;
     let di=0;

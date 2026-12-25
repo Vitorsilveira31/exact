@@ -31,7 +31,7 @@ fn named(source: &str) -> Vec<String> {
 
 #[test]
 fn a_long_list_that_ends_at_its_first_page_is_named() {
-    let said = "`terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`";
+    let said = "only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`";
     for rows in ["Term[200]", "Term[]"] {
         assert_eq!(named(&glossary(rows, ONE, "")), [said], "{rows}");
     }
@@ -56,4 +56,18 @@ fn a_list_that_loads_more_says_so_or_is_short_is_quiet() {
             "{lines}\n{view}"
         );
     }
+}
+
+#[test]
+fn one_warning_names_every_such_list() {
+    let two = "  resource terms = termsAfter(\"\")\n  resource late = termsAfter(\"m\")\n  derive shown = terms.rows.concat(late.rows)";
+    let named = named(&glossary("Term[200]", two, ""));
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("of `terms`, `late`, and"), "{named:?}");
+}
+
+#[test]
+fn a_list_that_the_app_pages_by_hand_is_quiet() {
+    let by_hand = "  resource terms = termsAfter(\"\")\n  resource second = termsAfter(terms.next ?? \"\") when terms.next != none\n  derive shown = terms.rows.concat(second.rows)";
+    assert_eq!(named(&glossary("Term[200]", by_hand, "")), [""; 0]);
 }

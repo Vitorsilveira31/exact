@@ -44,6 +44,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.log.resize_refusal()
     }
 
+    /// Keep why a measurement was refused, for a development host to display.
+    pub(super) fn explain_measure(&mut self, _error: ActionError) {
+        #[cfg(exact_names_issuers)]
+        {
+            use exact_core::{CoreVerdict, RefusalCause};
+            self.log.measure_error = Some(match _error {
+                ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(
+                    CoreFault::LayoutRefused(key),
+                ))) => format!("{}: {}", key.key(), key.fix()),
+                error => ActionRefusal::new(None, error, false).message(&self.plan),
+            });
+        }
+    }
+
     /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
         self.log.refusal::<SELECT>(turn)

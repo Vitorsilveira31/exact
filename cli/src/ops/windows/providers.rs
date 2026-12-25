@@ -69,8 +69,12 @@ pub(super) fn collect(
     }
     let release = local::inspect(root, plan, Target::Windows)?;
     let mut stage = Stage::default();
-    for id in release.implementations.keys() {
+    for (id, digest) in &release.implementations {
         let schema = local::load(root, id, Target::Windows)?;
+        let host = "exact_windows_app::modules";
+        if stage.load(&schema, Target::Windows, digest, host)? {
+            continue;
+        }
         let api = codegen::generate_windows(&schema)?;
         stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
     }
@@ -153,15 +157,28 @@ fn key(source: &Path) -> Result<[u8; 32], String> {
     sdk_identity(source).map_err(|e| format!("{}: {e}", source.display()))
 }
 
-/// Compile the staged providers into `output`.
+/// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
-    stage: &Stage,
+    (stage, plan): (&Stage, &Plan),
     (app, runner): (&api::App, api::Runner),
     release: bool,
     cargo: &Path,
     output: &Path,
 ) -> Result<(), String> {
+    let folder = output.parent().ok_or("the program needs a folder")?;
+    for library in &stage.libraries {
+        let cache = root.join("target/exact-windows/modules/rust");
+        library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
+    }
+    if !stage.libraries.is_empty() {
+        // Cargo read the app's own files.
+        let mut now = app.clone();
+        collect(root, plan, &mut now)?;
+        if now.providers != app.providers {
+            return Err("a module changed during the build. Build again.".into());
+        }
+    }
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;

@@ -1023,6 +1023,9 @@ fn dsym_path(executable: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// A development build of any app keeps the empty `syncListSelection`.
+const SELECTION_GESTURE: &str = "SelectionPan";
+
 fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -1206,7 +1209,7 @@ fn link_and_finalize(
         "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
-        ($($selected:expr, $feature:literal, $source:literal => [$($root:literal),+];)+) => {
+        ($($selected:expr, $feature:literal, $source:literal => [$($root:expr),+];)+) => {
             $(
                 if !$selected {
                     let roots = index.matching(&[$($root),+]);
@@ -1239,7 +1242,7 @@ fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
-        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];

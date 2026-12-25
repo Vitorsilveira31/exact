@@ -1,7 +1,7 @@
 //! The pictures, symbols and drawings a package carries (LLP 1271.003).
 use crate::Refusal;
 use exact_core_plan::AdmissionSite;
-use exact_plan::{BindingKind, NodesId, Plan};
+use exact_plan::{BindingKind, EventKind, NodesId, Plan};
 use exact_schema::{NodeType, PropId};
 use exact_vector::record::{self, Cap, Join, Paint};
 use serde::{Deserialize, Serialize};
@@ -127,8 +127,8 @@ impl Art {
                 }
             }
         }
-        // An `iframe` runs no scripts here yet, so its document is passive.
-        match exact_core_link::reader::documents(plan, root, false, "Windows", false) {
+        let events = &[EventKind::Load, EventKind::Message, EventKind::Close];
+        match exact_core_link::reader::documents(plan, root, false, "Windows", events) {
             Ok(documents) => {
                 for (declaration, html) in documents {
                     // WebView2 takes 2 MiB, and the text it takes has two bytes for each letter.

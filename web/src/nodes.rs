@@ -561,6 +561,17 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
+/// The branch that paints a symbol in a row that a list draws in an element of another row.
+pub(crate) fn reused_artwork(plan: &crate::plan::Plan, rows: LiveRows) -> &'static str {
+    if rows.has_artwork() {
+        ART
+    } else if plan.facts.tx_split {
+        crate::region_tx::Writer::REUSE
+    } else {
+        ""
+    }
+}
+
 // Contract has already checked these literals, including negative counts and some(false).
 pub(crate) fn widget_literal(plan: &crate::plan::Plan, code: exact_plan::Code) -> bool {
     use Opcode::{Bool, Neg, Number, Return, Some, Str};
@@ -716,6 +727,12 @@ pub(crate) fn plan_element_in(
                     }
                     Ok(String::new())
                 });
+                if !art && choices.is_err() && super::props::artwork::reaches(plan, b.expr) {
+                    return Err(
+                        "Write the symbols of a changing image in its source, like `on ? \"symbol:add\" : \"symbol:more\"`. A name that a state holds or a call computes cannot select one"
+                            .into(),
+                    );
+                }
                 if art && (choices.is_err() || url) {
                     return Err(
                         "Use separate image nodes for symbol and browser URL sources".into(),

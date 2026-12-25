@@ -449,4 +449,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
 
-An app-owned module can answer its `async` and `read` operations in Rust on [iOS, macOS, Android and Linux](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) and on [Windows](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host). On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
+An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux and Windows. On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

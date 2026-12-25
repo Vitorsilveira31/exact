@@ -312,6 +312,13 @@ impl<
                 };
                 self.recolour();
             }
+            #[cfg(feature = "pages")]
+            ("postMessage", Some(text)) => {
+                if let [_, id, _] = arguments {
+                    let id = id.as_str().unwrap_or_default();
+                    self.posts.push((id.into(), text.into()));
+                }
+            }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();

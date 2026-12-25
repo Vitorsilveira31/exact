@@ -2,6 +2,7 @@
 use super::{dev::watch::InputWatch, providers::Stage, stage};
 use exact_diag::{ids, Diagnostic};
 use exact_js_ts_build::calls;
+use exact_module_schema::local::rust::desktop;
 use exact_op::{Outcome, Request};
 use exact_plan::Plan;
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
@@ -104,8 +105,8 @@ struct Package {
     /// It has a folder, which one process holds at a time.
     keeps: bool,
     bytes: Vec<u8>,
-    /// Native modules, which need a program of their own.
-    modules: Option<Stage>,
+    /// Native modules, which need a program of their own, and the page that uses them.
+    modules: Option<(Stage, Plan)>,
 }
 
 impl Package {
@@ -125,13 +126,13 @@ impl Package {
         release: bool,
         dir: &Path,
     ) -> Result<PathBuf, String> {
-        let Some(stage) = &self.modules else {
+        let Some((stage, plan)) = &self.modules else {
             return Ok(tool);
         };
         let output = dir.join(self.program());
         providers::link(
             root,
-            stage,
+            (stage, plan),
             (&self.app, self.runner),
             release,
             &tool,
@@ -179,7 +180,7 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         runner,
         keeps,
         bytes,
-        modules,
+        modules: modules.map(|stage| (stage, plan)),
     })
 }
 
@@ -255,14 +256,15 @@ fn publish(
         let ours = |entry: &fs::DirEntry| {
             let name = entry.file_name();
             let file = entry.file_type().is_ok_and(|kind| kind.is_file());
-            file && (name == PACKAGE || name == program)
+            let known = name == PACKAGE || name == program;
+            file && (known || is_library(name.as_encoded_bytes()))
         };
         let entries: Result<Vec<_>, _> = fs::read_dir(dest).and_then(|all| all.collect());
         let entries = entries.map_err(|e| format!("{}: {e}", dest.display()))?;
         let package = || fs::read(dest.join(PACKAGE)).is_ok_and(|bytes| api::is_package(&bytes));
         let other = entries.iter().find(|e| !ours(e));
         // A program or a package without the other beside it is somebody else's.
-        let whole = entries.len() == 2 && package();
+        let whole = package() && entries.iter().any(|e| e.file_name() == program);
         let other = other.or(entries.first().filter(|_| !whole));
         if let Some(other) = other {
             return Err(foreign(&other.path()));
@@ -309,8 +311,16 @@ fn publish(
     })
 }
 
-/// Whether `bytes` is a zip file of one build: `folder` with the package and the program that
-/// has the folder's name.
+/// Whether `file` is the library of a module, which lies beside the program.
+fn is_library(file: &[u8]) -> bool {
+    let name = file.strip_prefix(desktop::PREFIX.as_bytes());
+    let name = name.and_then(|name| name.strip_suffix(b".dll"));
+    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    name.is_some_and(|name| !name.is_empty() && name.iter().all(word))
+}
+
+/// Whether `bytes` is a zip file of one build: `folder` with the package, the program that has
+/// the folder's name and the libraries of its modules.
 fn is_archive(bytes: &[u8], folder: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
@@ -333,10 +343,11 @@ fn is_archive(bytes: &[u8], folder: &str) -> bool {
         Some(entries)
     };
     let mut files = list().unwrap_or_default();
-    files.retain(|(_, file)| !file.is_empty());
+    let one = files.windows(2).all(|pair| pair[0].0 == pair[1].0);
+    files.retain(|(_, file)| !file.is_empty() && !is_library(file));
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
-    matches!(files[..], [(home, package), (beside, program)]
-        if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
+    matches!(files[..], [(home, package), (_, program)]
+        if one && named(home, folder) && package == PACKAGE.as_bytes()
             && program.strip_suffix(b".exe") == Some(home))
 }
 
@@ -609,6 +620,13 @@ mod tests {
         assert_eq!(program(&dest), "new");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 
+        // The library of a module that the next build no longer has.
+        let library = "exact_module_meter.dll";
+        fs::write(dest.join(library), "").unwrap();
+        let next = folder(root.path(), "next", "new");
+        publish(&next, &dest, "Notes.exe", None).unwrap();
+        assert!(!dest.join(library).exists());
+
         // A running program refuses to be written, as one held this way does.
         #[cfg(windows)]
         {
@@ -729,6 +747,11 @@ mod tests {
         assert!(holds_app(&["Été/app.exact", "Été/Été.exe"]));
         assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
         assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
+        let with = |library| ["Été/app.exact", library, "Été/Été.exe"];
+        assert!(holds_app(&with("Été/exact_module_meter.dll")));
+        assert!(!holds_app(&with("Mail/exact_module_meter.dll")));
+        assert!(!holds_app(&with("Été/meter.dll")));
+        assert!(!holds_app(&with("Été/exact_module_meter/other.dll")));
         // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
         assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));
         assert!(named(b"Bob's", "Bob’s") && !named(b"Rob's", "Bob’s"));

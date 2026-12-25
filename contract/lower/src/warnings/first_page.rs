@@ -1,10 +1,12 @@
 //! `lower-first-page-only`: a declared source answers with a list and an optional `next`, the
 //! token that asks for the rows after it. A resource that shows the list, takes no `pages` and
 //! never reads `next` stops at the end of the first page, and nothing on the screen says so.
+//! One warning names every such resource of the app.
 //!
 //! A page of fewer than [`LONG`] rows is quiet. Its limit is mostly the length that was wanted,
 //! as for the five latest. An answer handed on whole, to a component, a function or a `match`,
-//! is quiet too: what takes it may read `next`.
+//! is quiet too: what takes it may read `next`. So is a resource that asks with the `next` of
+//! another, because the app loads the pages itself.
 
 use super::launch::authored;
 use crate::theme::scan::stmts;
@@ -18,8 +20,12 @@ const LONG: u32 = 50;
 
 pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let (file, root) = (checked.file, &checked.expanded.root);
-    let mut said = BTreeSet::new();
-    for of in root.resources.iter().filter(|r| r.pages.is_none()) {
+    let next = |e: &Expr| matches!(e, Expr::Member(_, field, _) if field == "next");
+    let first =
+        |r: &&ResourceDecl| r.pages.is_none() && !r.args.iter().flat_map(Expr::walk).any(next);
+    let (mut said, mut names) = (BTreeSet::new(), Vec::new());
+    let mut span = None;
+    for of in root.resources.iter().filter(first) {
         let Some(rows) = paged(file, of) else {
             continue;
         };
@@ -31,16 +37,21 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             })
         });
         if shown && !on && said.insert(of.span) {
-            let name = authored(&of.name);
-            out.push(LowerError {
-                id: "lower-first-page-only",
-                message: format!(
-                    "`{name}` holds only the first page of `{rows}`, and nothing reads `{name}.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `{name}.next != none`"
-                ),
-                span: of.span,
-            });
+            span.get_or_insert(of.span);
+            names.push(authored(&of.name));
         }
     }
+    let Some(span) = span else {
+        return;
+    };
+    let (one, all) = (names[0], names.join("`, `"));
+    out.push(LowerError {
+        id: "lower-first-page-only",
+        message: format!(
+            "only the first page is loaded of `{all}`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `{one}.next != none`"
+        ),
+        span,
+    });
 }
 
 /// The long list beside an optional `next` in the answer of a declared source.

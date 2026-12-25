@@ -8,6 +8,8 @@ use std::{
 #[allow(dead_code)]
 #[path = "../carrier/server.rs"]
 mod http;
+#[path = "../support/ui.rs"]
+mod ui;
 
 fn invocation_name() -> String {
     let stamp = SystemTime::UNIX_EPOCH
@@ -399,6 +401,78 @@ fn an_impossible_literal_navigation_scroll_is_a_build_diagnostic() {
     contract::compile(&closed.replace(name, r#"navigationScroll="results""#)).unwrap();
     let open = closed.replace(r#""results""#, "e.name");
     contract::compile(&open.replace(name, missing)).unwrap();
+}
+
+#[test]
+#[ignore = "replaces a detail route while its table search has focus on UIKit"]
+fn a_replaced_detail_hands_search_and_scroll_to_the_next_page() -> Result<()> {
+    let app = "navigation-late-scroll-split-duo-lab";
+    let source = root().join("apps/duo-lab/app.contract");
+    for wide in [false, true] {
+        let mut device = if wide {
+            Simulator::pad(app)?
+        } else {
+            Simulator::named(app)?
+        };
+        for development in [true, false] {
+            let options = Options {
+                simulator: true,
+                development,
+                reference: false,
+            };
+            let product = build::build_app_from(options, app, &source)?;
+            device.install(&product)?;
+            // In `measured` UIKit reports the outgoing page before the queued replacement runs.
+            for mode in ["focused", "dismissed", "marked", "quick", "measured"] {
+                let url = "exact3:///safe-areas/split-search/1/cards";
+                let args = ["--url", url, "--segments", mode];
+                let row = super::read_navigation(&mut device, &product, &args)?;
+                eprintln!("wide={wide} development={development} {mode}: {row}");
+                assert_eq!(row["failures"], json!([]), "{row}");
+                let rows = row["geometry"].as_array().ok_or("missing readings")?;
+                assert_eq!(rows.len(), 3, "{row}");
+                assert_ne!(rows[0]["owner"], rows[1]["owner"], "{row}");
+            }
+            touch_segments(&device, &product.identifier)?;
+        }
+        device.delete()?;
+    }
+    Ok(())
+}
+
+fn touch_segments(device: &Simulator, identifier: &str) -> Result<()> {
+    let source = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSegments() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{identifier}")
+    app.launchArguments = ["--url", "exact3:///safe-areas/split-search/1/cards"]
+    app.launch()
+    let keyboard = app.keyboards.firstMatch
+    let field = app.searchFields.firstMatch
+    var text = ""
+    // A tap on a misspelled word selects it, and digits are never misspelled.
+    for digit in ["1", "2", "3", "4", "5"] {{
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.tap()
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+      field.typeText(digit)
+      text += digit
+      app.segmentedControls.buttons["Summary"].tap()
+      XCTAssertTrue(app.buttons["Count"].waitForExistence(timeout: 5))
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Search: \(text)"].exists, text)
+      app.buttons["Count"].tap()
+      XCTAssertTrue(app.staticTexts["Count 1"].waitForExistence(timeout: 5))
+      app.segmentedControls.buttons["List"].tap()
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, text)
+    }}
+  }}
+}}"#
+    );
+    ui::run_xctest(device, "testSegments", &source)
 }
 
 #[test]

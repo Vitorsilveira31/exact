@@ -288,7 +288,7 @@ fn selected_release(
     packages: &[&str],
     providers: LinkedCalls,
 ) -> Result<Release, String> {
-    let app = app.canonicalize().map_err(|e| e.to_string())?;
+    let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];

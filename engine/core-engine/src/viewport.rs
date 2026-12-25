@@ -403,8 +403,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn resize_error(&mut self, error: ActionError) -> Verdict {
         let ActionError::Core(e) = error else {
+            self.explain_measure(error);
             return Verdict::AppRefused;
         };
+        self.explain_measure(ActionError::Core(e));
         if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e {
             self.log.resize_refused = Some(key);
         }

@@ -474,7 +474,7 @@ extension SessionView {
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
       // A text edit or resize can reveal a link behind an ellipsis without
       // changing the link control's own empty frame.
-      if MacInlineRuns.enabled, macosHasHrefs,
+      if MacInlineRuns.enabled, macosHasLinks,
         (view as? SceneTextView)?.label?.runs.hasLinks == true
       {
         focusTopologyChanged = true
@@ -649,7 +649,7 @@ extension SessionView {
     if focusTopologyChanged {
       keyViewLoopDirty = true
       // AppKit moves a focus ring with the frame of its view. An inline link has an empty one.
-      if macosHasHrefs, MacInlineRuns.enabled,
+      if macosHasLinks, MacInlineRuns.enabled,
         let link = macInputWindow(self)?.firstResponder as? SceneLinkTextView, link.bounds.isEmpty
       {
         link.noteFocusRingMaskChanged()

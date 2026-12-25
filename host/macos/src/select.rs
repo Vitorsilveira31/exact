@@ -419,6 +419,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Press)
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
+        links: true => "macosHasLinks" from selection::appkit::links(plan),
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
@@ -656,6 +657,9 @@ pub(crate) fn select_with_modules(
         || s.image_events.any()
         || selection::shared_native_hints(plan)
         || node_has(plan, NodeType::TextInput, PropId::Type)
+        // The minimal engine does not tell the host that a text takes a press.
+        || exact_core_plan::native_tables::listeners(plan, Press)
+            .any(|(_, node)| node.node_type == NodeType::Text as u8)
         // The field's flags tell the host that the page has no value to write.
         || selection::field_without_value(plan);
     // The minimal engine leaves the header in the page. The other one takes it out, so its

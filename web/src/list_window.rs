@@ -806,12 +806,24 @@ impl Selection {
     }
 }
 
-pub(crate) fn recycle_styles(
+/// Whether an element that leaves the window can show another row.
+pub(crate) fn recycles(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.recycle)
+}
+
+/// Write the custom styles and the symbol of the row that a recycled element now shows.
+pub(crate) fn wire_recycling(
     windows: &mut String,
     plan: &Plan,
     census: &crate::census::Census,
+    rows: crate::projection::nodes::LiveRows,
 ) -> Result<(), String> {
-    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+    if !census.list_windows.recycle {
+        return Ok(());
+    }
+    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
+    windows.patch("/*list.artwork*/", artwork)?;
+    if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }
     // A recycled node changes owners even when both rows have a style attribute.

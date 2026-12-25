@@ -12,12 +12,13 @@ pub fn selected(plan: &Plan) -> bool {
 
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
+/// A host that delivers `message` also runs the scripts of a document.
 pub fn documents(
     plan: &Plan,
     app: &Path,
     origin: bool,
     host: &str,
-    interactive: bool,
+    events: &[EventKind],
 ) -> Result<Vec<(usize, String)>, String> {
     let mut docs = Vec::new();
     if !selected(plan) {
@@ -33,11 +34,6 @@ pub fn documents(
     if root.join("delivery.json").is_file() {
         return Err(format!("{host} iframe documents must ship with their plan. Remove delivery.json and distribute a new app bundle when the document changes."));
     }
-    let handlers: &[_] = if interactive {
-        &[Load, Message, Close, Navigate]
-    } else {
-        &[Load]
-    };
     for (index, node) in plan.nodes.iter().enumerate() {
         if node.node_type != NodeType::WebView as u8 {
             continue;
@@ -48,7 +44,7 @@ pub fn documents(
             navigates,
             sandbox,
             src,
-        } = frame(plan, node, handlers, &refuse)?;
+        } = frame(plan, node, events, &refuse)?;
         if navigates && (sandbox != Some("") || messages || closes) {
             return Err(refuse(
                 r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
@@ -57,7 +53,9 @@ pub fn documents(
         match sandbox {
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
-            _ if !interactive => return Err(refuse("requires an explicit empty sandbox")),
+            _ if !events.contains(&Message) => {
+                return Err(refuse("requires an explicit empty sandbox"))
+            }
             _ => {
                 return Err(format!(
                     r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler for a local interactive document."#

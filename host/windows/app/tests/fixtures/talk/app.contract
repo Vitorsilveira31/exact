@@ -1,0 +1,35 @@
+component App:
+  state said = "Nothing"
+  state heard = 0
+  state ends = 0
+  state note = "data:text/html,<script>parent.postMessage('First','*')</script>"
+  action hear(data: string):
+    said = data
+    heard = heard + 1
+  action ended:
+    ends = ends + 1
+  action ask(text: string):
+    postMessage(text, "talk")
+  action replace:
+    note = "data:text/html,<script>addEventListener('message',({data,source})=>source===window||parent.postMessage('Second heard '+data,'*'))</script>"
+    postMessage("one", "note")
+    postMessage("two", "note")
+    postMessage("three", "still")
+  action spoil:
+    note = "https://example.invalid/"
+    postMessage("lost", "note")
+  view:
+    column gap=8:
+      text `Last: ${said}`
+      text `Heard ${heard}`
+      text `Ended ${ends}`
+      button "Greet" press=ask("hello") testId="greet"
+      button "Measure" press=ask("limits") testId="limits"
+      button "Hurry" press=ask("burst") testId="burst"
+      button "Leave" press=ask("leave") testId="leave"
+      button "End" press=ask("end") testId="end"
+      button "Replace" press=replace testId="replace"
+      button "Spoil" press=spoil testId="spoil"
+      iframe src="pages/talk.html" id="talk" sandbox="allow-scripts" message=hear close=ended width=300 aria-label="Talk" testId="talk"
+      iframe src=note id="note" sandbox="allow-scripts" message=hear width=300 height=40 testId="note"
+      iframe src="data:text/html,<p>Still" id="still" sandbox="" width=300 height=40 testId="still"

@@ -165,9 +165,11 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         eligible
     })
 }
-/// Whether the script updates leaves. The pages of a split share the answer.
+/// Whether the script updates leaves. The pages of a split share the answer. A leaf belongs to one
+/// element, so a list that shows other rows in an element redraws them.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !crate::viewport_list::enabled(plan)
+        && !crate::list_window::recycles(plan)
         && crate::bindings::scoped(plan)
         && !row_slots(plan).is_empty()
 }

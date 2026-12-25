@@ -1133,7 +1133,7 @@ pub(crate) fn script(
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;
-        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));

@@ -226,7 +226,7 @@ extension SceneTextView {
     shortened: Bool, height: CGFloat, dark: Bool, in: CGContext) {}
 }
 "#);
-    swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
+    swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }

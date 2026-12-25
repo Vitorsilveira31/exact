@@ -83,7 +83,12 @@ fn record(repository: &Path) -> Release {
     let app = repository.join("apps/shop");
     let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();
     let ios = record(Target::Ios);
-    for target in [Target::Android, Target::Linux, Target::Macos] {
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Macos,
+        Target::Windows,
+    ] {
         assert_eq!(ios.implementations, record(target).implementations);
     }
     ios
@@ -101,9 +106,7 @@ fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
         "<manifest/>",
     );
     assert!(rust(Target::Ios) && rust(Target::Android));
-    assert!(rust(Target::Linux) && rust(Target::Macos));
-    let error = refusal(Target::Windows);
-    assert!(error.contains("needs a windows implementation"), "{error}");
+    assert!(rust(Target::Linux) && rust(Target::Macos) && rust(Target::Windows));
     repository.file("apps/shop/modules/barcode/ios/Barcode.swift", "");
     assert!(!rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
     repository.file("apps/shop/modules/barcode/macos/Barcode.swift", "");
@@ -111,20 +114,22 @@ fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
     repository.file("apps/shop/modules/barcode/android/Barcode.kt", "");
     assert!(!rust(Target::Android) && rust(Target::Linux));
     repository.file("apps/shop/modules/barcode/linux/lib.rs", "");
-    assert!(!rust(Target::Linux));
+    assert!(!rust(Target::Linux) && rust(Target::Windows));
+    repository.file("apps/shop/modules/barcode/windows/lib.rs", "");
+    assert!(!rust(Target::Windows));
     // Without the entry, the folder is the author's own.
     fs::remove_file(app.join("modules/barcode/rust/lib.rs")).unwrap();
-    for target in [Target::Ios, Target::Android, Target::Linux, Target::Macos] {
+    for (target, own) in [
+        (Target::Ios, "ios/"),
+        (Target::Android, "android/"),
+        (Target::Linux, "linux/lib.rs"),
+        (Target::Macos, "macos/"),
+        (Target::Windows, "windows/lib.rs"),
+    ] {
         assert!(!rust(target));
-        let folder = target.as_str();
-        fs::remove_dir_all(app.join("modules/barcode").join(folder)).unwrap();
+        fs::remove_dir_all(app.join("modules/barcode").join(target.as_str())).unwrap();
         let error = refusal(target);
-        let own = if target == Target::Linux {
-            "lib.rs"
-        } else {
-            ""
-        };
-        let expected = format!("modules/barcode/{folder}/{own} or modules/barcode/rust/lib.rs");
+        let expected = format!("modules/barcode/{own} or modules/barcode/rust/lib.rs");
         assert!(error.contains(&expected), "{error}");
     }
 }

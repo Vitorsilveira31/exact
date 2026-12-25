@@ -5,7 +5,7 @@ pub use exact_core_plan::native_tables::{
 };
 use exact_core_plan::BindingKey;
 use exact_core_plan::{literal_value, presentation, ComponentCache, Mounts};
-use exact_plan::{NodesRow, Plan, Value};
+use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
 pub fn single_list_reorder(plan: &Plan) -> bool {
@@ -18,10 +18,21 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
         })
 }
 
+/// Whether text can be a link, by its address or by its role and press.
+pub fn links(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| is_link(plan, &node))
+}
+
 pub fn titled_links(plan: &Plan) -> bool {
-    plan.nodes
-        .iter()
-        .any(|n| has_prop(plan, &n, PropId::Href) && has_prop(plan, &n, PropId::Title))
+    (plan.nodes.iter()).any(|node| is_link(plan, &node) && has_prop(plan, &node, PropId::Title))
+}
+
+fn is_link(plan: &Plan, node: &NodesRow) -> bool {
+    has_prop(plan, node, PropId::Href)
+        || node.node_type == NodeType::Text as u8
+            && exact_core_plan::handles(plan, node, EventKind::Press)
+            && crate::admit::last_prop(plan, node, PropId::AccessibilityRole)
+                .is_some_and(|role| super::names_role(plan, role.expr, &["link"]))
 }
 
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {

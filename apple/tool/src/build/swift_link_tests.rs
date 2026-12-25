@@ -1099,6 +1099,13 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     assert!(clean.has_root("AppDelegate"));
     assert!(clean.image_roots().is_empty());
 
+    let selection = "T _$s4Demo17syncListSelectionyyF\nT _$s4Demo12SelectionPanCMa\n";
+    let found = parse(selection).matching(&[super::SELECTION_GESTURE]);
+    assert!(
+        found.len() == 1 && found[0].contains("SelectionPan"),
+        "{found:?}"
+    );
+
     let zero_mod = parse("0000000000000120 D _$s04EchoA11SceneSlider11AppDelegateCN\n");
     assert!(!zero_mod.has_root("SceneSlider"));
     assert!(zero_mod.has_root("AppDelegate"));

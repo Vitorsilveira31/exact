@@ -1,6 +1,7 @@
 //! The local document reader qualification trial (LLP 1231.000 D20).
 use super::{backend::Surface, Action};
 use exact_core_engine::CoreEngine;
+use exact_plan::EventKind;
 use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Overlay, Widget};
 use std::{
@@ -37,7 +38,8 @@ impl crate::Http for Documents {
 
 impl Documents {
     pub fn read(plan: &exact_plan::Plan, root: &std::path::Path) -> Result<Self, String> {
-        let files = exact_core_link::reader::documents(plan, root, false, "Linux", false)?;
+        let files =
+            exact_core_link::reader::documents(plan, root, false, "Linux", &[EventKind::Load])?;
         Self::checked(
             files
                 .into_iter()

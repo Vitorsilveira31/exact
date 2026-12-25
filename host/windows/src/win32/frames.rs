@@ -3,7 +3,7 @@
 //! WebView2 answers on the window's thread, through its message loop. A call to
 //! it can deliver other messages, so nothing here stays borrowed across one.
 use super::{forms::cut, Display, Message, Port, Sender, Targets};
-use crate::frames::{Measured, Shown, Web};
+use crate::frames::{Heard, Measured, Shown, Web};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -30,6 +30,16 @@ const PLACED: u32 = WM_APP + 51;
 const MISSING: &str = "This part needs the Microsoft Edge WebView2 Runtime. Install it from https://developer.microsoft.com/microsoft-edge/webview2, then open this app again.";
 const UNAVAILABLE: &str = "This document is unavailable.";
 
+/// What a document can say to the app: texts of so many bytes, and so many in a second.
+const LONGEST: usize = 4096;
+const EACH_SECOND: u32 = 64;
+/// How many posts wait for documents that are loading.
+const WAITING: usize = 64;
+
+/// The content security policy does not cover WebRTC. This runs first in each frame of a document.
+const NO_CALLS: PCWSTR =
+    w!("delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection");
+
 /// The width that the document has and the height that it needs, in pixels. A scroll bar
 /// would take a part of that width.
 const MEASURE: &str = r#"(() => {
@@ -42,17 +52,25 @@ const MEASURE: &str = r#"(() => {
   return [innerWidth, Math.max(1, Math.ceil(height))].map(n => n * devicePixelRatio);
 })()"#;
 
-/// Tell the window where the frame just shown has its web views.
+/// What the engine's thread left for the window.
+#[derive(Default)]
+pub(crate) struct Pending {
+    shown: Arc<[Shown]>,
+    posts: Vec<(u64, String)>,
+}
+
+/// Tell the window where the frame just shown has its web views, and what the app posted.
 pub(super) fn publish<C: crate::Sources>(
     handle: usize,
     display: &mut Display<C>,
 ) -> std::result::Result<(), String> {
-    let shown = display.frames();
+    let (shown, posts) = (display.frames(), display.posts());
     let mut slot = display.view.targets.frames.lock().unwrap();
-    if *slot == shown {
+    if slot.shown == shown && posts.is_empty() {
         return Ok(());
     }
-    *slot = shown;
+    slot.shown = shown;
+    slot.posts.extend(posts);
     unsafe { PostMessageW(Some(HWND(handle as _)), PLACED, WPARAM(0), LPARAM(0)) }
         .map_err(|e| e.to_string())
 }
@@ -93,6 +111,8 @@ struct Engine {
     targets: Targets,
     runtime: RefCell<Runtime>,
     open: RefCell<Vec<Rc<Open>>>,
+    /// Posts to documents that cannot hear yet.
+    posts: RefCell<Vec<(u64, String)>>,
     placing: Cell<bool>,
     again: Cell<bool>,
 }
@@ -102,6 +122,15 @@ enum Runtime {
     Starting,
     Ready(ICoreWebView2Environment),
     Missing,
+}
+
+/// Whether a document and the app hear each other.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Talk {
+    #[default]
+    Opens,
+    Hears,
+    Ended,
 }
 
 /// One `iframe`. The window says why when no web view covers it.
@@ -119,6 +148,10 @@ struct Open {
     sent: Cell<Option<u64>>,
     navigation: Cell<Option<u64>>,
     loaded: Cell<bool>,
+    /// The number of the document in the web view, and how far it is.
+    talk: Cell<(u64, Talk)>,
+    /// How many messages came in the second that began then.
+    came: Cell<Option<(Instant, u32)>>,
     font: Cell<HFONT>,
 }
 
@@ -130,6 +163,7 @@ impl Frames {
             targets,
             runtime: RefCell::new(Runtime::Unasked),
             open: RefCell::default(),
+            posts: RefCell::default(),
             placing: Cell::default(),
             again: Cell::default(),
         }))
@@ -178,7 +212,11 @@ impl Engine {
     }
 
     unsafe fn arrange(self: &Rc<Self>, parent: HWND) {
-        let shown = self.targets.frames.lock().unwrap().clone();
+        let (shown, posts) = {
+            let mut slot = self.targets.frames.lock().unwrap();
+            (slot.shown.clone(), std::mem::take(&mut slot.posts))
+        };
+        self.posts.borrow_mut().extend(posts);
         let last = self.open.borrow().clone();
         let mut placed = Vec::new();
         for next in shown.iter() {
@@ -198,6 +236,31 @@ impl Engine {
         for (open, next) in placed {
             open.check(open.place(next.clone()));
         }
+        self.answer();
+    }
+
+    /// Give each document that hears the app what the app posted to it.
+    unsafe fn answer(&self) {
+        let open = self.open.borrow().clone();
+        let mut later = Vec::new();
+        for (document, text) in self.posts.take() {
+            // The page has replaced the others.
+            let shows = |open: &&Rc<Open>| open.shown.borrow().document == document;
+            let Some(open) = open.iter().find(shows) else {
+                continue;
+            };
+            match open.talk.get() {
+                (here, Talk::Hears) if here == document => open.post(&text),
+                (here, Talk::Ended) if here == document => (),
+                _ if later.len() < WAITING => later.push((document, text)),
+                _ => (),
+            }
+        }
+        self.posts.borrow_mut().splice(0..0, later);
+    }
+
+    fn tell(&self, heard: Heard) {
+        let _ = self.tx.try_send(self.targets.heard(heard));
     }
 
     /// Start WebView2, or make the web view of `open` once it has started.
@@ -297,6 +360,8 @@ impl Open {
             sent: Cell::default(),
             navigation: Cell::default(),
             loaded: Cell::default(),
+            talk: Cell::default(),
+            came: Cell::default(),
             font: Cell::default(),
         }))
     }
@@ -348,21 +413,29 @@ impl Open {
     /// Show the document that the page asks for now.
     unsafe fn load(self: &Rc<Self>) -> Result<()> {
         self.loaded.set(false);
-        let Shown { html, document, .. } = self.shown.borrow().clone();
-        let Some(html) = html else {
-            return self.say(UNAVAILABLE);
-        };
+        let shown = self.shown.borrow().clone();
+        if shown.html.is_none() {
+            self.say(UNAVAILABLE)?;
+        }
         let Some((controller, view)) = self.view() else {
-            return self.engine.upgrade().map_or(Ok(()), |e| e.start(self));
+            let start = self.engine.upgrade().filter(|_| shown.html.is_some());
+            return start.map_or(Ok(()), |e| e.start(self));
         };
         if self.sent.get().is_some() {
             return Ok(());
         }
-        SetWindowTextW(self.window, None)?;
-        self.sent.set(Some(document));
+        let settings = view.Settings()?;
+        settings.SetIsScriptEnabled(shown.scripts)?;
+        settings.SetIsWebMessageEnabled(shown.scripts)?;
+        if shown.html.is_some() {
+            SetWindowTextW(self.window, None)?;
+            controller.SetIsVisible(true)?;
+        }
+        self.sent.set(Some(shown.document));
         self.navigation.set(None);
-        let visible = controller.SetIsVisible(true);
-        let sent = visible.and_then(|()| view.NavigateToString(&HSTRING::from(&*html)));
+        // An empty document ends the scripts of the last one.
+        let html = HSTRING::from(shown.html.as_deref().unwrap_or_default());
+        let sent = view.NavigateToString(&html);
         if sent.is_err() {
             self.sent.set(None);
         }
@@ -373,14 +446,67 @@ impl Open {
     unsafe fn arrived(self: &Rc<Self>, whole: bool) -> Result<()> {
         let sent = self.sent.take();
         let shown = self.shown.borrow().clone();
-        if sent != Some(shown.document) || shown.html.is_none() {
+        if sent != Some(shown.document) {
             return self.load();
+        }
+        if shown.html.is_none() {
+            return Ok(());
         }
         if !whole {
             return self.say(UNAVAILABLE);
         }
         self.loaded.set(true);
         self.measure(Instant::now())
+    }
+
+    unsafe fn post(&self, text: &str) {
+        let json = serde_json::Value::from(text).to_string();
+        if let Some((_, view)) = self.view() {
+            // It fails when the browser has ended.
+            let _ = view.PostWebMessageAsJson(&HSTRING::from(json));
+        }
+    }
+
+    /// Take what the document's page sent. Its scripts can send anything.
+    unsafe fn hear(&self, json: &str) {
+        let Some(engine) = self.engine.upgrade() else {
+            return;
+        };
+        let document = self.shown.borrow().document;
+        let (here, talk) = self.talk.get();
+        if here != document || talk == Talk::Ended {
+            return;
+        }
+        if json.parse() == Ok(document) {
+            self.talk.set((document, Talk::Hears));
+            return engine.answer();
+        }
+        let now = Instant::now();
+        let second = |(since, _): &(Instant, u32)| now - *since < Duration::from_secs(1);
+        let (since, came) = self.came.get().filter(second).unwrap_or((now, 0));
+        // JSON writes a byte with at most six letters.
+        if talk != Talk::Hears || came == EACH_SECOND || json.len() > 6 * LONGEST + 32 {
+            return;
+        }
+        match serde_json::from_str::<(u64, String)>(json) {
+            Ok((number, text)) if number == document && text.len() <= LONGEST => {
+                self.came.set(Some((since, came + 1)));
+                engine.tell(Heard::Said(document, text))
+            }
+            _ => (),
+        }
+    }
+
+    /// The document that the page asks for closed its window, or its process ended.
+    fn end(&self) {
+        let Shown {
+            document, scripts, ..
+        } = *self.shown.borrow();
+        let ended = (document, Talk::Ended);
+        let first = self.talk.replace(ended) != ended;
+        if let Some(engine) = self.engine.upgrade().filter(|_| first && scripts) {
+            engine.tell(Heard::Closed(document));
+        }
     }
 
     /// Say something in place of the document.
@@ -412,12 +538,23 @@ impl Open {
                 return Err(e);
             }
         };
-        self.view.replace(Some((controller, view)));
+        self.view.replace(Some((controller, view.clone())));
         self.fit()?;
-        self.load()
+        // No document loads before the script is in place.
+        self.sent.set(Some(0));
+        let open = Rc::downgrade(self);
+        let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+            move |result, _| {
+                if let Some(open) = open.upgrade() {
+                    open.check(result.and_then(|()| open.arrived(true)));
+                }
+                Ok(())
+            },
+        ));
+        view.AddScriptToExecuteOnDocumentCreated(NO_CALLS, &ready)
     }
 
-    /// An empty `sandbox`: the document runs no script, and leads nowhere else.
+    /// The `sandbox` of an app's document: it leads nowhere else, and asks a person nothing.
     unsafe fn restrict(
         self: &Rc<Self>,
         controller: &ICoreWebView2Controller,
@@ -427,8 +564,7 @@ impl Open {
         let inspect = web.is_some_and(|web| web.inspect);
         let view = controller.CoreWebView2()?;
         let settings = view.Settings()?.cast::<ICoreWebView2Settings3>()?;
-        settings.SetIsScriptEnabled(false)?;
-        settings.SetIsWebMessageEnabled(false)?;
+        settings.SetAreDefaultScriptDialogsEnabled(false)?;
         settings.SetAreHostObjectsAllowed(false)?;
         settings.SetIsStatusBarEnabled(false)?;
         settings.SetIsZoomControlEnabled(false)?;
@@ -457,10 +593,62 @@ impl Open {
             args.SetCancel(true)
         }));
         view.add_NavigationStarting(&leaves, &mut token)?;
+        let open = Rc::downgrade(self);
+        let comes = ContentLoadingEventHandler::create(Box::new(move |_, args| {
+            let (Some(open), Some(args)) = (open.upgrade(), args) else {
+                return Ok(());
+            };
+            let mut number = 0;
+            args.NavigationId(&mut number)?;
+            let sent = open.sent.get();
+            if let Some(document) = sent.filter(|_| open.navigation.get() == Some(number)) {
+                open.talk.set((document, Talk::Opens));
+                open.came.set(None);
+            }
+            Ok(())
+        }));
+        view.add_ContentLoading(&comes, &mut token)?;
         let opens = NewWindowRequestedEventHandler::create(Box::new(|_, args| {
             args.map_or(Ok(()), |a| a.SetHandled(true))
         }));
         view.add_NewWindowRequested(&opens, &mut token)?;
+        let asks = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            args.map_or(Ok(()), |a| a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY))
+        }));
+        view.add_PermissionRequested(&asks, &mut token)?;
+        // A document cannot keep the page from replacing it.
+        let leaves = ScriptDialogOpeningEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = Default::default();
+            args.Kind(&mut kind)?;
+            match kind {
+                COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => args.Accept(),
+                _ => Ok(()),
+            }
+        }));
+        view.add_ScriptDialogOpening(&leaves, &mut token)?;
+        let open = Rc::downgrade(self);
+        let says = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let (Some(open), Some(args)) = (open.upgrade(), args) else {
+                return Ok(());
+            };
+            let mut json = PWSTR::null();
+            args.WebMessageAsJson(&mut json)?;
+            open.hear(&take_pwstr(json));
+            Ok(())
+        }));
+        view.add_WebMessageReceived(&says, &mut token)?;
+        let open = Rc::downgrade(self);
+        let closes = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            // The last document can still close its window after the page has replaced it.
+            let here = |open: &Rc<Open>| open.talk.get().0 == open.shown.borrow().document;
+            open.upgrade()
+                .filter(here)
+                .iter()
+                .for_each(|open| open.end());
+            Ok(())
+        }));
+        view.add_WindowCloseRequested(&closes, &mut token)?;
         let saves = DownloadStartingEventHandler::create(Box::new(|_, args| {
             args.map_or(Ok(()), |a| a.SetCancel(true))
         }));
@@ -496,6 +684,7 @@ impl Open {
             if whole.contains(&kind) {
                 open.sent.set(None);
                 open.loaded.set(false);
+                open.end();
                 open.say(UNAVAILABLE)?;
             }
             Ok(())
@@ -545,7 +734,7 @@ impl Open {
                     width: now.width,
                     inside: (width as f32, height),
                 };
-                let _ = engine.tx.try_send(engine.targets.measured(measured));
+                engine.tell(Heard::Measured(measured));
             }
             Ok(())
         }));

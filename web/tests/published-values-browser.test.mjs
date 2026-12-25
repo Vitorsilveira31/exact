@@ -791,3 +791,95 @@ ${has('state', `        button "Add" press=add
     await heading(page, 'home');
   });
 }
+
+for (const [what, name, indented, before, after] of [
+  ['a page', 'changing-symbol', view => view, '', ''],
+  ['a route', 'changing-symbol-route', view => view.replaceAll('\n', '\n  '), `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+`, `
+      else:
+        text "Other"`],
+]) published(`a press changes a symbol and its name on ${what}`, name, `${before}component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:${after && '\n      if top(nav).name == "home":'}${indented(`
+      button "Toggle" press=toggle
+      image (on ? "symbol:more" : "symbol:add") alt=(on ? "More" : "Add") testId="symbol"`)}${after}
+`, '/',
+  async page => {
+    const drawn = () => page.getByTestId('symbol').innerHTML();
+    const first = await drawn();
+    await press(page, 'Toggle');
+    await page.getByRole('img', {name: 'More', exact: true}).waitFor();
+    expect(await drawn()).not.toBe(first);
+    await press(page, 'Toggle');
+    await page.getByRole('img', {name: 'Add', exact: true}).waitFor();
+    expect(await drawn()).toBe(first);
+  });
+
+published('a loop over fixed values takes a press in each row', 'fixed-loop', `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      for name in ["First", "Second"] key=name:
+        row:
+          button name press=add
+          text \`\${count}\` testId="row"
+`, '/',
+  async page => {
+    await press(page, 'Second');
+    expect(await rows(page)).toEqual(['1', '1']);
+    await press(page, 'First');
+    expect(await rows(page)).toEqual(['2', '2']);
+  });
+
+const iconList = (indent, extra) => `
+list virtualized=true height=360 estimated-item-height=36 testId="list":
+  for i in range(200) key=i:
+    row height=36:
+      text \`\${i}\` testId="number"${extra}
+      image "symbol:add" alt="" testId="icon"`.replaceAll('\n', `\n${' '.repeat(indent)}`);
+// Row 105 appears in an element that showed another row.
+const scrolled = async page => {
+  // A route shows its heading before its list has rows.
+  await page.getByTestId('number').first().waitFor();
+  await page.getByTestId('list').evaluate(node => { node.scrollTop = 3600; });
+  await page.getByTestId('number').filter({hasText: /^105$/}).waitFor();
+  const empty = nodes => nodes.filter(node => !node.childElementCount).length;
+  expect(await page.getByTestId('icon').count()).toBeGreaterThan(5);
+  expect(await page.getByTestId('icon').evaluateAll(empty)).toBe(0);
+};
+published('a virtualized list shows a text that its rows share, and keeps their icons',
+  'shared-row-text', `component App:
+  state word = "a"
+  action next:
+    word = word + "b"
+  view:
+    column:${iconList(6, '\n      text word testId="word"')}
+      button "Next" press=next
+`, '/',
+  async page => {
+    const words = async () => [...new Set(await page.getByTestId('word').allTextContents())];
+    expect(await words()).toEqual(['a']);
+    await press(page, 'Next');
+    expect(await words()).toEqual(['ab']);
+    await scrolled(page);
+    expect(await words()).toEqual(['ab']);
+    await press(page, 'Next');
+    expect(await words()).toEqual(['abb']);
+  });
+
+// The first page has a list too, but only the second page has symbols.
+published('a list keeps its icons on a route that a link opens', 'later-icons', `${requested.replace(' render=request', '')}${sections('', iconList(8, ''))
+    .replace('        h1 "Home"', `        h1 "Home"${iconList(8, '').replace(/\n[^\n]*image[^\n]*/, '').replaceAll(/testId="\w+"/g, '')}`)}`, '/',
+  async page => {
+    await page.getByRole('link', {name: 'Second'}).click();
+    await heading(page, 'Second');
+    await scrolled(page);
+  });

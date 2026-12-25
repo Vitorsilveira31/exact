@@ -35,7 +35,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, Plan};
+use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
@@ -227,7 +227,13 @@ fn describe_inner(
     payload: Option<Payload>,
 ) -> Result<App, String> {
     if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(plan, root, payload.is_some(), "Linux", false)?;
+        exact_core_link::reader::documents(
+            plan,
+            root,
+            payload.is_some(),
+            "Linux",
+            &[EventKind::Load],
+        )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
         );

@@ -76,7 +76,7 @@ follow-end = ["display/follow-end"]
 # Any number of fields in an app's window (LLP 1271.002).
 forms = ["fields", "shell", "directwrite", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
-web = ["forms", "semantics", "display/pages", "dep:webview2-com"]
+web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
 # The page as assistive technology reads it (LLP 1271.006).
 semantics = [
     "shell",

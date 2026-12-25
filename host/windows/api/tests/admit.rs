@@ -216,10 +216,10 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
     assert!(data.unwrap().is_empty());
     for (body, reason) in [
-        (r#""terms.html""#, "explicit empty sandbox"),
+        (r#""terms.html""#, "needs sandbox=\"\""),
         (
             r#""terms.html" sandbox="allow-scripts""#,
-            "explicit empty sandbox",
+            "with a message handler",
         ),
         (r#""https://example.com" sandbox="""#, "a local HTML file"),
         (r#""../terms.html" sandbox="""#, "a local HTML file"),
@@ -244,6 +244,39 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
         found[0].message.contains("a window with a frame"),
         "{found:?}"
     );
+}
+
+#[test]
+fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
+    let page = |frame: &str| {
+        let source = format!("component App:\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    postMessage(data, \"page\")\n  view:\n    iframe \"data:text/html,A\" id=\"page\" {frame}\n");
+        contract::compile(&source).unwrap()
+    };
+    let packed = |frame: &str| {
+        let plan = page(frame);
+        assert_eq!(
+            admit(&plan, &App::default()).unwrap(),
+            Runner::Web,
+            "{frame}"
+        );
+        Art::collect(Path::new(env!("CARGO_MANIFEST_DIR")), &plan)
+            .map_err(|all| all[0].message.clone())
+    };
+    packed(r#"sandbox="allow-scripts" message=hear close=hear("closed")"#).unwrap();
+    for (frame, reason) in [
+        (r#"sandbox="" message=hear"#, "with a message handler"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" message=hear"#,
+            "with a message handler",
+        ),
+        (
+            r#"sandbox="allow-scripts" message=hear navigate=hear("gone")"#,
+            "`navigate=`",
+        ),
+    ] {
+        let found = packed(frame).unwrap_err();
+        assert!(found.contains(reason), "{frame}: {found}");
+    }
 }
 
 #[test]

@@ -117,7 +117,7 @@ struct MacInlineRuns: Hashable {
       attrs[.font] = run.font
       if run.spacing != 0 { attrs[.kern] = CGFloat(run.spacing) }
       attrs[.foregroundColor] = (dark ? run.dark : run.light).map(packedNSColor) ?? fallback
-      if macosHasHrefs, let link = run.link { attrs[Self.linkKey] = link }
+      if macosHasLinks, let link = run.link { attrs[Self.linkKey] = link }
       if let pill = macPillRun(run.pill, run.font) { attrs[MacPillRun.key] = pill }
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length

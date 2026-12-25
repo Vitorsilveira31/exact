@@ -186,6 +186,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
+    /// Report that the current document has ended its messages.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_closed(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            self.companion_event(target.node, exact_plan::EventKind::Close, None)?;
+        }
+        Ok(())
+    }
+
     /// A shown document can still be delivering events while its replacement is pending.
     #[cfg(any(exact_native, feature = "document-reader"))]
     pub fn webview_source_matches(&self, session: u64, target: Target, source: &str) -> bool {
