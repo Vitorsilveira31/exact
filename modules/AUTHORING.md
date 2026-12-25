@@ -909,7 +909,8 @@ A dependency’s build script can generate code from the files of its crate.
 Keep what it reads or links there, because an update does not notice a
 change to a file elsewhere. The build refuses one that the script names in
 `rerun-if-changed`, even if it does not exist yet, and cannot see one that
-the script does not name. The provider compiles only inside the app, where
+the script does not name. It also refuses a file that it reaches through a
+link in your project. The provider compiles only inside the app, where
 `super::api` exists. Put logic that you want to test with `cargo test` in a
 crate of its own.
 

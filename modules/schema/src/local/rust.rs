@@ -18,7 +18,8 @@ pub fn selected(schema: &ModuleSchema, target: Target) -> bool {
 
 /// Every file that decides what the provider under `root` compiles to: its folder, each crate
 /// that it reaches by `path`, Cargo's configuration and the toolchain file. `Cargo.lock` pins the
-/// other crates. The list also has each folder where any new file would join them.
+/// other crates. The list also has the links among them and each folder where any new file would
+/// join them.
 pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
     if !root.join(ENTRY).try_exists().map_err(|e| e.to_string())? {
@@ -326,14 +327,14 @@ fn generated(path: &Path, name: &str, _: u8) -> bool {
         || (name == "target" && path.with_file_name("Cargo.toml").exists())
 }
 
-/// Add the files and broken links under `dir` but those that `skip` leaves out, and each folder
-/// where it would take a new file whatever its name is.
+/// Add the files and links under `dir` but those that `skip` leaves out, and each folder where it
+/// would take a new file whatever its name is.
 fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Result<(), String> {
     if depth >= 64 {
         return Err(format!("{} is too deep", dir.display()));
     }
     // A walk that leaves out files by their names leaves out hidden ones.
-    if !skip(&dir.join(".new"), ".new", depth) {
+    if dir.is_symlink() || !skip(&dir.join(".new"), ".new", depth) {
         files.insert(dir.to_owned());
     }
     for entry in dir

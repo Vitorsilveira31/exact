@@ -1799,7 +1799,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
-  [903, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [912, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]

@@ -179,14 +179,23 @@ fn a_release_covers_what_a_build_script_can_read() {
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
     }
-    // The first two files are equal, and the last two do not exist.
+    // Each link moves between two equal files, two equal folders or two names of nothing.
+    repository.file("crates/words/one/a", "");
+    repository.file("crates/words/two/a", "");
     #[cfg(unix)]
-    for file in [".words", "Cargo.lock", "one", "two"] {
+    for (from, to) in [
+        ("reader/link", ".words"),
+        ("reader/link", "Cargo.lock"),
+        ("reader/link", "one"),
+        ("reader/link", "two"),
+        ("words/link", "one"),
+        ("words/link", "two"),
+    ] {
         let before = record(&repository.0);
-        let link = reader.join("link");
+        let link = repository.0.join("crates").join(from);
         let _ = fs::remove_file(&link);
-        std::os::unix::fs::symlink(file, link).unwrap();
-        assert_ne!(before, record(&repository.0), "{file}");
+        std::os::unix::fs::symlink(to, link).unwrap();
+        assert_ne!(before, record(&repository.0), "{from} {to}");
     }
     // Any new file counts in the folders of this crate, and only there.
     let reader = reader.canonicalize().unwrap();

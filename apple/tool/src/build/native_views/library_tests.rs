@@ -555,10 +555,41 @@ fn a_dependency_generates_code_from_its_own_files() {
     for folder in ["list", "."] {
         build(folder).unwrap();
     }
-    for outside in ["../shared", "../absent.txt"] {
+    std::os::unix::fs::symlink("list/a.txt", app.join("words/link")).unwrap();
+    std::os::unix::fs::symlink("words", app.join("alias")).unwrap();
+    for outside in ["../shared", "../absent.txt", "link", "../alias/list/a.txt"] {
         let error = build(outside).unwrap_err();
         let expected = format!("{outside}, which the release does not cover");
         assert!(error.contains(&expected), "{error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_follows_only_another_name_of_the_app_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let home = dir.join("app");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("a.txt"), "").unwrap();
+    for (link, to) in [
+        ("same", "app"),
+        ("above", "."),
+        ("into", "app/a.txt"),
+        ("app/up", ".."),
+        ("app/b.txt", "a.txt"),
+    ] {
+        std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
+    }
+    for (path, refused) in [
+        ("app/a.txt", false),
+        ("same/a.txt", false),
+        ("above/app/absent.txt", false),
+        ("into", true),
+        ("app/up/app/a.txt", true),
+        ("app/b.txt", true),
+    ] {
+        assert_eq!(linked(&dir.join(path), &home), refused, "{path}");
     }
 }
 
