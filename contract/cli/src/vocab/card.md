@@ -34,11 +34,11 @@ formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
-includes: s.includes(x) -> bool  (text or list)
+includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
-length: s.length -> number  (text or list)
+length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
 params: params(router, name) -> string[]
@@ -47,6 +47,7 @@ performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
+scrollMetrics: scrollMetrics(id) -> ScrollMetrics?
 slice: s.slice(start, end?) -> text|list
 select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
@@ -74,7 +75,7 @@ dialog | closedby | cancel close
 
 ## rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers can take an `InputEvent` after text.
+- Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
 component App:
@@ -90,14 +91,14 @@ component App:
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
+- A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
+- `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
-Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
+Bind Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -125,7 +126,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
+Or open with `showModal(id)`. Cancel needs no `press`.
 ```contract
 state n = 1
 action remove:
@@ -136,7 +137,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+`every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -146,12 +147,12 @@ action step:
 text(`${now}`)
 ```
 ### keeping a value
-Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
 ### colour
-Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
+Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
 ```contract
 main:
   text("Total", color="-exact-secondary-label")
@@ -190,7 +191,7 @@ action log:
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
 ```
 ### a test, and verify
-Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
 ```contract-test
 test "a pick stays":
   tap "pick"

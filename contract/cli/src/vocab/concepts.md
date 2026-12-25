@@ -40,7 +40,8 @@ component App
   where it is, and `inline` (`"start"`, `"center"`, `"end"`, default `"nearest"`) places it
   across a horizontal strip: ``scrollIntoView(`icon-${i}`, block="nearest", inline="start")``.
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
-  `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
+  `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
+  can take it as a prop. A chat opens at its newest row with
   `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
@@ -1053,6 +1054,10 @@ CSS specifies once the box size is known. Conic stops take percentages or angles
 Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
+
+On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
+percentage stops. Conic and repeating layers and px stops need the web. Android takes one
+linear gradient with percentage stops.
 
 ```contract
 component Hatch

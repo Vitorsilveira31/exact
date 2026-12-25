@@ -288,6 +288,14 @@ fn seeded_source_selects_visuals_independently() {
     ] {
         check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
     }
+    for image in [
+        "radial-gradient(#fff, #000)",
+        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+    ] {
+        let body = format!("view background-image=\"{image}\"");
+        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
+        assert!(refusal.contains("one linear gradient"), "{refusal}");
+    }
 }
 
 #[test]

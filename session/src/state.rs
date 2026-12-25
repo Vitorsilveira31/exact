@@ -535,8 +535,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     .map_or_else(Answer::Verdict, Answer::TestPointerMount));
             }
             Op::TestViewMount { node, event } => {
-                let mount = self.engine.read_engine().view_mount(node, &event);
-                return Ok(Answer::TestViewMount(mount));
+                return Ok(Answer::TestViewMount(self.require_test().and_then(|()| {
+                    self.engine.read_engine().view_mount(node, &event)
+                })));
             }
             Op::TestDismissBrowser => Answer::Verdict(self.dismiss_browser()),
             Op::TestFailures => return Ok(Answer::TestFailures(self.test_failures())),

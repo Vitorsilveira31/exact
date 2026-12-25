@@ -413,6 +413,7 @@ answer events "message" with [at 99 {}]
 fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
+fail call "op" as error "closed" times 1
 defer send saved
 release send saved
 defer fetch "/a" method GET
@@ -518,10 +519,19 @@ tap "id" mediasession "play"
                 | Step::ReleaseSend { .. }
                 | Step::DeferFetch { .. }
                 | Step::ReleaseFetch { .. }
+                | Step::Emit { .. }
+                | Step::ReleaseEmit { .. }
+                | Step::FailCall { .. }
         ) {
-            assert!(["send saved", "fetch \"/a\" method GET"]
-                .iter()
-                .any(|words| finding.message.contains(words)));
+            assert!([
+                "send saved",
+                "fetch \"/a\" method GET",
+                "emit \"id\" done with 1",
+                "release emit first",
+                "fail call",
+            ]
+            .iter()
+            .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(
@@ -909,17 +919,20 @@ fn check_accepts_a_test_file_beside_its_app() {
 }
 
 #[test]
-fn host_checks_and_the_browser_name_a_coded_call_they_cannot_deliver() {
+fn host_checks_and_the_browser_refuse_a_failed_call() {
     let suite = br#"test "payment"
   fail call "pay" as error "card_declined" times 1
+  fail call "refund" as unavailable times 1
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
     for host in ["ios", "android", "macos", "linux", "windows", "web"] {
         let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
-        let refusal = &out.findings[0];
-        assert_eq!(refusal.range.as_ref().unwrap().line, 2);
-        for expected in [host, "fail call", "as error", "exact test"] {
-            assert!(refusal.message.contains(expected), "{out:?}");
+        assert_eq!(out.findings.len(), 2, "{out:?}");
+        for (line, refusal) in (2..).zip(&out.findings) {
+            assert_eq!(refusal.range.as_ref().unwrap().line, line);
+            for expected in [host, "fail call", "exact test"] {
+                assert!(refusal.message.contains(expected), "{out:?}");
+            }
         }
     }
     let (out, _) = run("exact test web", files);

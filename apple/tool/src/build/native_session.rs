@@ -352,6 +352,7 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(hooks.alerts, "swift/AlertUpdate");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }

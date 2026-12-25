@@ -70,12 +70,16 @@ impl Parser<'_> {
                 ),
             );
         };
-        if !(1..=64).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_graphic()) {
+        let valid = |code: &str| {
+            (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_graphic())
+        };
+        if !valid(code) {
             let mut why = String::from(
                 "An error code takes 1 to 64 printable ASCII characters without spaces.",
             );
-            if code.contains(' ') {
-                why.push_str(&format!(" Try {:?}.", code.replace(' ', "_")));
+            let joined = code.replace(' ', "_");
+            if valid(&joined) {
+                why.push_str(&format!(" Try {joined:?}."));
             }
             return self.err("syntax-expected-step", why);
         }

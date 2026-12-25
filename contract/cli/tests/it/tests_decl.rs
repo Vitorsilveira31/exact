@@ -1109,6 +1109,10 @@ fn call_error_codes_round_trip_and_match_the_engine_bounds() {
         why.contains("clipboard_busy") && why.contains("space"),
         "{why}"
     );
+    for code in ["carte refusée", "a\tb c", &"x ".repeat(33)] {
+        let why = parse(code).unwrap_err().to_string();
+        assert!(why.contains("1 to 64") && !why.contains("Try"), "{why}");
+    }
     let why = contract::tests("test \"fault\"\n  fail call \"pay\" as error times 1\n")
         .unwrap_err()
         .to_string();

@@ -1,9 +1,8 @@
-use crate::hybrid_fixture::zip;
+use crate::hybrid_fixture::{elf, zip};
 use crate::native_views::{
     sdk_tests::{class_file, resource_app, run},
     stage_android_native_views,
 };
-use crate::tests::elf;
 use sha2::Digest;
 use std::fs;
 use std::path::Path;

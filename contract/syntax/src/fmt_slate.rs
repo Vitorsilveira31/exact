@@ -628,12 +628,14 @@ fn rewrite_block_head_text(head: &str) -> String {
 // A route named `answer` or `request` goes straight to its quoted path.
 // A test step has a source kind or HTTP method before the first quote.
 fn is_json_step(code: &str) -> bool {
-    let Some((prefix, rest)) = code.split_once('"') else {
+    let Some((prefix, _)) = code.split_once('"') else {
         return false;
     };
     let mut words = prefix.split_ascii_whitespace();
-    if words.clone().next_back() == Some("emit") {
-        return rest.contains(" with ");
+    if matches!(prefix.trim_end(), "emit" | "defer emit") {
+        return scan_raw(code)
+            .iter()
+            .any(|t| t.kind == RawKind::Ident && t.text(code) == "with");
     }
     matches!(words.next(), Some("answer" | "request"))
         && words
@@ -1263,6 +1265,12 @@ fn is_opaque_word_line(raw: &[RawToken], i: usize, src: &str) -> bool {
                 && next(n + 1).is_some_and(|m| raw[m].text(src) == "="))
     }) {
         return false;
+    }
+    // An expression's continuation line can start with a value of the same name.
+    if matches!(raw[head].text(src), "emit" | "defer" | "release") {
+        return next(head + 1).is_some_and(|n| {
+            raw[n].kind == RawKind::Str || matches!(raw[n].text(src), "emit" | "fetch" | "send")
+        });
     }
     matches!(
         raw[head].text(src),

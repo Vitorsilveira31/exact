@@ -314,6 +314,8 @@ impl Selected {
         }
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.background_layers =
+            resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
@@ -921,6 +923,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, plan.development);
     args
 }
 
@@ -949,6 +952,7 @@ fn ios_dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
+        (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
@@ -1054,6 +1058,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
@@ -1253,6 +1258,7 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
+        (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),

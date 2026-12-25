@@ -102,7 +102,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll,
+                        | QuerySelectorAll | ScrollMetrics,
                     ) => geometry = true,
                     _ => {}
                 },
@@ -450,6 +450,7 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
+pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
 
 pub fn mac_popover_side(plan: &Plan) -> bool {

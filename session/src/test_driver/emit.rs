@@ -115,9 +115,13 @@ impl Held {
                 let Answer::TestViewMount(mount) = call(client, op)? else {
                     return Err(format!("could not read the mount of {target:?}"));
                 };
+                let generation = match mount {
+                    Ok(generation) => generation,
+                    Err(why) => return Ok(Some(why)),
+                };
                 let sent = ViewEvent {
                     node,
-                    generation: mount?,
+                    generation,
                     event: event.clone(),
                     payload: payload.clone(),
                 };

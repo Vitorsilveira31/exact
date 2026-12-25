@@ -996,6 +996,13 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
 }
 
 #[test]
+fn a_route_named_like_a_test_step_gets_its_colon() {
+    let route = "routes nav\n  emit \"/a with b\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let canonical = format_canonical(route).unwrap();
+    assert!(canonical.contains("emit \"/a with b\":\n"), "{canonical}");
+}
+
+#[test]
 fn platform_attribute_keeps_its_full_name() {
     let source = "component App\n  view\n    exact-map apple.mapType=\"satellite\"\n";
     let duplicate = source.replace("satellite\"", "satellite\" apple.mapType=\"standard\"");

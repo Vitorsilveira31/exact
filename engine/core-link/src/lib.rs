@@ -879,10 +879,9 @@ fn style_entries<const EMIT: bool>(
                 }
                 Declaration::Clear => "Clear".into(),
                 Declaration::Gradient(None) => "Gradient(None)".into(),
-                Declaration::Gradient(Some(g)) => format!(
-                    "Gradient(Some(exact_core_plan::paint::LinearFill {{axis: {:?}, corner: {}, ramps: [Box::new({:?}),Box::new({:?})]}}.into()))",
-                    g.axis, g.corner, g.ramps[0],g.ramps[1]
-                ),
+                Declaration::Gradient(Some(g)) => {
+                    format!("Gradient(Some({}.into()))", style::paint_values::emit_gradient(&g))
+                }
                 Declaration::Shadows(s) => format!(
                     "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()

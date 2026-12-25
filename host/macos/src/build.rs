@@ -365,6 +365,7 @@ fn write_host_headers(
         (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
         (plan.interest, "EXACT_INTEREST"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),

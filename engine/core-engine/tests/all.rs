@@ -1,4 +1,5 @@
 mod audit_p2p3_regressions;
+mod background_layers;
 mod contract;
 mod covered_and_live_time_parity;
 mod declarative_scene_1209;

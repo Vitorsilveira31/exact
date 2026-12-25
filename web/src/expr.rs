@@ -1061,6 +1061,15 @@ fn lower_ops(
                         false,
                     ))
                 }
+                Opcode::Call if id == Stdlib::ScrollMetrics as u32 => {
+                    let target = pop(&mut stack)?.js;
+                    let js = format!("scrollMetrics({target},typeof k==='undefined'?null:k)");
+                    let option = true;
+                    Some(Entry {
+                        option,
+                        ..entry(js, false)
+                    })
+                }
                 Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
                     let target = pop(&mut stack)?;
                     let measure = id == Stdlib::Measure as u32;

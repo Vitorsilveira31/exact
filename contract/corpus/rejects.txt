@@ -1887,6 +1887,13 @@ component A
 ---
 == type-geometry-outside-action
 component A:
+  derive over = scrollMetrics("feed") == none
+  view:
+    scroll id="feed" height=80:
+      text over ? "short" : "long"
+---
+== type-geometry-outside-action
+component A:
   derive hits = elementsFromPoint(10, 10)
   view:
     text hits.length.toString()
@@ -4976,3 +4983,10 @@ component Wrap(on: bool):
       else:
         children
         children
+---
+== lower-hit-slop
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"

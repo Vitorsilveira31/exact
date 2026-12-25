@@ -129,6 +129,8 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
                         | Step::ReleaseSend { .. }
                         | Step::DeferFetch { .. }
                         | Step::ReleaseFetch { .. }
+                        | Step::Emit { .. }
+                        | Step::ReleaseEmit { .. }
                 ) {
                     why.push_str(". Run this case with `exact test` without a host.");
                 }

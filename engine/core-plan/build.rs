@@ -33,6 +33,18 @@ fn opens_any_plan() -> bool {
     )
 }
 
+// A tool checks and links plans for every host. A device archive reads radial and
+// layered backgrounds only when its app paints one (LLP 1066).
+fn gradient_layers() -> bool {
+    let set = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let device = matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "android")
+    ) || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        || (set("HOST_APPKIT") && set("CORE_PRODUCT"));
+    set("BACKGROUND_LAYERS") || !device
+}
+
 macro_rules! admission {
     (
         lowered { $($prop:ident => $rule:expr,)* }
@@ -291,6 +303,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
+    println!("cargo:rustc-check-cfg=cfg(gradient_layers)");
+    if gradient_layers() {
+        println!("cargo:rustc-cfg=gradient_layers");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");

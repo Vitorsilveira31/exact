@@ -294,7 +294,7 @@ fn shared_inputs<'a>(
                     return None;
                 }
                 let is_number = || {
-                    let scope = scope.get_or_init(|| all.component_scope(c, types));
+                    let scope = scope.get_or_init(|| all.component_scope(c, types).for_probe());
                     contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
                 };
                 let number_props = read.as_ref().is_some_and(|read| {
@@ -394,6 +394,15 @@ fn style_bucket(value: &Expr) -> u64 {
     hash.finish()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StyleCheck<'a> {
+    attr: &'a str,
+    written: bool,
+    rows: &'static [exact_kernel_style::StyleId],
+    shorthand: bool,
+    site: Option<Span>,
+}
+
 fn expanded_style_refusals<'a>(
     file: &'a contract_syntax::File,
     types: &contract_types::Types,
@@ -430,7 +439,9 @@ fn expanded_style_refusals<'a>(
     crate::theme::bind_axes(&mut cx, file);
     let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
     let root = &expanded.root;
-    let scope = types.component_scope(root, &types.components[0]);
+    let scope = types
+        .component_scope(root, &types.components[0])
+        .for_probe();
     // Use one representative name per typed declaration. A view binder or
     // another component's declaration can have the same written name.
     let has_lifted = crate::components_frames::has_lifted(expanded);
@@ -459,8 +470,8 @@ fn expanded_style_refusals<'a>(
         let (first, first_ty) = first_names.entry(span).or_insert((name, ty));
         (*first_ty == ty).then_some(first.as_str())
     };
-    let mut leaves = HashSet::new();
-    let mut expressions: HashMap<(Span, &str, u64), Vec<Expr>> = HashMap::new();
+    let mut leaves = HashMap::new();
+    let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -484,39 +495,49 @@ fn expanded_style_refusals<'a>(
                 Expr::Ident(id, _) => Some(StyleLeaf::Ident(lifted(id).unwrap_or(id))),
                 _ => None,
             };
-            if let Some(leaf) = leaf {
-                if !leaves.insert((a.span, attr, leaf)) {
-                    continue;
+            let key = StyleCheck {
+                attr,
+                written: a.written,
+                rows,
+                shorthand,
+                site: (!types.shapes.site_independent(&a.value)).then_some(a.span),
+            };
+            let check = || {
+                #[cfg(test)]
+                {
+                    work.style_checks += 1;
                 }
+                if shorthand {
+                    return crate::values::scheme_colour(a, rows).is_err();
+                }
+                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
+                    .unwrap_or(contract_types::Ty::Unknown);
+                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
+                    .is_err()
+            };
+            // An invalid value keeps every component that uses it inline for diagnostics.
+            let fails = if let Some(leaf) = leaf {
+                *leaves.entry((key, leaf)).or_insert_with(check)
             } else {
                 let mut value = a.value.clone();
                 value.visit_spans(&mut |span| *span = Span::default());
                 if has_lifted {
                     normalize_lifted_idents(&mut value, &mut lifted);
                 }
-                let seen = expressions
-                    .entry((a.span, attr, style_bucket(&value)))
-                    .or_default();
+                let seen = expressions.entry((key, style_bucket(&value))).or_default();
                 #[cfg(test)]
                 {
                     work.style_probes += seen.len();
                 }
-                if seen.contains(&value) {
-                    continue;
+                let cached = seen
+                    .iter()
+                    .find(|(other, _)| *other == value)
+                    .map(|(_, fails)| *fails);
+                let fails = cached.unwrap_or_else(check);
+                if cached.is_none() {
+                    seen.push((value, fails));
                 }
-                seen.push(value);
-            }
-            #[cfg(test)]
-            {
-                work.style_checks += 1;
-            }
-            let fails = if shorthand {
-                crate::values::scheme_colour(a, rows).is_err()
-            } else {
-                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
-                    .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
-                    .is_err()
+                fails
             };
             if fails {
                 refused.insert(name);
@@ -838,6 +859,7 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
+        &mut false,
         work,
     )
 }
@@ -870,6 +892,8 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
+/// With `apart`, the components that draw `children` at more than one place expand. Without it,
+/// admission sets `apart` when only that can give the page's types.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -877,6 +901,7 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
+    apart: &mut bool,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -964,6 +989,8 @@ pub(crate) fn prepare_with_expanded_tier(
         })
     };
     let placed_vars = crate::var_tokens::placed(file);
+    let repeats = crate::components_frames::draw_children_twice(&file.components);
+    let expands = |name: &str| *apart && repeats.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -1001,7 +1028,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if placed_vars.contains(c.name.as_str()) {
+        let candidate = if expands(&c.name) {
+            Err("repeated-children")
+        } else if placed_vars.contains(c.name.as_str()) {
             Err("scoped-property")
         } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
@@ -1136,7 +1165,7 @@ pub(crate) fn prepare_with_expanded_tier(
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
         // A child copied into a shared wrapper also loses the caller's ancestors.
-        copied.retain(|name| !placed_vars.contains(name));
+        copied.retain(|name| !placed_vars.contains(name) && !expands(name));
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1381,6 +1410,8 @@ pub(crate) fn prepare_with_expanded_tier(
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }
+            // A kept call holds its `children` once, however many places draw them.
+            *apart = !*apart && !repeats.is_empty();
             return None;
         };
         return Some(Prepared {

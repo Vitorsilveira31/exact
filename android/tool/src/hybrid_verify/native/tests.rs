@@ -1,5 +1,5 @@
 use super::{check, check_stage};
-use crate::tests::elf;
+use crate::hybrid_fixture::elf;
 use sha2::Digest;
 use std::collections::BTreeMap;
 

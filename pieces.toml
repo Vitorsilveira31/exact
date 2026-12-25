@@ -631,6 +631,10 @@ grow = [
   [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
   [1, "Read an asset again when the build that held its published copy is gone"],
   [83, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
+  [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
+  [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
+  [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
+  [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
 ]
 
 [[piece]]
@@ -1999,11 +2003,13 @@ grow = [
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
+  [92, "An iOS switch takes the taps in the 44 points around it."],
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
+  [108, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
   [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
   [7, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [24, "A local module's Metal shaders are compiled into the app's default library."],
@@ -2017,6 +2023,9 @@ grow = [
   [18, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
+  [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
   [-338, "Keep the part of the Rust build that iOS and Android share in the module schema."],
 ]
 
@@ -2120,6 +2129,7 @@ grow = [
   [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
   [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [349, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
+  [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
 ]
 
 [[piece]]
@@ -3093,6 +3103,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
+  [155, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
@@ -3105,6 +3116,8 @@ grow = [
   [5, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
   [268, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
+  [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
 ]
 
 [[piece]]
@@ -3431,7 +3444,7 @@ grow = [
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
-  [1, "The check of an app's own Android library reads the list of the NDK's libraries, which the check of prebuilt packages had for itself."],
+  [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
@@ -4260,6 +4273,7 @@ grow = [
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
   [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
   [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
+  [8, "Split the layout seam's output and tree code into modules. A source file holds at most 1,500 lines, and layout_seam.rs has 1,489 while several layout changes are being written."],
 ]
 
 [[piece]]
@@ -4905,7 +4919,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1233
+ceiling = 1234
 
 [[piece]]
 path = "host/windows/app"
@@ -5523,6 +5537,7 @@ grow = [
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -6031,6 +6046,7 @@ grow = [
   [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
   [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [5, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
   [29, "People can reach a link inside a paragraph with Tab, see the ring around its words and open it with Return."],
   [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
   [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],

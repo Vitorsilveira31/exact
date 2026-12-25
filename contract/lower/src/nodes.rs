@@ -960,11 +960,13 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|a| a.name.starts_with("-exact-hit-slop"))
             {
-                return err(
-                    "lower-hit-slop",
-                    format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
+                let name = &a.name;
+                let message = if matches!(tag.as_str(), "input" | "textarea" | "select") {
+                    format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+                } else {
+                    format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+                };
+                return err("lower-hit-slop", message, a.span);
             }
         }
         crate::attrs::check_owner_clearance(expanded)?;

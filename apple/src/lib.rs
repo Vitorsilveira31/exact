@@ -53,6 +53,9 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+#[doc(hidden)]
+pub use settings::store as root_settings;
 mod snapshot;
 #[cfg(all(
     target_vendor = "apple",

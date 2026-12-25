@@ -1076,6 +1076,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GroupedRowSeparator
                         | ListStyle
                         | KeyboardDismissMode
+                        | ScrollDocument
                         | EstimatedItemHeight
                         | Virtualized
                         | ListRows

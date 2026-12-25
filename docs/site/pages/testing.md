@@ -199,7 +199,8 @@ recognizer and accessible name.
 ### Send an event from a view
 
 Some events follow no gesture. A handwriting pad reports each stroke, and
-its recognizer answers later. Use `emit` to send such an event as the view.
+its recognizer answers later. Use `emit` to send such an event as the view,
+with no value or one. An event that declares several values cannot be sent.
 It needs no `views.test.json`.
 
 ```text
@@ -739,7 +740,7 @@ cargo run --locked -p contract -- verify path/to/app.contract
 
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
-In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact test` does not check properties.
+In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

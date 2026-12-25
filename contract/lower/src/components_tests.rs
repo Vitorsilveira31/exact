@@ -221,6 +221,9 @@ fn admission_indexes_distinct_style_values() {
     let work = admission_work(1, 64, 1);
     assert_eq!(work.style_checks, 128);
     assert!(work.style_probes <= 64, "{work:?}");
+    let repeated = admission_work(16, 64, 1);
+    assert_eq!(repeated.style_checks, work.style_checks);
+    assert!(repeated.style_probes <= 16 * 64, "{repeated:?}");
 }
 
 #[test]
@@ -1054,6 +1057,7 @@ component Chip
         true,
         true,
         None,
+        &mut false,
         &mut work,
     );
     assert_eq!(prepared.unwrap().defs.len(), 1);
@@ -1311,6 +1315,31 @@ component Frame:
         );
         let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
         assert_eq!(plan.component_uses.len(), shared, "{word}");
+    }
+}
+
+#[test]
+fn repeated_styles_share_the_verdict_across_components() {
+    for (style, valid) in [("margin-top=(gap + 1)", true), ("widows=gap", false)] {
+        let source = format!(
+            r#"component App
+  view
+    column
+      Tag(gap=0)
+      Tag(gap=0)
+      Badge(gap=0)
+      Badge(gap=0)
+component Tag(gap: number)
+  view
+    text "Tag" {style}
+component Badge(gap: number)
+  view
+    text "Badge" {style}
+"#
+        );
+        let (names, work) = kept(&contract_syntax::parse(&source).unwrap());
+        assert_eq!(names.len(), if valid { 2 } else { 0 }, "{style}");
+        assert_eq!(work.style_checks, 1, "{style}");
     }
 }
 

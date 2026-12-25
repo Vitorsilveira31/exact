@@ -801,6 +801,11 @@ fn text(
     Ok(Some((out, fallbacks)))
 }
 
+/// Whether `e` reads a custom property that an element declares. Its value is known where the row is placed.
+pub(crate) fn reads_property(e: &Expr) -> bool {
+    scoped::reference(e, |name| !host_property(name)).is_some()
+}
+
 /// Whether `name` (after its `--`) is a custom property the host sets.
 pub(crate) fn host_property(name: &str) -> bool {
     use exact_kernel_style::style::env;

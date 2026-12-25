@@ -330,6 +330,17 @@ pub(crate) fn has_children_slot(c: &Component) -> bool {
     Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. }))
 }
 
+/// The components that draw their `children` at more than one place. One that draws a named
+/// slot is never shared ([`framed_candidate`]).
+pub(crate) fn draw_children_twice(components: &[Component]) -> BTreeSet<&str> {
+    let repeats = |c: &&Component| {
+        let mut drawn = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
+        drawn.nth(1).is_some()
+    };
+    let names = components.iter().filter(repeats).map(|c| c.name.as_str());
+    names.collect()
+}
+
 /// Collect all `Node::Use` target component names referenced directly inside `c`'s view.
 pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     let mut out = Vec::new();

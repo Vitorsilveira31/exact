@@ -53,13 +53,15 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    /// The class of a pressable row and of a label in an app without appearance styles.
+    pub(super) fn plain_control(&self) -> &'static str {
+        swift(self.switch_control, "SwitchHolder", "SceneControlBase")
+    }
+
     pub(super) fn emit_press_activation(&self, out: &mut String) {
         return_if!(!self.press_detail);
-        let control = swift(
-            self.appearance,
-            "extension SceneControl",
-            "final class PressControl: SceneControlBase",
-        );
+        let press = format!("final class PressControl: {}", self.plain_control());
+        let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
             Some(control),
             self.button.then_some("extension SceneButton"),

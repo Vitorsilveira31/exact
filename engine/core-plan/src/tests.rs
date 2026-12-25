@@ -732,6 +732,7 @@ component App:
         }
         if apple {
             assert!(expected.insert("prop.atomFaces".into()));
+            assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
