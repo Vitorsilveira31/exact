@@ -4814,6 +4814,7 @@ grow = [
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
 ]
 
 [[piece]]
