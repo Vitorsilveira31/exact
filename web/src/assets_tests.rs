@@ -573,6 +573,27 @@ fn a_page_that_is_emitted_twice_encodes_each_font_once() {
 }
 
 #[test]
+fn an_image_that_becomes_an_icon_is_checked_as_one() {
+    let picture = r#"    image "assets/picture.png" alt="Picture" width=16 height=16
+    Label(large=true)"#;
+    let (temp, mut request) = with_fonts(&EXCLUDED.replace("    Label(large=true)", picture));
+    // The start of a PNG gives its size, so a page can show it. Its pixels are missing.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0\x1f\xf3\xffa";
+    fs::write(request.app.join("assets/picture.png"), png).unwrap();
+    let mut session = crate::DevSession::default();
+    request.out = temp.path().join("first");
+    let first = crate::build_dev(&request, &mut session);
+    assert_eq!(first.exit_code, 0, "{:?}", first.findings);
+    let manifest =
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"icons":[{"src":"assets/picture.png"}]}"#;
+    fs::write(request.app.join("app.json"), manifest).unwrap();
+    request.out = temp.path().join("second");
+    let second = crate::build_dev(&request, &mut session);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot be decoded");
+    assert!(second.findings.iter().any(refused), "{:?}", second.findings);
+}
+
+#[test]
 fn an_edit_leaves_the_fonts_that_it_did_not_change_unread() {
     let (temp, mut request) = with_fonts(EXCLUDED);
     let mut session = crate::DevSession::default();

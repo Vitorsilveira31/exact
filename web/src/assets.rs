@@ -65,6 +65,8 @@ pub(crate) struct Fingerprint {
     woff2_digest: Option<String>,
     pub published_path: String,
     pub dims: Option<Option<(u32, u32)>>,
+    /// The file was an icon of the app when it was read.
+    icon: bool,
     emitted: Option<Emitted>,
 }
 
@@ -1048,6 +1050,13 @@ pub(crate) fn collect(
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
+    let icons: BTreeSet<_> = manifest
+        .and_then(|m| m["icons"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|icon| local_asset(icon["src"].as_str()?))
+        .map(|(name, _)| name)
+        .collect();
     // The fingerprint and the bytes of a file, unless the site already has it.
     let mut read = |result: &mut Collected, name: &str, required: bool| {
         if result.fingerprints.contains_key(name) {
@@ -1085,13 +1094,15 @@ pub(crate) fn collect(
             format!("Cannot read local asset {name}: {error}; restore its readable bytes")
         };
         let stamp = Stamp::read(&path, true).map_err(refused)?;
-        let font = fonts.contains(name);
+        let (font, icon) = (fonts.contains(name), icons.contains(name));
         let prior = installed
             .and_then(|assets| assets.get(name))
             .filter(|asset| asset.woff2_digest.is_some() == font);
         if let Some(previous) = prior.filter(|asset| {
             let kept = || asset.emitted.as_ref().is_some_and(|e| e.path.exists());
-            asset.stamp == stamp && asset.dims.is_some() && (!emit || kept())
+            // The icons are decoded only after a read, so an image that becomes one is read again.
+            let checked = asset.icon || !icon;
+            asset.stamp == stamp && asset.dims.is_some() && checked && (!emit || kept())
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
             return Ok(None);
@@ -1114,6 +1125,7 @@ pub(crate) fn collect(
             digest,
             woff2_digest: None,
             dims: Some(crate::img_dims::decode(&bytes)),
+            icon,
             emitted,
         };
         Ok(Some((file, bytes)))
