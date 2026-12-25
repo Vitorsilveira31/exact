@@ -70,7 +70,6 @@ serde_json = { version = "1.0", features = ["raw_value"] }
 # Decodes the icons of `app.json` before a host packages them.
 png = "0.18"
 regex = "1"
-glob = "0.3"
 # npm version ranges of a web provider's `implements`.
 semver = "1"
 oxc_allocator = { workspace = true, optional = true }

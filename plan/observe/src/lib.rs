@@ -124,6 +124,12 @@ pub fn save(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     (text.len() <= PERSIST_LIMIT).then_some(text)
 }
 
+/// What a host logs when [`save`] refuses the value of the state `name`.
+pub fn not_saved(name: &str) -> String {
+    let limit = PERSIST_LIMIT / 1024;
+    format!("Exact did not save {name}. The next start reads the last saved value. Keep its JSON within {limit} KiB.")
+}
+
 /// The value in kept text: `None` when any part of it no longer fits `ty`.
 pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     if text.len() > PERSIST_LIMIT {

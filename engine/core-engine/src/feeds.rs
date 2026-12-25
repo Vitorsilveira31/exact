@@ -48,17 +48,24 @@ impl Reading {
         let Some(hearing) = session.hearing(target, body) else {
             return Ok(None);
         };
-        if matches!(hearing, Hearing::Unchanged | Hearing::Superseded) {
+        let unseen = match hearing {
+            Hearing::Unchanged | Hearing::Superseded => true,
+            // A failure that may pass is news, whatever was written since.
+            Hearing::Stale => body.is_some() || !passing(reply),
+            _ => false,
+        };
+        if unseen {
             pass_over(session, cap, now())?;
-            if hearing == Hearing::Unchanged {
-                session.heard(target, Heard::Answer(None, false));
+            if hearing != Hearing::Superseded {
+                let answer = body.map(|_| Heard::Answer(None, false));
+                session.heard(target, answer.unwrap_or(Heard::Stop));
             }
             return Err(Verdict::Accepted);
         }
         Ok(Some(Self {
             target,
             body: body.map(Into::into),
-            quiet: hearing == Hearing::Quiet,
+            quiet: hearing != Hearing::Open,
             passing: passing(reply),
             changed: false,
         }))

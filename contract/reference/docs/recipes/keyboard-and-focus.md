@@ -1,8 +1,9 @@
 # Recipe: the keyboard and focus
 
 On iOS, Return and the number pad's **Done** button run the field's `submit` action.
-The field keeps focus by default. To dismiss the keyboard, call `blur()` in that
-action, as in the [number field](number-field.md) recipe.
+The field keeps focus by default. To dismiss the keyboard, for example to show the
+results of a search, call `blur()` in that action, as in the
+[number field](number-field.md) recipe.
 
 Here Return adds a guest and leaves the field ready for another name. The **Done**
 button in the header dismisses the keyboard.

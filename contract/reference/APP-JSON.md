@@ -250,7 +250,8 @@ To send phone state to the watch, name it in `"watch": {…, "sync": {"state": [
 Declare each name as a root `persist` state of one type in both entries. The phone writes it and
 the watch reads it. watchOS delivers the latest value, also after the watch app was closed. Until
 the first save on the phone, the watch shows its own initial value. The states together hold at
-most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
+most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same. An app
+with a [collection](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot send state.
 
 An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).
 `exact check ios` refuses the pair. Remove one of them from `app.json`. A `watch` entry without

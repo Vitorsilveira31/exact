@@ -1233,6 +1233,15 @@ impl WorkspaceTable {
 }
 
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+fn may_hide(p: &Plan, id: NodesId) -> bool {
+    node_bindings(p, &p.node(id)).any(|b| {
+        let mut hides = false;
+        b.is_style(exact_schema::StyleId::Display)
+            && (!crate::code::closed_words(p, &b, |word| hides |= word == "none") || hides)
+    })
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn workspace_table(
     p: &Plan,
     table: NodesId,
@@ -1343,7 +1352,15 @@ pub fn workspace_table(
         if buttons(th, false)? > 1 {
             return Err((th, "give a sortable th a single button"));
         }
-        actions += buttons(td, true)?;
+        let selects = buttons(td, true)?;
+        if may_hide(p, th) && !may_hide(p, td) {
+            return Err((td, "give the td the `display` of its th"));
+        }
+        // AppKit takes the rows of the page from the buttons that show.
+        if let Some(&id) = [th, td].iter().find(|&&id| selects > 0 && may_hide(p, id)) {
+            return Err((id, "keep the column with the selection button displayed"));
+        }
+        actions += selects;
     }
     if actions != 1 {
         return Err((row, "put one selection button in a body cell"));

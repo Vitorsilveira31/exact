@@ -60,8 +60,8 @@ pub(crate) struct Modules {
     pub(crate) grants: String,
     /// Plan module row for each imported operation, keyed by its local source name.
     ops: BTreeMap<String, usize>,
-    /// The standard clipboard adapter selected by a reachable, granted host command.
-    clipboard: Option<String>,
+    /// An action can reach `copyText`, and the app has its grant.
+    pub(crate) copies: bool,
     needs_activation: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
@@ -101,6 +101,7 @@ impl Modules {
         if crate::admission::auth::declared(plan) {
             check_account_providers(plan, map, app, manifest, copy_text)?;
         }
+        census.modules.copies = copy_text;
         if plan.modules.is_empty()
             && plan.views.is_empty()
             && plan.module_events.is_empty()
@@ -108,26 +109,25 @@ impl Modules {
                 .nodes
                 .iter()
                 .any(|n| n.node_type == NodeType::NativeView as u8)
-            && !copy_text
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
             && !plan.handlers.iter().any(|h| h.event == EventKind::Drop)
         {
             return Ok(());
         }
-        let modules = Self::read(
+        let mut modules = Self::read(
             manifest,
             plan,
             map,
             app,
             assets,
-            copy_text,
             resolve,
             census.app_bundle.as_mut(),
         )
         .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
         )))?;
+        modules.copies = copy_text;
         plan.facts.modules = modules.clone();
         census.modules = modules;
         Ok(())
@@ -139,7 +139,6 @@ impl Modules {
         map: &contract::SourceMap,
         app: &Path,
         assets: &mut BTreeMap<String, Vec<u8>>,
-        copy_text: bool,
         resolve: &mut ResolveInput,
         app_bundle: Option<&mut exact_js_ts_build::AppBundleCache>,
     ) -> Result<Self, Refused> {
@@ -161,7 +160,7 @@ impl Modules {
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
-        let mut packages = plan.package_extensions();
+        let packages = plan.package_extensions();
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -194,14 +193,6 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
-        let clipboard = copy_text.then(|| {
-            let ext = packages
-                .iter()
-                .find_map(|(&ext, &pkg)| (pkg == CLIPBOARD).then_some(ext))
-                .unwrap_or(CLIPBOARD);
-            packages.insert(ext, CLIPBOARD);
-            ext.to_owned()
-        });
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -429,7 +420,6 @@ impl Modules {
             loaders,
             configs,
             grants,
-            clipboard,
             views,
             ..modules
         })
@@ -520,7 +510,7 @@ impl Modules {
     }
 
     pub(crate) fn has_command(&self, name: &str) -> bool {
-        self.has_operation(name) || (name == "copyText" && self.clipboard.is_some())
+        self.has_operation(name)
     }
 
     pub(crate) fn command(
@@ -529,14 +519,7 @@ impl Modules {
         name: &str,
         args: &[String],
     ) -> Result<Option<String>, String> {
-        match (name, &self.clipboard, args) {
-            ("copyText", Some(ext), [text]) => Ok(Some(format!(
-                "{},\"writeText\",[{{text:{text}}}]",
-                quote(ext)
-            ))),
-            ("copyText", Some(_), _) => Err("copyText needs one text argument".into()),
-            _ => self.call(plan, name, args),
-        }
+        self.call(plan, name, args)
     }
 
     pub(crate) fn call(
@@ -766,9 +749,9 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args),()=>{});}"
+        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
     } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args),()=>{});}"
+        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
     };
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\

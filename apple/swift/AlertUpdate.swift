@@ -18,7 +18,8 @@ extension DialogHost {
     _ id: UInt32, _ alert: UIAlertController, from old: [String], to shape: [String],
     in s: Snapshot
   ) -> Bool {
-    if shape.starts(with: old) {
+    // Behind the host's own Cancel an action would be out of order, or a second cancel.
+    if shape.starts(with: old), alert.actions.count == old.count {
       for part in alertActions(id)[old.count...] where !add(part, to: alert, in: s) { return false }
       actionShapes[id] = shape
     } else if alert.textFields?.isEmpty != false {

@@ -155,7 +155,7 @@ where
 
     pub(crate) fn focusable_mount(&self, id: SlotId) -> Option<u32> {
         let reader = self.session.as_ref()?.reader();
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return None;
         }
         self.visible_mount(id)
@@ -175,7 +175,7 @@ where
                         .string(StringProperty::Id)
                         .is_some_and(|id| id == name.as_str())
                         && self.dialog_target(&row.properties, true)
-                        && !self.view.slot_inert(&reader, row.id)
+                        && !self.slot_inert(&reader, row.id)
                         && self.visible_mount(row.id).is_some()
                 });
             let Some(dialog) = dialog else {
@@ -269,7 +269,7 @@ where
             let menu = match target {
                 Some(name) => {
                     let root = self.surface(&reader, id).target(name)?;
-                    if self.view.slot_inert(&reader, root.id) {
+                    if self.slot_inert(&reader, root.id) {
                         return Some(Verdict::Dropped);
                     }
                     Some((root.id, root.mount_generation))
@@ -319,7 +319,7 @@ where
         if !matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Button, _))
-        ) || self.view.slot_inert(&reader, root.id)
+        ) || self.slot_inert(&reader, root.id)
         {
             return (!has_press).then_some(Verdict::CommitRefused);
         }

@@ -233,10 +233,10 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    // The compiler declares TapEvent only for a handler that takes a position.
-    let probe = r#"component G(tap: action(TapEvent)):
+    // The compiler declares TapEvent and PanEvent only for a handler that takes one.
+    let probe = r#"component G(tap: action(TapEvent), pan: action(number, number, PanEvent)):
   view:
-    column gesture="tap(taps=2)" dblclick=tap
+    column gesture="tap(taps=2); pan" dblclick=tap panrelease=pan
 "#;
     let shapes = contract_syntax::parse(probe)
         .ok()
@@ -701,7 +701,7 @@ fn command_text(name: &str) -> String {
         "requestFullscreen" => ". On the web, call `requestFullscreen(id)` from a press. Bind `fullscreenchange` on that element to receive a boolean on entry and exit.",
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
-        "setLocale" => ". On iOS, macOS and live standalone web pages, `setLocale(\"de\")` selects German for `t`, and the app opens in German from then on. A web page keeps the choice when local storage is available. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
+        "setLocale" => ". In native apps and live standalone web pages, `setLocale(\"de\")` selects German for `t`. A native app that can save `persist` state opens in German from then on, and a web page does when local storage is available. Use `setLocale(\"\")` to follow the browser or system language again",
         "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's close does under `host.macos.window.keepRunning` or `host.windows.window.keepRunning`, or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click, the status item's own press or a second start on Windows shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. Where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app), the Mac refuses it in the journal and the check for Windows refuses the app. iOS, Linux, Android and the web refuse it in the journal (LLP 1133.025 D4, LLP 1271.005 D6 and D7)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),

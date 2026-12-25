@@ -312,3 +312,71 @@ fn seeded_a_dialog_shows_the_field_it_focuses() {
     let shown = display.host.presented().unwrap();
     assert_eq!(shown.scrollers[0].offset, 270.);
 }
+
+#[test]
+fn seeded_a_dialog_keeps_its_choices_and_menu_items_when_its_page_locks() {
+    let source = r##"component App:
+  state locked = false
+  state size = "s"
+  action lock:
+    locked = true
+  action pick(v: string):
+    size = v
+  view:
+    column inert=locked:
+      button commandfor="draft" command="show-modal" testId="open":
+        text "Open"
+      dialog id="draft" aria-label="Draft":
+        button press=lock testId="lock":
+          text "Lock"
+        select value=size change=pick aria-label="Size" testId="size":
+          option "Small" value="s"
+          option "Large" value="l"
+          option "Huge" value="h" inert=true
+        button -exact-menu="file" commandfor="draft" command="close" testId="done":
+          text "Done"
+"##;
+    let mut display = open(source);
+    click(&mut display, "open");
+    click(&mut display, "lock");
+    let select = display.host.find("size").unwrap();
+    let choices = display.host.choices(select).unwrap();
+    let enabled: Vec<_> = choices.options.iter().map(|c| c.enabled).collect();
+    assert_eq!(enabled, [true, true, false]);
+    display.host.choose(select, &choices.options[1]).unwrap();
+    show(&mut display);
+    assert_eq!(display.host.choices(select).unwrap().selected, Some(1));
+    let done = display.host.bar()[0].row.clone();
+    assert!(done.enabled);
+    display
+        .host
+        .press_placed(done.node, done.generation)
+        .unwrap();
+    show(&mut display);
+    assert!(display.host.presented().unwrap().card.is_none());
+}
+
+#[test]
+fn a_dialog_that_opens_over_an_inert_page_has_its_menu_item_and_a_usable_focus() {
+    let source = r##"component App:
+  view:
+    column:
+      button commandfor="draft" command="show-modal" testId="open":
+        text "Open"
+      column inert=true:
+        dialog id="draft" aria-label="Draft":
+          column inert=true:
+            button "Locked" commandfor="draft" command="close"
+          button "Close" commandfor="draft" command="close" testId="close"
+          button -exact-menu="file" commandfor="draft" command="close" testId="done":
+            text "Done"
+"##;
+    let mut display = open(source);
+    for _ in 0..2 {
+        assert!(display.host.bar().is_empty());
+        click(&mut display, "open");
+        assert_eq!(display.host.focus(), display.host.find("close"));
+        assert!(display.host.bar()[0].row.enabled);
+        click(&mut display, "close");
+    }
+}

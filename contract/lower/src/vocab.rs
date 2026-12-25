@@ -102,6 +102,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs none. More: https://exact.expo.dev/docs/learn/motion#gestures",
     },
     CompileAttr {
+        name: "open",
+        accepts: "true or false",
+        only: "`details`",
+        note: "Whether the content shows. Write `toggle` with it. The action takes a `ToggleEvent` and sets the state that `open` reads.",
+    },
+    CompileAttr {
         name: contract_syntax::anatomy::PART,
         accepts: "a non-empty string literal: `part=\"surface\"`",
         only: "an element of the component's own view",
@@ -309,6 +315,7 @@ pub fn child(parent: &str, tag: &str) -> bool {
     !crate::svg::is_element(tag)
         && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
+        && (tag != "summary" || parent == "details")
         && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
 }
 

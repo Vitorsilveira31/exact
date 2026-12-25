@@ -199,7 +199,8 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
 const SEMANTIC: &[&str] = &[
     "a", "option", "time", "hr", "main", "label", "section", "article", "aside", "nav", "header",
     "footer", "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption",
-    "form", "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+    "form", "fieldset", "legend", "details", "summary", "thead", "tbody", "tfoot", "tr", "th",
+    "td", "dl", "dt", "dd",
 ];
 
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
@@ -609,7 +610,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
-        Some(id) if super::props::is_presence(id) => {
+        Some(id) if super::props::is_presence(plan, site, id) => {
             id == PropId::Inert && crate::routes::joined(plan)
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))
                     .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))

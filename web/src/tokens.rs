@@ -427,8 +427,9 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        let settings = census.test_plan.map(|plan| crate::TestSettings {
+        let settings = census.test_plan.map(|(plan, auth)| crate::TestSettings {
             plan,
+            auth,
             app_id: census.app_id.unwrap_or_default(),
             settings: census.settings,
         });

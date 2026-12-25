@@ -9,6 +9,11 @@ fn targets(plan: &mut Plan) -> impl Iterator<Item = &mut ActionsId> {
     plan.handlers
         .iter_mut()
         .map(|h| &mut h.action)
+        .chain(
+            plan.route_results
+                .iter_mut()
+                .flat_map(|r| std::iter::once(&mut r.action).chain(&mut r.receiver)),
+        )
         .chain(plan.component_use_actions.iter_mut().map(|a| &mut a.target))
         .chain(plan.module_events.iter_mut().map(|e| &mut e.action))
         .chain(plan.timers.iter_mut().map(|t| &mut t.action))

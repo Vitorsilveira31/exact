@@ -50,6 +50,18 @@ fn ancestors(scene: &Snapshot, node: u32) -> impl Iterator<Item = u32> + '_ {
 }
 
 impl TerminalCompanion {
+    pub fn authored_inert(&self, scene: &Snapshot, node: u32) -> bool {
+        scene.authored_inert_with(node, |id| {
+            !self.open_modals.is_empty()
+                && self.node(id).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog")
+                        && m.id
+                            .as_ref()
+                            .is_some_and(|name| self.open_modals.contains(name))
+                })
+        })
+    }
+
     pub fn menu_root(&self, node: u32) -> bool {
         self.nodes
             .get(&node)
@@ -74,7 +86,7 @@ impl TerminalCompanion {
         let modal = surface.and_then(|id| self.nodes.get(&id)?.id.as_ref());
         if modal != self.open_modals.last()
             || (surface.is_some() && modal.is_none())
-            || scene.authored_inert(node)
+            || self.authored_inert(scene, node)
         {
             return None;
         }

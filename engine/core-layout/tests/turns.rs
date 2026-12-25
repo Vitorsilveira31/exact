@@ -722,8 +722,8 @@ fn isolated_rows_reuse_question_storage_after_rollback() {
         // Each attempt mints fresh fragment ids for the same geometry.
         let changes: Vec<_> = result
             .receipts
-            .into_iter()
-            .map(|(node, root, r)| (node, root, r.base_root, r.ops))
+            .iter()
+            .map(|(node, root, r)| (*node, *root, r.base_root, r.ops.clone()))
             .collect();
         assert_eq!(changes.len(), rows);
         if let Some(prior) = &previous {

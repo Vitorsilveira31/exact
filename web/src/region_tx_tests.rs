@@ -655,9 +655,7 @@ fn each_split_route_publishes_what_its_view_uses() {
     assert!(denied.findings[0].message.contains("clipboard.write"));
     assert!(denied.findings[0].range.is_some());
     let copy = template(&copy);
-    let clipboard = exact_pkg_clipboard::PACKAGE_ID;
-    let command = format!(r#"moduleCommand,["{clipboard}","writeText","#);
-    assert!(copy.contains(&command), "{copy}");
+    assert!(copy.contains("[copyText,\"ABC\"]"), "{copy}");
     let video = template(&two_pages(
         "",
         "",

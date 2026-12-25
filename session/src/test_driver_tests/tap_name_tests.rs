@@ -596,12 +596,23 @@ fn seeded_local_view_fixtures_check_the_file_and_its_declarations() {
     fs::write(&file, valid).unwrap();
     load().unwrap();
     #[cfg(unix)]
-    for path in [file, module, dir.0.join("modules")] {
-        let saved = dir.0.join("saved");
-        fs::rename(&path, &saved).unwrap();
-        std::os::unix::fs::symlink(&saved, &path).unwrap();
-        refused("regular file");
-        fs::remove_file(&path).unwrap();
-        fs::rename(saved, path).unwrap();
+    {
+        use std::os::unix::fs::symlink;
+        let outside = Dir::fresh().unwrap();
+        for (path, saved, why) in [
+            (file, dir.0.join("saved"), "regular file"),
+            (dir.0.join("modules"), dir.0.join("saved"), "regular file"),
+            (module.clone(), outside.0.join("saved"), "npm workspace"),
+        ] {
+            fs::rename(&path, &saved).unwrap();
+            symlink(&saved, &path).unwrap();
+            refused(why);
+            fs::remove_file(&path).unwrap();
+            fs::rename(saved, path).unwrap();
+        }
+        // The folder of a module can be a link to a shared one.
+        fs::rename(&module, dir.0.join("shared")).unwrap();
+        symlink("../shared", &module).unwrap();
+        load().unwrap();
     }
 }

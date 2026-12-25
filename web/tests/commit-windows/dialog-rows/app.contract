@@ -1,29 +1,45 @@
 component App:
-  state focused = 0
-  state rows = 8
-  action expand:
-    rows = 64
-  action reveal:
-    showModal("dialog")
-  action focusDialog:
-    focused = focused + 1
+  state orders: string[2] = ["A", "B"]
+  state selection = "A"
+  state pending: string? = none
+  state confirmed = false
+  state closes = 0
+  state blocked = false
+  derive target = match pending { case some(id) => id, case none => "-" }
+  action ask(id: string):
+    pending = some(id)
+    confirmed = false
+  action selectB:
+    selection = "B"
+  action removeA:
+    orders = ["B"]
+  action confirm:
+    confirmed = true
+  action finish:
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
+    confirmed = false
+    closes = closes + 1
+  action block:
+    blocked = true
+  action cancel:
+    if blocked:
+      preventDefault()
+      blocked = false
+  action dismiss:
+    pending = none
   view:
     column:
-      button press=reveal testId="reveal":
-        text "Reveal"
-      button press=expand testId="expand":
-        text "Expand"
-      for i in range(rows) key=i:
-        Row()
-      text `${focused}` testId="focused"
-      text "/*cache.entry*/ /*events.after-dialog*/" testId="marker"
-      dialog id="dialog" aria-label="Focus" testId="dialog":
-        input focus=focusDialog autofocus=true aria-label="Dialog focus" testId="child"
-
-component Row:
-  state count = 0
-  action increment:
-    count = count + 1
-  view:
-    button press=increment testId="row":
-      text `${count}`
+      column:
+        for id in orders key=id:
+          button `Remove ${id}` press=ask(id) testId="ask"
+      text `${selection} ${target} ${orders.join("")} ${closes}` testId="result"
+      button "Select B" press=selectB testId="select"
+      button "Remove externally" press=removeA testId="external"
+      button "Replace" press=ask("B") testId="replace"
+      button "Block" press=block testId="block"
+      button "Dismiss" press=dismiss testId="dismiss"
+      dialog id="remove" role="alertdialog" bind=pending close=finish cancel=cancel aria-labelledby="question" testId="remove":
+        text `Delete ${target}?` id="question" testId="title"
+        button "Cancel" commandfor="remove" command="close" testId="cancel"
+        button "Delete" press=confirm commandfor="remove" command="close" testId="confirm"

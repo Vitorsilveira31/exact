@@ -15,14 +15,16 @@ pub(crate) fn unheard_toggle(tag: &str, attrs: &[Attr], a: &Attr) -> Option<Lowe
     if a.name != "toggle" || attrs.iter().any(|a| a.name == "popover") {
         return None;
     }
-    let instead = if tag == "dialog" {
+    let instead = if tag == "summary" {
+        "a `summary` runs the `toggle` of its `details`"
+    } else if tag == "dialog" {
         "a `dialog` says it closed with `close`"
     } else {
         "to act when it is pressed, use `press`"
     };
     Some(LowerError {
         id: "lower-handler-tag",
-        message: format!("`toggle` fires at a popover as it opens or closes (HTML's `ToggleEvent`), never at the button that opens it, and this `{tag}` has no `popover`, so its `toggle` would never run. Write `toggle=` on the element with `popover` (its `newState` says which way it went); {instead}"),
+        message: format!("`toggle` fires at a popover or a `details` as it opens or closes (HTML's `ToggleEvent`), never at the button that opens it, and this `{tag}` has no `popover`, so its `toggle` would never run. Write `toggle=` on the element with `popover` or on the `details` (its `newState` says which way it went); {instead}"),
         span: a.span,
     })
 }
@@ -116,6 +118,11 @@ impl Lowerer<'_> {
                 | "transformrelease"
         ) && action_param_tys[args.len()..]
             .iter()
+            .take(
+                *contract_analyze::handler_arity(event, 0)
+                    .expect("a numeric event")
+                    .start(),
+            )
             .any(|ty| *ty != Ty::Number)
         {
             return err(

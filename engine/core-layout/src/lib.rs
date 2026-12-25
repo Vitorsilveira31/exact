@@ -55,7 +55,7 @@ use leaf::CoreLeaf;
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
-use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
+use state::{FlushMarks, PublishedDelta, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 pub use text_root::driver_text_root;

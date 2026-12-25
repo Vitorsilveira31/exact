@@ -113,6 +113,11 @@ fn plural_after(text: &str) -> Option<(String, String)> {
     Some((word, one))
 }
 
+/// `index + 1` after a capitalised word, `Frame ${index + 1} digits`, is a position.
+fn next(e: &Expr) -> bool {
+    matches!(e, Expr::Binary(BinOp::Add, _, one, _) if matches!(**one, Expr::Number(1.0, _)))
+}
+
 /// Whether a condition chooses on a count being one: a comparison with 1
 /// (`n == 1`, `n > 1`), or `n < 2`, `n >= 2`, through `and`, `or`, `not`.
 fn on_one(cond: &Expr) -> bool {
@@ -153,7 +158,8 @@ impl Counts<'_> {
                 continue;
             };
             if let Some(TemplatePart::Text(before)) = i.checked_sub(1).map(|i| &parts[i]) {
-                if LABELS.contains(&before.split_whitespace().last().unwrap_or_default()) {
+                let word = before.split_whitespace().last().unwrap_or_default();
+                if LABELS.contains(&word) || next(x) && word.starts_with(char::is_uppercase) {
                     continue;
                 }
             }

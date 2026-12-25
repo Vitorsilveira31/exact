@@ -1,4 +1,4 @@
-type Word = { id: string, reading: string, meaning: string, reads: number, last: string, stamp: number }
+type Word = { id: string, reading: string, meaning: string, reads: number, last: string, stamp: number, level: number }
 
 routes nav:
   home "/"
@@ -18,10 +18,12 @@ component App:
   state draft = ""
   state blurred = false
   state locked = false
-  derive words = [Word(id="fern", reading="fern", meaning="a plant", reads=10, last="Yesterday", stamp=1732924800), Word(id="rook", reading="rook", meaning="a bird", reads=2, last="Today", stamp=1733011200), Word(id="今日", reading=reading, meaning="today", reads=20, last="Monday", stamp=1732492800)]
-  derive counts = descending ? sortBy(words, w => w.reads, "desc") : sortBy(words, w => w.reads)
-  derive dates = descending ? sortBy(words, w => w.stamp, "desc") : sortBy(words, w => w.stamp)
-  derive shown = sortKey == "reads" ? counts : sortKey == "last" ? dates : words
+  state oneLevel = false
+  derive words = [Word(id="fern", reading="fern", meaning="a plant", reads=10, last="Yesterday", stamp=1732924800, level=1), Word(id="rook", reading="rook", meaning="a bird", reads=2, last="Today", stamp=1733011200, level=1), Word(id="今日", reading=reading, meaning="today", reads=20, last="Monday", stamp=1732492800, level=2)]
+  derive found = oneLevel ? words.filter(w => w.level == 1) : words
+  derive counts = descending ? sortBy(found, w => w.reads, "desc") : sortBy(found, w => w.reads)
+  derive dates = descending ? sortBy(found, w => w.stamp, "desc") : sortBy(found, w => w.stamp)
+  derive shown = sortKey == "reads" ? counts : sortKey == "last" ? dates : found
   action follow(url: string):
     nav = go(nav, url)
   action changeReading:
@@ -36,6 +38,8 @@ component App:
     detail = meaning
   action lock:
     locked = true
+  action narrow:
+    oneLevel = !oneLevel
   action edit(key: string):
     edits = edits + 1
     edited = `${key}/${draft}/${blurred}/${selections}`
@@ -66,6 +70,8 @@ component App:
                     th scope="col" id="last" aria-sort=(sortKey == "last" ? (descending ? "descending" : "ascending") : "none"):
                       button press=sort("last") testId="sort-last":
                         text "Last Read"
+                    th scope="col" id="level" display=(oneLevel ? "none" : "flex"):
+                      text "Level"
                 tbody:
                   for w in shown key=w.id:
                     tr:
@@ -78,12 +84,15 @@ component App:
                         text `${w.reads}`
                       td:
                         text w.last
+                      td display=(oneLevel ? "none" : "flex"):
+                        text `${w.level}`
           column(testId="detail", flex=1, padding=12, gap=6):
             input(testId="word", bind=current, aria-label="Word")
             textarea(testId="meaning", bind=detail, aria-label="Meaning", height=90)
             text `${sorts}/${selections}` testId="counts"
             text `${edits}/${edited}` testId="edits"
             button "Lock" press=lock testId="lock" tabindex=0
+            button "One level" press=narrow testId="one-level"
             button "Change reading" press=changeReading testId="reading"
             text `Query ${query}` testId="query"
             input value=draft change=commit blur=leave testId="draft" aria-label="Draft"

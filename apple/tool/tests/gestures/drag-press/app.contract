@@ -5,6 +5,7 @@ component App:
   state drawer = 100
   state photoMoves = 0
   state panMoves = 0
+  state panned = ""
   state swipes = 0
   state presses = 0
   state agreed = false
@@ -19,8 +20,9 @@ component App:
     drawer = height
   action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):
     photoMoves = photoMoves + 1
-  action pan(vx: number, vy: number):
+  action pan(vx: number, vy: number, e: PanEvent):
     panMoves = panMoves + 1
+    panned = `Clause ${e.clause} moved ${e.dx}, ${e.dy}`
   action swipe:
     swipes = swipes + 1
   action press:
@@ -40,6 +42,7 @@ component App:
         button press=press aria-label="Hold" width=50 height=40 padding=0:
           box width=50 height=40 background-color="#fae8ff" gesture="long-press(duration=0.35)" longpress=swipe
       text result testId="totals"
+      text panned testId="panned"
       box width=300 height=drawer box-sizing="border-box" background-color="#dcfce7" gesture="height-drag(min=100, max=200, detents=100 200)" heightrelease=resize:
         button "Drawer" press=press width=300 height=60
         button press=press aria-label="Between" width=300 height=40 padding=0:
@@ -51,7 +54,7 @@ component App:
           button press=press aria-label="Line" width=80 height=120 padding=0:
             box width=80 height=120 background-color="#fed7aa" gesture="swipe(left, knee=64)" swipeleft=swipe
       row gap=20:
-        box width=140 height=50 background-color="#dbeafe" gesture="pan" panrelease=pan:
+        box width=140 height=50 background-color="#dbeafe" gesture="pan(x, slop=12, cross-slop=30); pan(y, slop=30, cross-slop=12)" panrelease=pan:
           button "Pan" press=press width=140 height=50
         box width=140 height=50 background-color="#dbeafe" gesture="detents(translate, 0, 20)" detentrelease=slide translate=`0px ${grip}px`:
           button "Grip" press=press width=140 height=50

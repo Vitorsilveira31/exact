@@ -593,6 +593,25 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &
     }
 }
 
+/// A document is built for its path. Its query, its fragment and the visits below it are known only
+/// in the browser, and can choose another arm of an `if`. An element is then adopted only by a row
+/// of the view line that wrote it, and the first patch draws the other rows.
+pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked<String> {
+    const TAG: &str = "cursor.localName!==row.tag";
+    const TAKE: &str = "node.dataset.k=row.key;";
+    if adoption.contains(TAG) {
+        adoption.after(TAG, "||adoptSite(cursor.dataset.k)!==adoptSite(row.key)")?;
+    } else {
+        let differs = pick(development, "hostAdoptionAgrees=false;");
+        let check =
+            format!("if(adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
+        adoption.patch(TAKE, &format!("{check}{TAKE}"))?;
+    }
+    // A key is its line's number, and then the keys of the rows and visits around it.
+    adoption.push_str("function adoptSite(key){return /^[^[r]*/.exec(key)[0];}");
+    Ok(adoption)
+}
+
 // For a change at the ends, give the ordinary patcher just the departing
 // and arriving rows. Descriptor identity proves the overlap needs no writes.
 // A returning key must still go through full placement to keep its node.

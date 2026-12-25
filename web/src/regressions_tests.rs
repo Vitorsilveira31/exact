@@ -351,7 +351,7 @@ fn refused_commands_point_to_each_authored_call_in_shared_and_inlined_bodies() {
 }
 
 #[test]
-fn copy_text_uses_the_granted_clipboard_writer_only_when_reachable() {
+fn copy_text_needs_a_grant_and_no_script_that_loads_later() {
     use exact_pkg_clipboard::PACKAGE_ID;
 
     let source = r#"app App uses [clipboard]
@@ -378,9 +378,10 @@ component App:
     std::fs::write(&manifest, grant("clipboard.write")).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    for script in ["exact-pkg/clipboard/*/clipboard.mjs", "exact-modules.*.mjs"] {
-        assert!(crate::tests::addressed(&request.out, script).is_some());
-    }
+    // A page that lost its connection after it opened can still copy.
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("function copyText(") && !html.contains("import("));
+    assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
         "use writeText from \"{PACKAGE_ID}\"\n{}",
@@ -402,15 +403,30 @@ component App:
     assert_eq!(
         html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
             .count(),
-        2
+        1
     );
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
     let result = build(&quiet);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(!quiet.out.join("exact-pkg").exists());
-    assert!(crate::tests::addressed(&quiet.out, "exact-modules.*.mjs").is_none());
+    let html = std::fs::read_to_string(quiet.out.join("index.html")).unwrap();
+    assert!(!html.contains("copyText"));
+}
+
+#[test]
+fn copy_text_says_why_nothing_was_copied() {
+    crate::tests::run_js(&format!(
+        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+const turn=()=>new Promise(done=>setTimeout(done));
+const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
+clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
+if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
+clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
+clipboard(undefined);copyText('tea');await turn();
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+        include_str!("copy-text.js")
+    ));
 }
 
 #[test]
@@ -503,7 +519,7 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
-    assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+    assert!(html.contains(r#"[copyText,"clip"]"#));
 }
 
 #[test]

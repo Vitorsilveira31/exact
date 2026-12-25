@@ -21,7 +21,7 @@ use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, MAX_SCENE_DEPTH};
 
 pub(crate) use positions::SentGeom;
 pub use positions::POSN_MAGIC;
-use whole::{child_authored_inert, update_inert};
+use whole::update_inert;
 
 pub(crate) const MASK_GEOM: u8 = 1 << 0;
 pub(crate) const KIND_VIDEO: u8 = 7;
@@ -100,6 +100,12 @@ impl Session {
                     self.prev_quiet.remove(&n.node);
                 }
             }
+            #[cfg(all(
+                exact_native,
+                exact_dialogs,
+                any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
+            ))]
+            let changed_panels = std::mem::take(&mut self.dialogs.changed_panels);
             let inert_active = self.snapshot.has_authored_inert() || was_inert;
             if inert_active {
                 let mut record_inert = |id| {
@@ -126,8 +132,28 @@ impl Session {
                     }
                     self.sent_entry_nodes = cur_entries;
                 }
+                #[cfg(all(
+                    exact_native,
+                    exact_dialogs,
+                    any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
+                ))]
+                for id in changed_panels {
+                    if self.snapshot.item(id).is_some() {
+                        record_inert(id);
+                    }
+                }
                 // `Snapshot::apply` requires every reparented node to carry a record in `rev.nodes`
                 // (`E17`), so checking `rev.nodes` catches both flag toggles and moved subtrees.
+                #[cfg(exact_native)]
+                for d in &rev.dialogs {
+                    record_inert(d.node);
+                }
+                #[cfg(exact_native)]
+                for r in &rev.removals {
+                    if r.table == Table::Dialog as u32 {
+                        record_inert(r.key as u32);
+                    }
+                }
                 for n in &rev.nodes {
                     record_inert(n.node);
                 }
@@ -258,32 +284,9 @@ impl Session {
                     add_mask(n.node, MASK_PAINT | MASK_TEXT_STYLE);
                 }
             }
-            if !inert_toggled.is_empty() {
-                let mut visited: BTreeSet<u32> = inert_toggled.keys().copied().collect();
-                for (&root, &root_inert) in &inert_toggled {
-                    add_mask(root, MASK_GEOM);
-                    let mut stack = vec![(root, root_inert)];
-                    while let Some((cur, cur_inert)) = stack.pop() {
-                        if let Some(item) = snapshot.item(cur) {
-                            for &cid in &item.children {
-                                if !visited.insert(cid) {
-                                    continue;
-                                }
-                                let cid_inert = child_authored_inert(
-                                    snapshot,
-                                    &self.sent_entry_nodes,
-                                    cid,
-                                    cur_inert,
-                                );
-                                if update_inert(&mut self.sent_inert, cid, cid_inert) {
-                                    add_mask(cid, MASK_GEOM);
-                                    stack.push((cid, cid_inert));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            whole::propagate_inert(snapshot, &mut self.sent_inert, inert_toggled, |id| {
+                add_mask(id, MASK_GEOM)
+            });
             if self.sent_inert.is_empty() && !snapshot.has_authored_inert() {
                 self.sent_entry_nodes.clear();
             }
@@ -1246,6 +1249,9 @@ impl Session {
                 let nv_flags_need_refresh = whole
                     || live_set_changed
                     || self.live_native_view_flags.is_empty()
+                    || node_entries.iter().any(|(id, mask)| {
+                        mask & MASK_GEOM != 0 && self.live_native_view_flags.contains_key(id)
+                    })
                     || _rev.is_some_and(|r| {
                         crate::native_views::rev_touches_native_view_paths(
                             &self.snapshot,

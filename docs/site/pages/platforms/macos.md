@@ -156,7 +156,7 @@ component App:
         textarea bind=body aria-label="Note" flex=1 testId="body"
 ```
 
-- **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`.
+- **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`. To hide a column for a while, set the same `display=(oneLevel ? "none" : "flex")` on its `th` and `td`. The order, the sort arrow and the widths that a person chose stay as they were, also after the app starts again.
 - **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
 - **File → New Document from Selection** copies the title and the body into a new text document.
 

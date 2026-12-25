@@ -565,35 +565,37 @@ section:
 
 ### Confirm before removing a row
 
-On the web, put one `dialog` beside the `column` of repeated rows because a dialog inside a row disappears without firing `close` when that row is removed. Save the order ID before calling `showModal` so the title and the action still refer to that order if the selection changes.
+On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
   state orders: string[64] = ["A12", "B34"]
-  state pendingId = ""
+  state pending: string? = none
   state confirmed = false
+  derive target = match pending { case some(id) => id, case none => "" }
   action ask(id: string):
-    pendingId = id
-    showModal("remove")
+    pending = some(id)
+    confirmed = false
   action confirm:
     confirmed = true
   action finish:
-    if confirmed && orders.includes(pendingId):
-      orders = orders.filter(id => id != pendingId)
-    pendingId = ""
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
     confirmed = false
   view:
     column:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" aria-labelledby="question" close=finish:
-        text `Remove order ${pendingId}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
+        text `Remove order ${target}?` id="question"
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
 
-On confirmation, `finish` removes the order only if its ID is still in `orders`. Binding `finish` to `close` clears `pendingId` once after Remove, Cancel or Escape.
+Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
+
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
 
 ### Card insets
 

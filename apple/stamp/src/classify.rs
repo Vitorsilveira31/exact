@@ -577,7 +577,8 @@ pub fn unused_local_packages(
             return false;
         };
         let name = entry.file_name();
-        (kind.is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
+        // The interface above has checked where a link leads.
+        (entry.path().is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
             || (kind.is_file() && name == "Package.resolved")
     })
 }

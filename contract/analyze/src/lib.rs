@@ -632,7 +632,10 @@ fn check_handler(
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && params[given..].iter().any(|ty| *ty != Ty::Number)
+        ) && params[given..]
+            .iter()
+            .take(*handler_arity(attr, 0).expect("a numeric event").start())
+            .any(|ty| *ty != Ty::Number)
         {
             return err(
                 "analyze-handler-type",

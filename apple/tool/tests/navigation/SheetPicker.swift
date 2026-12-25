@@ -36,9 +36,25 @@ extension NavigationChecks {
         return await waitUntil { ready(page) && (button("Pick")?.window != nil) == open }
       }
       let root = host.window?.rootViewController
-      for (opener, label, reply) in [
-        ("Expand", "Done", "96 px"), ("Expand bar", "Cancel", "cancelled"),
-        ("Open pane", "Done", "96 px"),
+      guard let tabs = root?.children.compactMap({ $0 as? UITabBarController }).first,
+        let home = tabs.selectedViewController, let delegate = tabs.delegate
+      else { return check(false, "missing native tabs") }
+      _ = delegate.tabBarController?(tabs, shouldSelect: home)
+      guard await waitUntil({ ready(root?.presentedViewController) || shows("Picker refused") }),
+        let tabPicker = root?.presentedViewController,
+        let tabCancel = control("Cancel", in: tabPicker.view)
+      else { return check(false, "missing tab picker") }
+      tabCancel.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({
+          ready(root) && root?.presentedViewController == nil && shows("cancelled")
+        })
+      else { return check(false, "tab lost the reply") }
+
+      for (opener, source, label, reply) in [
+        ("Expand", "Choose", "Done", "96 px"), ("Expand bar", "Bar choose", "Cancel", "cancelled"),
+        ("Expand bar", "Tool choose", "Done", "96 px"),
+        ("Open pane", "Bar choose", "Done", "96 px"),
       ] {
         press(opener)
         guard
@@ -46,12 +62,16 @@ extension NavigationChecks {
             ready(root?.presentedViewController) && (opener == "Open pane" || host.window == nil)
           }), let page = root?.presentedViewController
         else { return check(false, "\(opener): page did not cover the root") }
-        // The native bar covers the header whose button it draws.
-        let top = (page as? UINavigationController)?.topViewController
-        if let action = top?.navigationItem.rightBarButtonItem?.primaryAction {
-          action.performWithSender(nil, target: nil)
+        if source == "Choose" {
+          press(source)
         } else {
-          press("Choose")
+          let top = (page as? UINavigationController)?.topViewController
+          let items =
+            source == "Tool choose" ? top?.toolbarItems : top?.navigationItem.rightBarButtonItems
+          guard let item = items?.first(where: { $0.title == source && $0.isEnabled }),
+            let action = item.primaryAction
+          else { return check(false, "missing native item \(source)") }
+          action.performWithSender(item, target: nil)
         }
         guard await waitUntil({ ready(page.presentedViewController) || shows("Picker refused") }),
           let picker = page.presentedViewController, let answer = control(label, in: picker.view)
@@ -185,6 +205,7 @@ extension NavigationChecks {
       guard await waitUntil({ ready(dialog.presentedViewController) }),
         let picker = dialog.presentedViewController, let done = control("Done", in: picker.view)
       else { return check(false, "missing dialog picker, \(draft())") }
+      check(button("Close")?.isEnabled == true, "pending picker disabled the editor")
       done.sendActions(for: .touchUpInside)
       check(
         await waitUntil {

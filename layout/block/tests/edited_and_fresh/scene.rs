@@ -17,7 +17,7 @@ impl Scene {
         for key in result.retired.iter().chain(removed) {
             self.0.remove(key);
         }
-        for (root, whole, receipt) in &result.receipts {
+        for (root, whole, receipt) in result.receipts.iter() {
             // The box may have gone with one above it.
             if !whole && !self.0.contains_key(&(*root, 0)) {
                 continue;

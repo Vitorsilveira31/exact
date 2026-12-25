@@ -312,10 +312,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     }
 }
 
-pub(crate) fn is_presence(id: PropId) -> bool {
+pub(crate) fn is_presence(plan: &Plan, site: usize, id: PropId) -> bool {
     matches!(
-        disposition(id),
-        Disposition::Attribute(_, Printer::Presence | Printer::InversePresence, _)
+        written(plan, site, id),
+        Some((_, Printer::Presence | Printer::InversePresence))
     )
 }
 
@@ -358,13 +358,11 @@ pub(crate) use paint_parts::{
     SCRIPT_ROOT,
 };
 
-pub(crate) fn omitted(id: PropId, value: &str) -> bool {
-    match disposition(id) {
-        Disposition::Attribute(_, Printer::Presence, _) | Disposition::GroupedRow(_) => {
-            value == "false"
-        }
-        Disposition::Attribute(_, Printer::InversePresence, _) => value == "true",
-        _ => false,
+pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
+    match written(plan, site, id) {
+        Some((_, Printer::Presence)) => value == "false",
+        Some((_, Printer::InversePresence)) => value == "true",
+        _ => matches!(disposition(id), Disposition::GroupedRow(_)) && value == "false",
     }
 }
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
@@ -430,6 +428,9 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
         }
+    }
+    if let Some(row) = crate::disclosure::attribute(id, tag) {
+        return Ok(row);
     }
     match disposition(id) {
         Disposition::List(name, printer)
@@ -698,6 +699,16 @@ pub(crate) fn binding(
 /// Read direct string operands without lowering. Control admission runs before lowering.
 pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option<&str> {
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
+}
+
+/// The attribute that a write to the property changes on this element.
+pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
+    let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
+    let own = || match disposition(id) {
+        Disposition::Attribute(name, printer, _) => Some((name, printer)),
+        _ => None,
+    };
+    crate::disclosure::attribute(id, tag).or_else(own)
 }
 
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {

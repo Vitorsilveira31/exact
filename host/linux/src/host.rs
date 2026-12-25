@@ -1066,18 +1066,21 @@ where
                 } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
                     (
                         Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
+                        &[x, y, scale, vx, vy, vscale].map(Number),
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease {
+                    vx,
+                    vy,
+                    dx,
+                    dy,
+                    clause,
+                } => {
+                    let e = [dx, dy, clause.into()].map(Number).to_vec();
+                    let e = exact_plan::Value::record(e);
+                    (Event::Panrelease, &[Number(vx), Number(vy), e])
+                }
                 HeightRelease { height, velocity } => {
                     (Event::Heightrelease, &[Number(height), Number(velocity)])
                 }

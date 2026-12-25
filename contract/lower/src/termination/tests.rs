@@ -353,6 +353,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_results", "action receiver args"),
         ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),

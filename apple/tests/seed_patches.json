@@ -1140,8 +1140,8 @@
         "alert-title"
       ],
       "infrastructure": false,
-      "find": "      let alert = UIAlertController(\n        title: text(id),\n        message: message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n",
-      "replace": "      let alert = UIAlertController(\n        title: host.seeded(\"alert-title\") ? \"wrong\" : text(id),\n        message: host.seeded(\"alert-message\") ? \"wrong\" : message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n"
+      "find": "    alert.title = title.isEmpty ? nil : title\n    alert.message = message.isEmpty ? nil : message\n",
+      "replace": "    alert.title =\n      host?.seeded(\"alert-title\") == true ? \"wrong\" : title.isEmpty ? nil : title\n    alert.message =\n      host?.seeded(\"alert-message\") == true ? \"wrong\" : message.isEmpty ? nil : message\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1203,8 +1203,8 @@
         "alert-keeps-action-update"
       ],
       "infrastructure": false,
-      "find": "    if shape.starts(with: old) {\n",
-      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old) {\n"
+      "find": "    if shape.starts(with: old), alert.actions.count == old.count {\n",
+      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old), alert.actions.count == old.count {\n"
     },
     {
       "file": "AlertUpdate.swift",
@@ -1250,16 +1250,6 @@
       "infrastructure": false,
       "find": "      return !live.contains(id) && pending?.1 != id && !replacing.contains(id)\n",
       "replace": "      return !live.contains(id) && pending?.1 != id\n        && (!replacing.contains(id) || host?.seeded(\"alert-update-closes\") == true)\n"
-    },
-    {
-      "file": "Dialogs.swift",
-      "seeds": [
-        "alert-message",
-        "alert-title"
-      ],
-      "infrastructure": false,
-      "find": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = text(id)\n        alert.message = parts(id).filter {\n          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue\n        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n",
-      "replace": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = host.seeded(\"alert-title\") ? \"wrong\" : text(id)\n        alert.message =\n          host.seeded(\"alert-message\")\n          ? \"wrong\"\n          : parts(id).filter { $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue }\n            .map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n"
     },
     {
       "file": "Dialogs.swift",

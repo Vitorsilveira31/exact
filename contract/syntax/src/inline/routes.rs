@@ -1447,3 +1447,36 @@ fn build_zero_expr(
         TypeExpr::Action(_, _) | TypeExpr::Infer(_) => Expr::None(span),
     }
 }
+
+/// Keep the route operation in the ordinary expression checker. Only a
+/// complete router assignment can attach a result to the committed visit.
+pub fn result_call<'a>(
+    body: &'a [crate::Stmt],
+    slot: &str,
+) -> Option<(crate::Stmt, &'a Expr, Option<&'a Expr>)> {
+    use crate::Stmt;
+    let [Stmt::Assign {
+        target,
+        expr: Expr::Call(name, args, at),
+        span,
+    }] = body
+    else {
+        return None;
+    };
+    let (Expr::NamedArg(key, value, _), positional) = args.split_last()? else {
+        return None;
+    };
+    if target != slot
+        || key != "result"
+        || !matches!(positional.first(), Some(Expr::Ident(n, _)) if n == slot)
+        || !matches!((name.as_str(), positional.len()), ("push", 2) | ("back", 1))
+    {
+        return None;
+    }
+    let assignment = Stmt::Assign {
+        target: target.clone(),
+        expr: Expr::Call(name.clone(), positional.to_vec(), *at),
+        span: *span,
+    };
+    Some((assignment, value, positional.get(1)))
+}

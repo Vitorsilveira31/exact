@@ -515,6 +515,16 @@ pub fn marks(n: usize) -> World {
     paragraph(format!("a{}", "\u{200e}".repeat(n)), None)
 }
 
+/// A Hebrew word of `n` letters in a box that reads from right to left.
+pub fn right_to_left(n: usize) -> World {
+    let mut world = paragraph("\u{5d0}".repeat(n), None);
+    let node = world.edits[0];
+    let mut style = world.tree.style(node).clone();
+    style.writing.direction = Direction::Rtl;
+    world.tree.set_style(node, style);
+    world
+}
+
 pub fn fallback_runs(n: usize) -> World {
     World {
         fallback: true,

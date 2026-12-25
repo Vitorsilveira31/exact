@@ -1,3 +1,4 @@
+use measure from "local/meter"
 type Room = { title: string }
 source room(id: string, token: string) -> Room:
   url "https://rooms.example/room"
@@ -21,6 +22,8 @@ component App:
   mutation saved as shape Room refreshes feed
   mutation noted as shape Room
   mutation queued as shape Room queue
+  mutation level as shape number
+  mutation named as shape number refreshes feed
   derive spare = 10 / (40 - feed.title.length)
   action rename():
     send saved = rename(id, "mine")
@@ -28,6 +31,10 @@ component App:
     send noted = rename(id, "noted")
   action queue():
     send queued = rename(id, "queued")
+  action listen():
+    send level = measure()
+  action listenAndRead():
+    send named = measure()
   action again():
     refresh feed
   action other():
@@ -43,11 +50,14 @@ component App:
       text feed.title testId="title"
       text pending(feed) ? "pending" : "still" testId="pending"
       text failed(feed) ? "failed" : "fine" testId="failed"
+      text `${match level { case some(n) => n, case none => 0 }}` testId="level"
       text `${count}` testId="count"
       text `${spare > 0}`
       button "Rename" press=rename
       button "Note" press=note
       button "Queue" press=queue
+      button "Measure" press=listen
+      button "Measure and refresh" press=listenAndRead
       button "Refresh" press=again
       button "Other room" press=other
       button "New token" press=renew

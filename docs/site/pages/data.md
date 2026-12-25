@@ -32,12 +32,13 @@ component Settings:
       button "Imperial" press=choose("imperial")
 ```
 
-- A persisted state holds a number, a string, a bool, a record, or an option or list of those, as in `state games: Game[50] = [] persist`. A record's fields follow the same rule. Give a list a maximum, because a value over the host's size limit is not saved.
+- A persisted state holds a number, a string, a bool, a record, or an option or list of those, as in `state games: Game[50] = [] persist`. A record's fields follow the same rule.
+- A saved value has a size limit, counted as JSON: 64 KiB on the web, or 16 KiB for a state listed in `web_settings.slots`, and 256 KiB on every other host. A value over the limit is not saved. The last saved value stays, and the next launch reads that one. The app gets no signal. The browser's console, the device's log and the output of a test that uses `reload` name the state. Give a list a maximum, limit the text that a person can type, and keep anything longer in [a collection](#keep-records-in-a-collection).
 - When you change a saved record type, the state starts from its declared value on the next launch. This happens when a field is added, removed, renamed, moved or given another type. The old value is not converted, so keep records that people cannot lose in [a collection](#keep-records-in-a-collection).
 - A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` gets `type-persist-type`, also inside a record. Save the selected case as a string.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
-- The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to import or share a value.
-- iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). Linux keeps each value in a file in the `settings` folder of [the app's data directory](platforms/linux.md#run-and-build-the-app), which `exact dev linux` keeps apart from the built app's. `exact check linux` refuses `persist` without an `app.id`, and a persisted state whose name is longer than 250 bytes. While one copy of a Linux app is open, a second copy starts with the saved values but does not save changes. Its window title says so, as it does when the app cannot open its `settings` folder. On iOS, macOS, Android and Linux, a value longer than 256 KiB once encoded is not saved, and the last saved one stays.
+- The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers how to import or share a value.
+- iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). Linux keeps each value in a file in the `settings` folder of [the app's data directory](platforms/linux.md#run-and-build-the-app), which `exact dev linux` keeps apart from the built app's. `exact check linux` refuses `persist` without an `app.id`, and a persisted state whose name is longer than 250 bytes. While one copy of a Linux app is open, a second copy starts with the saved values but does not save changes. Its window title says so, as it does when the app cannot open its `settings` folder.
 - On iOS and macOS, an app with [a collection for each signed-in account](sign-in.md) runs, but the value starts from its declared value at each launch.
 - On Linux, an app with a `collection`, a `canvas` drawer, a game trial or [signed updates](platforms/linux.md#signed-updates) runs, but the value starts from its declared value at each launch.
 
@@ -149,7 +150,7 @@ component Editor(id: string):
 - **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
 - **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
 
-A value over [the size limit](#save-a-small-value) is not saved, and nothing reports it. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each. Linux refuses `maxlength`. Leave it out there and check the length in `edit`.
+A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each. Linux refuses `maxlength`. Leave it out there and check the length in `edit`.
 
 Each request holds the whole text, so sending it twice does no harm. Without a `timeout`, a request that never gets an answer would stop the task on the web.
 

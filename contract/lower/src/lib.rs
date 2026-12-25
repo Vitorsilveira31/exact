@@ -67,6 +67,7 @@ mod error;
 pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
+mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
@@ -817,6 +818,28 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
+        if let Some((assignment, value, path)) = file
+            .routes
+            .as_ref()
+            .and_then(|r| contract_syntax::inline::routes::result_call(&a.body, &r.slot))
+        {
+            let (receiver, args) = if path.is_some() {
+                let receiver = routes::receiver(ex, i, value)
+                    .map(|idx| l.actions[idx])
+                    .filter(|&id| l.b.plan().action(id).params.len == 1)
+                    .ok_or_else(|| LowerError {
+                        id: "route-result",
+                        message: "Use a receiving action on the routed editor that reads only local state and its result parameter.".into(),
+                        span: value.span(),
+                    })?;
+                (Some(receiver), l.b.args(&[]))
+            } else {
+                let code = l.expr_code(value, &inner, 0)?;
+                (None, l.b.args(&[code]))
+            };
+            l.b.route_result(l.actions[i], receiver, args);
+            return l.action_body(l.actions[i], &[assignment], &inner);
+        }
         l.action_body(l.actions[i], &a.body, &inner)
     };
     // A continuation can read the row item or visit that supplies its props.

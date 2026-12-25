@@ -396,8 +396,8 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             ": in HTML, `open` alone shows a dialog non-modally, which Exact does not support. For a \
              modal, give the dialog an `id` and call `showModal(\"id\")` in an action, or put \
              `commandfor=\"id\" command=\"show-modal\"` on a button; close it with `close(\"id\")` \
-             or `commandfor=\"id\" command=\"close\"`. A dialog that state holds open is not \
-             available yet"
+             or `commandfor=\"id\" command=\"close\"`. To present an item on the web, \
+             bind the dialog to optional state with `bind=pending`"
                 .into()
         }
         None if a.name.starts_with("-exact-press-") => {
@@ -742,7 +742,9 @@ fn lint_components(
                         for a in attrs.iter().filter(|a| {
                             a.name != "class"
                                 && a.name != "delete"
+                                && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
+                                && !(tag == "details" && a.name == "open")
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)

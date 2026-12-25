@@ -200,16 +200,6 @@ impl Drop for FlushMarks {
     }
 }
 
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
-    }
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,

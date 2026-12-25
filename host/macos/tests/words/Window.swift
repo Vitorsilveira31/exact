@@ -36,13 +36,18 @@ extension ExactMacAppDelegate {
     let table = window.firstResponder as! NSTableView
     let header = table.headerView!
     let columns = table.tableColumns
-    let headings = ["Word", "Meaning", "Times Read", "Last Read"]
+    let headings = ["Word", "Meaning", "Times Read", "Last Read", "Level"]
     // The first two IDs are canonically equivalent but have distinct UTF-8 bytes.
-    let ids = ["caf\u{e9}", "cafe\u{301}", "reads", "last"].map { Data($0.utf8) }
-    let today = ["今日", "today", "20", "Monday"]
-    let rook = ["rook", "a bird", "2", "Today"]
-    let fern = ["fern", "a plant", "10", "Yesterday"]
+    let ids = ["caf\u{e9}", "cafe\u{301}", "reads", "last", "level"].map { Data($0.utf8) }
+    let today = ["今日", "today", "20", "Monday", "2"]
+    let rook = ["rook", "a bird", "2", "Today", "1"]
+    let fern = ["fern", "a plant", "10", "Yesterday", "1"]
     var report: [String] = []
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    func press(_ name: String) {
+      precondition(host.performAccessiblePress(id(name)))
+      settle()
+    }
     func click(_ view: NSView, _ rect: NSRect, count: Int = 1) {
       let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
       func mouse(_ type: NSEvent.EventType) -> NSEvent {
@@ -156,7 +161,57 @@ extension ExactMacAppDelegate {
     click(3)
     check(0, 4, 3, false)
 
-    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    // Hide Level for a filtered list and bring it back in the same window.
+    let (word, meaning, reads, last, level) = (
+      columns[0], columns[1], columns[2], columns[3], columns[4]
+    )
+    table.moveColumn(2, toColumn: 0)
+    click(0)
+    click(0)
+    check(2, 6, 2, false)
+    func size(_ column: NSTableColumn, to width: CGFloat) {
+      let edge = header.headerRect(ofColumn: table.tableColumns.firstIndex(of: column)!)
+      let start = NSPoint(x: edge.maxX - 1, y: edge.midY)
+      func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: header.convert(NSPoint(x: x, y: start.y), to: nil),
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 1)!
+      }
+      let end = start.x + width - column.width
+      NSApp.postEvent(mouse(.leftMouseDragged, end), atStart: false)
+      NSApp.postEvent(mouse(.leftMouseUp, end), atStart: false)
+      header.mouseDown(with: mouse(.leftMouseDown, start.x))
+      settle()
+    }
+    func checkSizes(_ step: String, hidden: Bool, row: Int) {
+      report.append(
+        "\(step): \(table.tableColumns.map { "\($0.title) \($0.width) \($0.isHidden)" })")
+      try! JSONEncoder().encode(report).write(to: URL(fileURLWithPath: "report.json"))
+      precondition(zip(table.tableColumns, [reads, word, meaning, last, level]).allSatisfy(===))
+      precondition(level.isHidden == hidden && abs(meaning.width - 205) < 0.5)
+      precondition(reads.headerCell.accessibilitySortDirection() == .descending)
+      precondition(table.selectedRow == row && workspace.text("word") == "rook")
+      precondition(workspace.text("meaning") == "a bird")
+    }
+    size(meaning, to: 205)
+    checkSizes("Widened", hidden: false, row: 2)
+    press("one-level")
+    checkSizes("Filtered", hidden: true, row: 1)
+    press("one-level")
+    checkSizes("Restored", hidden: false, row: 2)
+    // A narrow list squeezes the columns until it is wide again.
+    let slider = host.views[id("list-width")] as! SceneRangeView
+    precondition(slider.setValueFromScript("300"))
+    settle()
+    precondition(meaning.width < 205)
+    precondition(slider.setValueFromScript("650"))
+    settle()
+    checkSizes("Wide again", hidden: false, row: 2)
+    table.moveColumn(0, toColumn: 2)
+    click(3)
+    click(3)
     // The final count records how many presses had reached the app at edit time.
     func edits(_ expected: String) {
       let value = host.snapshot!.text(id("edits"))
@@ -204,8 +259,7 @@ extension ExactMacAppDelegate {
       x: 10, y: table.rect(ofRow: table.numberOfRows - 1).maxY + 5, width: 1, height: 1)
     click(table, empty, count: 2)
     edits("2/rook/new/true/3")
-    precondition(host.performAccessiblePress(id("lock")))
-    settle()
+    press("lock")
     doubleClick(0)
     edits("2/rook/new/true/3")
 
@@ -248,8 +302,7 @@ extension ExactMacAppDelegate {
     checkReading("kyou")
     host.rebuildKeyViewLoopIfNeeded()
     let before = workspace.tableWork
-    precondition(host.performAccessiblePress(id("reading")))
-    settle()
+    press("reading")
     checkReading("kon")
     precondition(!host.keyViewLoopDirty)
     precondition(
@@ -257,8 +310,7 @@ extension ExactMacAppDelegate {
     )
 
     typeReading("o", 31)
-    precondition(host.performAccessiblePress(id("reading")))
-    settle()
+    press("reading")
     checkReading("today")
     let hints: ExactSceneKeyboardHints? = host.snapshot!.row(id("word-今日"), .keyboardhints)
     precondition(hints == nil)
@@ -274,5 +326,16 @@ extension ExactMacAppDelegate {
     edits("3/今日/new/true/6")
     click(button, button.bounds, count: 2)
     edits("4/fern/new/true/8")
+
+    // The table opens again while Level is hidden.
+    press("one-level")
+    workspace.toggleTable()
+    settle()
+    let opened = (window.firstResponder as! NSTableView).tableColumns
+    let sized = opened.first { Data($0.identifier.rawValue.utf8) == ids[1] }!
+    report.append("Opened again: \(opened.map { "\($0.title) \($0.width) \($0.isHidden)" })")
+    try! JSONEncoder().encode(report).write(to: URL(fileURLWithPath: "report.json"))
+    precondition(
+      abs(sized.width - 205) < 0.5 && opened.filter(\.isHidden).map(\.title) == ["Level"])
   }
 }

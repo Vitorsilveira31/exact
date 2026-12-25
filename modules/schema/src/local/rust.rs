@@ -27,6 +27,13 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     if !root.join(ENTRY).try_exists().map_err(|e| e.to_string())? {
         return Ok(files);
     }
+    // The build names the library, and the release its files, by their real place in the app.
+    if root.is_symlink() {
+        return Err(format!(
+            "{}: a module with a provider in {FOLDER}/ cannot be a link. Copy the module here",
+            root.display()
+        ));
+    }
     let dir = absolute(&child(root, FOLDER)?)?;
     tree(&dir, &mut files, 0, &foreign)?;
     let mut crates = Vec::new();

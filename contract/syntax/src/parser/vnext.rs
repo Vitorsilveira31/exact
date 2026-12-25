@@ -953,7 +953,7 @@ impl Parser<'_> {
         } else {
             canonical_html_tag(word)
         };
-        if matches!(word.as_str(), "button" | "link") && positional.len() == 1 {
+        if matches!(word.as_str(), "button" | "link" | "summary") && positional.len() == 1 {
             if self.view_depth >= 256 {
                 return self.err("syntax-view-depth", "views nest more than 256 sites deep");
             }

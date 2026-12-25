@@ -195,7 +195,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
-        _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
+        _ => return exact_core_plan::lists::repair_for(key),
     })
 }
 

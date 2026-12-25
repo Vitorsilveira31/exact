@@ -277,6 +277,12 @@ struct Runner {
   static func check(_ cond: Bool, _ msg: String) {
     if !cond { fail(msg) }
   }
+  static func wait(_ done: () -> Bool) {
+    let deadline = Date(timeIntervalSinceNow: 10)
+    while !done() && deadline.timeIntervalSinceNow > 0 {
+      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+    }
+  }
   static func near(_ a: CGRect, _ b: CGRect) -> Bool {
     abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01
       && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
@@ -408,10 +414,7 @@ struct Runner {
       start("ab", limit)
       host.fieldFace(1)
       field.paste(itemProviders: [NSItemProvider(object: "XYZW" as NSString)])
-      let deadline = Date(timeIntervalSinceNow: 5)
-      while field.text != pasted && deadline.timeIntervalSinceNow > 0 {
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-      }
+      wait { field.text == pasted }
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
       check(field.text == pasted, "\(reason): pasted \(field.text ?? "")")
       change()
@@ -470,13 +473,13 @@ struct Runner {
     undo.groupsByEvent = true
     check(field.text == "가나" && host.postedTexts.last?.1 == "가나",
       "report the syllable that a cut key changed: \(host.postedTexts.map { $0.1 })")
-    for restore in [undo.undo, undo.redo] {
+    for (restore, text) in [(undo.undo, "가난"), (undo.redo, "가나")] {
       restore()
-      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-      check(field.text!.utf16.count <= 2 && host.postedTexts.last?.1 == field.text,
-        "Undo and Redo must stop at a text that fits: \(field.text!)")
+      // The second step follows on a later turn of the main queue.
+      let settled = { field.text == text && host.postedTexts.last?.1 == text }
+      wait(settled)
+      check(settled(), "Undo and Redo must stop at a text that fits: \(field.text!), not \(text)")
     }
-    check(field.text == "가나", "Redo must return to the cut text: \(field.text!)")
     keyboard.language = "en-US"
 
     for (original, candidate, limit, expected) in [
@@ -514,7 +517,7 @@ struct Runner {
     mark("hello")
     report { field.unmarkText() }
     host.textInputDidChangeSelection(field)
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+    wait { !host.completions.isEmpty }
     check(host.completions == ["helhel"], "report the limited composition as completed")
     snap.hints[1]!.editor_events = 0
 
@@ -832,6 +835,7 @@ struct Runner {
 "#;
 
 #[test]
+#[ignore = "runs its harness on a dedicated iOS simulator"]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
     let swift = root().join("apple/swift");
     let tmp = tempfile::tempdir().unwrap();

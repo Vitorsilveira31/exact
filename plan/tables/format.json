@@ -1389,6 +1389,15 @@
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "ty", "codec": "idx:types"}
       ]
+    },
+    {
+      "name": "route_results", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D2. A push names its receiving action. Back supplies its single argument.",
+      "fields": [
+        {"name": "action", "codec": "idx:actions"},
+        {"name": "receiver", "codec": "opt:actions"},
+        {"name": "args", "codec": "range:args"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

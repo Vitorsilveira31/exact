@@ -1037,6 +1037,7 @@ fn seeded_nested_scroll_arbitration_and_touch_action() {
                 min_pointers: 1,
                 max_pointers: 1,
                 lock_angle_rad: std::f64::consts::FRAC_PI_4,
+                cross_slop: None,
                 edge_yield: EdgeYield::BothEdges {
                     leading_inset: SWIPE_EDGE,
                     trailing_inset: SWIPE_EDGE,
@@ -1104,6 +1105,7 @@ fn seeded_timed_multipoint_flick_velocity_and_pinch() {
                 min_pointers: 1,
                 max_pointers: 2,
                 lock_angle_rad: std::f64::consts::FRAC_PI_4,
+                cross_slop: None,
                 edge_yield: EdgeYield::None,
             },
             ScrollPolicy::BlockScroll,

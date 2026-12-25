@@ -183,6 +183,34 @@ fn an_image_outlives_a_build_that_changed_nothing() {
 }
 
 #[test]
+fn a_web_build_counts_the_warnings_that_check_explains() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();
+    let view = |rows: &str| {
+        format!("component App:\n  state n = 1\n  view:\n    column:\n      text \"Hands\"\n{rows}")
+    };
+    let manifest = r#"{"app":{"id":"com.example.count","name":"Count"}}"#;
+    write("app.json", manifest);
+    let hands = "      text `${n} cards`\n";
+    let moves = "      text `${n} moves`\n";
+    let said = |outcome: super::BuildOutcome| {
+        assert!(outcome.passed, "{}", outcome.summary);
+        outcome.warnings
+    };
+    write("app.contract", &view(&(hands.to_owned() + moves)));
+    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let two = "warning: run `exact check web` to read 2 compiler warnings";
+    let first = server.refresh();
+    assert!(first.summary.contains(two), "{}", first.summary);
+    assert_eq!(said(first), [two]);
+    write("app.contract", &view(hands));
+    let one = "warning: run `exact check web` to read 1 compiler warning";
+    assert_eq!(said(server.refresh()), [one]);
+    write("app.contract", &view(""));
+    assert!(said(server.refresh()).is_empty());
+}
+
+#[test]
 fn a_font_outlives_the_removal_of_every_build() {
     let app = tempfile::tempdir().unwrap();
     let write = |text: &str| {

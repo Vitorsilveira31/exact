@@ -32,12 +32,14 @@ pub(super) fn packages(plan: &Plan) -> impl Iterator<Item = (&str, &str)> {
 pub(super) fn load(map: &SourceMap, plan: &Plan) -> Result<BTreeMap<String, View>, String> {
     let mut fixtures = BTreeMap::new();
     const LIMIT: usize = 64 * 1024;
-    let workspace = contract::WorkspacePolicy::new(map.compiled_app_root(), LIMIT, LIMIT)
-        .map_err(|e| format!("cannot open the app for view fixtures: {e}"))?;
     for (package, slug) in packages(plan).collect::<BTreeSet<_>>() {
         let path = format!("modules/{slug}/views.test.json");
         let at = |why: String| format!("{path}: {why}");
-        let text = match workspace.read_relative_file(&path, LIMIT) {
+        // The folder can be a link to a shared module. The file cannot.
+        let folder = contract::module_folder(map.compiled_app_root(), slug, None).map_err(at)?;
+        let module = contract::WorkspacePolicy::new(folder, LIMIT, LIMIT);
+        let read = module.and_then(|module| module.read_relative_file("views.test.json", LIMIT));
+        let text = match read {
             Ok((_, _, text)) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {

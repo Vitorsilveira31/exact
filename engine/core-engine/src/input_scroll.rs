@@ -110,7 +110,7 @@ where
             }
             let node = reader.number(button)?;
             if !key.matches(value)
-                || self.view.slot_inert(&reader, button)
+                || self.slot_inert(&reader, button)
                 || self.view.slot_disabled(&reader, button)
                 || self.covers(button, node)
                 || session
@@ -348,7 +348,7 @@ where
     fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
-        if hostless && (self.view.slot_inert(&session.reader(), id) || self.covers(id, node)) {
+        if hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node)) {
             return None;
         }
         session.handler(id, Scrollend).map(|_| id)

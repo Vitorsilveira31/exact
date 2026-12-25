@@ -9,7 +9,8 @@ pub(super) fn event_args(
     remaining: usize,
 ) -> &[exact_plan::Value] {
     use exact_plan::EventKind::*;
-    // Component arguments are bound first. Reorder always supplies item and neighbour.
+    // Component arguments are bound first. Reorder always supplies item and
+    // neighbour, and a pan its velocity.
     let count = match kind {
         Pointerdown | Pointermove | Pointerup | Contextmenu | Wheel | Historyswipe
             if remaining == 0 =>
@@ -19,7 +20,7 @@ pub(super) fn event_args(
         #[cfg(exact_geometry_observers)]
         Resize | Intersect => remaining,
         Input | Change | Selectionchange | Compositionend | Dblclick => remaining,
-        Reorderdrop => remaining.max(2),
+        Reorderdrop | Panrelease => remaining.max(2),
         _ => args.len(),
     };
     &args[..args.len().min(count)]

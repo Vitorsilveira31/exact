@@ -53,6 +53,19 @@ fn a_calendar_selects_its_session_reader() {
 }
 
 #[test]
+fn a_returned_selection_selects_its_session_reader() {
+    let source = include_str!("../../tests/navigation/visit_picker.contract");
+    let plain = source
+        .replace(", result=choose", "")
+        .replace(", result=\"Travel\"", "");
+    for (source, selected) in [(source, true), (&plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.route_results, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -112,6 +125,9 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             assert!(args
                 .iter()
                 .any(|arg| arg.contains("exact_no_system_spacing")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_route_results")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
@@ -125,6 +141,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
             date_styles: mask & 131072 != 0,
+            route_results: mask & 65536 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -187,6 +204,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_date_styles"),
             !selected.date_styles
+        );
+        assert_eq!(
+            flags.contains("exact_no_route_results"),
+            !selected.route_results
         );
         for flag in [
             "exact_vectors",

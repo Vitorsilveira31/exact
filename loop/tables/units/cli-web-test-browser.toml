@@ -10,4 +10,4 @@ platform = "macos"
 paths = ["cli", "session/web", "web", "tools/browser", "package.json", "bun.lock"]
 requires = ["command -v bun"]
 
-reason = "Run authored web tests in a browser and check typing, navigation, launch settings, language, paint and storage."
+reason = "Run authored web tests in a browser and check typing, navigation, requests, launch settings, language, paint and storage."

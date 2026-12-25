@@ -208,7 +208,7 @@ fn product(
     let switches = cfg!(all(exact_core_product, not(exact_core_dynamic)))
         || exact_core_plan::needs_switch(plan.plan());
     #[cfg(all(target_vendor = "apple", any(exact_root_settings, exact_core_dynamic)))]
-    let settings = !cfg!(exact_core_dynamic) || plan.plan().preferences_required();
+    let settings = !cfg!(exact_core_dynamic) || plan.plan().root_settings_required();
     #[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
     let row_pairs = crate::plan_has_list(plan.plan());
     #[cfg(all(exact_core_product, not(exact_apple_world), not(exact_core_dynamic)))]

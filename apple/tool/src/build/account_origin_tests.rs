@@ -1036,3 +1036,55 @@ fn account_composition_selects_only_available_entries() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+#[test]
+fn a_build_by_path_admits_the_account_product_in_place_of_the_core() {
+    let app = account_app(true);
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let admit = |manifest: &contract::Manifest, action: BuildAction<'_>, options: Options| {
+        let mut own = core_product::Selected::of(&action);
+        assert!(own.is_core());
+        own.select_watch(&action, manifest).unwrap();
+        let admitted = admission::admit(
+            &mut own,
+            &action,
+            admission::Request {
+                source: &app.path().join("app.contract"),
+                app_dir: app.path(),
+                manifest,
+                options,
+                platform: catalogue::names(options.simulator).0,
+                compile_only: false,
+                qualify_origin: false,
+                shared_host: false,
+                resident: None,
+                selected_canvas: None,
+                app_worlds: &BTreeMap::new(),
+            },
+        )?;
+        crate::Result::Ok((own.is_core(), admitted.origin.unwrap().account.is_some()))
+    };
+    let path = || BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    for options in [Options::development(true), Options::release(false)] {
+        assert_eq!(admit(&manifest, path(), options).unwrap(), (false, true));
+    }
+    // Only the core links the sender of a watch app's state.
+    let mut synced = manifest.clone();
+    synced.json["watch"] = serde_json::json!({
+        "source": "watch.contract", "component": "Wrist", "sync": {"state": ["draft"]}
+    });
+    let refused = admit(&synced, path(), Options::development(true)).unwrap_err();
+    assert!(refused.to_string().contains("remove watch.sync"));
+    // The watch trial's phone app keeps the core, which has no collection.
+    let trial = BuildAction::LinkSimulatorApp;
+    let companion = admit(&manifest, trial, Options::release(true)).unwrap_err();
+    assert!(companion.to_string().contains("does not yet carry"));
+
+    let resident = resident::Resident::preflight("account", app.path()).unwrap_err();
+    let resident = resident.to_string();
+    let command = "`exact build ios --sdk simulator`";
+    assert!(resident.contains(command), "{resident}");
+}

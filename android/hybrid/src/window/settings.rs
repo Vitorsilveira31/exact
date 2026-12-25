@@ -1,7 +1,7 @@
 //! Settings belong to the standalone app's private preferences domain.
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{restore, save};
+use exact_plan_observe::{not_saved, restore, save};
 
 pub(crate) struct Preferences<F>(pub(crate) F);
 
@@ -14,8 +14,9 @@ impl<F: Fn(&str, Option<&str>) -> Option<String> + Send + Sync> RootSettings for
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let slot = plan.slot(id);
-        if let Some(text) = save(plan, slot.ty, value) {
-            (self.0)(plan.str(slot.name), Some(&text));
-        }
+        let Some(text) = save(plan, slot.ty, value) else {
+            return crate::log_warning(Some(not_saved(plan.str(slot.name))));
+        };
+        (self.0)(plan.str(slot.name), Some(&text));
     }
 }

@@ -176,20 +176,24 @@ fn call_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
     Ok(Reply::Called(Ok(value.to_bytes())))
 }
 
+/// What an account source answers in a test, which starts signed out.
+pub fn signed_out(source: &str) -> Option<&'static str> {
+    Some(match source {
+        "exactAccount" => r#"{"state":"signed-out","subject":"","error":""}"#,
+        "exactSignIn" => {
+            r#"{"ok":false,"code":"cancelled","message":"Offline test","retryable":false}"#
+        }
+        "exactSignOut" => r#"{"ok":true,"code":"","message":"","retryable":false}"#,
+        _ => return None,
+    })
+}
+
 fn account_sources(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (&str, &exact_plan::SourcesRow, &'static str)> {
     plan.sources.iter().filter_map(|row| {
         let name = plan.str(row.name);
-        let json = match name {
-            "exactAccount" => r#"{"state":"signed-out","subject":"","error":""}"#,
-            "exactSignIn" => {
-                r#"{"ok":false,"code":"cancelled","message":"Offline test","retryable":false}"#
-            }
-            "exactSignOut" => r#"{"ok":true,"code":"","message":"","retryable":false}"#,
-            _ => return None,
-        };
-        Some((name, row, json))
+        Some((name, row, signed_out(name)?))
     })
 }
 

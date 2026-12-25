@@ -254,7 +254,8 @@ impl LayoutJob {
                         }
                     }
                     self.record_root(node, solver, space_id, new_frag);
-                    out.receive(heap.len(), (node, true, receipt));
+                    out.receipts
+                        .receive(&self.state.arena, heap.len(), (node, true, receipt));
                     continue;
                 }
 
@@ -435,7 +436,11 @@ impl LayoutJob {
                                 || several
                                 || !self.tree.has_measured_leaf(node);
                             if emitted {
-                                out.receive(heap.len(), (node, false, receipt));
+                                out.receipts.receive(
+                                    &self.state.arena,
+                                    heap.len(),
+                                    (node, false, receipt),
+                                );
                             }
                             self.consume_patched_live(consumed, slices).await;
                             if keep {

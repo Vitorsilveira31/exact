@@ -44,6 +44,8 @@ struct Legacy {
 /// Use the same keys and slot types as the page that will restore the settings.
 pub struct TestSettings {
     pub plan: Box<exact_plan::Plan>,
+    /// The `auth.web` of the published manifest.
+    pub(crate) auth: Option<contract::WebAuth>,
     pub(crate) app_id: String,
     pub(crate) settings: Option<Settings>,
 }
@@ -53,6 +55,14 @@ fn prefix(id: &str) -> String {
 }
 
 impl TestSettings {
+    /// The name, method and URL of each account source. The page asks for its session even if
+    /// the app names no account source for it.
+    pub fn accounts(&self) -> impl Iterator<Item = (&'static str, &'static str, &str)> {
+        self.auth
+            .iter()
+            .flat_map(crate::admission::auth::operations)
+    }
+
     /// The page keeps persisted values under the signed-in account's own keys.
     pub fn account(&self) -> bool {
         crate::admission::auth::declared(&self.plan)

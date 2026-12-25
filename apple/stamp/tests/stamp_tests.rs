@@ -1351,6 +1351,15 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     listed["packages"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed.clone());
     assert_eq!(inspect(), before);
+    // The scan skips a hidden folder, so only the link names the module.
+    #[cfg(unix)]
+    {
+        fs::rename(&package, app.path().join(".shared")).unwrap();
+        std::os::unix::fs::symlink("../.shared", &package).unwrap();
+        assert_eq!(inspect(), before);
+        fs::remove_file(&package).unwrap();
+        fs::rename(app.path().join(".shared"), &package).unwrap();
+    }
     let lock = app.path().join("modules/Package.resolved");
     fs::write(&lock, "{}").unwrap();
     assert_eq!(inspect(), before);

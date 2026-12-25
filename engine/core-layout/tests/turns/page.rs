@@ -198,7 +198,7 @@ impl Page {
         drop(work);
         reclaimed(&mut self.job);
         Some(answer.map(|r| Flushed {
-            receipts: r.receipts,
+            receipts: r.receipts.to_vec(),
             retired: r.retired,
             full_roots: r.full_roots,
             short_circuits: r.short_circuits,

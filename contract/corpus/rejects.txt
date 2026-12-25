@@ -5008,3 +5008,11 @@ component App:
   view:
     box -exact-hit-slop=12:
       input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
+---
+== lower-details
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"

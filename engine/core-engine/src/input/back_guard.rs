@@ -114,7 +114,7 @@ where
                 .get(entry_slot)
                 .and_then(|r| r.layout)
                 .and_then(|l| l.parent)
-                .is_some_and(|p| self.view.slot_inert(&reader, p));
+                .is_some_and(|p| self.slot_inert(&reader, p));
         // Back removes the attached pair. Give the front pane first refusal,
         // then the detail whose edits would also be lost.
         let detail = self.inspected_detail(top).and_then(|visit| {
@@ -125,10 +125,10 @@ where
         if !entry_inert {
             roots.push(entry_slot);
         }
-        if let Some(slot) = detail.filter(|s| !self.view.slot_inert(&reader, *s)) {
+        if let Some(slot) = detail.filter(|s| !self.slot_inert(&reader, *s)) {
             roots.push(slot);
         }
-        if outlet_slot != entry_slot && !self.view.slot_inert(&reader, outlet_slot) {
+        if outlet_slot != entry_slot && !self.slot_inert(&reader, outlet_slot) {
             roots.push(outlet_slot);
         }
         roots.into_iter().find_map(|root| {

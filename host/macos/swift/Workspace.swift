@@ -127,7 +127,13 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       return
     }
     if table == nil {
-      table = MacDataTable(host: host, autosaveName: preferences.tableName(options.rows))
+      table = MacDataTable(
+        host: host, autosaveName: preferences.tableName(options.rows), widths: layout.columns ?? [:]
+      ) { [weak self] in
+        guard let self else { return }
+        layout.columns = $0
+        preferences.save(layout)
+      }
     }
     table?.sync(
       scroll: scroll, parent: parent, snapshot: snapshot, root: root,
@@ -284,9 +290,15 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
   private(set) var work = MacTableWork()
   private var childLists: [UInt32: [UInt32]] = [:], indices: [UInt32: Int] = [:]
   private var selected = IndexSet(), rows: [Row] = [], applying = false
+  /// The columns that a person has sized.
+  private var widths: [Data: CGFloat]
+  private let remember: ([Data: CGFloat]) -> Void
 
-  init(host: SessionView, autosaveName: String?) {
-    self.host = host
+  init(
+    host: SessionView, autosaveName: String?, widths: [Data: CGFloat],
+    remember: @escaping ([Data: CGFloat]) -> Void
+  ) {
+    (self.host, self.widths, self.remember) = (host, widths, remember)
     super.init()
     for title in macTableIDs {
       let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
@@ -345,7 +357,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     scroll.isHidden = true
     if container.frame != scroll.frame {
       container.frame = scroll.frame
-      table.sizeToFit()
+      fit()
     }
     guard let body = page(root, snapshot, force ? nil : changed) else { return detach() }
     if force || childLists.isEmpty || removed.contains(where: { childLists[$0] != nil }) {
@@ -359,6 +371,26 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     }
     guard changed.contains(where: { childLists[$0] != nil }) else { return }
     patch(snapshot, revision)
+  }
+
+  /// Give each sized column its own width and the others equal shares of the rest. While
+  /// the table is too narrow for that, AppKit's fit stands and the sizes are kept.
+  func fit() {
+    table.sizeToFit()
+    let shown = table.tableColumns.filter { !$0.isHidden }
+    let others = shown.filter { widths[$0.key] == nil }
+    let room = shown.reduce(0) { $0 + $1.width - (widths[$1.key] ?? 0) }
+    guard others.count < shown.count, room >= others.reduce(0, { $0 + $1.minWidth }) else { return }
+    for column in shown { column.width = widths[column.key] ?? room / CGFloat(others.count) }
+  }
+
+  func tableViewColumnDidResize(_ notification: Notification) {
+    // The header names a column only while a person drags its edge.
+    guard let index = table.headerView?.resizedColumn, table.tableColumns.indices.contains(index)
+    else { return }
+    let column = table.tableColumns[index]
+    widths[column.key] = column.width
+    remember(widths)
   }
 
   private func visibleRow(_ node: ExactSceneNode) -> Bool {
@@ -486,6 +518,11 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     guard !applying, tableView(table, shouldSelectRow: index) else { return }
     _ = host?.performAccessiblePress(rows[index].id)
   }
+}
+
+extension NSTableColumn {
+  /// Swift compares canonically equivalent strings as equal.
+  fileprivate var key: Data { Data(identifier.rawValue.utf8) }
 }
 
 extension Snapshot {

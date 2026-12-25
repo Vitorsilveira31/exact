@@ -186,9 +186,12 @@ impl Sources {
         &self.paths[span.source_id as usize]
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
-        error.file = Some(self.path(error.span).into());
+        // An error or a related location that already names its file is in no source of this
+        // graph, such as a TypeScript module.
+        error
+            .file
+            .get_or_insert_with(|| self.path(error.span).into());
         for related in error.related.iter_mut() {
-            // A related location that already names its file is no source of this graph.
             related
                 .file
                 .get_or_insert_with(|| self.path(related.span).to_path_buf());

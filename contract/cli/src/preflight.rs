@@ -28,7 +28,10 @@ impl CompileError {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        if let Ok(text) = crate::resolve::read_under(root, path) {
+        // The folder of the module can be a link, which its reader has checked.
+        let (module, name) = (path.parent()?.canonicalize(), path.file_name()?);
+        let text = module.and_then(|dir| crate::resolve::read_under(&dir, &dir.join(name)));
+        if let Ok(text) = text {
             if let Some((start, end)) = crate::edits::span_byte_range(&text, self.span) {
                 finding.range = Some(Range::in_text(file, &text, start, end));
             }

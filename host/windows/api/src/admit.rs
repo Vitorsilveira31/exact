@@ -226,6 +226,7 @@ const PROPS: &[PropId] = {
         TestId,
         SemanticTag,
         Disabled,
+        Inert,
         DisabledStyled,
         FontShorthand,
         Href,
@@ -369,6 +370,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    ("setLocale", 1),
 ];
 
 /// The commands that app.json must allow.
@@ -778,9 +780,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
-                false => exact_core_plan::locale_repair(&format!("command.{name}"))
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Windows does not run the command `{name}` yet.")),
+                false => format!("Windows does not run the command `{name}` yet."),
             };
             report.refuse(message, None);
         }

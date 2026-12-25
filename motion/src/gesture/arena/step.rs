@@ -452,6 +452,7 @@ impl GestureArena {
                     min_distance,
                     min_pointers,
                     lock_angle_rad,
+                    cross_slop,
                     ..
                 } => {
                     if rec.bound.len() < usize::from(min_pointers) {
@@ -470,7 +471,7 @@ impl GestureArena {
                         last_velocity,
                     } = &mut rec.spec_state
                     {
-                        *cur_centroid = centroid;
+                        let previous = std::mem::replace(cur_centroid, centroid);
                         let tr_x = accumulated[0] + (centroid[0] - anchor_centroid[0]);
                         let tr_y = accumulated[1] + (centroid[1] - anchor_centroid[1]);
                         tracker.push(sample.time_s, Value::new(tr_x, tr_y));
@@ -482,24 +483,32 @@ impl GestureArena {
                             let origin = down_centroid.unwrap_or(centroid);
                             let dx = centroid[0] - origin[0];
                             let dy = centroid[1] - origin[1];
-                            if hypot(dx, dy) >= min_distance {
-                                let tan_cone = lock_angle_rad.tan();
-                                let in_cone = match axes {
-                                    PanAxes::Any => true,
-                                    PanAxes::Horizontal => dy.abs() <= dx.abs() * tan_cone + 1e-9,
-                                    PanAxes::Vertical => dx.abs() <= dy.abs() * tan_cone + 1e-9,
-                                };
-                                if in_cone {
-                                    if sequence_allows_in(&self.sequences, id) {
-                                        // Absorb min_distance so Began emits translation = [0, 0].
-                                        *accumulated = [0.0, 0.0];
-                                        *anchor_centroid = centroid;
-                                        tracker.shift(Value::new(-tr_x, -tr_y));
-                                        newly_qualified.push(id);
-                                    }
-                                } else {
-                                    fail = true;
+                            let recognized = match cross_slop {
+                                Some(cross) => {
+                                    let from = [previous[0] - origin[0], previous[1] - origin[1]];
+                                    stays_in_band(axes, from, [dx, dy], min_distance, cross)
                                 }
+                                None => (hypot(dx, dy) >= min_distance).then(|| {
+                                    let tan_cone = lock_angle_rad.tan();
+                                    match axes {
+                                        PanAxes::Any => true,
+                                        PanAxes::Horizontal => {
+                                            dy.abs() <= dx.abs() * tan_cone + 1e-9
+                                        }
+                                        PanAxes::Vertical => dx.abs() <= dy.abs() * tan_cone + 1e-9,
+                                    }
+                                }),
+                            };
+                            match recognized {
+                                Some(true) if sequence_allows_in(&self.sequences, id) => {
+                                    // Absorb the slop so Began emits translation = [0, 0].
+                                    *accumulated = [0.0, 0.0];
+                                    *anchor_centroid = centroid;
+                                    tracker.shift(Value::new(-tr_x, -tr_y));
+                                    newly_qualified.push(id);
+                                }
+                                Some(false) => fail = true,
+                                _ => {}
                             }
                         }
                     }
@@ -1316,4 +1325,29 @@ fn pair_geometry(
         hypot(dx, dy),
         libm::atan2(dy, dx),
     ))
+}
+
+/// Whether a pan travels `slop` along its axis before `cross` across it, or `None` while it has
+/// reached neither. `from` and `to` are the previous and current travel from touch-down. One sample
+/// can pass both limits, so the line between the two decides which came first at any sampling rate.
+fn stays_in_band(
+    axes: PanAxes,
+    from: [f64; 2],
+    to: [f64; 2],
+    slop: f64,
+    cross: f64,
+) -> Option<bool> {
+    let reached = |axis: usize, limit: f64| {
+        let (from, to) = (from[axis] * to[axis].signum(), to[axis].abs());
+        if to < limit {
+            f64::INFINITY
+        } else if from >= limit {
+            0.0
+        } else {
+            (limit - from) / (to - from)
+        }
+    };
+    let along = usize::from(axes == PanAxes::Vertical);
+    let (slop, cross) = (reached(along, slop), reached(1 - along, cross));
+    (slop.is_finite() || cross.is_finite()).then_some(slop <= cross)
 }

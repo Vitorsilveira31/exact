@@ -76,7 +76,16 @@ struct MacDialogSpec {
       button.isEnabled = action.enabled
       button.hasDestructiveAction = action.style == 2
     }
-    if actions.isEmpty { alert.addButton(withTitle: "OK") }
+    if actions.isEmpty {
+      alert.addButton(withTitle: "OK")
+    } else if kind == 2 {
+      // A sheet has no outside to click, so without a cancel it would hold the window.
+      let title = Bundle(for: NSAlert.self)
+        .localizedString(forKey: "Cancel", value: nil, table: "Common")
+      if !actions.contains(where: { $0.style == 1 || $0.title == title }) {
+        alert.addButton(withTitle: title).keyEquivalent = "\u{1b}"
+      }
+    }
     return alert
   }
 }
@@ -427,6 +436,8 @@ final class MacDialogHost {
         action.enabled && self.ownsAlert(presentation)
           && host.snapshot.flatMap { snapshotDialogSpec($0, id) }?.actions.contains(action) == true
       }
+    } else if index > 0, index == presentation.actions.count {
+      requestCloseDialog(id)  // The host's own Cancel.
     }
     // AppKit already closed the sheet even if its action became unavailable.
     if ownsAlert(presentation) { dismissDialog(id, notifyClose: true) }

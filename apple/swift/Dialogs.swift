@@ -575,16 +575,37 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     installDefault(part, action, on: alert)
     return true
   }
+  /// UIKit leaves out the row of a title or message that is `nil`.
+  private func setWords(_ id: UInt32, _ alert: UIAlertController, in s: Snapshot) {
+    let title = text(id)
+    let message = parts(id).filter {
+      $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
+    }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    alert.title = title.isEmpty ? nil : title
+    alert.message = message.isEmpty ? nil : message
+  }
+  /// UIKit reports a tap outside an action sheet only to its cancel action. Before iOS 26 an
+  /// iPhone does not even close a sheet that has none.
+  private func addCancel(_ id: UInt32, to alert: UIAlertController) {
+    let title = Bundle(for: UIAlertController.self)
+      .localizedString(forKey: "Cancel", value: nil, table: nil)
+    alert.addAction(
+      UIAlertAction(title: title, style: .cancel) { [weak self, weak alert] _ in
+        guard let self, let alert, self.controllers[id] === alert else { return }
+        // UIKit has closed the sheet, so a `cancel` handler cannot keep it open.
+        if self.pending == nil, let shown = self.presented[id]?.shown {
+          self.request += 1
+          self.host?.nativeInput(shown, .requestclose, request: self.request)
+        }
+        self.close(id, timing: .afterPostedTurn)
+      })
+  }
   func make(_ id: UInt32) -> UIViewController? {
     guard let host = host, let s = host.snapshot, let r = row(id) else { return nil }
     if r.kind == 0 || r.kind == 2 {
-      let message = parts(id).filter {
-        $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
-      }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
       let alert = UIAlertController(
-        title: text(id),
-        message: message,
-        preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+        title: nil, message: nil, preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+      setWords(id, alert, in: s)
       #if FIELD
         let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
         if let fieldID {
@@ -593,6 +614,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       #endif
       for part in alertActions(id) where !add(part, to: alert, in: s) { return nil }
       if r.kind == 2 {
+        if !alert.actions.contains(where: { $0.style == .cancel }) { addCancel(id, to: alert) }
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
       return alert
@@ -845,11 +867,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         root.frame.origin = dialogOrigin(id, s.node(id)?.frame ?? root.frame)
       }
       if let alert = controllers[id] as? UIAlertController {
-        alert.title = text(id)
-        alert.message = parts(id).filter {
-          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
-        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
-        if alert.actions.count == actionParts.count {
+        setWords(id, alert, in: s)
+        // The host's own Cancel comes after the authored actions.
+        if actionShapes[id] == shape {
           for (action, part) in zip(alert.actions, actionParts) {
             let enabled = actionEnabled(part.node, in: s, host: host)
             if action.isEnabled != enabled {

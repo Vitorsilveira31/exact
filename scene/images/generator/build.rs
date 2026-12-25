@@ -687,6 +687,8 @@ fn main() {
         "no_scene_colours",
         "text_root",
         "android_canvas",
+        "core_product",
+        "popovers",
         "vectors",
         "vector_images",
         "sdui",

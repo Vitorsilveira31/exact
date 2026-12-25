@@ -11,6 +11,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use exact_module_schema::local::linked;
+
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
 /// Leave room for filesystems that round timestamps to two seconds.
@@ -51,6 +53,18 @@ impl Snapshot {
     ) {
         self.files.clear();
         walk(root, &mut self.files);
+        // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+        for entry in fs::read_dir(root.join("modules"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let (path, name) = (entry.path(), entry.file_name());
+            let linked = || linked::module(root, name.to_str()?, None).ok();
+            if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
+                walk(&path, &mut self.files);
+            }
+        }
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));

@@ -893,6 +893,22 @@ impl Routes {
             .filter_map(tab_fields)
             .find_map(|(name, stack)| (tab == name).then_some(stack))
     }
+    /// The entry that can issue a result-bearing navigation.
+    pub fn top_entry<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        Self::current_stack(value)?.last()
+    }
+
+    /// Adjacent visits still on the same stack, including retained tabs.
+    pub fn visit_pairs(&self, value: &Value) -> BTreeSet<(u64, u64)> {
+        router_fields(value)
+            .into_iter()
+            .flat_map(|(_, tabs, _)| tabs)
+            .filter_map(tab_fields)
+            .flat_map(|(_, stack)| stack.windows(2))
+            .filter_map(|pair| Some((visit_id(&pair[0])?, visit_id(&pair[1])?)))
+            .collect()
+    }
+
     /// Read the selected visit without cloning the router on every drag update.
     pub fn top_visit(&self, value: &Value) -> Option<u64> {
         visit_id(Self::current_stack(value)?.last()?)

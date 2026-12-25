@@ -450,10 +450,13 @@ fn published(axis: &Axis, size: usize) {
 }
 
 /// The polls of the core driver's flushes over a world, the turn that mounts its
-/// boxes among them.
+/// boxes among them, and the drop of each flush, finished or abandoned half way. The
+/// poll that ends a pass of a flush and the drop of an abandoned one free the receipts
+/// of the pass. Seeded by `seeds/receipts-freed-whole.patch`.
 fn flushes(axis: &Axis, size: usize) -> Vec<Judged> {
     let calls = thrice(|t| driver::driven((axis.build)(size), t));
-    let polls = calls.iter().filter(|call| call.0 == Call::CoreFlushPoll);
+    let read = [Call::CoreFlushPoll, Call::CoreFlushDrop];
+    let polls = calls.iter().filter(|call| read.contains(&call.0));
     polls.copied().collect()
 }
 
@@ -756,7 +759,9 @@ fn inline_tables_stay_bounded_at_the_product_edge() {
     }
 }
 
-/// The worst failed-reply poll, with its own local shaping rather than host work.
+/// The worst failed-reply poll, with its own local shaping rather than host work. The
+/// safety flags of the run it shapes are read in parts. Seeded by
+/// `seeds/safety-flags-read-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn failed_replies_stay_bounded_at_the_product_edge() {
@@ -782,6 +787,23 @@ fn failed_replies_stay_bounded_at_the_product_edge() {
     }
 }
 
+/// `text/engine/src/lines/prepare.rs`, the levels of a right-to-left paragraph: each
+/// character's is compared with the base level as its width is read. Seeded by
+/// `seeds/levels-scanned-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_right_to_left_paragraph_is_prepared_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (_, cap) = edge("chars:long-word");
+    for size in [cap / 8, cap] {
+        let expected = |lines: &[LineRecord]| lines.len() == 1 && lines[0].glyphs.len() == size;
+        let build = || worlds::right_to_left(size);
+        laid_out("right to left", size, "characters", &build, &expected);
+    }
+}
+
+/// `text/engine/src/lines/prepare.rs`, whether a paragraph's runs follow each other at
+/// its base level, which each run answers as it is shaped. Seeded by
+/// `seeds/runs-compared-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn fallback_runs_stay_bounded_at_the_product_edge() {

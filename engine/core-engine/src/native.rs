@@ -691,6 +691,11 @@ fn popover_default_closedby(popover: Option<&Value>) -> u32 {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
+        self.view.scene.inherit_modal_panels(shown);
+        self.view.covered.clear();
+    }
+
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
         // An edit that sends no revision leaves the projection's facts behind.

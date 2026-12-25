@@ -701,8 +701,9 @@ const OPTIONS: build::Options = build::Options {
     reference: false,
 };
 
-/// Builds Notebook signed in for the Simulator against the provider on `port`.
-fn product(port: u16) -> build::Product {
+/// Notebook signed in for the Simulator against the provider on `port`: the release product, or
+/// the development one that `exact build ios --sdk simulator` links.
+fn product(port: u16, options: build::Options) -> build::Product {
     let live = format!("127.0.0.1:{port}");
     let app = notebook_auth(|text| text.replace(AUTHORED, &live));
     let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();
@@ -711,8 +712,12 @@ fn product(port: u16) -> build::Product {
         manifest.replace(AUTHORED, &live),
     )
     .unwrap();
-    build::build_app_from(OPTIONS, "notebook-auth", &app.path().join("app.contract"))
-        .unwrap_or_else(|e| panic!("notebook-auth: {e}"))
+    let (name, source) = ("notebook-auth", app.path().join("app.contract"));
+    match options.development {
+        true => build::build_path(options, name, &source, true),
+        false => build::build_app_from(options, name, &source),
+    }
+    .unwrap_or_else(|e| panic!("notebook-auth: {e}"))
 }
 
 /// What xcodebuild says when the Simulator refused to launch the XCTest runner.
@@ -1018,13 +1023,23 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     let mut idp = provider(0, "acct-a");
     let port = port(&idp);
     stage(&format!("provider at {}", idp.issuer()));
-    let app = product(port);
-    stage(&format!("built {}", app.identifier));
-    // P9: the account app's origin is the account-origin archive alone, and Hello has none.
-    let held = link::account_link(&link::link_map(&app)).unwrap_or_else(|e| panic!("{e}"));
-    assert!(held
-        .iter()
-        .any(|s| s.ends_with("exact_account_origin_begin")));
+    let app = product(port, OPTIONS);
+    let development = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let built = product(port, development);
+    stage(&format!(
+        "built {} and {}",
+        app.identifier, built.identifier
+    ));
+    // P9: an account app's origin is the account-origin archive alone, and Hello has none.
+    for app in [&app, &built] {
+        let held = link::account_link(&link::link_map(app)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(held
+            .iter()
+            .any(|s| s.ends_with("exact_account_origin_begin")));
+    }
     let hello = build::build_app(OPTIONS, "hello").unwrap_or_else(|e| panic!("hello: {e}"));
     link::no_account_code(&link::link_map(&hello)).unwrap_or_else(|e| panic!("Hello: {e}"));
     stage("link maps: the account-origin archive alone; Hello holds none of it");
@@ -1118,6 +1133,34 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
         "see returned",
     ]);
     console.extend(running.stop(&device, id));
+
+    stage("5. the app of `exact build ios`: sign in, add a note, cold launch");
+    device.install(&built).unwrap();
+    let id = built.identifier.as_str();
+    let at = |script: &[&str]| checkpoint(&driver, &device, id, script).1;
+    let running = launch(&device, id);
+    let added = at(&[
+        "activate",
+        "tap Sign in",
+        "sheet",
+        "wait Signed in as acct-a",
+        "type New note=alpha-note",
+        "tap Add note",
+        "wait alpha-note",
+        "see added",
+    ]);
+    console.extend(running.stop(&device, id));
+    let running = launch(&device, id);
+    let again = at(&["activate", "wait alpha-note", "see again"]);
+    console.extend(running.stop(&device, id));
+    assert!(
+        added.logged_in() && again.logged_in(),
+        "{added:?} {again:?}"
+    );
+    assert_eq!(
+        (added.accounts.len(), &again.accounts),
+        (1, &added.accounts)
+    );
     stage(&format!("provider answered {}", answered(&idp, 0)));
     drop(idp);
 

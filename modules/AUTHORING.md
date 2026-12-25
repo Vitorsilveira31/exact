@@ -77,10 +77,12 @@ Each invocation prepares the SDK from that checkout, including `--once`.
 Keep `exact dev ios` open to share that work across saves.
 
 Use lowercase words separated by hyphens for the slug.
-Keep the directory under the app root. Provider files must be regular files.
+Keep the directory under the app root, or [link to a shared
+one](#use-one-module-in-several-apps). Provider files must be regular files.
 
 Then read the part you need:
 
+- [Use one module in several apps](#use-one-module-in-several-apps): link a shared folder from each app.
 - [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
@@ -98,6 +100,21 @@ Then read the part you need:
 - [Open a link in the app](#open-a-link-in-the-app): declare a route for a custom link.
 - [Rebuild after a native edit](#rebuild-after-a-native-edit): what a build can reuse.
 - [Check an update](#check-an-update): which packages an update can select.
+
+## Use one module in several apps
+
+The apps of one npm workspace can share a module. Keep its folder in the
+workspace and link to it from each app:
+
+```sh
+ln -s ../../../shared/meter apps/notes/modules/meter
+```
+
+List each app in `workspaces` of the root `package.json`, and `local/meter`
+in `packages` of each `app.json`. `exact dev` also reloads when a file of the
+shared folder changes. A link that leads out of the workspace is an error.
+Install the npm packages that the web provider imports in the module's own
+folder. A module with a provider in `rust/` cannot be a link.
 
 ## Install a device module
 

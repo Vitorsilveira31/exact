@@ -247,6 +247,30 @@ fn an_open_alert_follows_its_actions() -> Result<()> {
     deleted
 }
 
+#[test]
+#[ignore = "taps outside a sheet of actions through XCTest"]
+fn a_tap_outside_a_sheet_of_actions_closes_it() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let product = live_update(Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    })?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-outside-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            include_str!("alerts/OutsideTap.swift"),
+            "OutsideTap",
+        )
+    });
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
 fn run_live_update(device: &mut Simulator, development: bool) -> Result<()> {
     let options = Options {
         simulator: true,
@@ -265,7 +289,7 @@ fn run_live_update(device: &mut Simulator, development: bool) -> Result<()> {
         ),
         (
             "alert-update-replaces-prompt",
-            Some("stage 14 refusal: none"),
+            Some("stage 19 refusal: none"),
         ),
     ] {
         if !development && expected.is_some() {

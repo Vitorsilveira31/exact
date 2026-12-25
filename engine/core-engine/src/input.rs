@@ -545,7 +545,7 @@ where
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {
                     return Verdict::CommitRefused;
                 };
-                if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
                 let paste = matches!(event, Event::Paste { .. });

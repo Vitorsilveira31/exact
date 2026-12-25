@@ -177,6 +177,9 @@ impl DevServer {
         });
         let passed = envelope.verdict == Verdict::Pass;
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
+        let compiler = envelope.result["layout_warnings"].as_array();
+        let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
+        warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
         let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let mut next = ActiveState {

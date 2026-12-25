@@ -86,17 +86,6 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
-/// Guidance for targets that can select text at launch but cannot switch languages.
-pub fn locale_repair(key: &str) -> Option<&'static str> {
-    match key {
-        "command.setLocale" => Some("Omit `setLocale` and let the host choose the language."),
-        "header.format" => Some(
-            "Use the default en-US format on this target or omit the localized formatter calls.",
-        ),
-        _ => None,
-    }
-}
-
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     matches!(
@@ -736,8 +725,7 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
-                let keeps = apple || host == AdmissionHost::Portable;
-                return metadata(SELECT & STATEFUL != 0 && keeps);
+                return metadata(SELECT & STATEFUL != 0);
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);

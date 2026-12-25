@@ -85,12 +85,18 @@ pub enum GestureCommitKind {
     },
     /// Long-press recognizer commit (`longpress` from `long-press(...)`).
     LongPress,
-    /// Standalone or sequenced pan recognizer release (`panrelease(vx, vy)`).
+    /// Standalone or sequenced pan recognizer release (`panrelease(vx, vy, PanEvent)`).
     PanRelease {
         /// Release X velocity in logical px/s.
         vx: f64,
         /// Release Y velocity in logical px/s.
         vy: f64,
+        /// X travel since the pan began, in logical px.
+        dx: f64,
+        /// Y travel since the pan began, in logical px.
+        dy: f64,
+        /// Index of the pan's clause in the `gesture` declaration, as combinators count.
+        clause: u32,
     },
     /// Drag-to-reorder drop commit (`reorderdrop(item, before, ReorderEvent)`, `LLP 1215.004`).
     ReorderDrop(Box<ReorderDropCommit>),
@@ -158,7 +164,13 @@ impl GestureCommitKind {
             Self::DoubleTap { x, y } => write!(out, "{x},{y}"),
             Self::DetentRelease { target, velocity } => write!(out, "{target},{velocity}"),
             Self::HeightRelease { height, velocity } => write!(out, "{height},{velocity}"),
-            Self::PanRelease { vx, vy } => write!(out, "{vx},{vy}"),
+            Self::PanRelease {
+                vx,
+                vy,
+                dx,
+                dy,
+                clause,
+            } => write!(out, "{vx},{vy},{dx},{dy},{clause}"),
             Self::TransformRelease {
                 x,
                 y,
@@ -183,7 +195,9 @@ impl GestureCommitKind {
             Self::SwipeRight | Self::SwipeLeft | Self::LongPress => true,
             Self::DoubleTap { x, y } => (*x as f32).is_finite() && (*y as f32).is_finite(),
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
-            Self::PanRelease { vx, vy } => vx.is_finite() && vy.is_finite(),
+            Self::PanRelease { vx, vy, dx, dy, .. } => {
+                [vx, vy, dx, dy].iter().all(|v| v.is_finite())
+            }
             Self::HeightRelease { height, velocity } => {
                 height.is_finite()
                     && *height >= 0.0
@@ -316,7 +330,7 @@ fn write_json_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
 /// `sequence(long-press, pan)`) against `engine` and emits typed [`GestureCommit`] events.
 pub(crate) fn apply_recognizer_event(
     pid: super::ProgramId,
-    node: u64,
+    clause: u32,
     active: &mut Option<crate::HoldStart>,
     ev: super::GestureEvent,
     now_s: f64,
@@ -326,6 +340,7 @@ pub(crate) fn apply_recognizer_event(
     use super::{GestureEventKind, GesturePayload, GestureProgramEvent, HapticCue, HapticKind};
     use crate::{Change, HoldEnd, Property, Value};
 
+    let node = ev.node;
     let moved = |caught: Value, by: [f64; 2]| Value {
         x: caught.x + by[0],
         y: caught.y + by[1],
@@ -433,7 +448,13 @@ pub(crate) fn apply_recognizer_event(
                 }
                 out.push(GestureProgramEvent::Commit(GestureCommit {
                     node,
-                    kind: GestureCommitKind::PanRelease { vx, vy },
+                    kind: GestureCommitKind::PanRelease {
+                        vx,
+                        vy,
+                        dx: translation[0],
+                        dy: translation[1],
+                        clause,
+                    },
                 }));
             }
             GestureEventKind::Cancelled => {

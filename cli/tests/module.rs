@@ -456,6 +456,16 @@ component App:
             }
         }
     }
+    #[cfg(unix)]
+    {
+        fs::rename(app.join("modules/probe"), app.join("shared")).unwrap();
+        std::os::unix::fs::symlink("../shared", app.join("modules/probe")).unwrap();
+        write(file, &declaration);
+        write("app.contract", local);
+        let result = run(&["check", "ios"]);
+        let range = result.findings[0].range.as_ref().unwrap();
+        assert_eq!((range.line, &*range.file), (3, file));
+    }
     // Listing a provider without selecting it leaves standard registration available.
     write(file, &declaration);
     write(

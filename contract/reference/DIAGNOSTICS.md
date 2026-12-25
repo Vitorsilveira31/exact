@@ -511,7 +511,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`
 ```
 
 ### `syntax-expected-attr`
@@ -5515,6 +5515,25 @@ component NotFound:
 4:3 [route-redirect] Redirect /notes/:id to note and route note both match /notes/0. Choose disjoint patterns.
 ```
 
+### `route-result`
+
+```text
+Declare the result parameter type, as in `action choose(value: string)`.
+Name an action of this visit with one typed parameter that writes local state, such as `result=choose`.
+No push supplies a result action for `…`. Add `result=choose` on push or use plain Back.
+Push a named destination with a route component, as in `push(nav, path("pick"), result=choose)`.
+The result has type `…`. Return `…` to match the receiving action.
+Use `result` in a route component or open a visit-local `dialog`.
+Use a receiving action on the routed editor that reads only local state and its result parameter.
+Use the same result type for every push of `…`.
+```
+
+### `route-result-target`
+
+```text
+`…` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly.
+```
+
 ### `route-root`
 
 ```contract
@@ -6695,6 +6714,21 @@ component App:
 
 ```text
 12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
+```
+
+### `lower-details`
+
+```contract
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"
+```
+
+```text
+4:13 [lower-details] `open` and `toggle` of a `details` come together, so that state follows the disclosure: write `details open=expanded toggle=changed:` with `summary "…"` as its first child, and set the state with `expanded = e.newState == "open"` in `action changed(e: ToggleEvent)`.
 ```
 
 ### `lower-dialog-role`

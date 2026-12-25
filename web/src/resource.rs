@@ -582,7 +582,7 @@ impl<'a> NodeContext<'a> {
                         && ((pressable || implicit_button && !b.written) && value == r#""button""#
                             || node.node_type == NodeType::Control as u8
                                 && value == r#""progressbar""#)
-                        || props::omitted(prop, &value)
+                        || props::omitted(plan, node_site, prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
                         let expr = props::expression_scoped(

@@ -21,6 +21,7 @@ pub use apple::{
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
+pub mod linked;
 mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
@@ -461,6 +462,7 @@ struct Workspace {
     stack: Vec<String>,
     consulted: BTreeSet<PathBuf>,
     cache: BTreeMap<String, Interface>,
+    bound: Option<PathBuf>,
 }
 
 /// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
@@ -512,6 +514,14 @@ impl Workspace {
         id: &str,
         targets: &[Target],
     ) -> Result<(Interface, Vec<PathBuf>), String> {
+        Self::read_within(app, id, targets, None)
+    }
+    fn read_within(
+        app: &Path,
+        id: &str,
+        targets: &[Target],
+        bound: Option<&Path>,
+    ) -> Result<(Interface, Vec<PathBuf>), String> {
         let app = app.canonicalize().map_err(|e| e.to_string())?;
         let file = child(&app, "app.json")?;
         let manifest = serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
@@ -522,6 +532,7 @@ impl Workspace {
             stack: vec![],
             consulted: BTreeSet::new(),
             cache: BTreeMap::new(),
+            bound: bound.map(Path::to_owned),
         };
         ws.visit(id)?;
         let mut unit = ws.cache.remove(id).unwrap();
@@ -562,7 +573,7 @@ impl Workspace {
             return Err("module type import depth exceeds 64".into());
         }
         self.stack.push(id.to_string());
-        let root = child(&child(&self.app, "modules")?, slug)?;
+        let root = linked::module(&self.app, slug, self.bound.as_deref())?;
         let file = child(&root, "module.contract")?;
         self.consulted.insert(file.clone());
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -628,7 +639,16 @@ pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
 
 /// Includes the imported interfaces even for type-only dependencies.
 pub fn inputs(app: &Path, package_id: &str) -> Result<Vec<PathBuf>, String> {
-    Workspace::read(app, package_id).map(|(_, files)| files)
+    inputs_within(app, package_id, None)
+}
+
+/// The [`inputs`] for a reader that stays in the folder `bound`, which holds the app.
+pub fn inputs_within(
+    app: &Path,
+    package_id: &str,
+    bound: Option<&Path>,
+) -> Result<Vec<PathBuf>, String> {
+    Workspace::read_within(app, package_id, &Target::ALL, bound).map(|(_, files)| files)
 }
 
 /// Only the app root can authorize a selected Android library.

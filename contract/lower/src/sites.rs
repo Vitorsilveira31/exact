@@ -139,6 +139,8 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
+    /// First dialog bound to an item.
+    pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
     /// First preferred width requested by a form sheet.
@@ -579,6 +581,7 @@ impl Sites {
             alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
+            dialog_bind: None,
             split_read: None,
             form_width: None,
             share_paths: Default::default(),

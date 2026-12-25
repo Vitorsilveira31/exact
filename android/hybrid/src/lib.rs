@@ -1245,18 +1245,22 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(exact_android_diagnostics)]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings))]
 fn log_warning(warning: Option<String>) {
-    use std::ffi::{c_char, CString};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
-    }
-    if let Some(line) = warning {
+    let Some(line) = warning else { return };
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, CString};
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
+        }
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
     }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
 }
 
 #[cfg(any(test, exact_android_diagnostics))]

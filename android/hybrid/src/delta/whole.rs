@@ -1,19 +1,6 @@
 //! A whole scene: its entries and inert nodes.
 use super::*;
 
-#[inline]
-pub(super) fn child_authored_inert(
-    snapshot: &Snapshot,
-    entry_nodes: &BTreeSet<u32>,
-    id: u32,
-    parent_inert: bool,
-) -> bool {
-    snapshot.item(id).is_some_and(|item| {
-        item.node.flags & flag::AUTHOREDINERT != 0
-            || (parent_inert && (!entry_nodes.contains(&id) || snapshot.authored_inert(id)))
-    })
-}
-
 pub(super) fn update_inert(sent: &mut BTreeSet<u32>, id: u32, inert: bool) -> bool {
     if inert {
         sent.insert(id)
@@ -22,8 +9,46 @@ pub(super) fn update_inert(sent: &mut BTreeSet<u32>, id: u32, inert: bool) -> bo
     }
 }
 
+pub(super) fn propagate_inert(
+    snapshot: &Snapshot,
+    sent: &mut BTreeSet<u32>,
+    inert_toggled: BTreeMap<u32, bool>,
+    mut mark: impl FnMut(u32),
+) {
+    if !inert_toggled.is_empty() {
+        let mut visited: BTreeSet<u32> = inert_toggled.keys().copied().collect();
+        for (&root, &root_inert) in &inert_toggled {
+            mark(root);
+            let mut stack = vec![(root, root_inert)];
+            while let Some((cur, cur_inert)) = stack.pop() {
+                if let Some(item) = snapshot.item(cur) {
+                    for &cid in &item.children {
+                        if !visited.insert(cid) {
+                            continue;
+                        }
+                        let Some(child) = snapshot.item(cid) else {
+                            continue;
+                        };
+                        let cid_inert = snapshot.authored_in_walk(child, cur_inert);
+                        if update_inert(sent, cid, cid_inert) {
+                            mark(cid);
+                            stack.push((cid, cid_inert));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Session {
     fn rebuild_sent_inert(&mut self) {
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
+        ))]
+        self.dialogs.changed_panels.clear();
         self.sent_inert.clear();
         self.sent_entry_nodes.clear();
         if !self.snapshot.has_authored_inert() {
@@ -43,8 +68,7 @@ impl Session {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
-            let eff =
-                child_authored_inert(&self.snapshot, &self.sent_entry_nodes, id, parent_inert);
+            let eff = self.snapshot.authored_in_walk(item, parent_inert);
             if eff {
                 self.sent_inert.insert(id);
             }
@@ -113,7 +137,27 @@ impl Session {
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
+    /// Encode a delta that no scene revision caused.
     pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
+        ))]
+        if !self.dialogs.changed_panels.is_empty() {
+            // A new presentation can change the inertness of the panel's nodes.
+            let rev = Revision {
+                header: exact_scene::Header {
+                    whole: 0,
+                    roots: self.roots.len() as u32,
+                    ..self.snapshot.header
+                },
+                children: self.roots.clone(),
+                ..Default::default()
+            };
+            self.encode_delta_with_ids(&rev, &[], &[], false, false);
+            return;
+        }
         self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 }

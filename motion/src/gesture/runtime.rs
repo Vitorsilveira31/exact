@@ -166,6 +166,7 @@ enum RegisteredProgram {
         id: ProgramId,
         gesture_id: GestureId,
         node: u64,
+        clause: u32,
         active: Option<HoldStart>,
         release_only: bool,
     },
@@ -298,15 +299,7 @@ impl GestureRuntime {
                 GestureClause::Program(prog) => self.register(prog.with_node(node))?,
                 GestureClause::Recognizer { mut spec, scroll } => {
                     if let Some(feel) = self.feel {
-                        match &mut spec {
-                            GestureSpec::Pan { min_distance, .. } => {
-                                *min_distance = min_distance.max(feel.slop);
-                            }
-                            GestureSpec::Tap { max_slop, .. } => {
-                                *max_slop = max_slop.max(feel.slop);
-                            }
-                            _ => {}
-                        }
+                        spec.raise_to_slop(feel.slop);
                     }
                     let next = self
                         .next_program_id
@@ -326,6 +319,7 @@ impl GestureRuntime {
                             id: pid,
                             gesture_id: gid,
                             node,
+                            clause: i as u32,
                             active: None,
                             release_only,
                         },
@@ -711,8 +705,10 @@ impl GestureRuntime {
                 release_only: true, ..
             } if ev.kind != GestureEventKind::Ended => Ok(()),
             RegisteredProgram::Recognizer {
-                id, node, active, ..
-            } => super::commit::apply_recognizer_event(*id, *node, active, ev, now_s, engine, out),
+                id, clause, active, ..
+            } => {
+                super::commit::apply_recognizer_event(*id, *clause, active, ev, now_s, engine, out)
+            }
         }
     }
 }

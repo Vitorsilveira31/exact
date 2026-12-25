@@ -254,12 +254,11 @@ impl CoreLayoutDriver {
         const MAX_PASSES: usize = 8;
         let mut released = BTreeMap::new();
         for pass in 1..=MAX_PASSES {
-            let mut res = self
+            let res = self
                 .job
                 .txn_revalidate_roots(&root_specs, slices)
                 .await
                 .map_err(refused)?;
-            let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
 
             for index in 0..dirty_emit.len() {
                 if index % 32 == 0 {
@@ -281,7 +280,7 @@ impl CoreLayoutDriver {
                 }
             }
             let mut any_moved = false;
-            let removals = receipts.0.iter().flat_map(|(_, _, receipt)| &receipt.ops);
+            let removals = res.receipts.iter().flat_map(|(_, _, receipt)| &receipt.ops);
             let removals = removals.map(|op| match *op {
                 ReceiptOp::Remove { key } => Some(key),
                 _ => None,
@@ -308,7 +307,7 @@ impl CoreLayoutDriver {
                 self.set_abs(slot, false);
                 dirty_seen.push(&mut dirty_emit, slot);
             }
-            for (receipt_root, is_layout_root, receipt) in &receipts.0 {
+            for (receipt_root, is_layout_root, receipt) in res.receipts.iter() {
                 let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
                 // Removals are applied first. Where one took the boundary away, a box above it was
                 // hidden in the turn, and what changed inside is hidden too.

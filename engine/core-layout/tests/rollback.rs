@@ -199,14 +199,14 @@ impl World {
         for key in &result.retired {
             self.scene.remove(key);
         }
-        for (_, _, receipt) in &result.receipts {
+        for (_, _, receipt) in result.receipts.iter() {
             for op in &receipt.ops {
                 if let ReceiptOp::Remove { key } = op {
                     self.scene.remove(key);
                 }
             }
         }
-        for (root, whole, receipt) in &result.receipts {
+        for (root, whole, receipt) in result.receipts.iter() {
             for op in &receipt.ops {
                 match op {
                     ReceiptOp::Insert { key, record } => {

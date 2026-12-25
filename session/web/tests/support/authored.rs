@@ -2,25 +2,35 @@
 use super::*;
 use serde_json::{json, Value};
 
-/// Records each launch, opens any URL, shows "new" and exits without an answer on a press.
+/// Records each launch and reply, opens any URL with two requests, shows "new" and exits
+/// without an answer on a press.
 const HELPER: &str = r#"
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 const at={applied:1,presented:1};
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
+const keep=(file,value)=>appendFileSync(join(process.argv[2],'../..',file),JSON.stringify(value)+'\n');
+const request=(ticket,name)=>({live:true,stream:false,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
+  body:[],headers:[],forced:false,capability:{session:0,generation:0,owner:0,ticket,kind:'OneShot'}}});
+let requests=[];
 const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch:()=>new Response()});
 emit({port:server.port,authored:true});
 for await(const line of createInterface({input:process.stdin})){
   const record=JSON.parse(line);
   if(record.launch){
     const {launch}=record,refused=launch.locale==='xx';
-    appendFileSync(join(process.argv[2],'../../launches'),JSON.stringify(launch)+'\n');
+    keep('launches',launch);
     emit(refused?{error:'Error: the browser refused locale "xx"',setting:'Locale'}:{configured:true});
   }
   else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});break;}
   else if(record.press)process.exit(1);
-  else if(record.open)emit({at,result:{Ok:{opened:{Ok:record.open}}}});
+  else if(record.next_request)emit({request:requests.shift()??null});
+  else if(record.answer_request){keep('replies',record.answer_request);emit({answered:true});}
+  else if(record.open){
+    requests=[request(1,'meals'),request(2,'news')];
+    emit({at,result:{Ok:{opened:{Ok:record.open}}}});
+  }
   else emit({at,result:{Ok:{texts:['new']}}});
 }
 "#;
@@ -37,6 +47,7 @@ const APP: &str = r#"component App:
 struct Ran {
     rows: Vec<Value>,
     launches: Vec<Value>,
+    replies: Vec<Value>,
     publications: usize,
 }
 
@@ -72,13 +83,16 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
         cwd: root,
     };
     let out = exact_session::cli::web_test(&request, &publish);
-    let read = std::fs::read_to_string(scratch.path().join("launches")).unwrap_or_default();
+    let kept = |file| {
+        let read = std::fs::read_to_string(scratch.path().join(file)).unwrap_or_default();
+        read.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
     Ran {
         rows: out.result["tests"].as_array().expect("test rows").clone(),
-        launches: read
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect(),
+        launches: kept("launches"),
+        replies: kept("replies"),
         publications: publications.get(),
     }
 }
@@ -111,7 +125,7 @@ test "last":
 "#,
     );
     assert_eq!(ran.publications, 1);
-    assert_eq!(ran.launches.len(), 5);
+    assert_eq!(ran.launches.len(), 5, "{:?}", ran.rows);
     let [first, lost, third, language, last] = &ran.rows[..] else {
         panic!("{:?}", ran.rows)
     };
@@ -132,6 +146,45 @@ test "last":
         "{refusal}"
     );
     assert_eq!(last["failures"].as_array().unwrap().len(), 1, "{last}");
+}
+
+#[test]
+fn each_request_gets_the_reply_of_its_own_case() {
+    let ran = run(
+        APP,
+        manifest(),
+        r#"test "both":
+  answer fetch "https://api.example.com/meals" with 201 {"id":1}
+  fail fetch "https://api.example.com/news" as timeout times 1
+  expect fetch "https://api.example.com/" times == 2
+test "one":
+  answer fetch "https://api.example.com/meals" with 200 {}
+  expect request GET "https://api.example.com/meals"
+test "none":
+  expect no requests
+test "held":
+  before data
+  answer fetch "https://api.example.com/" with 200 {}
+  fail fetch "https://api.example.com/news" times 1
+  expect fetch "https://api.example.com/news" times == 1
+"#,
+    );
+    let replies: Vec<_> = (ran.replies.iter())
+        .map(|r| (&r["ticket"], &r["reply"]))
+        .collect();
+    let [(one, meals), (two, news), (three, _), (four, lost)] = &replies[..] else {
+        panic!("{replies:?}")
+    };
+    assert_eq!([*one, *two, *three, *four], [1, 2, 1, 2]);
+    assert_eq!(meals["Response"]["status"], 201, "{meals}");
+    assert_eq!(news["Failed"]["kind"], "Timeout", "{news}");
+    assert_eq!(lost["Failed"]["kind"], "Network", "{lost}");
+    let failures: Vec<_> = (ran.rows.iter())
+        .map(|row| row["failures"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(failures, [0, 2, 1, 0], "{:?}", ran.rows);
+    let missing = ran.rows[1]["failures"][0].as_str().unwrap();
+    assert!(missing.contains("No reply for GET https://api.example.com/news"));
 }
 
 #[test]

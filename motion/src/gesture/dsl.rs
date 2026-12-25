@@ -112,7 +112,7 @@ impl GestureDsl {
 /// - `photo-transform([min-scale=1] [, max-scale=4] [, cx=0] [, cy=0] [, scroll=...])`
 /// - `tap([taps=1] [, slop=4] [, max-duration=0.35] [, scroll=...])`
 /// - `long-press([duration=0.4] [, slop=10] [, scroll=...])`
-/// - `pan([x|y|any] [, slop=4] [, pointers=1..2] [, scroll=...])`
+/// - `pan([x|y|any] [, slop=4] [, cross-slop=12] [, pointers=1..2] [, scroll=...])`
 /// - `pinch([min-delta=0.05] [, scroll=...])`
 /// - `rotate([min-deg=5] [, scroll=...])`
 /// - Combinators: `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j [, gap=0.25])`,
@@ -515,6 +515,7 @@ fn parse_long_press(args: &[&str]) -> Result<GestureClause, GestureError> {
 fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
     let mut axes = PanAxes::Any;
     let mut min_distance = SLOP;
+    let mut cross_slop = None;
     let mut min_pointers = 1u8;
     let mut max_pointers = 1u8;
     let mut scroll = ScrollPolicy::DirectionalLock;
@@ -522,6 +523,7 @@ fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
         if let Some((k, v)) = arg.split_once('=') {
             match k.trim() {
                 "slop" => min_distance = parse_f64(v.trim())?,
+                "cross-slop" => cross_slop = Some(parse_f64(v.trim())?),
                 "pointers" => {
                     if let Some((a, b)) = v.trim().split_once("..") {
                         min_pointers = a
@@ -567,6 +569,7 @@ fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
             min_pointers,
             max_pointers,
             lock_angle_rad: FRAC_PI_4,
+            cross_slop,
             edge_yield,
         },
         scroll,

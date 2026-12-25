@@ -363,11 +363,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     /*}else{*//*}local*/
   }
   /*}else{*//*}typed*/
-  mounted.command = (extension, op, args = []) => {
-    void mounted.call(extension, op, args).catch((error) => {
-      if (typeof options.onError === "function") options.onError(error);
-    });
-  };
+  mounted.command = (extension, op, args = []) => mounted.call(extension, op, args);
   mounted.later = (request) => mounted.call("app", "later", [request]);
 
   function normalizeProps(props) {

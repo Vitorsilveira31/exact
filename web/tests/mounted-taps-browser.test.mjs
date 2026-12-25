@@ -553,6 +553,34 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
   });
 }, 60000);
 
+test('the viewer in the motion guide pages with one pan and closes with the other', async () => {
+  const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+  const [source] = guide.match(/component Viewer:\n[^]*?(?=\n```)/);
+  await withPhoto(source.replace('component Viewer:', 'component App:')+'\n', async (page, photo) => {
+    const {x, y} = await photo.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const drag = async path => {
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: at.map(([dx, dy]) => ({x: x + 60 + dx, y: y + 40 + dy})),
+      });
+      await touch('touchStart', [0, 0]);
+      for (const at of path) await touch('touchMove', at);
+      await touch('touchEnd');
+    };
+    // Both paths start down and end at the same point. The first direction to win decides.
+    const end = [[40, 120], [40, 190]];
+    await drag([[0, 10], [-44, 10], ...end]);
+    await page.getByText('Photo 4').waitFor({timeout: 5000});
+    await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    // 12 px across come before 30 px down, so this one pages too.
+    await drag([[0, 10], [13, 20], [-60, 120], [-60, 245]]);
+    await page.getByText('Photo 5').waitFor({timeout: 5000});
+    await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await drag([[0, 10], [0, 44], ...end]);
+    await page.getByText('Closed').waitFor({timeout: 5000});
+  });
+}, 60000);
+
 const hold = ' gesture="long-press(duration=0.2)" longpress=hold';
 for (const [name, outer, inner] of [['a button with', hold, ''], ['a button around', '', hold]]) {
   test(name + ' a long press takes no press from a hold', async () => {

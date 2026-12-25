@@ -89,6 +89,7 @@ pub const COMPILER_RECORDS: &[&str] = &[
     "AtomFace",
     "DOMRect",
     "Picked",
+    "ToggleEvent",
 ];
 
 /// Whether this shape has a constructor and supports record updates.

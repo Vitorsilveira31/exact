@@ -83,7 +83,10 @@ where
             {
                 return None;
             }
-            actions.push((label, self.enabled(node) && !scene.authored_inert(node)));
+            actions.push((
+                label,
+                self.enabled(node) && !self.companion.authored_inert(scene, node),
+            ));
         }
         Some(Shortcut {
             owner,

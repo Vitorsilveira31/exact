@@ -196,7 +196,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
 }
 
 #[test]
-fn origin_build_reports_unsupported_media_and_field_submits() {
+fn origin_build_reports_what_its_archive_cannot_carry() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("app.contract"),
@@ -209,8 +209,10 @@ component App:
   state draft = ""
   action send:
     draft = ""
+  action receive(e: DragEvent):
+    draft = e.files.join(",")
   view:
-    column:
+    column dropAccept="x-exact/file" drop=receive:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown
@@ -242,6 +244,7 @@ component App:
     assert_eq!(sites("node.Audio"), 1);
     assert_eq!(sites("host.macos.video-controls"), 2);
     assert_eq!(sites("host.macos.field-submit"), 2);
+    assert_eq!(sites("host.macos.file-drops"), 1);
 }
 
 fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {

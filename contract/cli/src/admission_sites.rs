@@ -228,6 +228,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(send_key_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(route_result_refusal(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -248,6 +249,19 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn route_result_refusal(
+    plan: &Plan,
+    target: &str,
+    sites: Option<&contract_lower::Sites>,
+) -> Option<CompileError> {
+    let row = plan.route_results.first()?;
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "route-result-target",
+        message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
+        span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
+    }.into())
 }
 
 fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
@@ -326,6 +340,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
@@ -356,6 +371,9 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+            errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
             .default_focus

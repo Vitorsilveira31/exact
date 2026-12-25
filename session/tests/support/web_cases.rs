@@ -221,6 +221,16 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
         ),
+        "unanswered" => (
+            "emit({answered:await answerRequest(record.answer_request)});",
+            "emit({answered:true});",
+        ),
+        "unread" => (
+            "emit({request:booted?await nextRequest(record.next_request):null});",
+            "emit({request:null});",
+        ),
+        "unconfirmed" => ("const login=own['exact-login'];", "const login='';"),
+        "real-worker" => ("if(url!=='/exact-oauth-worker.js')", ""),
         "declared-only" => (
             "const result=await act(record,receipt);",
             r#"if(record.texts)await evaluate(`document.body.sessionHost.node('free').remove()`);
@@ -383,6 +393,110 @@ export function load(): string { return greeting() }"#,
             ],
         );
         assert_eq!(out["exit_code"], 0, "{seed}: {out}");
+    }
+}
+
+#[test]
+#[ignore = "real Chrome and development publications"]
+fn seeded_web_answers_requests_beside_web_sign_in() {
+    let app = r#"type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+type Note = { text: string }
+source note() -> Note:
+  origin serving
+  url "/api/note"
+source keep(text: string) -> Note:
+  origin serving
+  url "/api/note"
+  method "POST"
+  body json
+component Notebook:
+  resource account = exactAccount() as shape Account
+  resource shown = note() as shape Note
+  mutation opened as shape Outcome
+  mutation kept as shape Note
+  action signIn:
+    send opened = exactSignIn()
+  action save:
+    send kept = keep("new")
+  view:
+    column:
+      text account.state testId="state"
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.text) testId="note"
+      text (match opened { case some(o) => o.code, case none => "" }) testId="code"
+      text (match kept { case some(n) => n.text, case none => "" }) testId="kept"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Save" press=save testId="save"
+"#;
+    let test = r#"answer fetch "/api/note" method GET with 200 {"text":"old"}
+test "requests":
+  expect text "state" == "signed-out"
+  expect request GET "/api/note"
+  answer fetch "/api/note" method POST with 200 {"text":"new"}
+  tap "save"
+  expect request POST "/api/note" {"text":"new"}
+  expect fetch "/" times == 2
+  expect text "note" == "old"
+  expect text "kept" == "new"
+test "sign-in":
+  tap "sign-in"
+  expect text "code" == "cancelled"
+  expect text "state" == "signed-out"
+  expect request GET "/api/note"
+"#;
+    let manifest = |web: Value| {
+        json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
+            "grants":["net.fetch https://api.example"],
+            "auth":{"kind":"oauth2-pkce","issuer":"https://issuer.example",
+                "authorizationEndpoint":"https://issuer.example/authorize",
+                "tokenEndpoint":"https://issuer.example/token",
+                "userInfoEndpoint":"https://issuer.example/profile",
+                "clientId":"notebook","scopes":["openid"],"callback":"example.notebook:/oauth",
+                "secret":"auth.access_token","web":web}})
+        .to_string()
+    };
+    let cookie = manifest(json!({"kind":"cookie-session","session":"/auth/session",
+        "signIn":"/auth/sign-in","signOut":"/auth/sign-out"}));
+    let client = manifest(
+        json!({"kind":"oauth2-pkce","clientId":"web-client","origin":"https://api.example"}),
+    );
+    // A public client has no server of its own.
+    let elsewhere = |text: &str| {
+        text.replace("  origin serving\n", "")
+            .replace("\"/", "\"https://api.example/")
+    };
+    let server = [cookie.clone(), app.into(), test.into()];
+    let client = [client, elsewhere(app), elsewhere(test)];
+    // The page asks for its session although the app reads no account.
+    let unread = |text: &str| {
+        let lines = text
+            .lines()
+            .filter(|l| !l.contains("ccount") && !l.contains("state"));
+        lines.map(|line| format!("{line}\n")).collect::<String>()
+    };
+    let unread = [cookie, unread(app), unread(test)];
+    for (seed, [manifest, app, test], wrong) in [
+        ("", &server, None),
+        ("unanswered", &server, Some(9)),
+        ("unread", &server, Some(4)),
+        ("unconfirmed", &server, Some(3)),
+        ("", &unread, None),
+        ("", &client, None),
+        ("real-worker", &client, Some(3)),
+    ] {
+        let files = [
+            ("app.json", manifest),
+            ("app.contract", app),
+            ("app.test.contract", test),
+        ];
+        let out = run_files(
+            seed,
+            "app.test.contract",
+            &files.map(|(f, t)| (f, t.as_str())),
+        );
+        let first = out["findings"].as_array().unwrap().first();
+        let line = first.map(|f| f["range"]["line"].as_u64().unwrap());
+        assert_eq!(line, wrong, "{seed}: {out}");
     }
 }
 

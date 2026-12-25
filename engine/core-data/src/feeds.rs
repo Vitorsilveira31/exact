@@ -29,8 +29,10 @@ pub enum Hearing {
     Quiet,
     /// The bytes already on screen.
     Unchanged,
-    /// The answer to an ask that a write or a return to the screen replaced.
+    /// The answer to an ask that a return to the screen replaced.
     Superseded,
+    /// The reply to an ask that a write settled during.
+    Stale,
 }
 
 /// The outstanding ask is the resource's `held.active`. With `due` also set, a newer ask
@@ -41,6 +43,8 @@ struct Feed {
     due: Option<f64>,
     /// The outstanding ask is one the screen shows as pending.
     open: bool,
+    /// A write settled while the outstanding ask was out.
+    stale: bool,
     /// The bytes of the answer on screen; none after a failure showed.
     body: Option<Box<[u8]>>,
     failures: u32,
@@ -80,6 +84,7 @@ impl Feeds {
         if !matches!(question, Question::Reuse { .. }) {
             // A compiled answer is as old as the build.
             row.due = matches!(question, Question::Baked { .. }).then_some(now);
+            row.stale = false;
             row.body = None;
             row.failures = 0;
         }
@@ -88,7 +93,7 @@ impl Feeds {
     /// The feed's own ask went out.
     pub fn asked(&mut self, resource: usize) {
         if let Some(row) = self.row(resource) {
-            row.due = None;
+            (row.due, row.stale) = (None, false);
         }
     }
 
@@ -97,6 +102,8 @@ impl Feeds {
         let row = self.rows.iter().find(|row| row.resource == resource)?;
         Some(if row.due.is_some() {
             Hearing::Superseded
+        } else if row.stale {
+            Hearing::Stale
         } else if row.open {
             Hearing::Open
         } else if body.is_some() && row.body.as_deref() == body {
@@ -119,6 +126,10 @@ impl Feeds {
         let Some(row) = self.row(resource) else {
             return;
         };
+        if core::mem::take(&mut row.stale) && !matches!(heard, Heard::Retry) {
+            (row.due, row.failures) = (Some(now), 0);
+            return;
+        }
         let open = core::mem::take(&mut row.open);
         let wait = match heard {
             Heard::Answer(body, changed) => {
@@ -149,13 +160,16 @@ impl Feeds {
         row.due = wait.map(|wait| now + wait);
     }
 
-    /// A send started or settled. Every answer still out may predate it.
+    /// A write started or settled. Every answer still out may predate one that settled. A
+    /// read that waits after a failure keeps waiting.
     pub fn wrote(&mut self, settled: bool, active: impl Fn(usize) -> bool, now: f64) {
+        // An ask made as a write starts would likely be out when it settles.
+        let next = if settled { now } else { now + UNCHANGED_MS };
         for row in &mut self.rows {
-            if settled && (row.due.is_some() || active(row.resource)) {
-                row.due = Some(now);
-            } else if !settled && !row.open && active(row.resource) {
-                row.due.get_or_insert(now + UNCHANGED_MS);
+            if active(row.resource) {
+                row.stale |= settled;
+            } else if row.failures == 0 && row.due.is_some() {
+                row.due = Some(next);
             }
         }
     }

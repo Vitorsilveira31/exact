@@ -206,19 +206,7 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "web" | "macos" | "ios" | "--strict") {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            continue;
-        }
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("setLocale")
-                    && d.message.contains("let the host choose")),
-            "{host}: {:?}",
-            out.findings
-        );
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -292,10 +280,9 @@ fn a_live_weekday_takes_the_language_of_the_app() {
     let day = r#"formatDate(day, 0, "weekday-narrow")"#;
     for call in [day, r#"formatDay(0, 0, 0, "day")"#] {
         std::fs::write(app.0.join("app.contract"), source(call)).unwrap();
-        for host in ["ios", "macos", "web", "android", "linux"] {
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
             let out = exact_cli::run(&["check".into(), host.into()], &app.0);
-            let code = i32::from(matches!(host, "android" | "linux"));
-            assert_eq!(out.exit_code, code, "{host}, {call}: {:?}", out.findings);
+            assert_eq!(out.exit_code, 0, "{host}, {call}: {:?}", out.findings);
         }
     }
 }

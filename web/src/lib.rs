@@ -11,6 +11,7 @@ pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
+mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;

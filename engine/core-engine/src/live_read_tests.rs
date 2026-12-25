@@ -212,25 +212,125 @@ fn a_changed_answer_replaces_the_old_one_and_is_followed_sooner() {
 }
 
 #[test]
-fn a_write_drops_the_answer_that_may_predate_it() {
+fn a_read_asks_once_more_when_a_write_settles_during_its_ask() {
     let mut app = App::shown(ROOM);
     let early = app.asks_after(1000.);
     app.press("save");
     let write = app.engine.take_work().remove(0);
     assert_eq!(write.url, "https://rooms.example/rename");
-    app.answer(&early, "asked before the write");
-    app.sees(["one", "ready", "fine", "current"]);
-    // An upload that takes a while does not stop the others' changes.
-    let during = app.asks_after(1000.);
+    // Until the write settles, an answer is as new as what the person knows.
+    app.answer(&early, "two");
+    app.sees(["two", "ready", "fine", "current"]);
+    let during = app.asks_after(250.);
+    app.answer(&write, "mine");
+    for _ in 0..3 {
+        app.press("save");
+        let mut work = app.engine.take_work();
+        assert_eq!(work.len(), 1, "only the write");
+        app.answer(&work.remove(0), "mine");
+        assert!(app.wait(120.).is_empty(), "one ask is out at a time");
+    }
+    assert!(app.engine.cancelled_work().is_empty());
+    app.answer(&during, "asked before it settled");
+    app.sees(["two", "ready", "fine", "current"]);
+    let after = app.wait(0.);
+    assert_eq!(after.len(), 1);
+    app.answer(&after[0], "mine");
+    app.sees(["mine", "ready", "fine", "current"]);
+    app.asks_after(250.);
+}
+
+#[test]
+fn a_write_asks_at_once_when_no_ask_is_out() {
+    let mut app = App::shown(ROOM);
+    app.wait(990.);
+    app.press("save");
+    let write = app.engine.take_work().remove(0);
+    assert!(app.wait(900.).is_empty(), "an ask would delay the next one");
     app.answer(&write, "mine");
     let after = app.wait(0.).remove(0);
-    assert_eq!(app.engine.cancelled_work(), [during.capability.ticket()]);
-    assert_eq!(
-        app.deliver(&during, response(200, r#"{"title":"asked during it"}"#)),
-        Verdict::Cancelled
-    );
-    app.sees(["one", "ready", "fine", "current"]);
     app.answer(&after, "mine");
+    app.sees(["mine", "ready", "fine", "current"]);
+}
+
+/// `measure` has no declaration, so the host answers it, as it does a local module.
+fn beside_a_call(refreshes: &str) -> String {
+    ROOM.replace(
+        "  action save():",
+        &format!(
+            "  mutation level as shape number{refreshes}\n  action measure_():\n    send level = measure()\n  action save():"
+        ),
+    )
+    .replace(
+        "      button \"move\"",
+        "      button \"measure\" press=measure_ testId=\"measure\"\n      button \"move\"",
+    )
+}
+
+impl App {
+    /// Call the host and answer it.
+    fn measure(&mut self) {
+        self.press("measure");
+        let call = self.engine.take_calls().remove(0);
+        let level = Reply::Called(Ok(exact_plan::Value::Number(1.).to_bytes()));
+        let verdict = self.engine.deliver(&call.capability, level);
+        assert_eq!(verdict, Verdict::Accepted);
+    }
+}
+
+#[test]
+fn a_call_to_the_host_asks_no_read_again() {
+    let mut app = App::shown(&beside_a_call(""));
+    // The host is called every 120 ms, and the server needs 480 ms.
+    for _ in 0..5 {
+        let mut out = None;
+        for _ in 0..9 {
+            app.measure();
+            out = out.or(app.wait(120.).pop());
+        }
+        let out = out.expect("an ask within 1080 ms");
+        for _ in 0..4 {
+            app.measure();
+            assert!(app.wait(120.).is_empty(), "one ask is out at a time");
+        }
+        app.answer(&out, "one");
+    }
+    assert!(app.engine.cancelled_work().is_empty(), "no answer is lost");
+}
+
+#[test]
+fn a_call_to_the_host_refreshes_the_read_it_names() {
+    let mut app = App::shown(&beside_a_call(" refreshes feed"));
+    app.measure();
+    let again = app.engine.take_work().remove(0);
+    app.sees(["one", "pending", "fine", "current"]);
+    app.answer(&again, "two");
+    app.sees(["two", "ready", "fine", "current"]);
+}
+
+#[test]
+fn a_write_leaves_the_backoff_alone() {
+    let mut app = App::shown(ROOM);
+    app.lose_the_connection();
+    for _ in 0..10 {
+        app.press("save");
+        let write = app.engine.take_work().remove(0);
+        app.answer(&write, "mine");
+        assert!(app.wait(1000.).is_empty(), "the server refuses the read");
+    }
+    let ask = app.asks_after(6000.);
+    // A failure counts whenever it was asked for, and an old refusal does not.
+    app.press("save");
+    let write = app.engine.take_work().remove(0);
+    app.answer(&write, "mine");
+    app.refuse(&ask, 503);
+    let ask = app.asks_after(30_000.);
+    app.press("save");
+    let write = app.engine.take_work().remove(0);
+    app.answer(&write, "mine");
+    app.refuse(&ask, 403);
+    let ask = app.wait(0.).remove(0);
+    app.answer(&ask, "mine");
     app.sees(["mine", "ready", "fine", "current"]);
 }
 
@@ -668,7 +768,10 @@ fn a_write_that_waits_its_turn_or_is_cleared_asks_nothing() {
     assert!(app.wait(0.).is_empty(), "the second write waits");
     app.answer(&first, "mine");
     let next = app.wait(0.);
+    assert_eq!(next.len(), 1, "the read waits for the second write");
     assert_eq!(next[0].url, "https://rooms.example/rename");
+    app.answer(&next[0], "mine");
+    assert_eq!(app.wait(0.)[0].url, "https://rooms.example/a");
 }
 
 #[test]

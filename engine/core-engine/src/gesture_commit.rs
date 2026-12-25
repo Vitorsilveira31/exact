@@ -145,6 +145,8 @@ pub(super) fn parse_core_gesture_commit(
         }
         _ => {
             let count = match kind {
+                // A gesture program adds the pan's travel and clause to a layout pan's velocity.
+                PanRelease if value.matches(',').count() == 4 => 5,
                 DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
                 TransformGeometry => 4,
                 TransformRelease => 6,
@@ -153,26 +155,27 @@ pub(super) fn parse_core_gesture_commit(
             let mut nums = parse_n(value, count)?;
             let valid = match kind {
                 DoubleTap | Pan => nums.iter().copied().all(pixel),
-                PanRelease => true,
                 DetentRelease => pixel(nums[0]),
                 HeightRelease => (0.0..=f32::MAX as f64).contains(&nums[0]),
                 TransformGeometry => nums.iter().all(|&n| pixel(n) && n >= 0.0),
+                PanRelease => nums
+                    .get(4)
+                    .is_none_or(|&n| n >= 0.0 && n == n as u32 as f64),
                 TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
-                _ => unreachable!(),
+                _ => true,
             };
             if !valid {
                 return None;
             }
             if kind == DoubleTap {
-                nums[0] -= edge[0];
-                nums[1] -= edge[1];
+                nums.iter_mut().zip(edge).for_each(|(n, e)| *n -= e);
             }
-            let values = nums.into_iter().map(Value::Number).collect();
-            if kind == DoubleTap {
-                vec![Value::record(values)]
-            } else {
-                values
+            let mut values: Vec<_> = nums.into_iter().map(Value::Number).collect();
+            if kind == DoubleTap || count == 5 {
+                let record = values.split_off(if count == 5 { 2 } else { 0 });
+                values.push(Value::record(record));
             }
+            values
         }
     };
     Some(args)

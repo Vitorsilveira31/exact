@@ -567,7 +567,7 @@ impl Program {
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            ("focus" | "setLocale", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]

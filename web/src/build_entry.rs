@@ -358,14 +358,13 @@ pub(super) fn compile_publication_warned(
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
     let mut lowered_warnings = Vec::new();
-    let source = match (session, census.compile_session.as_mut()) {
-        (Some(dev), _) => dev.compile_path_mapped_with_omissions(entry, development)?,
-        (None, Some(session)) => session.compile_path_mapped_with_omissions_and_warnings(
+    let source = match session.or(census.compile_session.as_mut()) {
+        Some(session) => session.compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
         )?,
-        (None, None) => contract::compile_path_mapped_with_omissions_and_warnings(
+        None => contract::compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
@@ -375,9 +374,11 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let layout_warnings = lowered_warnings
+    let (padded, others): (Vec<_>, Vec<_>) = lowered_warnings
         .into_iter()
-        .filter(|w| w.id == "lower-width-padding")
+        .partition(|w| w.id == "lower-width-padding");
+    let mut layout_warnings: Vec<_> = padded
+        .into_iter()
         .map(|w| {
             format!(
                 "{file}:{}:{}: [{}] {}",
@@ -385,6 +386,12 @@ pub(super) fn compile_publication_warned(
             )
         })
         .collect();
+    if !others.is_empty() {
+        let (n, s) = (others.len(), if others.len() == 1 { "" } else { "s" });
+        layout_warnings.push(format!(
+            "run `exact check web` to read {n} compiler warning{s}"
+        ));
+    }
     #[cfg(test)]
     {
         census.omitted_records += source.1.omitted_style_record_count();

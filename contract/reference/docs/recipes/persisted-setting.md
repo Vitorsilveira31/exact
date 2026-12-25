@@ -1,10 +1,8 @@
 # Recipe: a remembered setting
 
 For a small setting such as a tip percentage or temperature unit, add
-`persist` to a root `state`. On iOS, macOS, Android and the web, the app
-reads the setting at launch and saves each change after it commits.
-On Linux the setting resets at relaunch. Use an app data source if it must
-survive there.
+`persist` to a root `state`. The app reads the setting at launch and saves
+each change after it commits.
 
 ```contract
 component App:
@@ -134,7 +132,8 @@ What to know:
   launch.
 - **Only small values.** A number, string, bool, string enum (`enum<"low", "high">`),
   a record of these, or an option or list of one. Give a list a maximum, because a
-  larger value is not saved: each encoded value can take 256 KiB on iOS, Android, macOS
+  larger value is not saved. The last saved value stays, and the host's log names the state.
+  Each encoded value can take 256 KiB on iOS, Android, macOS
   and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON when
   declared in `web_settings.slots`. `persist` on a declared `enum` type is refused, also
   inside a record (`type-persist-type`). Keep the case as a string.

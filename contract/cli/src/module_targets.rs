@@ -231,6 +231,30 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+/// Whether the plan holds a dialog bound to an item.
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a bound dialog.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == exact_plan::EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+}
+
+pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!(
+            "`{target}` does not support dialog `bind`. Use an explicit confirmation view."
+        ),
+        span,
+    }
+    .into()
+}
+
 pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows" | "web")
 }
@@ -283,6 +307,9 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if sources.is_none() && target != "web" && binds_dialog(plan) {
+        return Err(vec![dialog_bind_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();

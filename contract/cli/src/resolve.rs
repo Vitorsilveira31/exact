@@ -259,8 +259,14 @@ pub(crate) fn resolve_reading_in(
         // Resolve the reserved namespace before package lookup, even on a
         // refusal. The schema reader validates the specifier and the roster.
         consulted.push(app_root.join("app.json"));
-        let inputs = exact_module_schema::local::inputs(app_root, spec)
-            .map_err(|why| ("contract-use-local", why))?;
+        let bound = policy.as_ref().map(|policy| policy.root.as_path());
+        let inputs = exact_module_schema::local::inputs_within(app_root, spec, bound);
+        // The repair of a refused link can be in any of these.
+        if inputs.is_err() && app_root.join("modules").join(slug).is_symlink() {
+            let above = app_root.ancestors().skip(1);
+            consulted.extend(above.map(|folder| folder.join("package.json")));
+        }
+        let inputs = inputs.map_err(|why| ("contract-use-local", why))?;
         consulted.extend(inputs);
         return Ok(Resolved {
             key: app_root.join("modules").join(slug).join("module.contract"),
@@ -443,37 +449,8 @@ fn workspace_root<'a>(
             let Some(manifest) = manifest else {
                 return false;
             };
-            let workspaces = &manifest["workspaces"];
-            let patterns = workspaces
-                .as_array()
-                .or_else(|| workspaces["packages"].as_array());
-            let Some(relative) = app.strip_prefix(root).ok() else {
-                return false;
-            };
-            let options = glob::MatchOptions {
-                require_literal_separator: true,
-                ..Default::default()
-            };
-            let mut included = false;
-            for pattern in patterns
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-            {
-                let (pattern, include) = pattern
-                    .strip_prefix('!')
-                    .map_or((pattern, true), |p| (p, false));
-                let pattern = pattern
-                    .strip_prefix("./")
-                    .unwrap_or(pattern)
-                    .trim_end_matches('/');
-                if glob::Pattern::new(pattern)
-                    .is_ok_and(|pat| pat.matches_path_with(relative, options))
-                {
-                    included = include;
-                }
-            }
-            included
+            app.strip_prefix(root)
+                .is_ok_and(|member| exact_module_schema::local::linked::includes(&manifest, member))
         })
 }
 

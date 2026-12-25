@@ -56,7 +56,9 @@ pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
-pub use exact_module_schema::local::{app_owned as app_owned_module, test_permission};
+pub use exact_module_schema::local::{
+    app_owned as app_owned_module, linked::module as module_folder, test_permission,
+};
 pub use lowered::{compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
@@ -1388,8 +1390,9 @@ pub(crate) use bake_lint::lint_at;
 
 mod module_targets;
 pub use module_targets::{
-    admit_saved_web_plan, module_plan_map, package_admission_path, reached_module_slices,
-    saved_package_admission, web_package_bindings, MODULE_TARGETS,
+    admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
+    package_admission_path, reached_module_slices, saved_package_admission, web_package_bindings,
+    MODULE_TARGETS,
 };
 
 /// Check the reached package declarations for the build's target; the web

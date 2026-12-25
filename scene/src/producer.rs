@@ -69,6 +69,11 @@ impl Producer {
         })
     }
 
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
+        self.walked.modal_panels.clone_from(&shown.modal_panels);
+    }
+
     /// The immutable snapshot of the latest walked revision, including one in flight.
     pub fn snapshot(&self) -> &Snapshot {
         &self.walked

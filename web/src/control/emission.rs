@@ -159,6 +159,7 @@ row_hooks! {
     retired_events: bool = false,
     root_capture: bool = false,
     modal_keys: bool = false,
+    bound_dialog: bool = false,
     press_keys: bool = false,
     focus_path: bool = false,
     client_shell: bool = false,

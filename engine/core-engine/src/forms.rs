@@ -148,8 +148,10 @@ mod desktop {
                     generation: item.node.generation,
                     title,
                     value,
-                    enabled: item.node.flags & exact_scene::flag::DISABLED == 0
-                        && !scene.authored_inert(child),
+                    // The host judges the select, so an option answers only for itself.
+                    enabled: item.node.flags
+                        & (exact_scene::flag::DISABLED | exact_scene::flag::AUTHOREDINERT)
+                        == 0,
                 });
             }
             let selected = options

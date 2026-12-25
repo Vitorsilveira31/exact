@@ -222,6 +222,32 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     assert!(guests.take_host_commands().is_empty());
     send(&mut guests, "done", EventKind::Press, None);
     assert_eq!(guests.take_host_commands(), [HostCommand::Blur]);
+
+    let concepts = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vocab/concepts.md");
+    let mut searches = 0;
+    for example in examples::read(&concepts, &concepts) {
+        if !example.body.contains("submit=ask") {
+            continue;
+        }
+        searches += 1;
+        let plan = contract::compile(&example.body).unwrap();
+        let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
+        app.open("/").unwrap();
+        send(&mut app, "search", EventKind::Input, Some("sea"));
+        send(&mut app, "search", EventKind::Submit, None);
+        assert_eq!(app.take_host_commands(), [HostCommand::Blur]);
+        let state = app.style_snapshot().unwrap();
+        assert_eq!(state.slot("asked"), Some(&Value::str("sea")));
+        if example.body.contains("submit=post") {
+            send(&mut app, "message", EventKind::Input, Some("Hello"));
+            send(&mut app, "message", EventKind::Submit, None);
+            assert!(app.take_host_commands().is_empty());
+            let state = app.style_snapshot().unwrap();
+            assert_eq!(state.slot("sent"), Some(&Value::str("Hello")));
+            assert_eq!(state.slot("draft"), Some(&Value::str("")));
+        }
+    }
+    assert_eq!(searches, 2);
 }
 
 fn compile_module_example(doc: &str, package: &str, files: &[&str]) -> exact_plan::Plan {

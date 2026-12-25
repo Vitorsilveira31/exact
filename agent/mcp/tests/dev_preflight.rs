@@ -223,6 +223,41 @@ fn workspace_policy_stops_ancestor_package_walk() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn workspace_policy_refuses_a_module_linked_from_outside() {
+    let outer = TempDir::new("linked-module");
+    let write = |path: &str, text: &str| {
+        let path = outer.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("package.json", r#"{"workspaces":["ws"]}"#);
+    write("shared/meter/module.contract", "LEAKED_FROM_ANCESTOR");
+    write("ws/app.json", r#"{"packages":["local/meter"]}"#);
+    let src = "use level from \"local/meter\"\ncomponent App\n  view\n    text \"a\"\n";
+    write("ws/app.contract", src);
+    let ws = outer.path().join("ws");
+    fs::create_dir(ws.join("modules")).unwrap();
+    std::os::unix::fs::symlink("../../shared/meter", ws.join("modules/meter")).unwrap();
+
+    let said = |root: &Path| {
+        let policy = WorkspacePolicy::new(root, 16_384, 262_144).unwrap();
+        let report = check_path_source_with_policy(&ws.join("app.contract"), src, &policy);
+        let said: Vec<_> = report
+            .diagnostics
+            .iter()
+            .map(|d| &d.error.message)
+            .collect();
+        format!("{said:?}")
+    };
+    let inside = said(&ws);
+    assert!(inside.contains("npm workspace"), "{inside}");
+    assert!(!inside.contains("LEAKED"), "{inside}");
+    let whole = said(outer.path());
+    assert!(whole.contains("module.contract"), "{whole}");
+}
+
 #[test]
 fn workspace_policy_bounds_aggregate_read_bytes() {
     let tmp = TempDir::new("read-budget");

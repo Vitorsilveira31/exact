@@ -44,6 +44,65 @@ test('a native select recovers its implicit role after a menu', async () => {
     expect((await ax(send, 'select[aria-label="Format"]'))[0].role).toBe('combobox');
   });
 });
+async function disclosure(e, send) {
+  const label = '#label', space = [' ', 'Space', 32], enter = ['Enter', 'Enter', 13];
+  const see = () => e(`(() => {
+    const note = document.querySelector('#note'), rows = [note, document.querySelector('#shut')];
+    return {open: rows.map(n => n.open), turns: document.querySelector('#turns').textContent,
+      draft: note.querySelector('textarea').value, focus: document.activeElement.id};
+  })()`);
+  // The browser tells of an opened or closed disclosure in a later task.
+  const settle = () => e('new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))))');
+  const expanded = async () => (await send('Accessibility.queryAXTree', {
+    objectId: (await send('Runtime.evaluate', {expression: 'document.body'})).result.objectId, role: 'DisclosureTriangle',
+  })).nodes.map(n => n.properties.find(p => p.name === 'expanded')?.value.value);
+  const after = async (act, state) => { await act(); await settle(); expect(await see()).toEqual(state); };
+  const tap = selector => () => pointer(e, send, selector), press = keys => () => key(send, ...keys);
+  // Each label is one line that stands beside the browser's marker.
+  const beside = () => e(`(n => [...document.querySelectorAll('summary')].every(s => s.offsetHeight === n))(
+    document.querySelector('#label > *').offsetHeight)`);
+  const draft = 'Milk, eggs, flour, butter and a loaf of bread\nTea';
+  expect(await beside()).toBe(true);
+  await after(tap(label), {open: [true, false], turns: '1', draft: '', focus: 'label'});
+  expect(await expanded()).toEqual([true, false]);
+  await tap('textarea')();
+  await send('Input.insertText', {text: draft});
+  await after(tap(label), {open: [false, false], turns: '2', draft, focus: 'label'});
+  expect(await beside()).toBe(true);
+  await after(press(space), {open: [true, false], turns: '3', draft, focus: 'label'});
+  await after(press(enter), {open: [false, false], turns: '4', draft, focus: 'label'});
+  // Another action changes the state, which runs no `toggle`.
+  await after(tap('#flip'), {open: [true, false], turns: '4', draft, focus: 'flip'});
+  await after(tap('#flip'), {open: [false, false], turns: '4', draft, focus: 'flip'});
+  // The browser opens a closed disclosure for a fragment, and the action hears of it.
+  await after(tap('#to-deep'), {open: [true, false], turns: '5', draft, focus: ''});
+  // An action that leaves the state alone keeps the disclosure closed.
+  await after(tap('#shut summary'), {open: [true, false], turns: '15', draft, focus: ''});
+  await after(tap('#to-never'), {open: [true, false], turns: '25', draft, focus: ''});
+}
+test('state opens and closes a disclosure, one action for each activation', async () => {
+  for (const name of ['disclosure', 'disclosure-large', 'disclosure-routed']) await page(name, disclosure);
+});
+async function smallDisclosure(e, send) {
+  const see = () => e(`[document.querySelector('details').open, document.querySelector('input').checked]`);
+  for (const [selector, state] of [
+    ['#label > *', [true, false]], ['#agree > *', [true, true]], ['#agree input', [true, false]], ['#label > *', [false, false]],
+  ]) {
+    await pointer(e, send, selector);
+    expect(await see()).toEqual(state);
+  }
+}
+test('a page without turns opens its disclosure, and a control in the summary keeps its press', () => page('disclosure-small', smallDisclosure));
+test('a disclosure that takes the press of a control in its summary is refused', async () => {
+  for (const [from, to] of [['button,label,', 'button,'], ['e => e.stopPropagation(), {once', '() => {}, {once']])
+    await expect(page('disclosure-small', smallDisclosure, s => once(s, from, to))).rejects.toThrow(/toEqual/);
+});
+test('a disclosure that the browser toggles, opens in silence, keeps open or draws on two lines is refused', async () => {
+  const seeds = ['event.preventDefault();', 'summary.click();', 'target.open = open();',
+    '[data-exact-layout=s]{display:inline}', 'display:-webkit-inline-box!important;'];
+  for (const seed of seeds) await expect(page('disclosure', disclosure, s => once(s, seed, seed.endsWith(');') ? ';' : '')))
+    .rejects.toThrow(/toEqual|toBe/);
+});
 async function select(e,send){
  const read=async()=>({dom:await e(`(()=>{const n=document.querySelector('select');return [n.value,n.selectedIndex,[...n.options].filter(o=>!o.hasAttribute('data-control-blank')).map(o=>[o.text,o.disabled,getComputedStyle(o).display]),document.querySelector('[data-testid=accepted]').textContent,pageErrors]})()`),ax:await ax(send,'select')});
  const rows=[await read()];

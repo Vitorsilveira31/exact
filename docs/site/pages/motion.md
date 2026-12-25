@@ -327,7 +327,7 @@ Use a button in the page for position-sensitive actions. On iOS and Android, `ex
 
 ## Gestures
 
-`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can take a `TapEvent` or omit it.
+`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can also take a `TapEvent`, and a `panrelease` action a `PanEvent`.
 
 ```contract
 component Photo:
@@ -369,7 +369,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
 | `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | An optional `TapEvent` |
 | `long-press(duration=0.4, slop=10, scroll=block)` | `longpress` | Nothing |
-| `pan(x\|y\|any, slop=4, pointers=1)` | `panrelease` | Horizontal and vertical velocity |
+| `pan(x\|y\|any, slop=4, cross-slop=…, pointers=1)` | `panrelease` | Horizontal and vertical velocity, then an optional [`PanEvent`](#tell-one-pan-from-another) |
 | `pinch(min-delta=0.05)`, `rotate(min-deg=5)` | None yet | |
 
 On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
@@ -395,6 +395,42 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS does not deliver `gesture=` actions, but workspace rows receive `dblclick` without a position. macOS refuses `dblclick` handlers that take a `TapEvent`. For other controls, check `MouseEvent.detail` in a `press` action for a double click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
+
+### Tell one pan from another
+
+End a `panrelease` action's parameters with a `PanEvent` to learn which pan ended and how far it went. `e.clause` is the index of the `pan(...)` in the declaration, counting from 0 as combinators do. `e.dx` and `e.dy` are the logical pixels from the point where the pan began to the lift, without the `slop` before it. In this viewer a horizontal drag turns the page and a downward drag of more than 100 closes the photo:
+
+```contract
+component Viewer:
+  state page = 5
+  state open = true
+  action choose(vx: number, vy: number, e: PanEvent):
+    if e.clause == 1:
+      open = e.dy <= 100
+    else:
+      page = e.dx < 0 ? page + 1 : page - 1
+  view:
+    column padding=16:
+      text (open ? `Photo ${page}` : "Closed")
+      if open:
+        box width=200 height=300 background-color="AccentColor"
+          gesture="pan(x, slop=12, cross-slop=30); pan(y, slop=30, cross-slop=12)"
+          panrelease=choose
+```
+
+The first pan to begin keeps the drag, whatever direction the finger takes next. Without `cross-slop`, a pan along `x` or `y` begins once the finger has moved `slop` pixels, if it moved at least as far along that axis as across it. With `cross-slop`, it begins `slop` pixels along its axis and fails if the finger first moves `cross-slop` pixels across it. Neither limit goes below the platform's own touch slop. The two clauses above split every drag between them. `pan(any)` has no axis and refuses `cross-slop`.
+
+To let the photo zoom as well, track the drag with `photo-transform` and let a second finger end both pans:
+
+```text
+pan(x, slop=12, cross-slop=30, pointers=1..2); pan(y, slop=30, cross-slop=12, pointers=1..2);
+photo-transform(min-scale=1, max-scale=4); pinch(min-delta=0);
+simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exclusive(3, 1)
+```
+
+A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
+
+A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. macOS and Windows refuse it.
 
 ## Drag handles
 

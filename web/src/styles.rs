@@ -787,11 +787,14 @@ pub(crate) struct LayoutDefaults {
     button: bool,
     rule: bool,
     description: bool,
+    summary: bool,
     disabled: bool,
 }
 
 // Browsers drop the block margins of a list inside another list.
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
+// A block would start below the marker of a `summary`, and so would the box of a line clamp.
+const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c]{display:-webkit-inline-box!important;margin-block:0;max-width:calc(100% - 1.5em);vertical-align:top}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -806,6 +809,22 @@ impl crate::census::Census {
         use StyleId::*;
         self.layout_defaults.disabled |=
             dims_disabled(plan, site.0 as usize, &plan.node(site)) && dims_alike(plan, self);
+        // A split template can mount in a document that never visited this route.
+        let shared = self.region_template && (plan.facts.tx_split || self.shared_region_url);
+        let share = |rules: &str| {
+            let rule = format!("@layer{{{rules}}}");
+            plan.facts.part_rules.borrow_mut().insert(rule);
+        };
+        let node = plan.node(site);
+        if crate::disclosure::label(plan, &node) {
+            if shared {
+                share(SUMMARY);
+            } else {
+                self.layout_defaults.summary = true;
+            }
+            let clamped = crate::mode::style(plan, &node, LineClamp).is_some();
+            return Some(if clamped { "c" } else { "s" });
+        }
         // The embedding page can choose either axis as the block axis.
         if heading
             && ![MarginTop, MarginBottom, MarginLeft, MarginRight]
@@ -821,7 +840,6 @@ impl crate::census::Census {
             self.layout_defaults.rule = true;
             Some("r")
         } else if tag == "dl" {
-            let node = plan.node(site);
             // Media lowering can replace a choice with its initial literal.
             let fixed = |id| {
                 !self.pointer.style(site.0, id)
@@ -836,12 +854,8 @@ impl crate::census::Census {
             {
                 return None;
             }
-            // A split template can mount in a document that never visited this route.
-            if self.region_template && (plan.facts.tx_split || self.shared_region_url) {
-                plan.facts
-                    .part_rules
-                    .borrow_mut()
-                    .insert(format!("@layer{{{DESCRIPTION}}}"));
+            if shared {
+                share(DESCRIPTION);
             } else {
                 self.layout_defaults.description = true;
             }
@@ -860,6 +874,7 @@ impl LayoutDefaults {
         self.button |= other.button;
         self.rule |= other.rule;
         self.description |= other.description;
+        self.summary |= other.summary;
         self.disabled |= other.disabled;
     }
 
@@ -870,6 +885,7 @@ impl LayoutDefaults {
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
+        css.push_if(self.summary, SUMMARY);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.

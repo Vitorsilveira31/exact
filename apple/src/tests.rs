@@ -1186,7 +1186,7 @@ fn translations_use_the_device_place_without_exact_time() {
 #[test]
 fn staged_workspace_table_uses_the_installed_declaration() {
     let words = include_str!("../../host/macos/tests/words/app.contract");
-    let schema = "vocabulary\0café\0cafe\u{301}\0reads\0last";
+    let schema = "vocabulary\0café\0cafe\u{301}\0reads\0last\0level";
     let installed = |source: &str, activation, type_select| {
         let bytes = contract::compile(source).unwrap().encode();
         unsafe {
@@ -1222,7 +1222,7 @@ fn staged_workspace_table_uses_the_installed_declaration() {
     assert!(!accepts(
         &words.replace("id=\"last\"", "id=\"last\" colspan=2")
     ));
-    let fifth = words
+    let sixth = words
         .replace(
             "                tbody:",
             "                    th id=\"last\":\n                      text \"Extra\"\n                tbody:",
@@ -1231,7 +1231,7 @@ fn staged_workspace_table_uses_the_installed_declaration() {
             "text w.last",
             "text w.last\n                      td:\n                        text w.last",
         );
-    assert!(!accepts(&fifth));
+    assert!(!accepts(&sixth));
     assert!(!accepts(&words.replace("vocabulary", "other")));
 }
 

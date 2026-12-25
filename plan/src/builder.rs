@@ -848,6 +848,27 @@ impl PlanBuilder {
         }
     }
 
+    /// One dispatch that either opens a picker or returns its selection.
+    #[cfg(exact_route_results)]
+    pub fn route_result(
+        &mut self,
+        action: ActionsId,
+        receiver: Option<ActionsId>,
+        args: ArgsRange,
+    ) {
+        // Mutation continuations lower after the other actions. Dispatch searches by action.
+        let rows = &mut self.plan.route_results;
+        let at = rows.partition_point(|row| row.action.0 < action.0);
+        rows.insert(
+            at,
+            RouteResultsRow {
+                action,
+                receiver,
+                args,
+            },
+        );
+    }
+
     /// An action: parameters, the slots it writes, and its body.
     pub fn action(
         &mut self,

@@ -150,7 +150,7 @@ where
             node,
             generation: self.snapshot.item(node)?.node.generation,
             name: self.snapshot.name(node).unwrap_or_default(),
-            enabled: self.enabled(node) && !self.snapshot.authored_inert(node),
+            enabled: self.enabled(node) && !self.companion.authored_inert(&self.snapshot, node),
             checked: states & (state::CHECKED | state::PRESSED | state::SELECTED) != 0,
         })
     }

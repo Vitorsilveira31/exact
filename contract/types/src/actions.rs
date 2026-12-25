@@ -86,7 +86,30 @@ pub(super) fn check_body(
         bindings,
         written: Vec::new(),
     };
-    cx.block(&action.body, scope, &Lets::default());
+    if let Some((assignment, value, path)) = shapes
+        .route_slot
+        .as_deref()
+        .and_then(|slot| contract_syntax::inline::routes::result_call(&action.body, slot))
+    {
+        if path.is_none() {
+            if let Some(want) = shapes.route_returns.get(&action.span) {
+                match infer(value, scope, shapes) {
+                    Err(e) => cx.sink.push(e),
+                    Ok(have) if !checks::accepts_expr(want, value, &have, scope, shapes) => {
+                        cx.sink.push(TypeError::new(
+                            "route-result",
+                            format!("The result has type `{have}`. Return `{want}` to match the receiving action."),
+                            value.span(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cx.block(&[assignment], scope, &Lets::default());
+    } else {
+        cx.block(&action.body, scope, &Lets::default());
+    }
     cx.written
 }
 

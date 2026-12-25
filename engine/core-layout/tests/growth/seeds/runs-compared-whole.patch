@@ -1,0 +1,21 @@
+# The runs of a paragraph are compared with each other again once all are shaped. Refused
+# by the step that ends its preparation, past the bound at 65,536 runs.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture fallback_runs_stay_bounded
+# expect: fallback runs at 65536 runs: 
+--- a/text/engine/src/lines/prepare.rs
++++ b/text/engine/src/lines/prepare.rs
+@@ -731,7 +731,13 @@
+             }
+         }
+         let shaper_caps = shaper.capabilities();
+-        let runs_contiguous_same_level = !runs.is_empty() && contiguous == Some(flow.text.len());
++        let runs_contiguous_same_level = !runs.is_empty()
++            && runs.last().is_some_and(|r| r.run.bytes.end == flow.text.len())
++            && contiguous.is_some()
++            && runs.iter().enumerate().all(|(idx, cache)| {
++                cache.run.level.0 == resolved_default_base
++                    && (idx == 0 || runs[idx - 1].run.bytes.end == cache.run.bytes.start)
++            });
+         let plain_measure = itemization.boxes.is_empty()
+             && tabs.is_empty()
+             && edge_prefix.is_empty()

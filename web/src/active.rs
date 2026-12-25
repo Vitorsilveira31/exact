@@ -712,6 +712,7 @@ impl Active {
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
+                let attribute = crate::projection::props::written(plan, *node as usize, *prop);
                 if let Some(write) = crate::head::write_text(*prop, &value) {
                     js.push_str(&write);
                 } else if *prop == PropId::Value && settling_text && node == delivery_node {
@@ -721,15 +722,13 @@ impl Active {
                     js.push_str(&format!(
                             "{{const v=String({value});if(n{node}.model!==v)controlPublish(n{node},v,false);}}"
                         ));
-                } else if let Disposition::Attribute(name, Printer::Presence, _) =
-                    disposition(*prop)
-                {
+                } else if let Some((name, Printer::Presence)) = attribute {
                     js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
                     js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
-                } else if let Disposition::Attribute(name, _, _) = disposition(*prop) {
+                } else if let Some((name, _)) = attribute {
                     let value = if *prop == PropId::AccessibilityExpanded {
                         format!("String({value})")
                     } else {

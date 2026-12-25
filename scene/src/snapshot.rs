@@ -215,6 +215,8 @@ pub struct Snapshot {
     pub(crate) covered: Ids,
     pub(crate) authored_inert: u32,
     pub(crate) modals: Ids,
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub(crate) modal_panels: Vec<(u32, u32)>,
     /// Navigation references, outlet order and sheet membership, allocated with the first entry.
     #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
     pub(crate) entry_index: Option<Box<crate::entry_index::EntryIndex>>,
@@ -322,8 +324,15 @@ impl Snapshot {
             #[cfg(test)]
             seed,
         );
-        if let (Err(_), Some(held)) = (&result, held) {
-            *self = held;
+        if let Some(held) = held {
+            if result.is_err() {
+                *self = held;
+            } else {
+                #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+                {
+                    self.modal_panels = held.modal_panels;
+                }
+            }
         }
         result?;
         if let Some(indices) = in_place {

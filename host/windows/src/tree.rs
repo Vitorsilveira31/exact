@@ -313,7 +313,7 @@ fn build<C: Sources>(
                 tree.items[parent as usize].children.push(at);
             }
             let flags = item.node.flags;
-            let usable = !scene.authored_inert(node);
+            let usable = !host.companion().authored_inert(scene, node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {

@@ -1,7 +1,7 @@
 //! Keep each persisted root state in a file of its own (LLP 1231.000 D4, LLP 1172.009 E3).
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{decode, encode, not_saved, restore, save, PERSIST_LIMIT};
 use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::{
     collections::BTreeMap,
@@ -138,9 +138,7 @@ impl RootSettings for Files {
         let folder = self.folder().filter(|f| f.writable);
         let kept = folder.is_some_and(|folder| match save(plan, slot.ty, value) {
             None => {
-                eprintln!(
-                    "Could not save {name}: the encoded setting exceeds {PERSIST_LIMIT} bytes."
-                );
+                eprintln!("{}", not_saved(name));
                 false
             }
             Some(text) => folder

@@ -350,7 +350,7 @@ where
             {
                 return None;
             }
-            if self.view.slot_inert(&reader, id)
+            if self.slot_inert(&reader, id)
                 || self.view.slot_disabled(&reader, id)
                 || !still_valid(self, &row.properties)
             {
@@ -384,7 +384,7 @@ where
         let Some(id) = reader.resolve(node) else {
             return Verdict::Dropped;
         };
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
         drop(reader);
@@ -494,7 +494,7 @@ where
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
-                || engine.view.slot_inert(&reader, invoker)
+                || engine.slot_inert(&reader, invoker)
             {
                 return None;
             }
@@ -797,7 +797,7 @@ where
             };
             (matches
                 && !self.view.slot_disabled(&reader, child)
-                && !self.view.slot_inert(&reader, child))
+                && !self.slot_inert(&reader, child))
             .then_some((child, row.mount_generation))
         };
         if let Some(child) = original {

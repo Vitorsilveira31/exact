@@ -342,3 +342,45 @@ fn a_charge_ends_at_its_limit_inside_short_lists() {
         assert_eq!((before, receipt.ops.len()), (count, count));
     }
 }
+
+/// One release step frees at most 32 operations or one receipt, whether the layout made
+/// one long receipt or many short ones.
+#[test]
+fn a_long_list_of_receipts_is_freed_in_parts() {
+    use alloc::rc::Rc;
+    let scroll = Rc::new(ScrollGeometry::default());
+    for (receipts, ops, steps) in [(1, 1000, 32), (300, 1, 300), (300, 0, 300), (8, 32, 0)] {
+        let arena = FragmentArena::default();
+        let root = fragment(&arena, 0, &[]);
+        let node = arena.get(root).node;
+        let op = ReceiptOp::Update {
+            key: (node, 0),
+            geometry: Geometry {
+                scroll: Some(scroll.clone()),
+                ..Default::default()
+            },
+        };
+        let mut list = Receipts::default();
+        for at in 0..receipts {
+            let receipt = LayoutReceipt {
+                base_root: None,
+                new_root: root,
+                ops: vec![op.clone(); ops],
+            };
+            list.receive(&arena, receipts - at - 1, (node, false, receipt));
+        }
+        drop(op);
+        drop(list);
+        let mut held = Rc::strong_count(&scroll);
+        let mut taken = 0;
+        while !arena.release_queue().is_empty() {
+            arena.release_queue().drain(1);
+            let left = Rc::strong_count(&scroll);
+            assert!(held - left <= 32, "a step freed {} operations", held - left);
+            (held, taken) = (left, taken + 1);
+        }
+        assert_eq!(held, 1, "{receipts} receipts of {ops} operations");
+        assert!(taken >= steps, "{receipts} receipts freed in {taken} steps");
+        assert!(steps > 0 || taken == 0, "a short list is freed at once");
+    }
+}

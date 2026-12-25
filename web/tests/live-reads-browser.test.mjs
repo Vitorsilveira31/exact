@@ -35,7 +35,7 @@ function publish(app,name,...flags){
       return session(signedIn);
     }
     const {found}=await serve(pathname);
-    const type=pathname.endsWith('.js')?'text/javascript':'text/html; charset=utf-8';
+    const type=/\.m?js$/.test(pathname)?'text/javascript':'text/html; charset=utf-8';
     return new Response(found.body,{headers:{'Content-Type':type}});
   }});
 }
@@ -149,37 +149,102 @@ test('an unchanged answer draws nothing and a changed one appears without pendin
   await app.wait(250);
 }),30000);
 
-test('an answer older than a write never shows',()=>open(async app=>{
+test('an answer older than a write never shows, and one ask is out at a time',()=>open(async app=>{
   await app.answer(0,'one');
   await app.wait(1000);
   await app.click('Note');
   expect((await app.next(2)).path).toBe('/rename');
-  await app.stale(1);
-  await app.show({title:'one'});
   await app.answer(2,'noted');
+  await app.click('Note');
+  expect((await app.next(3)).path).toBe('/rename');
   await app.answer(3,'noted');
+  await app.quiet(500);
+  await app.answer(1,'older');
+  await app.show({title:'one'});
+  expect((await app.next(4)).path).toBe('/room');
+  await app.answer(4,'noted');
   await app.show({title:'noted',pending:'still'});
-  // The same holds for a read the screen waits for.
+  // With no ask out, the read follows the write at once. None starts just before.
+  await app.quiet(240);
+  await app.click('Note');
+  await app.next(5);
+  await app.quiet(900);
+  await app.answer(5,'again');
+  await app.answer(6,'again');
+  await app.show({title:'again',pending:'still'});
+  // A write that names the read replaces the ask, which the screen waits for here.
   await app.click('Refresh');
-  await app.next(4);
+  await app.next(7);
   await app.show({pending:'pending'});
   await app.click('Rename');
-  await app.next(5);
-  await app.answer(5,'mine');
-  await app.next(6);
-  await app.stale(4);
-  await app.show({title:'noted',pending:'pending'});
-  await app.answer(6,'mine');
+  await app.next(8);
+  await app.answer(8,'mine');
+  await app.next(9);
+  await app.stale(7);
+  await app.show({title:'again',pending:'pending'});
+  await app.answer(9,'mine');
   await app.show({title:'mine',pending:'still'});
   await app.wait(1000);
+}),30000);
+
+// The module answers each call at once. The server needs four times as long.
+test('a call to a local module asks no read again unless it names one',()=>open(async app=>{
+  const calls=async n=>{
+    for(let i=0;i<n;i++){
+      await app.click('Measure');
+      await app.page.clock.runFor(120);
+      await settle(app.page);
+    }
+  };
+  await calls(4);
+  expect(app.asked.length).toBe(1);
+  await app.answer(0,'one');
+  await app.show({title:'one',level:'4'});
+  await calls(8);
+  expect(app.asked.length).toBe(1);
+  await calls(4);
+  expect(app.asked.length).toBe(2);
+  await app.answer(1,'two');
+  await app.show({title:'two',level:'16'});
+  await app.click('Measure and refresh');
+  await app.next(2);
+  await app.show({pending:'pending'});
+  await app.answer(2,'three');
+  await app.show({title:'three',pending:'still'});
+}),30000);
+
+test('a write leaves the wait after a failure alone',()=>open(async app=>{
+  const note=async n=>{
+    await app.click('Note');
+    expect((await app.next(n)).path).toBe('/rename');
+    await app.answer(n,'noted');
+  };
+  await app.answer(0,'one');
+  for(const [n,ms] of [1000,1000,2000].entries()){
+    await app.wait(ms);
+    await app.cut(n+1);
+  }
+  await note(4);
+  await note(5);
+  await app.quiet(3000);
+  await app.wait(1000);
+  // A failure counts whenever it was asked for, and an old refusal does not.
+  await note(7);
+  await app.answer(6,'',503);
+  await app.wait(8000);
+  await note(9);
+  await app.answer(8,'',403);
+  await app.answer(10,'noted');
+  await app.show({title:'noted',failed:'fine'});
 }),30000);
 
 test('a write that names no read replaces the first load too',()=>open(async app=>{
   await app.next(0);
   await app.click('Note');
   await app.answer(1,'noted');
+  await app.quiet(500);
+  await app.answer(0,'older');
   await app.next(2);
-  await app.stale(0);
   await app.show({title:'loading',pending:'pending'});
   await app.answer(2,'noted');
   await app.show({title:'noted',pending:'still'});

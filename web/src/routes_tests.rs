@@ -693,9 +693,9 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
     );
     let modules_rs = include_str!("modules.rs");
     assert!(
-        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args),()=>{})")
+        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args)).catch(")
             && modules_rs
-                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args),()=>{})"),
+                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch("),
         "both moduleCommand paths must handle a rejected $modReady"
     );
     let routes_rs = include_str!("routes.rs");

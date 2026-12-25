@@ -388,6 +388,29 @@ fn root_paint_subscriptions_follow_a_design_replacement() {
     }
 }
 
+/// A product without the reader keeps a mounted box at the text size it opened with.
+#[test]
+fn a_literal_rem_follows_a_text_size_changed_in_an_open_app() {
+    for (style, reads) in [
+        ("font-size=\"1rem\"", true),
+        ("line-height=\"1.5rem\"", true),
+        ("padding=\"1rem\"", true),
+        ("width=\"10rem\"", true),
+        ("margin-top=\"-1rem\"", true),
+        ("font-size=\"16px\" padding=16", false),
+    ] {
+        let source = format!("component App:\n  view:\n    text \"A\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        for links in [
+            exact_core_link::emit(&plan).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, false, false).unwrap(),
+            exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap(),
+        ] {
+            assert_eq!(links.contains("BODY_READERS"), reads, "{style}\n{links}");
+        }
+    }
+}
+
 #[test]
 fn closed_rem_box_bindings_emit_body_readers_and_track_root_font_changes() {
     use exact_core::style_ir::{BodyFont, StyleValue};

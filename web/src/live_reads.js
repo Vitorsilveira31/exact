@@ -16,14 +16,17 @@ function feedStart(f){
   clearTimeout(f.timer);
   f.timer=0;
   f.entry={resource:f.index,request:/*request*/,forced:true};
+  /*writes{*/f.stale=false;/*}else{*//*}writes*/
   return true;
 }
 // The quiet asks that belong in the request book after a turn.
 function feedAsks(){
-  /*writes{*/const writes=mutations.flatMap(m=>m.active),sent=writes.some(e=>!feedWrites.includes(e)),
+  // Only a declared source, which a number names, can change what a server answers.
+  /*writes{*/const declared=e=>e.source>=0,writes=mutations.flatMap(m=>m.active).filter(declared),
+    sent=writes.some(e=>!feedWrites.includes(e)),
     settled=!sent&&feedWrites.some(e=>!writes.includes(e)),
-    // The next queued write leaves in this task, so an ask made now would be replaced.
-    queued=mutations.some(m=>m.waiting.length&&m.stalled===null);
+    // The next queued write leaves in this task, and the read follows that one.
+    queued=mutations.some(m=>!m.active.length&&m.stalled===null&&m.waiting.some(declared));
   feedWrites=writes;
   /*}else{*//*}writes*/resources.forEach((row,index)=>{
     const f=feeds.get(index);
@@ -33,8 +36,7 @@ function feedAsks(){
       return;
     }
     if(row.active){
-      /*writes{*/if(settled&&row.active.capability)row.active={...row.active,capability:null,forced:true};
-      /*}else{*//*}writes*/if(f?.open===row.active)return;
+      if(f?.open===row.active)return/*writes{*/ f.stale||=settled/*}else{*//*}writes*/;
       clearTimeout(f?.timer);
       feeds.set(index,{index,open:row.active,failures:0});
     }else if(!f){
@@ -42,10 +44,11 @@ function feedAsks(){
       const built={index,failures:0};
       feeds.set(index,built);
       feedStart(built);
-    }/*writes{*/else if(settled&&!queued&&(f.timer||f.entry))feedStart(f);
-    else if((sent||settled)&&f.entry){
-      f.entry=null;
-      feedWait(f,1000);
+    }/*writes{*/else if(f.entry)f.stale||=settled;
+    else if(f.timer&&!f.failures){
+      // An ask made now would likely be out when the write settles.
+      if(sent)feedWait(f,1000);
+      else if(settled&&!queued)feedStart(f);
     }/*}else{*//*}writes*/
   });
   return [...feeds.values()].flatMap(f=>f.entry||[]);
@@ -59,10 +62,12 @@ function feedRefused(entry){
   feedRetry(f);
 }
 // Decode a reply and schedule the next ask. Undefined when the page already shows the
-// answer, or when the failure is the first in a row and an answer is on screen.
+// answer, when a write made it old, or when the failure is the first in a row and an answer
+// is on screen.
 function feedAnswer(entry,reply){
   const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource),
-    row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300;
+    row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300,
+    passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
   // Reads that wait two seconds or more for this server ask now. An ask that follows an
   // answer comes every second and says nothing new about them.
   if(ok&&(!quiet||f.failures))for(const other of feeds.values()){
@@ -72,7 +77,16 @@ function feedAnswer(entry,reply){
   }
   if(!f)return decodeReply(entry,reply);
   f.entry=null;
-  f.before=f.failures;
+  // An answer older than a settled write is dropped. A failure that may pass still counts.
+  /*writes{*/const stale=f.stale;
+  f.stale=false;
+  if(stale&&(ok||!passing)){
+    f.failures=0;
+    if(quiet)feedStart(f);
+    else f.open=row.active={...entry,capability:null,forced:true};
+    return void release();
+  }
+  /*}else{*//*}writes*/f.before=f.failures;
   const answer=decodeReply(entry,reply);
   if(!answer.failure){
     const changed=JSON.stringify(answer.value)!==JSON.stringify(row.value);
@@ -80,7 +94,7 @@ function feedAnswer(entry,reply){
     feedWait(f,quiet&&changed?250:1000);
     return !quiet||changed||row.failed?answer:undefined;
   }
-  if(kind?kind!=='Refused':ok||status>=500||status===408||status===429){
+  if(passing){
     feedRetry(f);
     if(quiet&&f.failures===1)return;
   }

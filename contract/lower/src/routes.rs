@@ -1469,3 +1469,18 @@ fn scrolls_y(tag: &str, attrs: &[Attr]) -> Option<bool> {
     let y = if scroller { "scroll" } else { "visible" };
     crate::overflow::Overflow::of(attrs, y).scrolls_y()
 }
+
+/// A picker can return only to an action declared by this use of its screen.
+pub(super) fn receiver(
+    ex: &contract_syntax::Expanded,
+    caller: usize,
+    value: &Expr,
+) -> Option<usize> {
+    let Expr::Ident(name, _) = value else {
+        return None;
+    };
+    let owner = ex.action_instances[caller];
+    ex.root.actions.iter().enumerate().position(|(i, a)| {
+        ex.action_instances[i] == owner && contract_syntax::inline::calls::shown(&a.name) == name
+    })
+}

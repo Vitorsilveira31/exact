@@ -299,6 +299,147 @@ test "invalid zone":
 }
 
 #[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_replies_and_requests_match_the_hostless_driver() {
+    let app = r#"type Meal = { id: string, title: string }
+source meals(term: string) -> Meal[]:
+  url "https://api.example.com/meals?q={term}"
+  header "X-Client" "exact"
+source save(id: string, title: string) -> Meal:
+  method "PUT"
+  url "https://api.example.com/meals/{id}"
+  body json
+component App:
+  state term = "a"
+  resource shown = meals(term) as shape Meal[]
+  mutation saved as shape Meal
+  action next:
+    term = "b"
+  action keep:
+    send saved = save("1", "Kürbis")
+  view:
+    column:
+      match shown:
+        Pending:
+          text "loading" testId="meals"
+        Failed(e):
+          text "failed" testId="meals"
+        Ok(all):
+          text `${all.length}` testId="meals"
+      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : match saved { case some(m) => m.title, case none => "" }) testId="saved"
+      button "Next" testId="next" press=next
+      button "Keep" testId="keep" press=keep
+"#;
+    let feed = r#"type News = { title: string }
+source news() -> News?:
+  url "https://api.example.com/news"
+component App:
+  state live = false
+  resource latest = news() when live as shape News?
+  action listen:
+    live = !live
+  action heard:
+    live = true
+  view:
+    column:
+      text (pending(latest) ? "listening" : "off") testId="news"
+      button "Listen" testId="listen" press=listen
+"#;
+    // Each test has one wrong line.
+    let suite = r#"answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id":"1","title":"Kürbis"}]
+test "answer":
+  expect text "meals" == "1"
+  expect request GET "https://api.example.com/meals?q=a"
+  expect no requests
+  expect fetch "https://api.example.com/" has header "x-client"
+  tap "next"
+  expect fetch "https://api.example.com/meals" method GET times == 2
+  expect fetch "https://api.example.com/meals" times == 1
+test "send":
+  answer fetch "https://api.example.com/meals/" method PUT with 201 {"id":"1","title":"Kürbis"}
+  tap "keep"
+  expect text "saved" == "Kürbis"
+  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Kürbis"}
+  tap "keep"
+  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Suppe"}
+test "status":
+  answer fetch "https://api.example.com/meals/" with 500 "broken"
+  tap "keep"
+  expect text "saved" == "not saved"
+  expect fetch "https://api.example.com/meals/" has header "Authorization"
+test "lost connection":
+  fail fetch "https://api.example.com/meals?q=a" times 1
+  expect text "meals" == "failed"
+  tap "next"
+  expect text "meals" == "1"
+  expect no requests
+test "timeout":
+  fail fetch "https://api.example.com/meals?q=a" as timeout times 1
+  expect text "meals" == "1"
+test "refused":
+  fail fetch "https://api.example.com/meals?q=a" as refused times 1
+  expect text "meals" == "1"
+test "unread reply":
+  fail fetch "https://api.example.com/meals?q=a" as decode times 1
+  expect text "meals" == "1"
+test "unused failure":
+  fail fetch "https://api.example.com/meals/" times 1
+  expect text "meals" == "1"
+test "no reply":
+  tap "keep"
+  expect text "saved" == "saving"
+test "cleared":
+  pass fetch "https://api.example.com/meals"
+  tap "next"
+  expect text "meals" == "loading"
+  expect request GET "https://api.example.com/meals?q=b"
+  expect text "meals" == "1"
+test "first replies":
+  before data
+  expect text "meals" == "loading"
+  tap "next"
+  expect text "meals" == "loading"
+"#;
+    let listening = r#"test "stream":
+  tap "listen"
+  expect request GET "https://api.example.com/news"
+  expect text "news" == "listening"
+  tap "listen"
+  expect text "news" == "off"
+  tap "listen"
+  expect fetch "https://api.example.com/news" times == 1
+"#;
+    let grants = r#""app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]"#;
+    let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
+    for (manifest, app, suite, wrong) in [
+        (
+            format!("{{{grants}}}"),
+            app,
+            suite,
+            &[9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53][..],
+        ),
+        (format!("{{{grants},{streams}}}"), feed, listening, &[8]),
+    ] {
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(
+                command,
+                &[
+                    ("app.json", manifest.as_bytes()),
+                    ("app.contract", app.as_bytes()),
+                    ("app.test.contract", suite.as_bytes()),
+                ],
+            );
+            let lines: Vec<_> = (out.findings.iter())
+                .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+                .collect();
+            let wrong: Vec<_> = wrong.iter().map(|&line| ("verify.false", line)).collect();
+            assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
+            assert_eq!(out.result["tests"].as_array().unwrap().len(), wrong.len());
+        }
+    }
+}
+
+#[test]
 #[ignore = "browser paint and a real app module"]
 fn seeded_web_dark_paint_and_before_data() {
     let app = br##"component App:
@@ -408,9 +549,7 @@ expect state x == state y
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
-answer fetch "/a" with 200 {}
 answer events "message" with [at 99 {}]
-fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
 fail call "op" as error "closed" times 1
@@ -420,7 +559,6 @@ defer fetch "/a" method GET
 release fetch "/a" method GET times 1
 emit "id" done with 1
 release emit first
-pass fetch "/a"
 request POST "/a" {}
 fresh
 seed 1
@@ -455,9 +593,6 @@ burst
 perf
     tap "id"
   expect perf built "id" <= 1
-expect fetch "/a" method POST times == 1
-expect request GET "/a"
-expect no requests
 expect no failures
 type "id" "x" append
 tap "id" modifiers "Shift"
@@ -490,6 +625,12 @@ tap "id" mediasession "play"
         "Locale",
         "Stored",
         "BeforeData",
+        "AnswerFetch",
+        "FailFetch",
+        "PassFetch",
+        "ExpectFetch",
+        "ExpectRequest",
+        "ExpectNoRequests",
         "Back",
         "ExpectText",
         "ExpectTree",

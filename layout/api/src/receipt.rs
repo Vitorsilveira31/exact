@@ -161,6 +161,62 @@ pub struct LayoutReceipt {
     pub new_root: FragmentId,
     pub ops: Vec<ReceiptOp>,
 }
+/// The receipts of one revalidation. A layout can make a receipt for each box or a receipt
+/// with an operation for each box, so a long list goes to the arena, which frees it in
+/// parts: when its holder has applied it, and when a revalidation is abandoned.
+#[derive(Default)]
+pub struct Receipts {
+    list: Vec<(NodeKey, bool, LayoutReceipt)>,
+    /// The arena of the fragments the receipts name, given with the first of them.
+    arena: Option<FragmentArena>,
+}
+impl Receipts {
+    /// The operations one release step frees.
+    const PART: usize = 32;
+
+    /// Adds a receipt with `queued` boxes still to revalidate. Each of those yields at
+    /// most one receipt, so the list takes its room with its first receipt and no later
+    /// one moves those before it.
+    pub(crate) fn receive(
+        &mut self,
+        arena: &FragmentArena,
+        queued: usize,
+        receipt: (NodeKey, bool, LayoutReceipt),
+    ) {
+        if self.list.len() == self.list.capacity() {
+            self.list.reserve_exact(queued + 1);
+        }
+        self.arena.get_or_insert_with(|| arena.clone());
+        self.list.push(receipt);
+    }
+}
+impl core::ops::Deref for Receipts {
+    type Target = [(NodeKey, bool, LayoutReceipt)];
+    fn deref(&self) -> &Self::Target {
+        &self.list
+    }
+}
+impl core::fmt::Debug for Receipts {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.list.fmt(f)
+    }
+}
+impl Drop for Receipts {
+    fn drop(&mut self) {
+        let short = |(_, _, receipt): &(_, _, LayoutReceipt)| receipt.ops.len() <= Self::PART;
+        if self.list.len() <= 8 && self.list.iter().all(short) {
+            return;
+        }
+        if let Some(arena) = &self.arena {
+            let list = core::mem::take(&mut self.list).into_iter();
+            arena.retire_values(list.flat_map(|(_, _, receipt)| {
+                let mut ops = receipt.ops.into_iter();
+                let parts = ops.len().div_ceil(Self::PART).max(1);
+                (0..parts).map(move |_| ops.by_ref().take(Self::PART).for_each(drop))
+            }));
+        }
+    }
+}
 #[derive(Clone, Copy)]
 struct Visit {
     id: FragmentId,

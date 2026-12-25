@@ -39,6 +39,7 @@ mod delete_rows;
 mod diagnostic_edits;
 mod diagnostics;
 mod disabled_look;
+mod disclosure;
 mod docs;
 mod document;
 mod enum_prop_literals;

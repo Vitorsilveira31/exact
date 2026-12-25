@@ -266,7 +266,7 @@ selection_flags! {
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.preferences_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),

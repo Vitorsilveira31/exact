@@ -21,7 +21,7 @@ pub(super) struct DialogState {
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) pan_interrupted: bool,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub(super) invoker_shows: Vec<Node>,
+    pub(super) invoker_shows: Vec<(Node, bool)>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) live_request: Option<u64>,
 }
@@ -316,20 +316,15 @@ where
 
     /// The Android host supplies unprojected shows before a request or pan sample.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn set_pan_shows(&mut self, shows: &[Node]) {
+    pub fn set_pan_shows(&mut self, shows: &[(Node, bool)]) {
         shows.clone_into(&mut self.view.dialogs.invoker_shows);
     }
 
     /// The host applies a projected show to the frozen snapshot, even when
     /// a later input has already changed the live target.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn dialog_can_open(&self, target: Node, projected: bool) -> bool {
-        let eligible = |scene: &exact_scene::Snapshot| {
-            scene
-                .row::<exact_scene::Dialog>(target)
-                .is_some_and(|(row, _)| row.commanded != 0)
-                && !scene.inert(target)
-        };
+    pub fn dialog_can_open(&self, target: Node, projected: bool, modal: bool) -> bool {
+        let eligible = |scene: &exact_scene::Snapshot| scene.dialog_can_open(target, modal);
         if projected {
             eligible(self.view.scene.snapshot())
         } else {
@@ -377,9 +372,14 @@ where
             let open = d.presented.contains(&c.target);
             match c.action {
                 DialogAction::ShowModal | DialogAction::Show => {
-                    !open && self.dialog_can_open(c.target, projected)
+                    !open
+                        && self.dialog_can_open(
+                            c.target,
+                            projected,
+                            c.action == DialogAction::ShowModal,
+                        )
                 }
-                DialogAction::Toggle => open || self.dialog_can_open(c.target, projected),
+                DialogAction::Toggle => open || self.dialog_can_open(c.target, projected, false),
                 _ => open,
             }
         };
@@ -397,14 +397,14 @@ where
         if d.openers
             .iter()
             .filter_map(|o| o.modal)
-            .any(|(id, _)| !d.presented.contains(&id) && self.dialog_can_open(id, false))
+            .any(|(id, _)| !d.presented.contains(&id) && self.dialog_can_open(id, false, true))
         {
             return true;
         }
         d.pending.iter().copied().any(|c| changes(c, false))
             || d.invoker_shows
                 .iter()
-                .any(|&id| self.dialog_can_open(id, false))
+                .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
     /// A queued Back invocation also fences dismissal before its revision is taken.

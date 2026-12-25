@@ -1,0 +1,16 @@
+# The receipts of a pass are freed where they are dropped: by the poll of a flush that has
+# applied them and by the drop of a flush abandoned half way. Refused by both, past the
+# bound at 65,536 boundaries.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture a_block_writes_its_children
+# expect: the driver's flushes at 
+--- a/layout/api/src/receipt.rs
++++ b/layout/api/src/receipt.rs
+@@ -204,7 +204,7 @@
+ impl Drop for Receipts {
+     fn drop(&mut self) {
+         let short = |(_, _, receipt): &(_, _, LayoutReceipt)| receipt.ops.len() <= Self::PART;
+-        if self.list.len() <= 8 && self.list.iter().all(short) {
++        if self.list.len() <= 8 && self.list.iter().all(short) || self.arena.is_some() {
+             return;
+         }
+         if let Some(arena) = &self.arena {

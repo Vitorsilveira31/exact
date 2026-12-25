@@ -403,7 +403,50 @@ impl Plan {
         Err(())
     }
 
+    /// Whether this plan needs visit-owned route result dispatch.
+    pub fn has_route_results(&self) -> bool {
+        #[cfg(exact_route_results)]
+        {
+            !self.route_results.is_empty()
+        }
+        #[cfg(not(exact_route_results))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn validate_components(&self) -> Result<(), PlanError> {
+        #[cfg(exact_route_results)]
+        for (i, row) in self.route_results.iter().enumerate() {
+            let navigation = self.action(row.action);
+            let valid = navigation.writes.len == 1
+                && navigation
+                    .writes
+                    .iter()
+                    .all(|w| Some(self.write(w).slot) == self.router)
+                && i.checked_sub(1)
+                    .is_none_or(|j| self.route_results[j].action.0 < row.action.0)
+                && match row.receiver {
+                    None => row.args.len == 1,
+                    Some(id) => {
+                        let receiver = self.action(id);
+                        row.args.is_empty()
+                            && receiver.params.len == 1
+                            && !receiver.writes.is_empty()
+                            && receiver
+                                .writes
+                                .iter()
+                                .all(|w| self.slot(self.write(w).slot).owner.is_some())
+                    }
+                };
+            if !valid {
+                return Err(PlanError::BadReference {
+                    table: "route_results",
+                    row: i as u32,
+                    field: "action",
+                });
+            }
+        }
         for (i, input) in self.visit_inputs.iter().enumerate() {
             let owner = self.slot(input.slot).owner;
             let previous = i.checked_sub(1).map(|j| &self.visit_inputs[j]);

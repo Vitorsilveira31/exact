@@ -6,6 +6,7 @@ component App:
   state confirms = 0
   state closes = 0
   state warning = false
+  state chooser = ""
   action warn:
     warning = !warning
   action reopen:
@@ -18,6 +19,12 @@ component App:
     confirms = confirms + 1
   action closed:
     closes = closes + 1
+  action share(to: string):
+    chooser = chooser + to + " "
+  action chooserCancelled:
+    chooser = chooser + "cancel "
+  action chooserClosed:
+    chooser = chooser + "close "
   action putAway:
     hideWindow()
   action bringBack:
@@ -61,6 +68,14 @@ component App:
         button commandfor="review" command="close" destructive=warning:
           text "Discard"
       text `${confirms}/${closes}` testId="counts"
+      button commandfor="share" command="show-modal" testId="choose":
+        text "Share"
+      dialog id="share" role="alertdialog" aria-label="Share" cancel=chooserCancelled close=chooserClosed testId="share":
+        button press=share("mail") commandfor="share" command="close":
+          text "Mail"
+        button press=share("link") commandfor="share" command="close":
+          text "Link"
+      text chooser testId="chooser"
       button press=flash testId="flash":
         text "Open then close"
       button press=warn testId="warn":

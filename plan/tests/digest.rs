@@ -166,7 +166,10 @@ fn origin_archives_select_the_date_reader_by_use() {
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..4096 {
+    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
+        assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
+    }
+    for bits in 0..8192 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -180,6 +183,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             full_dates: bits & 512 != 0,
             first_day: bits & 1024 != 0,
             locale_choice: bits & 2048 != 0,
+            route_results: bits & 4096 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }

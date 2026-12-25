@@ -365,3 +365,50 @@ fn one_break_reads_one_place_to_find_the_following_separator() {
         assert_eq!(line, p.layout(&mut shaper, None)[0]);
     }
 }
+
+#[test]
+fn the_safety_flags_of_a_long_run_are_read_in_parts() {
+    use crate::shaping::SafeBits;
+    use core::future::Future;
+    let patterns: [fn(usize) -> bool; 6] = [
+        |_| true,
+        |_| false,
+        |i| i != 0,
+        |i| i < 128,
+        |i| i >= 130,
+        |i| i % 3 == 0,
+    ];
+    for flags in [1, 64, 65, 128, 200, 10_000] {
+        for clusters in [flags, flags + 1] {
+            for safe in patterns {
+                // The two lists each mark some of the unsafe clusters.
+                let marked =
+                    |half| -> Vec<bool> { (0..flags).map(|i| !safe(i) && i % 2 == half).collect() };
+                let (breaks, concats) = (marked(0), marked(1));
+                let arena = exact_layout::FragmentArena::default();
+                let mut work = crate::work::Work::scheduled(arena);
+                let read = SafeBits::from_run(Some(&breaks), Some(&concats), clusters, &mut work);
+                let mut read = core::pin::pin!(read);
+                let mut waits = 0;
+                let bits = loop {
+                    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+                    match read.as_mut().poll(&mut cx) {
+                        Poll::Ready(bits) => break bits,
+                        Poll::Pending => waits += 1,
+                    }
+                };
+                assert!(waits >= flags / 256, "{flags} flags read in {waits} waits");
+                for i in 0..clusters {
+                    let expected = i < flags && safe(i);
+                    assert_eq!(bits.is_safe(i), expected, "cluster {i} of {flags} flags");
+                }
+                if (0..flags).all(|i| !safe(i)) {
+                    assert_eq!(bits, SafeBits::AllUnsafe);
+                }
+                if clusters == flags && (0..flags).all(safe) {
+                    assert_eq!(bits, SafeBits::AllSafe);
+                }
+            }
+        }
+    }
+}

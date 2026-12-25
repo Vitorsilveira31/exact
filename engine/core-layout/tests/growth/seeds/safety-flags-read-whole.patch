@@ -1,0 +1,14 @@
+# The safety flags of a run are read in one poll, however long the run. Refused by the
+# step that ends the run, past the bound at 262,144 characters.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture failed_replies_stay_bounded
+# expect: lines at 65536: 
+--- a/text/engine/src/shaping.rs
++++ b/text/engine/src/shaping.rs
+@@ -516,7 +516,6 @@
+         let first = !b[0] && !c[0];
+         let mut words = Vec::new();
+         for (at, (b, c)) in b[..n].chunks(64).zip(c[..n].chunks(64)).enumerate() {
+-            charge_chunk!(work, b.len());
+             let all = u64::MAX >> (64 - b.len());
+             // Most words are uniform, which a sum of bytes finds without a shift a flag.
+             let marks = b.iter().zip(c).map(|(b, c)| b | c);

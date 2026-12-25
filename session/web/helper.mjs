@@ -29,13 +29,87 @@ function coldDocument(held,authored){
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
-  const load=self.fetch;
-  self.fetch=(url,options)=>{
-    if(authored&&typeof url==='string'&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(url)&&!options)
-      return load(url);
-    return new Promise((resolve,reject)=>{
-      options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+  if(authored)return;
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+  });
+}
+// Runs in the page of an authored test. A request stays here, in the order the app made it,
+// until the test has its reply. Only then does the browser send it.
+function holdRequests(){
+  const {fetch:load,Worker}=self,rows=[];
+  let next=0;
+  const requests=()=>document.body?.sessionHost?.frame().requests??[];
+  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  function hold(row){
+    // The app has a record of each request it makes once the turn ends, except for a stream. The
+    // page loads its own files, such as texts, without one.
+    queueMicrotask(()=>{
+      const {method,href,stream}=row;
+      const work=requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
+        !rows.some(r=>r.work?.ticket===w.ticket));
+      if(work||stream)rows.push({...row,work});
+      else if(new URL(href).origin===location.origin)row.send();
     });
+  }
+  self.exactRequests={
+    // The replies of a server that nobody signed in to.
+    accounts:[],
+    // The oldest request the test has not read.
+    next(){
+      const row=rows[next];
+      if(!row)return null;
+      next++;
+      const {signal,stream,method,body}=row,{ticket=0,target='',forced=false,headers=row.headers}=row.work??{};
+      // The test server's port is not the app's. A source of the page's origin declares a path.
+      const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
+      return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
+    },
+    // Empty if the app cancelled the request.
+    url(ticket){
+      const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
+      return signal?.aborted?'':href.split('#')[0];
+    },
+    // The app has the reply once the request leaves its list.
+    async send(ticket,failure){
+      if(failure)document.body.sessionHost.reply(ticket,failure);
+      else rows.find(r=>r.work?.ticket===ticket).send();
+      do await painted();while(requests().some(w=>w.ticket===ticket));
+    },
+  };
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort',()=>reject(signal.reason));
+    const {href}=new URL(url,location);
+    const account=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
+    if(account)return resolve(new Response(account.reply,{headers:{'Exact-Login':'none','Cache-Control':'no-store'}}));
+    hold({url,href,method,headers:given,body,signal,
+      stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
+      send:()=>load(url,options).then(resolve,reject)});
+  });
+  // A socket stays unconnected.
+  self.WebSocket=class{
+    static OPEN=1;
+    readyState=0;
+    constructor(url){hold({url,href:new URL(url,location).href,method:'GET',headers:[],body:'',stream:true});}
+    close(){}
+  };
+  // A public client keeps its tokens in this worker and sends the app's requests from there.
+  self.Worker=function(url,options){
+    if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
+    return {postMessage({check,change,login,url,method,headers,body},[port]=[]){
+      if(!port)return;
+      const cancel=new AbortController(),name=check?'exactAccount':change;
+      port.onmessage=()=>cancel.abort();
+      if(name){
+        const {reply}=exactRequests.accounts.find(a=>a.name===name);
+        return port.postMessage({login:'none',record:JSON.parse(reply)});
+      }
+      self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
+        ({status,body})=>port.postMessage({login,status,stream:body},body?[body]:[]),
+        ()=>port.postMessage({failed:true}));
+    }};
   };
 }
 async function fresh(){
@@ -47,13 +121,15 @@ async function fresh(){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`});
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
+    (authored?`;(${holdRequests})()`:'')});
   booted=false;documentId=undefined;at={applied:0,presented:0};
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,hold},origin){
+function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
   if(location.origin!==origin||self!==top)return;
+  exactRequests.accounts=accounts;
   const deadlines=new Map();
   self.exactClock={
     timeZone:zone,
@@ -439,9 +515,60 @@ async function keepEdit(op,value){
   if(op==='set_token'){return {token_set:'kept'};}
   return {style_set:'kept'};
 }
+const released=w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced});
 function position(frame){
-  const work=frame.requests.map(w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced}));
-  return {at:frame.at,url:frame.url,work};
+  return {at:frame.at,url:frame.url,work:frame.requests.map(released)};
+}
+async function nextRequest({rest}){
+  const read=()=>evaluate('exactRequests.next()');
+  let found=await read();
+  if(!found&&rest){
+    await observe('requests');
+    found=await read();
+  }
+  return found&&{...found,work:released(found.work)};
+}
+// The browser receives a response or a lost connection from the network. No network gives the
+// other failures, so the app's record of the request takes them.
+async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
+  const url=await evaluate(`exactRequests.url(${ticket})`);
+  if(!url)return false;
+  const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
+  if(failure&&failure.kind!=='Network'){await send(failure);return true;}
+  let refused;
+  const paused=async({sessionId,method,params})=>{
+    if(sessionId!==page||method!=='Fetch.requestPaused')return;
+    const {requestId,request}=params;
+    const own=Object.fromEntries(Object.entries(request.headers).map(([name,value])=>[name.toLowerCase(),value]));
+    // The test's reply stands for a server that admits the page's origin.
+    const admit=(name,value)=>({name:'Access-Control-'+name,value});
+    const cors=own.origin?[admit('Allow-Origin',own.origin),admit('Allow-Credentials','true')]:[];
+    const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
+    if(request.method==='OPTIONS')return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
+      admit('Allow-Headers',own['access-control-request-headers']??'')]);
+    if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
+    const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
+    // A server with web sign-in confirms the login of each request.
+    const login=own['exact-login'];
+    if(login&&!given.some(({name})=>/^exact-login$/i.test(name)))given.push({name:'Exact-Login',value:login});
+    const names=given.map(({name})=>name).join(', ');
+    return fulfil(response.status,[...cors,admit('Expose-Headers',names),...given],Buffer.from(response.body).toString('base64'));
+  };
+  const listen=message=>paused(message).catch(error=>{
+    refused=error;
+    return call('Fetch.failRequest',{requestId:message.params.requestId,errorReason:'Failed'}).catch(()=>{});
+  });
+  cdp.listeners.push(listen);
+  try{
+    // The pattern matches the request and its preflight.
+    await call('Fetch.enable',{patterns:[{urlPattern:url.replace(/[*?\\]/g,'\\$&')}]});
+    await send();
+    if(refused)throw refused;
+    return true;
+  }finally{
+    cdp.listeners.splice(cdp.listeners.indexOf(listen),1);
+    await call('Fetch.disable');
+  }
 }
 async function readPosition(selection){
   if(!booted)return {at,url:'/',work:[]};
@@ -917,6 +1044,14 @@ try{
       if(authored&&record.launch){
         await configure(record.launch);
         emit({configured:true});
+        continue;
+      }
+      if(authored&&record.next_request){
+        emit({request:booted?await nextRequest(record.next_request):null});
+        continue;
+      }
+      if(authored&&record.answer_request){
+        emit({answered:await answerRequest(record.answer_request)});
         continue;
       }
       if(record?.reload_edit){

@@ -99,6 +99,10 @@ fn seeded_dsl_parse_and_refusals() {
         "tap(); pan(); simultaneous(0, 1); exclusive(0, 1)",
         "tap(); pan(); sequence(0, 1); require-failure(0, 1)",
         "swipe(right",
+        "pan(cross-slop=12)",
+        "pan(any, cross-slop=12)",
+        "pan(y, cross-slop=0)",
+        "pan(y, cross-slop=wide)",
     ];
     for bad in bad_inputs {
         let res = parse_gesture_dsl(bad);

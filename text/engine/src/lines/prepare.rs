@@ -410,9 +410,14 @@ impl Prepared {
         };
         let mut has_joining_runs = false;
         let mut has_letter_spacing = false;
+        // Where the runs read so far end, while they are contiguous at the base level.
+        let mut contiguous = Some(0);
         for (run_idx, run) in itemization.runs.iter_mut().enumerate() {
             charge!(work);
             has_joining_runs |= shaping::joining_run(run);
+            contiguous = contiguous
+                .filter(|&end| end == run.bytes.start && run.level.0 == resolved_default_base)
+                .map(|_| run.bytes.end);
             let style = &styles[run.style];
             has_letter_spacing |= style.letter_spacing != LayoutUnit::ZERO;
             let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
@@ -569,10 +574,12 @@ impl Prepared {
         let mut trim_end = prefix_table::<u32>(cells, !inline_trims);
         let mut trim_end_identity = true;
         let mut all_text_no_shy = true;
+        let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
         for (i, &c) in flow.cells.iter().enumerate() {
             charge!(work);
             all_text_no_shy &= c.is_text() && c.ch() != '\u{ad}';
+            all_at_base &= resolved_default_base == 0 || merged.level(i) == Some(1);
             let c_style = flow.style(i);
             let ew = if has_edges { edge_width[i] } else { (0., 0.) };
             if c.is_soft_hyphen()
@@ -724,15 +731,7 @@ impl Prepared {
             }
         }
         let shaper_caps = shaper.capabilities();
-        let runs_contiguous_same_level = !runs.is_empty()
-            && runs.first().is_some_and(|r| r.run.bytes.start == 0)
-            && runs
-                .last()
-                .is_some_and(|r| r.run.bytes.end == flow.text.len())
-            && runs.iter().enumerate().all(|(idx, cache)| {
-                cache.run.level.0 == resolved_default_base
-                    && (idx == 0 || runs[idx - 1].run.bytes.end == cache.run.bytes.start)
-            });
+        let runs_contiguous_same_level = !runs.is_empty() && contiguous == Some(flow.text.len());
         let plain_measure = itemization.boxes.is_empty()
             && tabs.is_empty()
             && edge_prefix.is_empty()
@@ -743,8 +742,7 @@ impl Prepared {
                 && shaper_caps.unsafe_to_concat
                 && owned_styles.len() == 1
                 && all_text_no_shy
-                && resolved_default_base <= 1
-                && (resolved_default_base == 0 || (0..cells).all(|i| merged.level(i) == Some(1)))
+                && all_at_base
                 && bases.is_empty()
                 && plain_measure
                 && !flow.has_paint_positions

@@ -87,6 +87,19 @@ for piece in $pieces; do
 done
 "#,
     );
+    // A device build compiles the standard library from the sources of this toolchain.
+    let library = tools.join("toolchain/lib/rustlib/src/rust/library");
+    fs::create_dir_all(library.join("std")).unwrap();
+    for file in ["Cargo.lock", "std/Cargo.toml"] {
+        fs::write(library.join(file), "").unwrap();
+    }
+    tool(
+        "rustc",
+        r#"
+test "$*" = "--print sysroot"
+echo "$EXACT_APPLE_TOOLS/toolchain"
+"#,
+    );
     tool(
         "codesign",
         r#"

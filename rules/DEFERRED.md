@@ -176,8 +176,8 @@ than the beta still needs that reason answered.
   interactive sessions only.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
-  2026-12-23 covers browser tests with launch settings and stored values
-  on one development publication per file.
+  2026-12-23 covers browser tests with launch settings, stored values and
+  replies to HTTP requests on one development publication per file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
@@ -276,11 +276,10 @@ than the beta still needs that reason answered.
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
-- **Formats in the app's language on iOS and the web** (LLP 1060 §2). The owner waiver of
-  2026-12-23 covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and
-  `formatNumber` with string tables on iOS and in live web pages. A weekly chart names its
-  bars in Japanese with them, and a reading streak its first and last day. All five remain
-  deferred on Android and Linux in other languages than `en-US`.
+- **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
+  `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with string
+  tables on every host and in live web pages. A weekly chart names its bars in Japanese with
+  them, and a reading streak its first and last day.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

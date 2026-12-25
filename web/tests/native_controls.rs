@@ -6,6 +6,8 @@ const _: &str = include_str!("../ratchets/native_checkbox_page.toml");
 const _: &str = include_str!("../ratchets/native_range.toml");
 #[path = "support/core_engine.rs"]
 mod core_engine;
+#[path = "support/disclosure.rs"]
+mod disclosure;
 #[path = "support/ratchets.rs"]
 mod recorded;
 use exact_static_web::{build, Build};

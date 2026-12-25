@@ -106,6 +106,7 @@ where
             flags & flag::DISABLED == 0
                 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0
                 && self.inside(node, dialog)
+                && !self.companion.authored_inert(&self.snapshot, node)
                 && !meta.is_some_and(|m| m.negative_tab_index)
         };
         let order = self.snapshot.all_reading_order();

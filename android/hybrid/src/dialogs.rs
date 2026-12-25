@@ -44,6 +44,8 @@ pub struct DialogHostState {
     /// Opened by a popover command. A show-modal can target the very same node.
     #[cfg(any(exact_popovers, not(exact_core_product)))]
     pub(crate) popovers: BTreeSet<u32>,
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub(crate) changed_panels: BTreeSet<u32>,
     /// Live commanded dialog root IDs currently marked `FLAG_DIALOG_ROOT` on the wire (`P1`).
     pub(crate) hidden_roots: BTreeSet<u32>,
     /// Cache only nonempty `EXDG` tables so removing the last dialog sends one clear.
@@ -284,7 +286,7 @@ impl DialogHostState {
     }
 
     fn open_dialog(&mut self, snapshot: &Snapshot, target: u32, _popover: bool) -> bool {
-        if !Self::is_commanded_dialog(snapshot, target) || snapshot.inert(target) {
+        if !snapshot.dialog_can_open(target, !_popover) {
             return false;
         }
         let Some(item) = snapshot.item(target) else {
@@ -641,8 +643,8 @@ impl crate::Session {
                     let mounted = self.snapshot.item(id).map(|i| (id, i.node.generation));
                     if mounted.is_some_and(|m| !d.open.contains(&m)) {
                         if !projected {
-                            shows.push(id);
-                        } else if self.engine.dialog_can_open(id, true) {
+                            shows.push((id, p.command == 1));
+                        } else if self.engine.dialog_can_open(id, true, p.command == 1) {
                             return true;
                         }
                     }
@@ -686,6 +688,30 @@ impl crate::Session {
             if sheet && !self.dialogs.open.contains(&(node, generation)) {
                 self.engine
                     .update_owner(ContentOwnerId { node, generation }, None);
+            }
+        }
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        {
+            let panels = self
+                .dialogs
+                .open
+                .iter()
+                .copied()
+                .filter(|&(id, _)| {
+                    !self.dialogs.popovers.contains(&id)
+                        && self
+                            .snapshot
+                            .row::<Dialog>(id)
+                            .is_some_and(|(row, _)| row.kind == 3)
+                })
+                .collect();
+            if self.snapshot.set_modal_panels(panels) {
+                self.engine.inherit_modal_panels(&self.snapshot);
+                if self.snapshot.has_authored_inert() {
+                    self.dialogs
+                        .changed_panels
+                        .extend(self.dialogs.open.iter().chain(closed).map(|&(id, _)| id));
+                }
             }
         }
         if self.dialogs.dialog_commands_enabled {

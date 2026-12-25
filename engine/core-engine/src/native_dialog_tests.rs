@@ -918,6 +918,40 @@ fn interestfor_keeps_the_component_and_branch_of_the_button() {
     }
 }
 
+#[test]
+fn only_modal_dialogs_interrupt_inert_inheritance() {
+    use exact_engine_api::DialogCommands;
+    let mut host = presented(
+        r#"component App:
+  state locked = false
+  action lock:
+    locked = true
+  view:
+    column inert=locked:
+      button "Behind" press=lock testId="behind"
+      dialog id="editor" testId="editor":
+        button "Lock" press=lock testId="lock"
+        column inert=true:
+          button "Disabled" press=lock testId="disabled"
+      dialog id="blocked" inert=true:
+        button "Blocked" press=lock testId="blocked"
+      column id="menu" popover="manual":
+        button "Item" press=lock testId="item"
+"#,
+    );
+    let editor = host.node("editor");
+    host.engine.set_presented_dialogs(&[editor]);
+    host.apply(&Op::Press("lock"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let order = host.scene.reading_order();
+    for name in ["editor", "lock", "behind", "disabled", "blocked", "item"] {
+        let node = host.node(name);
+        let live = matches!(name, "editor" | "lock");
+        assert_eq!(!host.scene.inert(node), live, "{name}");
+        assert_eq!(order.contains(&node), live, "{name}");
+    }
+}
+
 #[cfg(all(exact_host_appkit, debug_assertions))]
 #[test]
 fn resizing_a_window_keeps_dialog_rows_in_place() {

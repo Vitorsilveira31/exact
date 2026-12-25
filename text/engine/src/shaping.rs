@@ -490,7 +490,12 @@ pub enum SafeBits {
 }
 
 impl SafeBits {
-    fn from_run(utb: Option<&[bool]>, utc: Option<&[bool]>, cluster_count: usize) -> Self {
+    pub(crate) async fn from_run(
+        utb: Option<&[bool]>,
+        utc: Option<&[bool]>,
+        cluster_count: usize,
+        work: &mut crate::work::Work,
+    ) -> Self {
         let (Some(b), Some(c)) = (utb, utc) else {
             return Self::AllUnsafe;
         };
@@ -508,28 +513,38 @@ impl SafeBits {
         }
         // A long uniform run needs only the tag. Allocate words once we
         // have seen both kinds of boundary or an incomplete safety map.
-        let safe = |i: usize| !b[i] && !c[i];
-        let first = safe(0);
-        let prefix = (1..n).find(|&i| safe(i) != first).unwrap_or(n);
-        if prefix == n {
+        let first = !b[0] && !c[0];
+        let mut words = Vec::new();
+        for (at, (b, c)) in b[..n].chunks(64).zip(c[..n].chunks(64)).enumerate() {
+            charge_chunk!(work, b.len());
+            let all = u64::MAX >> (64 - b.len());
+            // Most words are uniform, which a sum of bytes finds without a shift a flag.
+            let marks = b.iter().zip(c).map(|(b, c)| b | c);
+            let word = match marks.clone().map(u8::from).sum::<u8>() {
+                0 => all,
+                n if usize::from(n) == b.len() => 0,
+                _ => marks
+                    .enumerate()
+                    .fold(0, |w, (i, m)| w | (u64::from(!m) << i)),
+            };
+            if words.is_empty() {
+                if word == if first { all } else { 0 } {
+                    continue;
+                }
+                words.reserve_exact(n.div_ceil(64));
+                words.resize(at, if first { u64::MAX } else { 0 });
+            }
+            words.push(word);
+        }
+        if words.is_empty() {
             if !first {
                 return Self::AllUnsafe;
             }
             if n == cluster_count {
                 return Self::AllSafe;
             }
-        }
-        let mut words = vec![0u64; n.div_ceil(64)];
-        if first {
-            words[..prefix / 64].fill(u64::MAX);
-            if prefix % 64 != 0 {
-                words[prefix / 64] = (1 << (prefix % 64)) - 1;
-            }
-        }
-        for i in prefix..n {
-            if safe(i) {
-                words[i / 64] |= 1 << (i % 64);
-            }
+            words.resize(n.div_ceil(64), u64::MAX);
+            words[(n - 1) / 64] >>= 63 - (n - 1) % 64;
         }
         Self::Heap(words.into_boxed_slice())
     }
@@ -612,7 +627,9 @@ impl CachedRun {
             shaped.unsafe_to_break.as_deref(),
             shaped.unsafe_to_concat.as_deref(),
             cluster_count,
-        );
+            work,
+        )
+        .await;
         Self {
             run,
             glyphs: shaped.glyphs,

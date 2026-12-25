@@ -5,10 +5,11 @@ use core_foundation_sys::{
     preferences::{
         kCFPreferencesCurrentApplication, CFPreferencesCopyAppValue, CFPreferencesSetAppValue,
     },
+    string::CFStringRef,
 };
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{not_saved, restore, save, PERSIST_LIMIT};
 use std::sync::Arc;
 
 #[cfg(all(exact_host_appkit, exact_root_settings))]
@@ -90,7 +91,9 @@ impl RootSettings for Preferences {
             return;
         };
         let Some(text) = save(plan, plan.slot(id).ty, value) else {
-            return;
+            let message = CFString::new(&not_saved(plan.str(plan.slot(id).name)));
+            // SAFETY: The string is live, and a state's name holds no format specifier.
+            return unsafe { NSLog(message.as_concrete_TypeRef()) };
         };
         let value = CFString::new(&text);
         // SAFETY: Both immutable strings live through Set. Preferences schedules
@@ -108,6 +111,11 @@ impl RootSettings for Preferences {
             exact_watch_state_saved();
         }
     }
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    fn NSLog(format: CFStringRef, ...);
 }
 
 #[cfg(exact_watch_state)]

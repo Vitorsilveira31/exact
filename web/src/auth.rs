@@ -15,6 +15,18 @@ const SOURCES: [(&str, &str); 3] = [
     ("exactSignOut", "POST"),
 ];
 
+/// The name, method and URL of each account source.
+pub(crate) fn operations(web: &contract::WebAuth) -> [(&'static str, &'static str, &str); 3] {
+    SOURCES.map(|(name, method)| {
+        let url = match name {
+            "exactAccount" => &web.session,
+            "exactSignIn" => &web.sign_in,
+            _ => &web.sign_out,
+        };
+        (name, method, &**url)
+    })
+}
+
 /// Answer `plan`'s account sources from `manifest`'s `auth.web`, after lowering: each becomes
 /// a declared request to the account origin. A plan that names no account source, or a
 /// manifest without `auth.web`, is left as it was.
@@ -22,12 +34,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     let Ok(Some(web)) = contract::web_auth(manifest) else {
         return;
     };
-    for (name, method) in SOURCES {
-        let url = match name {
-            "exactAccount" => &web.session,
-            "exactSignIn" => &web.sign_in,
-            _ => &web.sign_out,
-        };
+    for (name, method, url) in operations(&web) {
         let Some(source) = plan.sources.iter().position(|s| plan.str(s.name) == name) else {
             continue;
         };

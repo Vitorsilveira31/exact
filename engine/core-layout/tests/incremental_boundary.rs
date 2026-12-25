@@ -215,7 +215,7 @@ fn resize_out_and_back_after_boundary_patch_never_reuses_stale_interior() {
     assert_eq!(text_frag.size.height.raw(), 32 * 64);
 
     // Resize root from 320 -> 200, then BACK to 320.
-    let mut last_receipts = Vec::new();
+    let mut last_receipts = Receipts::default();
     for w in [200, 320] {
         job.begin_txn();
         job.txn_set_style(
@@ -451,7 +451,7 @@ fn short_circuit_reorder_then_root_relayout_emits_exact_delta() {
     let mut positions: std::collections::HashMap<NodeKey, i32> = std::collections::HashMap::new();
     let apply = |positions: &mut std::collections::HashMap<NodeKey, i32>,
                  res: &RevalidationResult| {
-        for (_, is_root, receipt) in &res.receipts {
+        for (_, is_root, receipt) in res.receipts.iter() {
             for op in &receipt.ops {
                 match op {
                     ReceiptOp::Insert { key, record } if key.1 == 0 => {

@@ -647,7 +647,13 @@ fn stack_hit_chain_and_gesture_events_match_the_wire_contract() {
         }),
         GestureProgramEvent::Commit(GestureCommit {
             node: 10,
-            kind: GestureCommitKind::PanRelease { vx: 5.0, vy: -7.0 },
+            kind: GestureCommitKind::PanRelease {
+                vx: 5.0,
+                vy: -7.0,
+                dx: 40.0,
+                dy: 146.0,
+                clause: 1,
+            },
         }),
         GestureProgramEvent::Lifecycle {
             program_id: ProgramId(3),
@@ -664,7 +670,7 @@ fn stack_hit_chain_and_gesture_events_match_the_wire_contract() {
     assert_eq!(&fused[..10], &[1., 3., 10., 0., 0., 0., 0., 0., 0., 0.]);
     assert_eq!(&fused[10..16], &[2., 3., 10., 1., 1.25, 0.]);
     assert_eq!(&fused[16..19], &[3., 10., 3.]);
-    assert_eq!(&fused[19..28], &[4., 10., 16., 5., -7., 0., 0., 0., 0.]);
+    assert_eq!(&fused[19..28], &[4., 10., 16., 5., -7., 40., 146., 1., 0.]);
     assert_eq!(&fused[28..], &[1., 3., 10., 4., 2., 1., 0., 240., 1., 2.]);
     assert_eq!(mask, status_bitmask(&events));
     assert_eq!(mask, STATUS_ACCEPTED | STATUS_HAS_EVENTS | STATUS_RELEASED);

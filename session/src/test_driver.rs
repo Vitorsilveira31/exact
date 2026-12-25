@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{restore, save};
+use exact_plan_observe::{not_saved, restore, save};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
-pub use crate::test_faults::offline_account;
+pub use crate::test_faults::{offline_account, signed_out};
 pub use crate::test_faults::{Failure, Hit};
 pub use fetch::checks_requests;
 use fetch::take_requests;
@@ -26,7 +26,7 @@ mod calls;
 mod clock;
 mod drag;
 mod emit;
-mod fetch;
+pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
 pub use launch::stored;
@@ -289,7 +289,7 @@ pub fn check_calls(
     Ok(())
 }
 
-type Request = (String, String, Vec<u8>);
+pub(crate) type Request = (String, String, Vec<u8>);
 type CaseResult<T> = Result<(T, Vec<String>), (Span, String)>;
 
 #[derive(Debug, Default)]
@@ -398,11 +398,11 @@ impl exact_core_plan::RootSettings for Settings {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let row = plan.slot(id);
-        if let Some(text) = save(plan, row.ty, value) {
-            let name = plan.str(row.name).to_owned();
-            self.0.lock().unwrap().insert(name, text);
-        }
+        let (row, mut kept) = (plan.slot(id), self.0.lock().unwrap());
+        let Some(text) = save(plan, row.ty, value) else {
+            return eprintln!("{}", not_saved(plan.str(row.name)));
+        };
+        kept.insert(plan.str(row.name).into(), text);
     }
 }
 

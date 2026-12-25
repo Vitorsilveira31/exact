@@ -340,6 +340,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ));
     }
 
+    if page.boot.disclosure {
+        adapter.push(';');
+        adapter.push_str(&crate::disclosure::install("r,routeEmbedAc.signal"));
+    }
+
     let form_ref = if crate::control::submit::needed(plan) {
         adapter.push_str(&crate::control::submit::install(true));
         ",'form'"

@@ -122,7 +122,9 @@ mod cf {
         fn CFStringGetLength(text: Ref) -> isize;
         fn CFStringGetCString(text: Ref, dst: *mut c_char, size: isize, encoding: u32) -> u8;
         pub(super) fn CFRelease(object: Ref);
+        #[cfg(any(exact_wall_clock, exact_localized, test))]
         fn CFCalendarCopyCurrent() -> Ref;
+        #[cfg(any(exact_wall_clock, exact_localized, test))]
         fn CFCalendarGetFirstWeekday(calendar: Ref) -> isize;
         #[cfg(exact_localized)]
         fn CFLocaleCopyPreferredLanguages() -> Ref;

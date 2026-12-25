@@ -198,14 +198,12 @@ pub(crate) fn prepare_for(
             if census.edit_only && !prepared.assets.is_empty() {
                 census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
             }
-            if census.test_hooks
-                && census.session_selection
-                && source.0.slots.iter().any(|slot| slot.persist)
-            {
+            if census.test_hooks && census.session_selection {
                 census.test_plan = local.map(|(mut plan, map)| {
                     let (manifest, _) = map.admitted_manifest().expect("a published manifest");
                     admission::auth::lower(&mut plan, &manifest.json);
-                    Box::new(plan)
+                    let auth = contract::web_auth(&manifest.json).ok().flatten();
+                    (Box::new(plan), auth)
                 });
             }
             Ok(prepared)
