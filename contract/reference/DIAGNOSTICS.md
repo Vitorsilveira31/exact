@@ -9063,6 +9063,30 @@ pre-expansion vNext node survived into lowering
 `is` outcome test survived into lowering
 ```
 
+### `lower-unheard-failure`
+
+```contract
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+```
+
+```text
+8:3 warning [lower-unheard-failure] nothing reads the failure of `sent`. `then` runs only after a good answer, so after a lost connection the person who pressed hears nothing, and any state set for the request stays set. Add `on failed(e):` that says what happened and sets the state back, or show `failed(sent)`
+```
+
 ### `lower-uninlined-use`
 
 ```text

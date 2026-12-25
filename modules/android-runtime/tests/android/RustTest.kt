@@ -142,12 +142,32 @@ private fun aProviderEndsOnItsOwnThread() = repeat(300) {
     check(session.counted() == "0") { session.counted() }
 }
 
+/** A record's bytes hold its fields by name, and its constructor takes them as declared. */
+private fun aRecordKeepsItsDeclaredOrder() {
+    val session = Session("order")
+    val later = Arguments(session.call("after", module = "clock") {
+        list(listOf("UTC"), 1) { zone ->
+            record(1) {
+                record(3) {
+                    number(21.0)
+                    boolean(true)
+                    text(zone)
+                }
+            }
+        }
+    }.bytes())
+    later.record(3) { check(later.number() == 22.0 && !later.boolean() && later.text() == "UTC") }
+    later.end()
+    session.close()
+}
+
 fun main() {
     // A failed check must also end the program while a provider's thread runs.
     Thread.setDefaultUncaughtExceptionHandler { _, failure ->
         failure.printStackTrace()
         Runtime.getRuntime().halt(1)
     }
+    aRecordKeepsItsDeclaredOrder()
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

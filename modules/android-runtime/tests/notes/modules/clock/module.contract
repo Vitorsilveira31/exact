@@ -1,2 +1,4 @@
+type Reading = { zone: string, at: number, exact: bool }
 module:
   async now() -> number
+  async after(last: Reading) -> Reading
