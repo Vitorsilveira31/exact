@@ -212,13 +212,48 @@ fn a_release_covers_what_a_build_script_can_read() {
         std::os::unix::fs::symlink(to, link).unwrap();
         assert_ne!(before, record(&repository.0), "{from} {to}");
     }
-    // Any new file counts in the folders of this crate, and only there.
-    let reader = reader.canonicalize().unwrap();
+    // Any new file counts in the folders of this crate, but not in those of `words`.
     let inputs = inputs(repository.0.join(PROVIDER).parent().unwrap()).unwrap();
     let folders = inputs.iter().filter(|path| path.is_dir());
-    let mut folders = folders.filter(|path| !path.is_symlink()).peekable();
-    assert!(folders.peek().is_some());
-    assert!(folders.all(|folder| folder.starts_with(&reader)));
+    let folders: Vec<_> = folders.filter(|path| !path.is_symlink()).collect();
+    let counts = |dir: &Path| {
+        let dir = dir.canonicalize().unwrap();
+        folders.iter().any(|folder| folder.starts_with(&dir))
+    };
+    assert!(counts(&reader) && !counts(&repository.0.join("crates/words")));
+}
+
+#[test]
+fn a_release_covers_each_crate_whose_code_runs_in_the_build() {
+    let repository = repository();
+    let changes = |file: &str, text: &str| {
+        let before = record(&repository.0);
+        repository.file(file, text);
+        before != record(&repository.0)
+    };
+    let library = "[dependencies]\nwords.workspace = true\n";
+    let script = "[build-dependencies]\nwords.workspace = true\n";
+    let macros = "[lib]\nproc-macro = true\n";
+    for (reader, words, covered) in [
+        (library, "", false),
+        (library, macros, true),
+        (library, "[lib]\ncrate_type = [\"proc-macro\"]\n", true),
+        (script, "", true),
+        (&format!("{library}{macros}"), "", true),
+    ] {
+        for (name, rest) in [("reader", reader), ("words", words)] {
+            let text = format!("[package]\nname = \"{name}\"\n{rest}");
+            repository.file(&format!("crates/{name}/Cargo.toml"), &text);
+        }
+        let case = format!("{reader}{words}");
+        assert_eq!(
+            changes("crates/words/tests/a.txt", &case),
+            covered,
+            "{case}"
+        );
+    }
+    // This one replaces a crate that Cargo downloads.
+    assert!(changes("crates/lines/tests/a.txt", ""));
 }
 
 #[test]

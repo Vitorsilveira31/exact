@@ -906,12 +906,15 @@ as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the
 computer applies too, but [an update](#check-an-update) does not notice a
 change to it.
 
-A dependency’s build script can generate code from the files of its crate.
-Keep what it reads or links there, because an update does not notice a
-change to a file elsewhere. The build refuses one that the script names in
-`rerun-if-changed`, even if it does not exist yet, and cannot see one that
-the script does not name. It also refuses a path that goes through a link,
-or through another folder and back, as in `../other/../words/list.txt`.
+A dependency’s build script or macro can generate code from the files of
+its crate. Keep what it reads or links there, because an update does not
+notice a change to a file elsewhere. The build refuses one that the script
+names in `rerun-if-changed`, even if it does not exist yet, and cannot see
+one that nothing names. It also refuses a path that goes through a link, or
+through another folder and back, as in `../other/../words/list.txt`. If a
+macro reads hidden files or tests of the crate that calls it, give that
+crate a build script, so that an update notices a change to them.
+
 The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 

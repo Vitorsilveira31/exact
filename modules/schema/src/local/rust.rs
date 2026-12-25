@@ -37,23 +37,29 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         })?);
         // With Cargo's first resolver, a crate that only the provider's own tests use can turn on
         // features of the others.
-        crates = local_crates(&dir, &mut manifest, &mut files, true)?;
+        crates = local_crates(&dir, &mut manifest, &mut files, false)?;
     }
-    let mut seen = BTreeSet::from([dir.clone()]);
-    while let Some(next) = crates.pop() {
+    let mut seen = BTreeSet::new();
+    while let Some((next, runs)) = crates.pop() {
         let dir = absolute(&next)?;
-        if !seen.insert(dir.clone()) {
+        if !seen.insert((dir.clone(), runs)) {
             continue;
         }
         let mut manifest = read(&dir.join("Cargo.toml"))?;
-        let skip = if scripted(&dir, &manifest) {
+        let lib = manifest.get("lib").map(Toml::to_string);
+        // Cargo takes `proc-macro` as a key or as a crate type, also with an underscore.
+        let runs = runs || lib.is_some_and(|lib| lib.replace('_', "-").contains("proc-macro"));
+        let skip = if runs || scripted(&dir, &manifest) {
             generated
         } else {
             uncompiled
         };
         tree(&dir, &mut files, 0, skip)?;
-        manifest.remove("patch");
-        crates.extend(local_crates(&dir, &mut manifest, &mut files, false)?);
+        // Cargo reads these of the provider alone.
+        for table in ["patch", "dev-dependencies"] {
+            manifest.remove(table);
+        }
+        crates.extend(local_crates(&dir, &mut manifest, &mut files, runs)?);
     }
     // Cargo runs in the provider's folder, where these files of each folder above it apply too.
     let home = home(&dir, &files)?;
@@ -242,13 +248,14 @@ fn dependencies(
     Ok(())
 }
 
-/// The folders of the crates that the crate in `dir` builds with, and of those for its `tests`.
+/// The folders of the crates that the crate in `dir` names, each with whether its code can run in
+/// the build: for a build script, for a crate that `runs` there or in place of a downloaded one.
 fn local_crates(
     dir: &Path,
     manifest: &mut Table,
     files: &mut BTreeSet<PathBuf>,
-    tests: bool,
-) -> Result<Vec<PathBuf>, String> {
+    runs: bool,
+) -> Result<Vec<(PathBuf, bool)>, String> {
     let (root, shared) = if inherits(&Toml::Table(manifest.clone())) {
         let (root, shared) = workspace(dir, manifest)?;
         files.insert(root.join("Cargo.toml"));
@@ -265,11 +272,9 @@ fn local_crates(
             },
             None => (dir, &*entry),
         };
-        if let (true, Some(path)) = (
-            tests || kind != "dev-dependencies",
-            entry.get("path").and_then(Toml::as_str),
-        ) {
-            found.push(base.join(path));
+        if let Some(path) = entry.get("path").and_then(Toml::as_str) {
+            let linked = ["dependencies", "dev-dependencies"].contains(&kind);
+            found.push((base.join(path), runs || !linked));
         }
         Ok(())
     })?;
