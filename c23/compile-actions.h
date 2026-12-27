@@ -8,6 +8,7 @@ static bool uses_generic_host(void) {
 }
 static int presentation_commands;
 static int state_number_limit[MAX_LINES];
+static bool editing_rows, editing_state[MAX_LINES];
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
@@ -52,6 +53,12 @@ static void state_decl(void) {
     Type binding_type = typed ? t : e.type;
     char *key = format("s%d", states);
     char *target = format("model.%s", key);
+    if (editing_rows) {
+        if (e.type>STRING) fail("numeric editor rows require scalar local state");
+        editing_state[states]=true;
+        target=format("%s[editor_slot]",target);
+        key=format("%s[EX_EDITOR_ROWS]",key);
+    }
     if (take("persist")) keep_state(id, target, binding_type, typed, e.code);
     if (e.type >= RECORD) {
         field[states] = format("const Json *%s;", key);

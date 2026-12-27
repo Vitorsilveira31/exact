@@ -21,7 +21,10 @@ export function sources(ex, read, refresh) {
         (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname))) ||
         ((item || note) && method==='PATCH') ||
         (!NOTES && method==='POST' && url.protocol==='https:');
-      const local = readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
+      // A document served on loopback may read its own declared origin.
+      // A public page never gains access to the user's loopback services.
+      const sameLocal = url.origin===location.origin && url.hostname==='127.0.0.1';
+      const local = sameLocal || readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
         (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
       const get = method === 'GET' && (NOTES ? note || url.href==='https://notes.example/notes' :

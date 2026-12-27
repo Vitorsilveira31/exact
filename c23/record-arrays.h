@@ -237,6 +237,47 @@ typedef struct {
         if (a.items[i] != b.items[i]) return false;
     return true;
 }
+#ifdef EX_EDITOR_ROWS
+// Preserve the slot of the nth occurrence of each key. Unchanged lists
+// require only one pass, including when another resource replies.
+typedef struct {
+    int count,slot[EX_EDITOR_ROWS];
+    double items[EX_EDITOR_ROWS];
+    char keys[EX_EDITOR_ROWS][32];
+} EditorRows;
+static int editor_row,editor_slot;
+static void editor_keys(EditorRows *rows,Numbers values,bool *fresh) {
+    int count=values.count;
+    if (count>EX_EDITOR_ROWS) { overflow=1; return; }
+    int same=0;
+    while (same<count && same<rows->count && values.items[same]==rows->items[same]) ++same;
+    if (same==count && count==rows->count) return;
+    bool used[EX_EDITOR_ROWS]={0};
+    int slots[EX_EDITOR_ROWS];
+    for (int i=0;i<count;++i) {
+        slots[i]=-1;
+        for (int j=0;j<rows->count;++j) {
+            int slot=rows->slot[j];
+            if (!used[slot] && values.items[i]==rows->items[j]) {
+                slots[i]=slot;
+                used[slot]=true;
+                break;
+            }
+        }
+    }
+    rows->count=count;
+    for (int i=0,next=0;i<count;++i) {
+        if (slots[i]<0) {
+            while (used[next]) ++next;
+            slots[i]=next++;
+            fresh[i]=true;
+        }
+        rows->items[i]=values.items[i];
+        decimal(rows->keys[i],values.items[i]);
+        rows->slot[i]=slots[i];
+    }
+}
+#endif
 [[maybe_unused]] static Numbers number_array(const Json *list) {
     Numbers result={0};
     for(const Json *v=list?list->first:NULL;v;v=v->next) {

@@ -7,7 +7,7 @@ typedef struct {
     char *name, *fields[MAX_FIELDS];
     Type types[MAX_FIELDS];
     int bounds[MAX_FIELDS];
-    bool flags[MAX_FIELDS];
+    bool flags[MAX_FIELDS], open_numbers[MAX_FIELDS], editor[MAX_FIELDS];
     bool numeric_id[MAX_FIELDS], default_false[MAX_FIELDS];
     int count, rows, period;
 } Shape;
@@ -185,6 +185,7 @@ static void shape_decl(bool object) {
             s->numeric_id[s->count]=number && !memchr(p,'>',(size_t)(number-p));
         }
         s->types[s->count] = type();
+        s->open_numbers[s->count]=s->types[s->count]==NUMBERS && open_number_list;
         s->bounds[s->count] = declared_limit;
         s->flags[s->count++] = declared_flags;
         if (object) {
@@ -210,6 +211,9 @@ static Expr project(Type t, char *code) {
     if (t == BOOL) code = format("(json_num(%s)!=0)", code);
     return (Expr){t, code};
 }
+enum { EDITOR_ROWS=512 };
+static const char *editor_list;
+static bool *editor_field;
 static bool reads_density;
 static Expr record_member(Expr obj) {
     if (obj.type < RECORD || obj.type >= ARRAY) fail("expected a known record type");
@@ -239,7 +243,12 @@ static Expr record_member(Expr obj) {
             if (s->types[i]==LIST && take(".") && take("length"))
                 return (Expr){NUMBER,format("json_count(%s)",field)};
             p=start;
-            return project(s->types[i],field);
+            Expr member=project(s->types[i],field);
+            if (web_target && s->open_numbers[i] && !strncmp(obj.code,"source_value(&resources[",24)) {
+                editor_list=member.code;
+                editor_field=&s->editor[i];
+            }
+            return member;
         }
     fail("unknown member %s.%s", s->name, key);
 }
@@ -334,7 +343,8 @@ static void source_decl(void) {
         const char *port=p+sizeof "\"http://127.0.0.1:"-1;
         if (!digit(*port) || port[strspn(port,"0123456789")]!='/')
             fail("expected a numeric loopback port and local path");
-    } else if (strncmp(p, "\"https://", 9)) fail("only HTTPS or loopback sources supported");
+    } else if (web_target && !strncmp(p,"\"http://127.0.0.1/",sizeof "\"http://127.0.0.1/"-1)) loopback=true;
+    else if (strncmp(p, "\"https://", 9)) fail("only HTTPS or loopback sources supported");
     const char *authority = p + (loopback?8:9);
     int len = strcspn(authority, "/?\"");
     if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
@@ -672,7 +682,7 @@ static void emit_sources(void) {
             int base = t & ~(ARRAY | OPTIONAL);
             if (base==MATRIX || base==NUMBER_OPTIONS || base==NUMBERS || base==BOOLS) {
                 printf("{\"%s\",%s,%d,%d,NULL},\n",s->fields[j],base==BOOLS?"J_BOOL":"J_NUMBER",
-                       !!(t&OPTIONAL),base==MATRIX ? 2 : base==NUMBER_OPTIONS ? -1 : 1);
+                       !!(t&OPTIONAL),s->editor[j] ? EDITOR_ROWS : base==MATRIX ? 2 : base==NUMBER_OPTIONS ? -1 : 1);
                 continue;
             }
             const char *kind = string_type((Type)base) || base == LIST ? "J_STRING" :

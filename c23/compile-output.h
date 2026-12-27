@@ -226,6 +226,10 @@ static void generate(void) {
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
     if (projected_extent>number_capacity) number_capacity=projected_extent;
     if (numeric_response && number_capacity<EX_KEYED_ROWS) number_capacity=EX_KEYED_ROWS;
+    if (editor_count) {
+        printf("#define EX_EDITOR_ROWS %d\n",EDITOR_ROWS);
+        if (number_capacity<EDITOR_ROWS) number_capacity=EDITOR_ROWS;
+    }
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     bool wall=web_target && clock_used && !reporter && !caltrain;
@@ -367,6 +371,7 @@ static void generate(void) {
     puts("static struct Model { unsigned char reserved;");
     if (property_callbacks()) puts("TestProbe probe;");
     if (property_path) puts("int property_action;");
+    if (editor_count) printf("EditorRows editors[%d];\n",editor_count);
     for (int i=0;i<row_sets_used;++i)
         printf("RowIdentity keys%d[%d];\n",i,row_sets[i].count);
     if (terminal_surface) puts("unsigned newest;");
@@ -406,7 +411,7 @@ static void generate(void) {
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     if (guard_pending) puts("int guard_reset; bool recheck,guard_wait;");
     for (int i = 0; i < states; ++i) {
-        if (mounts[i].end) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
+        if (mounts[i].end && !editing_state[i]) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         // Keep only self-contained scalar values. In particular a JSON
         // reference into the current response cannot outlive that response.
         for (int j=i;mounts[i].route && j<mounts[i].end;++j)
@@ -643,6 +648,9 @@ static void generate(void) {
             loop=repeats[i];
             if(nodes[i].limit_check) printf("if(json_count(%s)>%d) overflow=1;\n",nodes[i].limit_check,loop.rows);
             puts("{ Node *tree=nodes;");
+            EditorGroup g=editors[i];
+            if (g.list) printf("bool fresh[EX_EDITOR_ROWS]={0};editor_keys(&model.editors[%d],"
+                "(%s && (%s))?%s:(Numbers){0},fresh);\n",g.index,member_parent(nodes[i].parent),g.visible,g.list);
             if(groups[i]) {
                 RowGroup *g=groups[i];
                 printf("struct Props{%s};static struct Props props[%d];\n",g->fields,g->argc);
@@ -651,6 +659,7 @@ static void generate(void) {
             if (loop.buffers) puts("char (*strings)[CAP]=buf;");
             printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
             if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
+            if (g.list) printf("editor_row=row;editor_slot=model.editors[%d].slot[row];\n",g.index);
         }
         Node n = nodes[i];
         if (n.row_limit) printf("if(json_count(%s)>%d) overflow=1;\n",n.limit_check,n.row_limit);
@@ -659,6 +668,12 @@ static void generate(void) {
         for (Mount *m=n.mount; m; m=m->next) {
             char *parent=member_parent(m->parent);
             int key=m->first;
+            if (editing_state[key]) {
+                puts("if(fresh[row]) {");
+                for (int j=key;j<m->end;++j) puts(init[j]);
+                puts("}");
+                continue;
+            }
             if (!m->route) {
                 const char *visit=m->visit ? m->visit : "true";
                 printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,key,visit);

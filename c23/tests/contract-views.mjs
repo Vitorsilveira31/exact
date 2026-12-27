@@ -27,6 +27,7 @@ import {savedAddress,splitAddress} from './scroll-ownership.mjs';
 import {declaredSplits,stackBranches} from './declared-splits.mjs';
 import {coveredRows} from './covered-rows.mjs';
 import {privateRows} from './private-rows.mjs';
+import {replyVisits} from './reply-visits.mjs';
 import {visitRequests} from './visit-requests.mjs';
 import {storefront} from './storefront.mjs';
 import {requestValues} from './request-values.mjs';
@@ -174,6 +175,7 @@ try {
   await privateRows(check);
   await visitInputs(check);
   await visitRequests(check);
+  await replyVisits(check);
   await check('fixtures/storefront/app',storefront,'web/tests');
   await graphql(check);
   await requestValues(check);

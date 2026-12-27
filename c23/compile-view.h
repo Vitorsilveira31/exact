@@ -427,7 +427,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         if (take("resource")) {
             component_resource(outlet,parent,visible);
         } else if (take("state")) {
-            if (in_repeat) fail("large record lists require stateless rows");
+            if (in_repeat && !editing_rows) fail("large record lists require stateless rows");
             state_decl();
         } else if (take("derive")) {
             char *key = name();
@@ -652,6 +652,8 @@ static void view(int parent, int level, char *visible) {
                     sequence=(Expr){NUMBERS,list};
                 }
             }
+            if (web_target && sequence.type==NUMBERS && !index && !in_repeat && list==editor_list &&
+                numeric_editors(parent,level,item,list,visible)) continue;
             if (web_target && sequence.type==NUMBERS && !index && !in_repeat &&
                 parent>=0 && parent+1==count && nodes[parent].list_rows &&
                 ((nodes[parent].virtualized && !literal_array) || extent>EX_ROWS) &&
@@ -991,7 +993,9 @@ static void view(int parent, int level, char *visible) {
                     buffers=first_buffer+scratch*EX_ROWS;
                     continue;
                 }
-                int limit = duo?1:tabs ? tab_count : page ? 1 : EX_ROWS;
+                bool panel=web_target && page && tab_context>=0 && !eq(list,active_stack);
+                bool keep=panel && !index && retained_root();
+                int limit = keep?2:duo?1:tabs ? tab_count : page ? 1 : EX_ROWS;
                 for (int j = 0; j < limit; ++j) {
                     restore(first);
                     char *show = visible;
@@ -1001,7 +1005,7 @@ static void view(int parent, int level, char *visible) {
                         bind(item, (Expr){TAB, duo?active_stack:format("(&model.tabs[%d])", j)}, false);
                     } else {
                         if (page) {
-                            at = format("((%s)->count-1)", list);
+                            if (!keep || j) at = format("((%s)->count-1)", list);
                             if(!eq(list,active_stack)) show = format("(%s&&%s==%s)", visible, list, active_stack);
                         } else show = format("(%s&&%d<(%s)->count)", visible, j, list);
                         if (filtered) show=format("(%s&&(%s))",show,predicates[j]);
@@ -1009,8 +1013,8 @@ static void view(int parent, int level, char *visible) {
                             format("(&(%s)->entries[%s])", list, at)}, false);
                     }
                     if (index) bind(index, (Expr){NUMBER, at}, false);
-                    if (web_target && page && tab_context>=0 && !eq(list,active_stack))
-                        tab_page(parent,first.indent,visible,list);
+                    if (panel) tab_page(parent,first.indent,
+                        keep && j ? format("(%s&&%s->count>1)",visible,list) : visible,list,keep && !j);
                     else view(parent, first.indent, show);
                     bound = saved;
                     tab_context = previous_tab;
@@ -1425,6 +1429,8 @@ static void emit_repeat_calls(void) {
         if (!any) continue;
         printf("if(i>=%d && i<%d){int row=(i-%d)/%d;(void)row;\n",
                i,i+group.rows*group.size,i,group.size);
+        if (editors[i].list)
+            printf("editor_row=(i-%d)/%d;editor_slot=model.editors[%d].slot[editor_row];\n",i,group.size,editors[i].index);
         printf("switch((i-%d)%%%d){\n",i,group.size);
         for (int j=0; j<group.size; ++j)
             if (nodes[i+j].call)

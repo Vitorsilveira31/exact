@@ -290,7 +290,11 @@ static bool json_shape(const Json *obj, const Schema *fields) {
         if (!v && f->optional) continue;
         if (!v) return false;
         if (f->array) {
-            if (v->kind != J_ARRAY || (!f->members && v->count > EX_ROWS)) return false;
+            // An explicitly sized primitive projection can have a larger
+            // bound than the ordinary List storage. Depths 1 and 2 keep
+            // their usual small-array meaning.
+            int limit=f->array>2 ? f->array : EX_ROWS;
+            if (v->kind != J_ARRAY || (!f->members && v->count > limit)) return false;
             v = v->first;
         }
         for (; v; v = f->array ? v->next : NULL) {

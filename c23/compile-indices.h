@@ -24,16 +24,41 @@ static char *member_parent(int parent) {
     if (parent<0) return "1";
     return membership[parent] ? membership[parent] : format("nodes[%d].visible",parent);
 }
-static void tab_page(int parent,int level,char *visible,char *list) {
-    int start=count, before=row_sets_used;
+typedef struct { char *list,*visible; int index; } EditorGroup;
+static EditorGroup editors[MAX_NODES];
+static int editor_count;
+// A tab can keep an editable catalogue at its root while a nested page
+// reads another resource. Mount both readers, even while the root is inert.
+static bool retained_root(void) {
+    bool nested=false;
+    for (int j=0;j<route_count;++j)
+        if (routes[j].tab==tab_context && routes[j].parent>=0) nested=true;
+    if (!nested) return false;
+    for (int j=0;j<resource_count;++j) {
+        if (!resources[j].source) continue;
+        Type t=resources[j].source->result;
+        if (t<RECORD || t>=ARRAY) continue;
+        Shape *s=&shapes[t-RECORD];
+        for (int k=0;k<s->count;++k) if (s->open_numbers[k]) return true;
+    }
+    return false;
+}
+static void tab_page(int parent,int level,char *visible,char *list,bool root) {
+    int start=count, before=row_sets_used+editor_count;
     view(parent,level,visible);
     for (int i=start;i<count;++i) {
         Node *n=&nodes[i];
-        if (row_sets_used!=before && n->visible &&
+        if (row_sets_used+editor_count!=before && n->visible &&
             (n->parent==parent || (n->parent>=0 && membership[n->parent])))
             membership[i]=format("(%s&&(%s))",member_parent(n->parent),n->visible);
-        if (n->parent==parent && n->visible)
+        if (n->parent==parent && n->visible) {
             n->visible=format("(%s==%s&&(%s))",list,active_stack,n->visible);
+            if (root) {
+                put_style(n,"inert",format("(%s->count>1?\"true\":\"false\")",list));
+                const char *layout=(n->kind==EX_COLUMN || n->kind==EX_ROW) && !n->tag ? "flex" : "";
+                put_style(n,"display",format("(%s->count>1?\"none\":\"%s\")",list,layout));
+            }
+        }
     }
 }
 
@@ -168,5 +193,72 @@ static bool project_range(int parent,int level,char *item,char *list,char *visib
     // carries the original number, used for both identity and content.
     if (numbers) list=format("(number_rows[%d]=%s).count",values,list);
     templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
+    return true;
+}
+
+// Keep read-only, compound and sibling rows on their existing paths.
+static bool editor_component(int child) {
+    Position start=position();
+    LocalName ref=resolve_local(name());
+    skip_line();
+    bool single=indent<child;
+    restore(start);
+    if (!single) return false;
+    for (int i=0;i<component_count;++i) {
+        Component *c=&components[i];
+        if (c->at.path!=ref.owner || !eq(c->id,ref.name)) continue;
+        restore(c->at);
+        skip_line();
+        int member=indent;
+        bool state=false;
+        while (member>0 && indent>=member) {
+            if (indent==member && take("state")) state=true;
+            if (indent==member && take("view")) {
+                skip_line();
+                bool input=indent>member && take("input");
+                if (input) skip_line();
+                single=indent<member;
+                restore(start);
+                return state && input && single;
+            }
+            skip_line();
+        }
+        restore(start);
+        break;
+    }
+    return false;
+}
+
+// A direct keyed array of editable components uses one loop and one
+// action implementation. Each numeric key retains its own scalar slots.
+static bool numeric_editors(int parent,int level,char *item,char *list,char *visible) {
+    Position at=position();
+    if (!take(item) || !end()) { restore(at); return false; }
+    int child=block(level);
+    if (*p<'A' || *p>'Z' || !editor_component(child)) { restore(at); return false; }
+    int start=count, before=bound, strings=buffers, arrays=lists, first_state=states;
+    if (start>=MAX_NODES) fail("too many editor groups");
+    int group=editor_count++;
+    *editor_field=true;
+    editors[start]=(EditorGroup){list,visible,group};
+    in_repeat=editing_rows=true;
+    char *value=format("model.editors[%d].items[editor_row]",group);
+    char *shown=format("(editor_row<model.editors[%d].count)",group);
+    bind(item,(Expr){NUMBER,value},false);
+    view(parent,child,shown);
+    bound=before;
+    in_repeat=editing_rows=false;
+    int size=count-start;
+    if (size!=1 || !nodes[start].mount || nodes[start].kind!=EX_INPUT || nodes[start].mask ||
+        nodes[start].mount->first!=first_state || arrays!=lists)
+        fail("expected one input editor per numeric key");
+    nodes[start].row_key=format("(%s?model.editors[%d].keys[editor_row]:NULL)",shown,group);
+    nodes[start].row_key_type=NUMBER;
+    int scratch=buffers-strings;
+    if (start+EDITOR_ROWS>MAX_NODES || strings+scratch*EDITOR_ROWS>4096)
+        fail("too many numeric editor rows");
+    repeats[start]=(Repeat){start,1,EDITOR_ROWS,scratch};
+    count=start+EDITOR_ROWS;
+    buffers=strings+scratch*EDITOR_ROWS;
     return true;
 }
