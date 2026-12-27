@@ -100,6 +100,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "activity-fixture":
+                    ActivityFixture.exercise(activity, root);
+                    break;
                 case "geofence-fixture":
                     fences.exercise(activity, root);
                     break;

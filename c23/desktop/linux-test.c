@@ -1116,6 +1116,12 @@ static gboolean drive(gpointer data) {
         check_desk();
     } else if (!strcmp(fixture, "orientation-fixture")) {
         check_orientation();
+    } else if (!strcmp(fixture, "activity-fixture") || !strcmp(fixture, "activity-detail")) {
+        text(NULL, "Activity fixture");
+        text("route", !strcmp(fixture, "activity-detail") ? "Route detail · 0 presses" : "Route home · 0 presses");
+        CHECK(!find(window, "start-departure") && !find(window, "start-elapsed") && !find(window, "start-alert"));
+        CHECK(!find(window, "update-first") && !find(window, "end-first") && !find(window, "end-first-kept"));
+        CHECK(!find(window, "activity") && !find(window, "send"));
     } else if (!strcmp(fixture, "geofence-fixture")) {
         text(NULL, "Geofences");
         text("absent", "Geofencing is not available here");

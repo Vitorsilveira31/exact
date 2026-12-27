@@ -68,7 +68,22 @@ final class Native {
     static native int videoEvent(int node, int kind, double value, String error);
     private static native void setTime(double ms);
     private static final long origin = android.os.SystemClock.uptimeMillis();
-    static void clock() { setTime(android.os.SystemClock.uptimeMillis() - origin); }
+    static long nowMs() { return android.os.SystemClock.uptimeMillis() - origin; }
+    static void clock() { setTime(nowMs()); }
+    static native int activityToken();
+    static native int activityEnable(double epoch);
+    static native int activityOp();
+    static native byte[] activityKind();
+    static native byte[] activityId();
+    static native byte[] activityTitle();
+    static native byte[] activityDetail();
+    static native byte[] activityChip();
+    static native byte[] activityAlert();
+    static native double activityTime();
+    static native double activityProgress();
+    static native int activityAck(int token, String id, int promoted);
+    static native int activityReset();
+    static native int activityRestore(String id, int ended, int promoted);
     static native int faceCount();
     static native byte[] faceName(int index);
     static native byte[] faceData(int index);

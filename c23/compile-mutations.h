@@ -86,7 +86,10 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if (fence_import && eq(op,"addGeofence")) {
+    if(activities_used && (eq(op,"startActivity") || eq(op,"updateActivity") || eq(op,"endActivity"))) {
+        provider_field(t,"id",STRING);
+        call=activity_send(i,op);
+    } else if (fence_import && eq(op,"addGeofence")) {
         if(t!=fence_type) fail("expected a Geofence response");
         need("name");need("=");
         char *key=as(expression(0),STRING);

@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **20 of 60 application entry
+C for the selected screen and its actions. **21 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -41,6 +41,11 @@ source files.
   and saves regions in private preferences. Background access needs a
   separate grant in Settings. Reboot registration is not implemented.
   Web and Linux show the original unavailable state.
+* [Activity Fixture](../apps/activity-fixture/app.contract) imports its
+  local definitions and handles both routes. Android shows ongoing
+  notifications for departures, refuses unsupported alerts and does not
+  request promotion on SDK 35. Web and Linux report unlinked activities.
+  This does not implement WidgetKit or the iOS extension.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -141,7 +146,7 @@ a fallback.
 
 ## Coverage
 
-* A root component and local components with scalar state and actions with props and slots,
+* A root component, named sibling imports and local components with scalar state and actions with props and slots,
   typed scalar state, small string lists, pure functions,
   derived values, actions with parameters, local bindings, conditionals,
   templates and a subset of string operations. Numbers support fractions in the signed 32-bit
@@ -171,7 +176,7 @@ a fallback.
   State precedes derives, then actions and the view.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
-  plans, `app.json`, external components, general modules, persistence,
+  plans, `app.json`, general package resolution and modules, persistence,
   general networking, TypeScript logic, full CSS, arbitrary SVG or motion. Larger
   examples including Calendar and Shelf cannot run yet. The Material
   launcher displays its original prompt. Build an individual specimen
@@ -210,6 +215,8 @@ Textflow covers the seven scenes, drag bounds, periodic motion, pause
 and the line widths available next to circles, polygons and quotes.
 Geofence Fixture tests cover permission denial, enter and exit, arrival
 notifications and the twenty-region limit with synthetic coordinates.
+Activity Fixture covers both URLs, tool dispatch, notification updates,
+restoration, removal and unavailable activity kinds.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

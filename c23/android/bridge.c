@@ -289,6 +289,53 @@ JNIEXPORT void JNICALL Java_dev_exact_c23_Native_notificationDone(JNIEnv *, jcla
     ex_notification_done();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityToken(JNIEnv *, jclass) {
+    return ex_activity_token();
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityEnable(JNIEnv *, jclass, jdouble epoch) {
+    return ex_activity_enable(epoch);
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityOp(JNIEnv *, jclass) {
+    return ex_activity_op();
+}
+#define ACTIVITY_STRING(name, member)                                                        \
+    JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_activity##name(JNIEnv *env, jclass) { \
+        return utf8(env, ex_activity_##member());                                            \
+    }
+ACTIVITY_STRING(Kind, kind)
+ACTIVITY_STRING(Id, id)
+ACTIVITY_STRING(Title, title)
+ACTIVITY_STRING(Detail, detail)
+ACTIVITY_STRING(Chip, chip)
+ACTIVITY_STRING(Alert, alert)
+#undef ACTIVITY_STRING
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_activityTime(JNIEnv *, jclass) {
+    return ex_activity_time();
+}
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_activityProgress(JNIEnv *, jclass) {
+    return ex_activity_progress();
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityReset(JNIEnv *, jclass) {
+    return ex_activity_reset();
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityAck(JNIEnv *env, jclass, jint token, jstring id,
+                                                           jint promoted) {
+    // Notification tags are host-generated UUIDs or the empty refusal.
+    const char *value = (*env)->GetStringUTFChars(env, id, NULL);
+    if (!value) return 0;
+    int result = ex_activity_ack(token, value, promoted);
+    (*env)->ReleaseStringUTFChars(env, id, value);
+    return result;
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityRestore(JNIEnv *env, jclass, jstring id,
+                                                               jint ended, jint promoted) {
+    const char *value = (*env)->GetStringUTFChars(env, id, NULL);
+    if (!value) return 0;
+    int result = ex_activity_restore(value, ended, promoted);
+    (*env)->ReleaseStringUTFChars(env, id, value);
+    return result;
+}
+
 #define STRING_METHOD(name)                                                                    \
     JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_##name(JNIEnv *env, jclass, jint i) { \
         return utf8(env, ex_##name(i));                                                        \

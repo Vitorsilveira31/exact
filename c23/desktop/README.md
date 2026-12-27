@@ -186,6 +186,11 @@ With `APP=../apps/geofence-fixture/app.contract`, Linux reports
 The Contract hides the switch and Add a fence, and no location or
 notification request runs.
 
+With `APP=../apps/activity-fixture/app.contract`, Linux shows the
+current route and press count. To try the detail link, run
+`c23/build/exact-linux --route=/detail`. Linux has no Live Activities
+integration, so the Contract keeps its activity buttons hidden.
+
 Launching `APP=../apps/listen-fixture/app.contract` starts a local Unix
 listener at `/tmp/exact-listen-fixture/echo.sock`. This build accepts only
 that path, inside a user-owned private directory (0700), and clients with
@@ -235,7 +240,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
   cc -std=c23 $(pkg-config --cflags gtk+-3.0) \
     -c desktop/linux-test.c -o "$out/test.o" || exit 1
   errors=0
-  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture module-fixture geofence-fixture update-lab \
+  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture module-fixture geofence-fixture activity-fixture update-lab \
               counter input-change testid-dynamic when-else \
               checkbox-checked checkbox-unchecked filled-button filled-button-disabled filled-button-icon \
               icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
@@ -244,7 +249,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
               tonal-button tonal-button-disabled navigation-bar top-app-bar top-app-bar-up
   do
     case "$name" in
-      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture|module-fixture|geofence-fixture|update-lab) file=../apps/$name/app ;;
+      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture|module-fixture|geofence-fixture|activity-fixture|update-lab) file=../apps/$name/app ;;
       counter) file=../semantics/corpus/counter ;;
       input-change) file=../semantics/corpus/actions/$name ;;
       testid-dynamic|when-else) file=../semantics/corpus/views/$name ;;
@@ -254,6 +259,9 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
     cc -std=c23 -I"$out" exact.c "$out/linux.o" "$out/test.o" \
       $(pkg-config --libs gtk+-3.0) -lm -o "$out/test" &&
     G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name" || errors=1
+    if [ "$name" = activity-fixture ]; then
+      G_DEBUG=fatal-warnings xvfb-run -a "$out/test" --route=/detail activity-detail || errors=1
+    fi
   done
   for name in theme-fixture forma-host sparkline
   do

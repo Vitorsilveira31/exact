@@ -154,6 +154,14 @@ switch off to cancel that watch. Clearing app data removes the fixture's
 saved regions. Android can delay alerts or discard registrations after a
 reboot. This experiment does not re-register them on boot.
 
+`APP=../apps/activity-fixture/app.contract` uses ongoing notifications
+for departures. The first start can request notification permission on
+Android 13+. Each post is checked against the active notifications.
+End first cancels immediately and End first, kept shows the final state
+for up to four hours. Alert has no Android mapping and is refused. The
+SDK 35 adapter uses progress and elapsed-time notifications and does
+not request Android 16 promoted updates or status-bar chips.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

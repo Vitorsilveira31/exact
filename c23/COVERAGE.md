@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **20 of 60 entry points**. A launch means compilation
+The current result is **21 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -18,19 +18,19 @@ returning from a detail page. The app inventory still exits nonzero.
 
 | Original source | First result |
 | --- | --- |
-| [apps/activity-fixture](../apps/activity-fixture/app.contract) | Line 1 · `use … from "./activities.contract"` |
+| [apps/activity-fixture](../apps/activity-fixture/app.contract) | Two routes, local imports, Android ongoing notifications, unlinked Web and Linux |
 | [apps/agents](../apps/agents/app.contract) | Line 6 · `use … from "exact:content"` |
 | [apps/auth-fixture](../apps/auth-fixture/app.contract) | Line 22 · `use … from "@exact/passkeys"` |
 | [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
-| [apps/caltrain](../apps/caltrain/app.contract) | Line 1 · `use … from "./activities.contract"` |
+| [apps/caltrain](../apps/caltrain/app.contract) | activities.contract Line 15 · `component DepartureActivity` |
 | [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 18 · `font "Exposure Sans"` |
 | [apps/carousel](../apps/carousel/app.contract) | 25,000 cards, eager 2,000-card strip, 200 feed posts, nested lists and jumps |
 | [apps/completion-storm](../apps/completion-storm/app.contract) | Line 35 · `resource settings = settings(requested, errors) as shape Settings` |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
-| [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |
+| [apps/design-tool](../apps/design-tool/app.contract) | shapes.contract Line 356 · `hold: HoldView` |
 | [apps/duo-lab](../apps/duo-lab/app.contract) | app.forma Line 15 · `icons` |
 | [apps/exact-live](../apps/exact-live/app.contract) | Line 99 · `cells: number[]` |
-| [apps/expose](../apps/expose/app.contract) | Line 18 · `use … from "./parts.contract"` |
+| [apps/expose](../apps/expose/app.contract) | parts.contract Line 87 · `style Page` |
 | [apps/fieldnotes](../apps/fieldnotes/app.contract) | Line 2 · `use … from "@exact/pedometer"` |
 | [apps/forma-host](../apps/forma-host/app.contract) | Mode and pinned tokens. The Android hatch draws the sample. No Apple swatch module in this build |
 | [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Android station toggle and arrivals, quota, unavailable on Web and Linux |
@@ -45,13 +45,13 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/markdown](../apps/markdown/app.contract) | Line 20 · `theme` |
 | [apps/markdown-stress](../apps/markdown-stress/app.contract) | Line 9 · `theme` |
 | [apps/material-specimens](../apps/material-specimens/app.contract) | Shows launcher prompt only. Compile each specimen separately |
-| [apps/messages](../apps/messages/app.contract) | Line 1 · `use … from "./shapes.contract"` |
+| [apps/messages](../apps/messages/app.contract) | shapes.contract Line 70 · `style Ink` |
 | [apps/messages-stress](../apps/messages-stress/app.contract) | Line 41 · `resource history = history(count, revision, batch, echo, offse…` |
 | [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
 | [apps/module-fixture](../apps/module-fixture/app.contract) | Geolocation status and lookup through the C provider. Tests use synthetic coordinates |
 | [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |
 | [apps/motion-gallery](../apps/motion-gallery/app.contract) | Both pages, embedded GIF and WebP bytes, keyframes and the sharpening task |
-| [apps/native-fixture](../apps/native-fixture/app.contract) | Line 47 · `resource surfaceClock = exactTime() as shape SurfaceClock` |
+| [apps/native-fixture](../apps/native-fixture/app.contract) | Line 54 · `state inputValue = ""` |
 | [apps/oauth-fixture](../apps/oauth-fixture/app.contract) | Line 8 · `use … from "@exact/oauth"` |
 | [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Pages, nested sheets, dialog, orientation and wake ownership |
 | [apps/photo-editor](../apps/photo-editor/app.contract) | Line 24 · `use … from "@exact/media-capture"` |
@@ -69,7 +69,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/textflow](../apps/textflow/app.contract) | Seven scenes, deterministic geometry, paragraph exclusions, drag, pause, scheme and type size |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
-| [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
+| [apps/ui-gallery](../apps/ui-gallery/app.contract) | text-styles.contract Line 1 · `style TextHeading` |
 | [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
 | [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |
 | [apps/variable-type](../apps/variable-type/app.contract) | Embedded Roboto Flex, responsive layout, pad, poster hold and reduced motion |
@@ -77,4 +77,4 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/weather-now](../apps/weather-now/app.contract) | Search, selection, forecast and retry. Tests use local responses |
 | [apps/weatherlight](../apps/weatherlight/app.contract) | Line 8 · `use … from "@exact/geolocation"` |
 | [apps/windows-desk](../apps/windows-desk/app.contract) | Edits text and switches documents. Save only clears the dirty flag. No file dialogs, font changes or window pinning |
-| [examples/calendar](../examples/calendar/app.contract) | Line 1 · `use … from "./src/app.contract"` |
+| [examples/calendar](../examples/calendar/app.contract) | models.contract Line 26 · `weeks: Week[]` |

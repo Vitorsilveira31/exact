@@ -1120,6 +1120,16 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+    // Supply a local initial path to the Contract's navigate action.
+    if (argc > 1 && g_str_has_prefix(argv[1], "--route=/")) {
+        const char *path = argv[1] + strlen("--route=");
+        if (strlen(path) > 1023 || !g_utf8_validate(path, -1, NULL) || !ex_go(path)) {
+            g_printerr("The app did not accept the initial route.\n");
+            return 1;
+        }
+        --argc;
+        ++argv;
+    }
 #ifdef EX_STREAM_HOST
     network = curl_multi_init();
     if (!network) {

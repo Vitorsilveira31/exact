@@ -125,6 +125,23 @@ int ex_fence_event(const char *name,int inside,double timestamp);
 const char *ex_notification_title(void);
 const char *ex_notification_body(void);
 void ex_notification_done(void);
+// Native Live Activity notifications. Linked hosts supply an epoch in
+// milliseconds, and acknowledge the requested operation with an id.
+int ex_activity_token(void);
+int ex_activity_enable(double epoch);
+int ex_activity_op(void); // 1 start, 2 update, 3 end immediate, 4 end kept
+const char *ex_activity_kind(void);
+const char *ex_activity_id(void);
+const char *ex_activity_title(void);
+const char *ex_activity_detail(void);
+const char *ex_activity_chip(void);
+const char *ex_activity_alert(void);
+double ex_activity_time(void);
+double ex_activity_progress(void);
+int ex_activity_ack(int token,const char *id,int promoted);
+int ex_activity_reset(void);
+int ex_activity_restore(const char *id,int ended,int promoted);
+int ex_run_tool(const char *name);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

@@ -236,6 +236,7 @@ static int offset(int v, int n) {
 #include "providers.h"
 #include "fences.h"
 #include "results.h"
+#include "activities.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
@@ -386,6 +387,7 @@ static int commit(void) {
 #include "row-templates.h"
 #include "exclusions.h"
 #include "fence-events.h"
+#include "live-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

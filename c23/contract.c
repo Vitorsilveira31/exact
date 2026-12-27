@@ -329,6 +329,15 @@ static Expr call(char *id) {
         need(")");
         return (Expr){NUMBER, format("nearest(%s)", n)};
     }
+    if(eq(id,"failed") || eq(id,"pending")) {
+        char *saved=p;
+        char *target=name();
+        for(int j=0;j<mutation_count;++j) if(eq(target,mutations[j].name)) {
+            need(")");
+            return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};
+        }
+        p=saved;
+    }
     if (eq(id, "current") || eq(id, "failed")) return resource_status(id);
     if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
         return route_call(id);
@@ -539,7 +548,7 @@ static Expr expression(int prec) {
         } else {
             as(x, NUMBER);
             x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
-                                 : format("number((double)%s%s%s)", a, op, b);
+                                 : format("%s((double)%s%s%s)", time_value?"timestamp_value":"number",a,op,b);
         }
     }
     if (!prec && take("?")) {
@@ -843,6 +852,7 @@ static Binding *resolve(char *id) {
     }
     return NULL;
 }
+#include "compile-imports.h"
 static void parse(void) {
     next();
     if (indent != 0) fail("expected component");
@@ -912,6 +922,10 @@ static void parse(void) {
             if (indent != -1) fail("unexpected content after view");
             return;
         }
+        if (take("tool")) {
+            tool_decl();
+            continue;
+        }
         if (take("task")) {
             task_decl(level);
             continue;
@@ -951,6 +965,8 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if (activities_used) puts("ActivityStore activities;");
+    if (clock_used) puts("double epoch;");
     if (fence_import) puts("FenceStore fences;");
     if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
     if (scheme_used) puts("char scheme[CAP];");
@@ -984,6 +1000,7 @@ static void generate(void) {
         puts(statement[i]);
     emit_media_events();
     emit_gestures();
+    emit_tools();
     if(fence_import) {
         puts("static void crossing(int inside,const Json *event){(void)event;if(inside){");
         if(fence_enter) puts(fence_enter);

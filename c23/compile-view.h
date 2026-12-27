@@ -404,13 +404,17 @@ static void check_attrs(Node *n) {
 typedef struct {
     char *p, *cursor;
     int line, indent;
+    const char *path;
+    char *limit;
 } Position;
-static Position position(void) { return (Position){p, cursor, line, indent}; }
+static Position position(void) { return (Position){p, cursor, line, indent, path, limit}; }
 static void restore(Position at) {
     p = at.p;
     cursor = at.cursor;
     line = at.line;
     indent = at.indent;
+    path=at.path;
+    limit=at.limit;
 }
 typedef struct {
     char *id;
@@ -836,7 +840,7 @@ static void view(int parent, int level, char *visible) {
                 n->is_heading = true;
             }
             n->kind = EX_TEXT;
-            n->text = as(atom(), STRING);
+            n->text = as(expression(0), STRING);
         } else if (eq(tag, "button")) {
             n->kind = EX_BUTTON;
             space();

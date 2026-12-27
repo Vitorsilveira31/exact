@@ -10,6 +10,7 @@ static Type imported_shape(Shape s) {
     shapes[shape_count] = s;
     return (Type)(RECORD + shape_count++);
 }
+static void import_local(char **names,int n);
 static void module_import(void) {
     char *names[MAX_FIELDS];
     int n = 0;
@@ -18,6 +19,10 @@ static void module_import(void) {
         names[n++] = name();
     } while (take(","));
     need("from");
+    if(take("\"./")) {
+        import_local(names,n);
+        return;
+    }
     const char *const geo[] = {"geolocationStatus", "GeolocationStatus", NULL};
     const char *const fences[] = {
         "addGeofence",   "removeGeofence", "geofences",     "geofencingStatus", "geofenceenter",

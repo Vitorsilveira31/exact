@@ -30,6 +30,7 @@ const samples = [
   ['stream-fixture', 'apps/stream-fixture/app.contract'],
   ['textflow', 'apps/textflow/app.contract'],
   ['geofence-fixture', 'apps/geofence-fixture/app.contract'],
+  ['activity-fixture', 'apps/activity-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -180,7 +181,8 @@ async function exercise(dir, sample, width, scheme, variant) {
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    const path = resolve(dir, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    const entry = url.pathname === '/' || (sample === 'activity-fixture' && url.pathname === '/detail');
+    const path = resolve(dir, '.' + (entry ? '/index.html' : url.pathname));
     if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep) || !existsSync(path)) return route.abort();
     const range = route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/);
     if (range && path.endsWith('.mp4')) {
@@ -834,6 +836,18 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await id('heard').innerText(), 'nothing yet');
       assert.equal(await id('arrivals').innerText(), 'arrivals: 0');
       for (const name of ['arrive-switch', 'add-one', 'explain']) assert(!await id(name).isVisible());
+    } else if (sample === 'activity-fixture') {
+      // The original exactActivities Web reader reports linked=false.
+      const route = async name => {
+        await id('route').waitFor();
+        assert.equal(await id('route').innerText(), 'Route ' + name + ' · 0 presses');
+        assert(!await id('start-departure').isVisible());
+        assert(!await id('send').isVisible());
+      };
+      await route('home');
+      await capture();
+      await page.goto('https://exact.test/detail');
+      await route('detail');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -944,6 +958,8 @@ try {
         const stage = resolve('build/reference-input', sample);
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
+        if (sample === 'activity-fixture')
+          copyFileSync('../apps/activity-fixture/activities.contract', resolve(stage, 'activities.contract'));
         if (sample === 'listen-fixture' || sample === 'stream-fixture')
           copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
         if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')

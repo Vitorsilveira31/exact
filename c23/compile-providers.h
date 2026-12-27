@@ -31,13 +31,36 @@ static Type provider_result(void) {
     }
     return result;
 }
+static bool activities_used, clock_used, time_value;
+#include "compile-activities.h"
 #include "compile-mutations.h"
 static void provider_decl(char *binding, char *id) {
     if (provider_count == MAX_REQUESTS) fail("too many local sources");
     int i = provider_count++;
     Type result;
     need("(");
-    if (eq(id,"exactViewport")) {
+    if(eq(id,"exactActivities")) {
+        result=provider_result();
+        provider_shape(result,"Activities",2);
+        provider_field(result,"linked",BOOL);
+        Shape *s=&shapes[result-RECORD];
+        Type row=NUMBER;
+        for(int j=0;j<s->count;++j) if(eq(s->fields[j],"activities")) row=s->types[j];
+        if(!(row&ARRAY) || (row&OPTIONAL)) fail("expected ActivityFact[]");
+        row=(Type)(row&~ARRAY);
+        provider_shape(row,"ActivityFact",4);
+        provider_field(row,"id",STRING);
+        provider_field(row,"kind",STRING);
+        provider_field(row,"promoted",BOOL);
+        provider_field(row,"activityState",STRING);
+        activities_used=true;
+        provider_reads[i]="activity_records(&model.activities)";
+    } else if(eq(id,"exactTime")) {
+        result=provider_result();
+        provider_field(result,"epochAtZero",NUMBER);
+        clock_used=true;
+        provider_reads[i]="clock_record(model.epoch)";
+    } else if (eq(id,"exactViewport")) {
         result=provider_result();
         Shape *s=&shapes[result-RECORD];
         for (int j=0;j<s->count;++j) {
@@ -179,6 +202,11 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (activities_used) {
+        puts("#define EX_ACTIVITIES 1");
+        if (mutation_count) puts("#define EX_ACTIVITY_SEND 1");
+    }
+    if(clock_used) puts("#define EX_CLOCK 1");
     if (fence_import) puts("#define EX_FENCES 1");
     if (flow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
