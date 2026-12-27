@@ -1,8 +1,9 @@
 // Synchronous input properties from the Contract sidecar. The evaluator
 // sees a committed model at boot and after every delivered tap or edit.
-// Without timers or providers the input and its land see the same values.
+// The test oracle can provide unrelated reads but no asynchronous input.
 static char *property_script, *property_rows[MAX_LINES];
 static int property_count;
+static const char *property_source;
 
 static char *property_number(void) {
     bool negative = take("-");
@@ -22,12 +23,34 @@ static char *property_literal(Expr value) {
     fail("expected a scalar literal of the observed type");
 }
 
+// LLP 1151 D1. Only the transitive reads of this observation can
+// disqualify it. A committed state is a leaf even when an action wrote it.
+static char *property_dependency(int head) {
+    for (int j = head; j; j = look_reads[j].next) {
+        LookRead *read = &look_reads[j];
+        if (read->visited) continue;
+        read->visited = 1;
+        if (read->kind == CLOCK_READ) return format("`%s(…)`", read->name);
+        if (read->kind == BINDING_READ && oracle_index(read->name) >= 0)
+            return format("resource `%s`", read->name);
+        char *dependency = property_dependency(read->through);
+        if (dependency)
+            return format("%s`%s` -> %s", read->kind == CALL_READ ? "fn " : "", read->name, dependency);
+    }
+    return NULL;
+}
+
 static void property_line(int action, char *title) {
     need("expect");
     need("state");
     char *key = name();
     Binding *binding = resolve(key);
     if (!binding) fail("unknown state or derive '%s'", key);
+    if (oracle_index(key) >= 0) fail("analyze-property-read: `%s` is a resource", key);
+    if (!binding->writable) {
+        char *dependency = property_dependency(look_bindings[binding-bindings].through);
+        if (dependency) fail("analyze-property-read: `%s` -> %s: property depends on external data or time", key, dependency);
+    }
     Expr value = binding->value;
     if (!binding->writable && !(value.code[0] == 'd' && digit(value.code[1])))
         fail("expected a root state or derive");
@@ -65,8 +88,11 @@ static void property_line(int action, char *title) {
 
 static void property_sidecar(void) {
     if (indent >= 0) fail("property mode needs tests in a separate sidecar");
-    if (task_count || mutation_count || provider_count || resource_count || service_count ||
-        clock_used || performance_used) fail("properties require synchronous state and derives");
+    if (task_count || mutation_count || resource_count || service_count || clock_used)
+        fail("properties require synchronous state and derives");
+    for (int i = 0; i < provider_count; ++i)
+        if (oracle_index(provider_names[i]) < 0) fail("properties require test resource providers");
+    property_source = path;
     path = property_path;
     line = 0;
     property_script = calloc(sizeof source, 1);

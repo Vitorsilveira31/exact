@@ -548,6 +548,7 @@ static Expr call(char *id) {
     }
     if (eq(id,"performanceNow")) {
         need(")");
+        if (property_path) add_read(id, 0, CLOCK_READ);
         performance_used = true;
         return (Expr){NUMBER,"clock_ms"};
     }
@@ -672,13 +673,20 @@ static Expr call(char *id) {
         for (int i = 0; i < f->count; ++i)
             actual = format("%s%s%s", actual, i ? "," : "", args[i].code);
         invoke = format("numeric%td(%s)", f - functions, actual);
-        if (f->emitted) return (Expr){NUMBER, invoke};
+        if (f->emitted) {
+            if (property_path) add_read(id, function_reads[f-functions], CALL_READ);
+            return (Expr){NUMBER, invoke};
+        }
         for (int i = 0; i < f->count; ++i) {
             args[i].code = format("arg%d", i);
             params = format("%s%sdouble arg%d", params, i ? "," : "", i);
             unused = format("%s(void)arg%d;", unused, i);
         }
     }
+    // Function bodies have their own dependencies. Arguments were read in the caller.
+    int *caller_reads = record_look;
+    int reads = 0;
+    if (property_path) record_look = &reads;
     // Expand a pure function with only its parameters in scope.
     const char *caller = path;
     path = f->owner;
@@ -702,6 +710,11 @@ static Expr call(char *id) {
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
     if (vocabulary(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
+    if (property_path) {
+        record_look = caller_reads;
+        function_reads[f-functions] = reads;
+        add_read(id, reads, CALL_READ);
+    }
     f->active = false;
     path = caller;
     p = saved_p;

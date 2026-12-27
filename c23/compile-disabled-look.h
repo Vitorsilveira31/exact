@@ -2,10 +2,12 @@
 // disabled state. Compare the free names of its paint and disabled bindings,
 // following derives on one side at a time. Two different derives of the
 // same state do not, on their own, opt out of the default dimming.
+typedef enum { BINDING_READ, CALL_READ, CLOCK_READ } ReadKind;
 typedef struct {
     const char *name;
     int through, next;
     unsigned visited;
+    ReadKind kind;
 } LookRead;
 static LookRead *look_reads;
 static int look_capacity, look_count;
@@ -13,6 +15,18 @@ static struct { const char *name; int through; } look_bindings[MAX_LINES];
 static int root_look_reads[MAX_LINES];
 static int *record_look, look_scope;
 
+static int function_reads[sizeof functions / sizeof *functions];
+static void add_read(const char *name, int through, ReadKind kind) {
+    if (!record_look) return;
+    if (look_count + 1 >= look_capacity) {
+        look_capacity = look_capacity ? look_capacity * 2 : 128;
+        look_reads = realloc(look_reads, (size_t)look_capacity * sizeof *look_reads);
+        if (!look_reads) fail("out of memory tracking binding reads");
+    }
+    int head = ++look_count;
+    look_reads[head] = (LookRead){name, through, *record_look, 0, kind};
+    *record_look = head;
+}
 static void read_look(const Binding *b) {
     if (!record_look || !b) return;
     int slot = (int)(b - bindings);
@@ -20,18 +34,11 @@ static void read_look(const Binding *b) {
     // A lazily resolved derive is external, even if just added to bindings.
     bool derived = look_bindings[slot].name == b->name;
     if (slot >= look_scope && !derived) return;
-    if (look_count + 1 >= look_capacity) {
-        look_capacity = look_capacity ? look_capacity * 2 : 128;
-        look_reads = realloc(look_reads, (size_t)look_capacity * sizeof *look_reads);
-        if (!look_reads) fail("out of memory tracking disabled button styles");
-    }
-    int head = ++look_count;
-    look_reads[head] = (LookRead){b->name, derived ? look_bindings[slot].through : 0, *record_look, 0};
-    *record_look = head;
+    add_read(b->name, derived ? look_bindings[slot].through : 0, BINDING_READ);
 }
 static Expr look_expression(int *out, bool full) {
     int *saved = record_look, outer = look_scope;
-    record_look = web_target ? out : NULL;
+    record_look = web_target || property_path ? out : NULL;
     look_scope = bound;
     Expr e = full ? expression(0) : atom();
     record_look = saved;

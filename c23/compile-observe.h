@@ -128,8 +128,8 @@ static void test_cases(void) {
         char *title=string();
         if (oracle_count) {
             // script.rs uses the fixture path relative to semantics/ and the test title.
-            const char *file=path;
-            for (const char *s=path;(s=strstr(s,"/corpus/"));++s) file=s+1;
+            const char *file=property_path ? property_source : path;
+            for (const char *s=file;(s=strstr(s,"/corpus/"));++s) file=s+1;
             if (steps==MAX_LINES) fail("too many test steps");
             tests[steps++]=format("oracle_begin(%s \": \" %s);",data_string(file,(int)strlen(file)),title);
         }

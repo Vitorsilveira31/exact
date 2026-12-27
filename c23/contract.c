@@ -1441,7 +1441,10 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
     if (argc == 3 && eq(argv[1], "--test-oracle")) test_oracle=true;
-    else if (argc == 4 && eq(argv[1], "--test-properties")) property_path=argv[2];
+    else if (argc == 4 && eq(argv[1], "--test-properties")) {
+        property_path=argv[2];
+        test_oracle=true;
+    }
     else if (argc == 3 && eq(argv[1], "--test-asserts")) test_asserts=true;
     else if (argc == 3 && eq(argv[1], "--web")) target = "web";
     else if (argc == 4 && eq(argv[1], "--target")) {
@@ -1474,7 +1477,7 @@ int main(int argc, char **argv) {
     if (test_oracle) {
         for (int i=0;i<oracle_forwards;++i)
             if (oracle_index(oracle_forward[i])<0) fail("unknown resource '%s'",oracle_forward[i]);
-        puts("#ifndef EX_TEST\n#error --test-oracle requires EX_TEST\n#endif");
+        if (!property_path) puts("#ifndef EX_TEST\n#error --test-oracle requires EX_TEST\n#endif");
         if (oracle_count) printf("#define EX_ORACLE_SOURCES %d\n",oracle_count);
     }
     generate();

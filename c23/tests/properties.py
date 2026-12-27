@@ -77,7 +77,38 @@ def main():
             report = subprocess.run([compiler, "--test-properties", sidecar, app], capture_output=True, text=True)
             if not report.returncode or diagnostic not in report.stderr:
                 raise SystemExit(f"Missing property refusal for {rule}\n{report.stderr}")
-    print("Four property sidecars: two authored tests passed and two counterexamples reproduced.")
+        for name, chain in [
+            ("cone-clock", "`time` -> fn `readClock` -> `performanceNow(…)`"),
+            ("cone-resource", "`outer` -> `inner` -> resource `data`"),
+        ]:
+            fixture = FIXTURES / f"{name}.contract"
+            rules = FIXTURES / f"{name}.test.contract"
+            report = subprocess.run([compiler, "--test-properties", rules, fixture], capture_output=True, text=True)
+            if not report.returncode or chain not in report.stderr:
+                raise SystemExit(f"Missing dependency path for {name}\n{report.stderr}")
+
+        # Narrow the check to the observed derive even with a clock and a resource in the view.
+        app.write_text("""type Record = {
+  value: number,
+}
+fn tick(x: number) -> number = performanceNow() + x
+fn sample() -> number = tick(1)
+component App:
+  state n = 2
+  resource item = fetchItem() as shape Record
+  derive clock = tick(n)
+  derive sampleTime = sample()
+  derive safe = n * 2
+  view:
+    text `${item.value} ${clock} ${sampleTime}`
+""", encoding="utf-8")
+        sidecar.write_text('always "stable":\n  expect state safe whole\ntest "read":\n  expect state safe == 4\n')
+        check(folder, compiler, cc, app, sidecar, 1)
+        sidecar.write_text('always "unstable":\n  expect state sampleTime whole\n')
+        report = subprocess.run([compiler, "--test-properties", sidecar, app], capture_output=True, text=True)
+        if not report.returncode or "fn `sample` -> fn `tick` -> `performanceNow(…)`" not in report.stderr:
+            raise SystemExit(f"Missing dependency through a reused function\n{report.stderr}")
+    print("Six property sidecars: two authored tests, two counterexamples and two dependency refusals.")
 
 
 if __name__ == "__main__":
