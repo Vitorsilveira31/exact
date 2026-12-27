@@ -92,6 +92,12 @@ inside `foreignObject`. Text, blending, filter color spaces and rounding
 may differ between SVG loaders. The GTK hit test handles the gallery's
 untransformed rectangles, circles, groups and polyline strokes.
 
+With `APP=../apps/update-lab/app.contract`, edit the note, click +1
+and watch both results refresh every 250 ms. Pause reveals Run TypeScript
+and Run Rust. The original labels and values remain in the UI. C handlers
+perform both calculations. To pick up source changes, rebuild and restart
+the app. This build has no live source replacement.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -171,7 +177,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
   cc -std=c23 $(pkg-config --cflags gtk+-3.0) \
     -c desktop/linux-test.c -o "$out/test.o" || exit 1
   errors=0
-  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture module-fixture \
+  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture module-fixture update-lab \
               counter input-change testid-dynamic when-else \
               checkbox-checked checkbox-unchecked filled-button filled-button-disabled filled-button-icon \
               icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
@@ -180,7 +186,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
               tonal-button tonal-button-disabled navigation-bar top-app-bar top-app-bar-up
   do
     case "$name" in
-      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture|module-fixture) file=../apps/$name/app ;;
+      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture|module-fixture|update-lab) file=../apps/$name/app ;;
       counter) file=../semantics/corpus/counter ;;
       input-change) file=../semantics/corpus/actions/$name ;;
       testid-dynamic|when-else) file=../semantics/corpus/views/$name ;;

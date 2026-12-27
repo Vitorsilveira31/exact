@@ -85,8 +85,9 @@ static void echo_remove(EchoData *e, int at) {
         e->waiting[j - 1] = e->waiting[j];
     --e->queued;
 }
-[[maybe_unused]] static void echo_answer(EchoData *e) {
-    if (!e->queued || e->answer) return;
+[[maybe_unused]] static bool echo_answer(EchoData *e) {
+    if (!e->queued || e->answer) return false;
     e->answer = e->waiting[0];
     echo_remove(e, 0);
+    return true;
 }

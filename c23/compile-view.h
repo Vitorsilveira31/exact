@@ -56,7 +56,7 @@ static bool style_attr(Node *n, char *key) {
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path", NULL
     };
-    bool length_value = eq(key, "border-radius") || eq(key, "border-width") ||
+    bool length_value = eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || eq(key,"margin-left");
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
@@ -171,8 +171,15 @@ static void attrs(Node *n) {
             else
                 n->height = length();
         } else if (eq(k, "appearance")) {
-            if (!n->tag || !eq(n->tag, "list")) fail("appearance only supported on lists");
-            n->list_rows = false;
+            if (n->kind==EX_INPUT) {
+                if (n->style_count==64) fail("too many style keys");
+                int j=n->style_count++;
+                n->styles[j].key=k;
+                n->styles[j].value="\"none\"";
+            } else {
+                if (!n->tag || !eq(n->tag,"list")) fail("unsupported appearance");
+                n->list_rows = false;
+            }
             need("\"none\"");
         } else if (eq(k, "width")) {
             if (take("\"100%\""))
@@ -335,7 +342,7 @@ static void check_attrs(Node *n) {
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
     if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN) fail("align-items requires a stack");
     if (n->kind == EX_TOGGLE && !n->checked && !n->radio) fail("expected checked");
-    if ((n->padding || n->gap) && n->kind != EX_ROW && n->kind != EX_COLUMN)
+    if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN)
         fail("padding and gap require a container");
 }
 typedef struct {
@@ -525,6 +532,25 @@ static bool screen_templates(int parent, int level, char *item, char *list, char
 static void view(int parent, int level, char *visible) {
     enter();
     while (indent == level) {
+        if (take("match")) {
+            Expr x=expression(0);
+            if (!(x.type & OPTIONAL)) fail("expected an optional match value");
+            int arm=block(level);
+            need("case");
+            need("some");
+            need("(");
+            char *key=name();
+            need(")");
+            int saved=bound;
+            bind(key,project((Type)(x.type&~OPTIONAL),x.code),false);
+            view(parent,block(arm),format("(%s&&%s)",visible,x.code));
+            bound=saved;
+            if (indent!=arm) fail("expected a none case");
+            need("case");
+            need("none");
+            view(parent,block(arm),format("(%s&&!%s)",visible,x.code));
+            continue;
+        }
         if (take("for")) {
             char *item = name();
             char *index = take(",") ? name() : NULL;
@@ -681,7 +707,7 @@ static void view(int parent, int level, char *visible) {
             n->text=string();
         } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") ||
-            eq(tag, "view") || (router && eq(tag, "main"))) {
+            eq(tag, "view") || eq(tag, "main")) {
             n->kind = EX_COLUMN;
             n->tag = tag;
             n->list_rows = eq(tag,"list");
@@ -698,7 +724,7 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag, "textarea")) {
             n->kind = EX_INPUT;
             n->tag = tag;
-        } else if (eq(tag, "column") || eq(tag, "main"))
+        } else if (eq(tag, "column"))
             n->kind = EX_COLUMN;
         else if (eq(tag, "row"))
             n->kind = EX_ROW;

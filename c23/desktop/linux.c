@@ -752,6 +752,31 @@ static bool equal_columns(int i) {
     return true;
 }
 
+// A line of mixed controls keeps its authored gap. When the line
+// cannot fit, leave wrapping to GtkFlowBox.
+static void align_controls(GtkWidget *w, GtkAllocation *area, gpointer data) {
+    int gap = GPOINTER_TO_INT(data), width = 0;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(w));
+    for (GList *p = children; p; p = p->next) {
+        if (!gtk_widget_get_visible(p->data)) continue;
+        int natural;
+        gtk_widget_get_preferred_width(p->data, NULL, &natural);
+        width += natural + gap;
+    }
+    if (width - gap <= area->width) {
+        int x = 0;
+        for (GList *p = children; p; p = p->next) {
+            if (!gtk_widget_get_visible(p->data)) continue;
+            int natural;
+            gtk_widget_get_preferred_width(p->data, NULL, &natural);
+            GtkAllocation size = {x, 0, natural, area->height};
+            gtk_widget_size_allocate(p->data, &size);
+            x += natural + gap;
+        }
+    }
+    g_list_free(children);
+}
+
 static GtkWidget *make_widget(int i) {
     GtkWidget *w;
     const char *signal = NULL;
@@ -780,6 +805,8 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
             }
 #endif
+            if (ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT)
+                g_signal_connect_after(w, "size-allocate", G_CALLBACK(align_controls), GINT_TO_POINTER(ex_gap(i)));
             gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w), GTK_SELECTION_NONE);
             gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(w), 1);
             gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(w), ex_gap(i));
@@ -842,9 +869,14 @@ static GtkWidget *make_widget(int i) {
             w = gtk_toggle_button_new();
         else
             w = gtk_button_new();
-        if (ex_rich_button(i))
-            gtk_container_add(GTK_CONTAINER(w), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(i)));
-        else if (*ex_icon(i))
+        if (ex_rich_button(i)) {
+            GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(i));
+            if (ex_padding(i) && !ex_explicit_style(i)) {
+                gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
+                gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
+            }
+            gtk_container_add(GTK_CONTAINER(w), content);
+        } else if (*ex_icon(i))
             add_icon(w, i, tab);
         if (ex_list_rows(ex_parent(i)) && !ex_explicit_style(i))
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "cell");
@@ -898,6 +930,8 @@ static GtkWidget *make_widget(int i) {
         if (ex_tabular(i)) pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum"));
         if (!strcmp(ex_color(i), "-exact-secondary-label"))
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "secondary");
+        int tracking = pixels(property(i, "letter-spacing"));
+        if (tracking) pango_attr_list_insert(attrs, pango_attr_letter_spacing_new(tracking * PANGO_SCALE));
         int size = ex_font_size(i);
         if (!size && !strcmp(ex_font(i), "-exact-large-title")) size = 33;
         if (!size && !strcmp(ex_font(i), "-exact-footnote")) size = 12;

@@ -482,26 +482,38 @@ final class Material {
     final class Field extends EditText {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private String label = "";
+        final boolean plain;
         boolean edited;
 
-        Field() {
+        Field(boolean plain) {
             super(context);
+            this.plain = plain;
             setSingleLine();
-            setMinHeight(dp(56));
+            setMinHeight(plain ? 0 : dp(56));
             setTextSize(16);
             setTextColor(states(ink, fade(ink, .38f)));
             setHintTextColor(states(variant, fade(ink, .38f)));
+            setBackgroundTintList(null);
+            if (plain) {
+                setBackground(null);
+                setPadding(0, 0, 0, 0);
+                return;
+            }
             GradientDrawable box = new GradientDrawable();
             int r = dp(4);
             box.setCornerRadii(new float[] {r,r,r,r,0,0,0,0});
             box.setColor(field);
-            setBackgroundTintList(null);
             setBackground(box);
             paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12,
                     getResources().getDisplayMetrics()));
         }
 
         void label(String value) {
+            if (plain) {
+                if (!value.equals(label)) setHint(value);
+                label = value;
+                return;
+            }
             label = value;
             boolean floated = !label.isEmpty() && (isFocused() || length() > 0);
             setHint(floated ? "" : label);
@@ -510,6 +522,7 @@ final class Material {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (plain) return;
             boolean focused = isEnabled() && isFocused();
             paint.setColor(!isEnabled() ? fade(ink, .38f) : focused ? primary : variant);
             int x = getScrollX(), y = getScrollY();

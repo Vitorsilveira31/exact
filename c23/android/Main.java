@@ -323,7 +323,7 @@ public final class Main extends Activity {
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
-                Material.Field field = material.new Field();
+                Material.Field field = material.new Field("none".equals(forma.prop(i, "appearance")));
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 if ("textarea".equals(decode(Native.tag(i)))) {
                     field.setSingleLine(false);

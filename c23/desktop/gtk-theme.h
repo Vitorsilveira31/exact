@@ -156,6 +156,18 @@ static void apply_theme(GtkWidget *w, int i) {
         if (ex_rich_button(i) && !ex_explicit_style(i))
             g_string_append(css, "min-height: 0; border: none; font-weight: normal;");
     }
+    bool plain_entry = ex_kind(i) == EX_INPUT && !strcmp(property(i, "appearance"), "none");
+    if (ex_padding(i) && (plain_entry || (ex_rich_button(i) && !ex_explicit_style(i)))) {
+        g_string_append_printf(css, "min-height: 0; padding: %dpx %dpx %dpx;", ex_padding_top(i),
+                               ex_padding_x(i), ex_padding(i));
+        if (plain_entry) {
+            g_string_append(css, "background-color: transparent;");
+            if (ex_font_size(i)) g_string_append_printf(css, "font-size: %dpx;", ex_font_size(i));
+            int parent = i;
+            while (parent >= 0 && !*ex_color(parent)) parent = ex_parent(parent);
+            if (parent >= 0 && paint_color(i, ex_color(parent), &color)) add_color(css, "color", &color);
+        } else g_string_append(css, "border: none; font-weight: normal;");
+    }
     int weight = pixels(property(i, "font-weight"));
     if (weight >= 100 && weight <= 900 && weight % 100 == 0)
         g_string_append_printf(css, "font-weight: %d;", weight);

@@ -224,6 +224,7 @@ static int offset(int v, int n) {
 #include "navigation.h"
 #include "sources.h"
 #include "providers.h"
+#include "results.h"
 #include "coins.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>

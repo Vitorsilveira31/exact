@@ -155,8 +155,6 @@ function mount(ex) {
       if (kind === column) el.style.flexDirection = 'column';
       if (ex.ex_start(i)) el.style.alignItems = 'flex-start';
       if (ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
-      if (ex.ex_padding(i) || ex.ex_padding_x(i))
-        el.style.padding = ex.ex_padding(i) + 'px ' + ex.ex_padding_x(i) + 'px';
     } else if (kind === text) {
       el.dataset.exactText = '';
       if (inline) el.style.display = 'block';
@@ -254,6 +252,8 @@ function mount(ex) {
       el.style.width = '100%';
       el.style.boxSizing = 'border-box';
     }
+    if (ex.ex_padding(i) || ex.ex_padding_x(i))
+      el.style.padding = ex.ex_padding(i) + 'px ' + ex.ex_padding_x(i) + 'px';
     if (ex.ex_padding_top(i) !== ex.ex_padding(i)) el.style.paddingTop = ex.ex_padding_top(i) + 'px';
     const weight = ex.ex_flex(i);
     if (weight) el.style.flex = String(weight);
@@ -463,6 +463,10 @@ function design(ex, read) {
       else {
         if (key === 'opacity') el.dataset.exactOpacity = '';
         if (key === 'filter') el.style.isolation = 'isolate';
+        if (key === 'appearance') {
+          el.dataset.exactSaid = key;
+          if (value === 'none') delete el.dataset.native;
+        }
         if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;

@@ -1,0 +1,110 @@
+// Synchronous native results share the optional projection used by data
+// sources. An action publishes its replies and state in the same commit.
+typedef struct {
+    char *name;
+    Type type;
+} Mutation;
+static Mutation mutations[MAX_REQUESTS];
+static int mutation_count;
+typedef struct {
+    char *version, *multiplier;
+} ProbeConfig;
+static ProbeConfig config[2];
+
+// Update Lab lets developers edit two literals in each original source.
+// Only read those declarations. Neither file is compiled or executed.
+static ProbeConfig probe_config(int ts) {
+    if (config[ts].version) return config[ts];
+    const char *last = strrchr(path, '/');
+    const char *file =
+        format("%.*s%s", last ? (int)(last - path + 1) : 0, path, ts ? "app.ts" : "data/src/probe.rs");
+    FILE *f = fopen(file, "rb");
+    if (!f) fail("cannot read Update Lab constants in %s", file);
+    char *saved = p, row[4096];
+    ProbeConfig value = {0};
+    while (fgets(row, sizeof row, f)) {
+        p = row;
+        row[strcspn(row, "\r\n")] = 0;
+        if (!ts && !take("pub(crate)")) continue;
+        if (!take("const")) continue;
+        bool label = take("VERSION");
+        if (!label && !take("MULTIPLIER")) continue;
+        if (!ts) {
+            need(":");
+            need(label ? "&str" : "f64");
+        }
+        need("=");
+        if (label) {
+            if (value.version) fail("duplicate VERSION in %s", file);
+            if (ts && take("'")) {
+                value.version = literal('\'');
+                ++p;
+            } else
+                value.version = string();
+        } else {
+            if (value.multiplier) fail("duplicate MULTIPLIER in %s", file);
+            bool negative = take("-");
+            int whole = integer();
+            char *number = format("%s%d", negative ? "-" : "", whole);
+            if (take(".")) {
+                char *fraction = p;
+                while (digit(*p))
+                    ++p;
+                if (p == fraction) fail("expected decimal fraction in %s", file);
+                number = format("%s.%.*s", number, (int)(p - fraction), fraction);
+            }
+            value.multiplier = number;
+        }
+        need(";");
+        if (!end()) fail("only literal probe constants supported in %s", file);
+    }
+    p = saved;
+    if (ferror(f) || !value.version || !value.multiplier) fail("missing probe constants in %s", file);
+    fclose(f);
+    config[ts] = value;
+    return value;
+}
+static void mutation_decl(void) {
+    if (mutation_count == MAX_REQUESTS) fail("too many mutations");
+    char *key = name();
+    need("as");
+    need("shape");
+    Type t = record_type();
+    int index = mutation_count++;
+    mutations[index] = (Mutation){key, t};
+    bind(key, (Expr){(Type)(t | OPTIONAL), format("result_view(&model.replies[%d])", index)}, false);
+    next();
+}
+static char *send_stmt(void) {
+    char *key = name();
+    int i = 0;
+    while (i < mutation_count && !eq(mutations[i].name, key))
+        ++i;
+    if (i == mutation_count) fail("unknown mutation '%s'", key);
+    Type t = mutations[i].type;
+    need("=");
+    char *op = name();
+    need("(");
+    char *call;
+    if (listen_used && eq(op, "answerLater")) {
+        provider_shape(t, "Sent", 1);
+        provider_field(t, "sent", BOOL);
+        call = format("result_sent(&pending.replies[%d],echo_answer(&pending.listener));", i);
+    } else if (eq(op, "typescriptProbe") || eq(op, "rustProbe")) {
+        provider_shape(t, "Probe", 3);
+        provider_field(t, "label", STRING);
+        provider_field(t, "input", NUMBER);
+        provider_field(t, "output", NUMBER);
+        char *input = as(expression(0), NUMBER);
+        ProbeConfig values = probe_config(eq(op, "typescriptProbe"));
+        call = format("result_probe(&pending.replies[%d],%s,%s,%s);", i, values.version, input,
+                      values.multiplier);
+    } else if (eq(op, "rustExecutor")) {
+        provider_shape(t, "Executor", 1);
+        provider_field(t, "label", STRING);
+        call = format("result_executor(&pending.replies[%d]);", i);
+    } else
+        fail("unsupported mutation provider '%s'", op);
+    need(")");
+    return call;
+}

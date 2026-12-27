@@ -853,6 +853,7 @@ static void generate(void) {
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (mutation_count) printf("Result replies[%d];\n",mutation_count);
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (focus_used) puts("int focus;");
     if (geo_used) puts("GeoData geo;");

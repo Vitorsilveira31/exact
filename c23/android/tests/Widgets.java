@@ -78,7 +78,7 @@ public final class Widgets {
     }
 
     private void exercise(String contract, boolean night) throws Exception {
-        if (contract.equals("motion-gallery")) {
+        if (contract.equals("motion-gallery") || contract.equals("update-lab")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -91,6 +91,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "update-lab":
+                    updateLab(activity, root);
+                    break;
                 case "svg-gallery":
                     svgGallery(root);
                     break;
@@ -195,6 +198,63 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static String label(View root, String tag) {
+        TextView text = root.findViewWithTag(tag);
+        assertNotNull(tag, text);
+        return text.getText().toString();
+    }
+
+    private static void updateLab(ActivityController<Main> activity, View root) {
+        layout(root);
+        assertEquals(1, Native.timerCount());
+        assertEquals(250, Native.timerDelay(0));
+        assertEquals("Contract v26", label(root, "contract-version"));
+        assertEquals("Not run yet", label(root, "ts-version"));
+        assertEquals("Executor: waiting", label(root, "rust-executor"));
+        assertEquals("Baked through Rust: Rust v13 × 2", label(root, "rust-constants"));
+        assertEquals(0xfff3f5f9, ground(root));
+        TextView version = root.findViewWithTag("contract-version");
+        assertEquals(0xff233d62, ground((View) version.getParent()));
+        assertEquals(0xffffffff, version.getCurrentTextColor());
+        EditText note = root.findViewWithTag("note");
+        assertEquals(dp(root, 12), note.getPaddingLeft());
+        assertEquals(0xff23304a, note.getCurrentTextColor());
+        assertEquals("Keep this note through a reload", note.getText().toString());
+        note.setText("Não apagar");
+        tap(root, "increment");
+        assertEquals("Counter: 2", label(root, "counter"));
+        tap(root, "toggle-live");
+        frames(21);
+        assertEquals("Live probes paused", label(root, "live-status"));
+        assertEquals("Not run yet", label(root, "rust-version"));
+        tap(root, "run-ts");
+        assertEquals("TS v13", label(root, "ts-version"));
+        assertEquals("2 → 8", label(root, "ts-result"));
+        assertNull(root.findViewWithTag("rust-result"));
+        tap(root, "run-rust");
+        assertEquals("Rust v13", label(root, "rust-version"));
+        assertEquals("2 → 4", label(root, "rust-result"));
+        assertEquals("Executor: Native", label(root, "rust-executor"));
+        tap(root, "increment");
+        frames(20);
+        assertEquals("2 → 4", label(root, "rust-result"));
+        tap(root, "toggle-live");
+        assertNull(root.findViewWithTag("run-rust"));
+        frames(20);
+        assertEquals("3 → 12", label(root, "ts-result"));
+        assertEquals("3 → 6", label(root, "rust-result"));
+        assertEquals("Não apagar", note.getText().toString());
+        tap(root, "reset");
+        assertEquals("Keep this note through a reload", note.getText().toString());
+        activity.pause();
+        frames(20);
+        assertEquals("3 → 6", label(root, "rust-result"));
+        activity.resume();
+        frames(20);
+        assertEquals("1 → 2", label(root, "rust-result"));
+        assertEquals("1 → 4", label(root, "ts-result"));
     }
 
     private static Bitmap render(View view) {

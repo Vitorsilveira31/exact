@@ -1,7 +1,7 @@
 // Native providers are selected by their declared source signatures.
 // Each port defines its input types and the record fields it supplies.
 static bool geo_import, geo_used, listen_used, focus_used;
-static char *provider_reads[MAX_REQUESTS], *answer_mutation;
+static char *provider_reads[MAX_REQUESTS];
 static int provider_count;
 static Type geo_type;
 static void module_import(void) {
@@ -51,6 +51,7 @@ static Type provider_result(void) {
     }
     return result;
 }
+#include "compile-mutations.h"
 static void provider_decl(char *binding, char *id) {
     if (provider_count == MAX_REQUESTS) fail("too many local sources");
     int i = provider_count++;
@@ -68,6 +69,13 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result, "text", STRING);
         geo_used = true;
         provider_reads[i] = format("geo_position_record(&model.geo,%s)", asked);
+    } else if (eq(id,"rustConstants")) {
+        result=provider_result();
+        provider_shape(result,"Constants",2);
+        provider_field(result,"label",STRING);
+        provider_field(result,"multiplier",NUMBER);
+        ProbeConfig values=probe_config(0);
+        provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
     } else if (eq(id, "coins")) {
         char *version=as(expression(0),NUMBER);
         result=provider_result();
@@ -111,26 +119,6 @@ static void provider_decl(char *binding, char *id) {
         fail("unsupported data provider '%s'", id);
     bind(binding, (Expr){result, format("provider%d", i)}, false);
     next();
-}
-static void mutation_decl(void) {
-    char *key = name();
-    need("as");
-    need("shape");
-    Type t = record_type();
-    if (!listen_used || answer_mutation) fail("unsupported mutation '%s'", key);
-    provider_shape(t, "Sent", 1);
-    provider_field(t, "sent", BOOL);
-    answer_mutation = key;
-    next();
-}
-static char *send_stmt(void) {
-    if (!answer_mutation) fail("unknown mutation");
-    need(answer_mutation);
-    need("=");
-    need("answerLater");
-    need("(");
-    need(")");
-    return "echo_answer(&pending.listener);";
 }
 static void emit_providers(void) {
     if (geo_used) puts("#define EX_GEO 1");

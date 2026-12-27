@@ -158,7 +158,8 @@ final class Forma {
         String name = decode(Native.color(node));
         if (name.isEmpty() && parent >= 0) name = foreground[parent];
         foreground[node] = name;
-        if (name != null && !name.isEmpty() && Native.kind(node) == Native.TEXT)
+        if (name != null && !name.isEmpty() && (Native.kind(node) == Native.TEXT ||
+                view instanceof Material.Field && ((Material.Field) view).plain))
             ((TextView) view).setTextColor(color(node, name));
 
         if (view instanceof Button && tokens.containsKey("AccentColor")
@@ -206,6 +207,9 @@ final class Forma {
             int weight = (int) number(prop(node, "font-weight"));
             if (weight >= 1 && weight <= 1000)
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+            String spacing = prop(node, "letter-spacing");
+            if (!spacing.isEmpty() && text.getTextSize() > 0)
+                text.setLetterSpacing(px(spacing) / text.getTextSize());
             if (prop(node, "white-space").equals("nowrap")) text.setSingleLine();
         }
     }

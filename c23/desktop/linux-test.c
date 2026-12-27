@@ -1030,6 +1030,65 @@ static void check_motion(void) {
 }
 #endif
 
+static void await_probe(const char *expected) {
+    bool expired = false;
+    guint deadline = g_timeout_add_seconds(4, expire, &expired);
+    while (!expired) {
+        GtkWidget *result = find(window, "rust-result");
+        if (result && !strcmp(gtk_label_get_text(GTK_LABEL(result)), expected)) break;
+        g_main_context_iteration(NULL, TRUE);
+    }
+    if (!expired) g_source_remove(deadline);
+    CHECK(!expired);
+    text("rust-result", expected);
+}
+
+static void check_lab(void) {
+    GtkWidget *page = find(window, "update-lab"), *note = find(window, "note");
+    CHECK(page && GTK_IS_ENTRY(note));
+    if (!page || !GTK_IS_ENTRY(note)) return;
+    text("contract-version", "Contract v26");
+    GtkWidget *counter = find(window, "counter");
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(find(window, "increment"), counter, 0, 0, &x, &y));
+    CHECK(x == gtk_widget_get_allocated_width(counter) + 12);
+    text("counter", "Counter: 1");
+    text("live-status", "Live probes · every 250 ms");
+    text("rust-constants", "Baked through Rust: Rust v13 × 2");
+    CHECK(pixel(page, 1, 1) == 0xf3f5f9);
+    CHECK(gtk_widget_get_allocated_height(note) >= 40);
+    ink(note, "#23304a");
+    CHECK(!find(window, "run-ts") && !find(window, "run-rust"));
+    await_probe("1 → 2");
+    text("ts-version", "TS v13");
+    text("rust-version", "Rust v13");
+    text("rust-executor", "Executor: Native");
+    text("ts-result", "1 → 4");
+
+    tap("toggle-live");
+    text("live-status", "Live probes paused");
+    edit("note", "Um café", FALSE);
+    tap("increment");
+    text("counter", "Counter: 2");
+    text("ts-result", "1 → 4");
+    text("rust-result", "1 → 2");
+    tap("run-ts");
+    text("ts-result", "2 → 8");
+    text("rust-result", "1 → 2");
+    tap("run-rust");
+    text("rust-result", "2 → 4");
+    tap("toggle-live");
+    CHECK(!find(window, "run-ts") && !find(window, "run-rust"));
+    tap("increment");
+    await_probe("3 → 6");
+    text("ts-result", "3 → 12");
+    CHECK(!strcmp(gtk_entry_get_text(GTK_ENTRY(note)), "Um café"));
+    tap("reset");
+    CHECK(!strcmp(gtk_entry_get_text(GTK_ENTRY(note)), "Keep this note through a reload"));
+    await_probe("1 → 2");
+    text("ts-result", "1 → 4");
+}
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -1059,6 +1118,8 @@ static gboolean drive(gpointer data) {
     } else if (!strcmp(fixture, "motion-gallery")) {
         check_motion();
 #endif
+    } else if (!strcmp(fixture, "update-lab")) {
+        check_lab();
     } else if (!strcmp(fixture, "sparkline") || !strcmp(fixture, "sparkline-dark")) {
         check_sparkline(g_str_has_suffix(fixture, "-dark"));
     } else if (!strcmp(fixture, "theme-fixture") || !strcmp(fixture, "theme-fixture-dark")) {

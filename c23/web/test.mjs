@@ -23,6 +23,7 @@ const samples = [
   ['sparkline', 'apps/sparkline/app.contract'],
   ['motion-gallery', 'apps/motion-gallery/app.contract'],
   ['svg-gallery', 'apps/svg-gallery/app.contract'],
+  ['update-lab', 'apps/update-lab/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -495,6 +496,40 @@ async function exercise(dir, sample, width, scheme, variant) {
         }
         if (i + 1 < targets.length) await capture();
       }
+    } else if (sample === 'update-lab') {
+      const panel = id('update-lab');
+      const expectResult = async (name, value) => {
+        await page.waitForFunction(([name, value]) =>
+          [...document.querySelectorAll('[data-testid="' + name + '"]')].some(el =>
+            el.getClientRects().length && el.textContent === value), [name, value]);
+      };
+      await expectResult('ts-result', '1 → 4');
+      await expectResult('rust-result', '1 → 2');
+      await expectResult('rust-executor', 'Executor: Wasm');
+      await expectResult('rust-constants', 'Baked through Rust: Rust v13 × 2');
+      await capture();
+      await id('toggle-live').click();
+      await id('note').fill('Persistent note');
+      await id('increment').click();
+      await expectResult('counter', 'Counter: 2');
+      await expectResult('live-status', 'Live probes paused');
+      await id('run-ts').click();
+      await expectResult('ts-result', '2 → 8');
+      await expectResult('rust-result', '1 → 2');
+      await id('run-rust').click();
+      await expectResult('rust-result', '2 → 4');
+      await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await capture();
+      await id('toggle-live').click();
+      await id('increment').click();
+      await expectResult('ts-result', '3 → 12');
+      await expectResult('rust-result', '3 → 6');
+      assert.equal(await id('note').inputValue(), 'Persistent note');
+      await id('reset').click();
+      await expectResult('ts-result', '1 → 4');
+      await expectResult('rust-result', '1 → 2');
+      assert.equal(await id('note').inputValue(), 'Keep this note through a reload');
+      await panel.evaluate(el => { el.scrollTop = 0; });
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -594,9 +629,10 @@ try {
     try {
       // Module Fixture's original data binding only ships on native hosts.
       const comparable = sample !== 'module-fixture';
-      // Sparkline's Rust data lives outside the plan. Its comparison needs
-      // a prebuilt reference with the original coin data for versions 0 and 1.
-      if (sample !== 'sparkline' && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
+      // Rust providers outside the plan require prebuilt reference pages
+      // with the original coin series and Update Lab probe answers.
+      const external = sample === 'sparkline' || sample === 'update-lab';
+      if (!external && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.
         // Minimal manifests isolate the screen from unrelated app data and shells.

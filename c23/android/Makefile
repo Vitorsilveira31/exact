@@ -26,7 +26,7 @@ $(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Forma.java Or
 $(out)/classes.dex: $(out)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class
 
-$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../build/app.h $(out)/dev_exact_c23_Native.h
+$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../build/app.h $(out)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(out) bridge.c ../exact.c -o $@

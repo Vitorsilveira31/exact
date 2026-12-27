@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **13 of 60 application entry
+C for the selected screen and its actions. **14 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,11 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
+  Their original labels and edit instructions stay intact. The compiler
+  reads the version and multiplier literals from the original source
+  files as data. Rebuild after editing them. Live replacement of running
+  code and the dev server's update badges are outside this path.
 * [SVG Gallery](../apps/svg-gallery/app.contract) compiles all ten stages
   and routes presses to the shapes and groups on stage six. The browser
   handles SVG paint and hit testing. Native effects and text metrics can
@@ -158,6 +163,7 @@ points in each row and which series move on Tick. The motion test
 checks the embedded files against the originals, one-shot timer behavior,
 class overrides and the 36 animated bars on the second page. SVG tests
 check the stage controls, style attributes and per-component state.
+Update Lab checks both probes, pause, note input, stepping and reset.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

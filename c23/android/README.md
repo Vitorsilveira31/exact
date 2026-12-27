@@ -92,6 +92,13 @@ their pixels until the document changes. Text shaping, turbulence and
 lighting filters are approximations. The web-only foreignObject content
 is skipped on Android.
 
+`APP=../apps/update-lab/app.contract` samples both probes every 250 ms.
+Tap Pause to try each probe separately. Increment, Reset and note edits
+run through C. The Contract's original labels refer to its TypeScript
+and Rust source values. The APK performs both calculations in C and
+contains neither runtime. Rebuild after changing those files. The APK
+does not watch the project or hot reload the app.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

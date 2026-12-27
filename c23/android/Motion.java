@@ -325,12 +325,13 @@ final class Motion {
     }
 
     void schedule() {
-        if (started) timers();
+        if (started && resumed) timers();
         requestFrame();
     }
 
     void resume() {
         resumed = true;
+        if (started) timers();
         requestFrame();
     }
 
@@ -338,6 +339,10 @@ final class Motion {
         resumed = false;
         root.removeCallbacks(frame);
         queued = false;
+        for (int j = 0; j < timers.length; j++) {
+            if (timers[j] != null) root.removeCallbacks(timers[j]);
+            timers[j] = null;
+        }
     }
 
     private void requestFrame() {

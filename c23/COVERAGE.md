@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **13 of 60 entry points**. A launch means compilation
+The current result is **14 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -25,7 +25,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/caltrain](../apps/caltrain/app.contract) | Line 1 · `use … from "./activities.contract"` |
 | [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 18 · `font "Exposure Sans"` |
 | [apps/carousel](../apps/carousel/app.contract) | Line 31 · `resource cards = cards(25000) as shape Card[]` |
-| [apps/completion-storm](../apps/completion-storm/app.contract) | Line 33 · `mutation wave as shape Wave` |
+| [apps/completion-storm](../apps/completion-storm/app.contract) | Line 35 · `resource settings = settings(requested, errors) as shape Settings` |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
 | [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |
 | [apps/duo-lab](../apps/duo-lab/app.contract) | app.forma Line 15 · `icons` |
@@ -71,7 +71,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
 | [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
-| [apps/update-lab](../apps/update-lab/app.contract) | Line 17 · `resource rustConstants = rustConstants() as shape Constants` |
+| [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |
 | [apps/variable-type](../apps/variable-type/app.contract) | Line 13 · `font "Roboto Flex" = "assets/RobotoFlex.ttf"` |
 | [apps/video-player](../apps/video-player/app.contract) | Line 9 · `resource viewport = exactViewport() as shape Viewport` |
 | [apps/weather-now](../apps/weather-now/app.contract) | Search, selection, forecast and retry. Tests use local responses |
