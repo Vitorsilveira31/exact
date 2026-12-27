@@ -233,10 +233,11 @@ Offline and connected runs have different sandbox addresses.
 ## Native comparisons
 
 The [Linux window check](desktop/README.md#compare-the-native-windows)
-matched all four pairs for Hello with GTK 3 and GTK 4 in Xvfb. It compares
+matched four pairs for Hello and four more for Apple Vectors with GTK 3
+and GTK 4 in Xvfb. It compares
 the opening window at 540 × 480 in both themes and the resized window at
 390 × 810 in light mode and 1024 × 810 in dark mode. Initial comparisons
-for Apple Text, Apple Alerts, Apple Fields, Apple Vectors and Forma Starter
+for Apple Text, Apple Alerts, Apple Fields and Forma Starter
 showed layout and control differences. Product Tabs has an animated progress
 indicator and did not settle for the static-window test.
 

@@ -199,27 +199,7 @@ static void update_tab(GtkWidget *w, int i) {
     }
 }
 
-static void update_button(GtkWidget *w, int i, const char *text) {
-    GtkWidget *caption = g_object_get_data(G_OBJECT(w), "caption");
-    if (caption) {
-        GtkStyleContext *context = gtk_widget_get_style_context(w);
-        if (*text) gtk_style_context_remove_class(context, "icon-only");
-        else gtk_style_context_add_class(context, "icon-only");
-        gtk_label_set_text(GTK_LABEL(caption), text);
-        gtk_widget_set_visible(caption, *text != 0);
-    } else {
-        if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)), text))
-            gtk_button_set_label(GTK_BUTTON(w), text);
-        caption = gtk_bin_get_child(GTK_BIN(w));
-    }
-    set_id(caption, ex_label_id(i));
-    if (!strcmp(ex_role(i), "tab"))
-        update_tab(w, i);
-    else if (GTK_IS_RADIO_BUTTON(w))
-        check_radio(w, ex_checked(i));
-    else if (GTK_IS_TOGGLE_BUTTON(w))
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), ex_pressed(i) == 1);
-}
+#include "gtk-buttons.h"
 
 static char *buffer_text(GtkTextBuffer *buffer) {
     GtkTextIter begin, end;
@@ -784,6 +764,16 @@ static void neutral_look(GtkWidget *window) {
         "  border: 1px solid alpha(@ink,.45); border-radius: 8px; background: transparent;"
         "  box-shadow: none; text-shadow: none; color: @ink; font-size: 16px; }"
         ".exact button { font-weight: 500; }"
+#ifdef EX_MODERN_HOST
+        ".exact viewport > box.page { background-color: @page; }"
+        ".exact button.content { border:none; padding:0; min-height:0; min-width:0; color:inherit; font-weight:normal; }"
+        ".exact button.content image { -gtk-icon-shadow:none; }"
+        ".exact button.native { border:none; padding:0; min-height:34px; min-width:64px; border-radius:5px;"
+        "  font-weight:normal; color:inherit; background:none;"
+        "  box-shadow:0 1px 0 transparent; transition:none; }"
+        ".exact button.native:hover { background: alpha(@ink,.04); }"
+        ".exact button.native:active { background: @tertiary; }"
+#endif
         ".exact button.record { color: @ink; font-weight: normal; padding: 0; border: none; }"
         ".exact button.record:hover { background: @tertiary; }"
         ".exact button.grip { background:transparent; padding:0; min-height:0; min-width:0; border:none; }"
@@ -1055,7 +1045,16 @@ static GtkWidget *make_widget(int i) {
             add_icon(w, i, tab);
         if (ex_list_rows(ex_parent(i)) && !ex_explicit_style(i))
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "cell");
-        gtk_style_context_add_class(gtk_widget_get_style_context(w), ex_button_style(i));
+        const char *style = ex_button_style(i);
+#ifdef EX_MODERN_HOST
+        if (!ex_explicit_style(i) && !*ex_role(i) && !*ex_icon(i) && !ex_list_rows(ex_parent(i)) &&
+            !ex_padding(i) && !ex_padding_x(i) && !ex_padding_top(i) && !ex_width(i) && !ex_height(i) &&
+            !ex_font_size(i) && !*ex_color(i) && ex_pressed(i) < 0 && !ex_style_count(i)) {
+            style = ex_rich_button(i) ? "content" : "native";
+            if (!ex_rich_button(i)) g_signal_connect(w, "draw", G_CALLBACK(native_button_face), GINT_TO_POINTER(i));
+        }
+#endif
+        gtk_style_context_add_class(gtk_widget_get_style_context(w), style);
         signal = "clicked";
         break;
     }
@@ -1115,13 +1114,7 @@ static GtkWidget *make_widget(int i) {
         if (nowrap && (ex_min_zero(ex_parent(i)) & 1))
             gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
         gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
-        // Match GTK 4's fractional advances and light hinting. GTK 3's
-        // label allocates its baseline using the widget's own metrics.
-        cairo_font_options_t *options = cairo_font_options_create();
-        cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_SLIGHT);
-        gtk_widget_set_font_options(w, options);
-        cairo_font_options_destroy(options);
-        pango_context_set_round_glyph_positions(gtk_widget_get_pango_context(w), FALSE);
+        label_metrics(w);
         gtk_label_set_xalign(GTK_LABEL(w), 0);
         gtk_label_set_yalign(GTK_LABEL(w), 0);
         PangoAttrList *attrs = pango_attr_list_new();
@@ -1205,6 +1198,15 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
     if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
+#ifdef EX_MODERN_HOST
+    // An opaque page keeps alpha blending stable inside a scrolling viewport.
+    if (parent < 0 && GTK_IS_BOX(w) && !*property(i, "background-color"))
+        gtk_style_context_add_class(gtk_widget_get_style_context(w), "page");
+    // The default 16px text occupies a 24px line in the neutral layout.
+    if (ex_kind(i) == EX_TEXT && !ex_height(i) && !ex_font_size(i) && !ex_style_count(i) &&
+        !ex_width(i) && !*ex_font(i) && !ex_heading(i))
+        gtk_widget_set_size_request(w, -1, 24);
+#endif
     if (GTK_IS_FLOW_BOX(w) && ex_padding(i)) {
         gtk_widget_set_margin_start(w, ex_padding_x(i));
         gtk_widget_set_margin_end(w, ex_padding_x(i));
@@ -1242,6 +1244,15 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         else
             gtk_widget_set_halign(w, GTK_ALIGN_START);
     }
+#ifdef EX_MODERN_HOST
+    // Reversing a row must not flip its alignment in a left-to-right column.
+    if (parent >= 0 && !strcmp(property(i, "flex-direction"), "row-reverse") &&
+        gtk_widget_get_direction(w) != gtk_widget_get_default_direction()) {
+        GtkAlign align = gtk_widget_get_halign(w);
+        if (align == GTK_ALIGN_START || align == GTK_ALIGN_END)
+            gtk_widget_set_halign(w, align == GTK_ALIGN_START ? GTK_ALIGN_END : GTK_ALIGN_START);
+    }
+#endif
     if (ex_full_width(i)) {
         gtk_widget_set_hexpand(w, TRUE);
         gtk_widget_set_halign(w, GTK_ALIGN_FILL);

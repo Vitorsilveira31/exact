@@ -254,18 +254,22 @@ static gboolean draw_hint(GtkWidget *w, cairo_t *cr, gpointer data) {
     return FALSE;
 }
 
-// Apple Vectors only uses paths and circles. Emit geometry and colors
-// directly into a local SVG document, with no source URLs or stylesheets.
+// Emit local SVG geometry and colors without source URLs or stylesheets.
 static void vector_attr(GString *s, int i, const char *key) {
     const char *raw = property(i, key);
     if (!*raw) return;
     if (!strcmp(key, "fill") || !strcmp(key, "stroke")) {
+        int source = i;
         if (!strcmp(raw, "currentColor")) {
-            while (i >= 0 && !*ex_color(i)) i = ex_parent(i);
-            raw = i < 0 ? (system_dark ? "#ffffff" : "#000000") : ex_color(i);
+            while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
+            if (source >= 0) raw = ex_color(source);
         }
         GdkRGBA color;
-        if (paint_color(MAX(i, 0), raw, &color)) {
+        if (source < 0) {
+            GtkStyleContext *context = gtk_widget_get_style_context(widgets[i]);
+            gtk_style_context_get_color(context, gtk_style_context_get_state(context), &color);
+        }
+        if (source < 0 || paint_color(source, raw, &color)) {
             char *value = gdk_rgba_to_string(&color);
             g_string_append_printf(s, " %s=\"%s\"", key, value);
             g_free(value);
