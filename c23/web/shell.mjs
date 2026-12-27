@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
+import { browserRoles, usesRolePair } from './roles.mjs';
 import { motionPlan } from './motion.mjs';
 import { settingsPlan } from './settings.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
@@ -58,6 +59,9 @@ const metadata = indices.some(i => tag(i) === 'head');
 const defaultLinks = indices.some(i => tag(i) === 'link' && !read(ex.ex_color(i)));
 const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
+let kernel;
+const schema=()=>kernel??=JSON.parse(readFileSync('../kernel/tables/schema.json','utf8'));
+const roles=!duo && !train && wasm.includes('-exact-') ? browserRoles(schema().colors,wasm) : null;
 const symbols = {};
 const photos = indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:'));
 const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
@@ -65,7 +69,7 @@ const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({len
 const meter = surface('meter'), terminal = surface('terminal');
 const chevron = grouped && indices.some(i=>tag(i)==='link');
 if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
-  const { symbols: table, symbolAliases } = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
+  const { symbols: table, symbolAliases } = schema();
   if (chevron) symbols['symbol:forward-chevron']=table.find(([name])=>name==='forward-chevron')[2];
   for (const i of indices) {
     const name = read(ex.ex_icon(i)) || (tag(i) === 'image' ? read(ex.ex_text(i)) : '');
@@ -147,7 +151,7 @@ if (duo || segments) {
 }
 // A plain link can use light-dark() for its ink without opting the
 // document into dark controls. Modal sheets and grouped rows opt in.
-if (chat || history || player || grouped || sheets || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+if (chat || history || player || grouped || sheets || usesRolePair(ex,read,indices,roles) || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
@@ -184,8 +188,12 @@ if (ex.ex_build_page) {
     throw Error('A static page cannot depend on a live service');
   process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
 } else if (dynamic) {
+  if (!duo && indices.some(i=>Array.from({length:ex.ex_style_count(i)},
+      (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
+    resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
   const defs = {
     READ_BOXES: !!ex.ex_read_boxes,
+    COLOR_ROLES: roles,
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
@@ -237,7 +245,7 @@ if (ex.ex_build_page) {
   for (const i of indices) {
     if (!ex.ex_visible(i)) continue;
     const parent = ex.ex_parent(i);
-    const node = describe(ex, read, i);
+    const node = describe(ex, read, i, roles);
     const part = { ...node, children: [] };
     if (parent >= 0) parts[parent].children.push(part);
     parts[i] = part;
@@ -253,7 +261,7 @@ if (ex.ex_build_page) {
   markup = render(parts[0]);
 }
 // Only recognized tokens belong in the viewport metadata.
-const root=describe(ex,read,0);
+const root=describe(ex,read,0,roles);
 const initialFit=(!routed && ['auto','cover','contain'].includes(root.viewport)) ? root.viewport :
   (meter || stock || badge || frame || shop || train ? 'cover' : '');
 const keyboard=root.style['interactive-widget'];

@@ -139,6 +139,22 @@ try {
     assert.match(meta,/viewport-fit=cover/);
     assert.match(meta,/interactive-widget=resizes-visual/);
     await get('idle').waitFor();
+    const matches=(id,key,hex)=>get(id).evaluate((el,{key,hex})=>{
+      const probe=document.createElement('span');
+      probe.style.color=hex;
+      document.body.append(probe);
+      try { return getComputedStyle(el)[key]===getComputedStyle(probe).color; }
+      finally { probe.remove(); }
+    },{key,hex});
+    assert.ok(await matches('retain','backgroundColor','#7676801f'));
+    assert.ok(await matches('idle','color','#3c3c4399'));
+    assert.ok(await matches('note','borderTopColor','#3c3c431f'));
+    assert.equal(await get('retain').getAttribute('data-exact-retain-focus'),'');
+    await page.emulateMedia({colorScheme:'dark'});
+    assert.ok(await matches('retain','backgroundColor','#7676803d'));
+    assert.ok(await matches('idle','color','#ebebf599'));
+    assert.ok(await matches('note','borderTopColor','#54545880'));
+    await page.emulateMedia({colorScheme:'light'});
     await get('note').fill('Draft');
     await get('editing').waitFor();
     await get('retain').click();

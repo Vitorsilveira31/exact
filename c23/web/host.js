@@ -12,6 +12,7 @@ const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes);
 const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
+const roles=COLOR_ROLES;
 if (LOCALIZED) {
   for (const tag of navigator.languages) if (ex.ex_language(write(tag))) break;
   document.documentElement.lang = read(ex.ex_language_tag());
@@ -134,7 +135,7 @@ function icon(name) {
 for (let i = 0; i < ex.ex_count(); ++i) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i));
   if (METADATA && tag==='head') continue;
-  const { name, attrs, stops } = describe(ex, read, i);
+  const { name, attrs, stops } = describe(ex, read, i, roles);
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
   const sheet = SHEETS && attrs.navigationpresentation === 'modal';
@@ -154,9 +155,6 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     }
     e.stopPropagation();
     if (ex.ex_press(i)) refresh();
-  });
-  if (kind===3 && !DUO) el.addEventListener('mousedown',event=>{
-    if (items[i]?.old?.style.retainFocus==='true') event.preventDefault();
   });
   if (kind===5) el.addEventListener('change',()=>{
     if (ex.ex_press(i)) refresh();
@@ -307,7 +305,7 @@ function refresh() {
     // Inactive visits and inspectors keep their controls mounted.
     // Their attributes will be read again when the route becomes active.
     if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
-    const node = describe(ex, read, i);
+    const node = describe(ex, read, i, roles);
     const { name, style, attrs, text } = node;
     if (CALTRAIN) rail.style(node,read(ex.ex_tag(i)));
     if (DUO) duo.style(i,node,item);

@@ -19,7 +19,7 @@ export function binding(ex) {
   return { read, write };
 }
 
-export function describe(ex, read, i) {
+export function describe(ex, read, i, roles) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
@@ -99,10 +99,17 @@ export function describe(ex, read, i) {
   if (read(ex.ex_font(i)) === '-exact-body') style.font = '1rem system-ui,sans-serif';
   px('font-size', ex.ex_font_size(i));
   if (ex.ex_tabular(i)) style['font-variant-numeric'] = 'tabular-nums';
-  const color = read(ex.ex_color(i));
-  if (color && (kind!==3 || bare || token(color)!=='AccentColor')) style.color = token(color);
+  const ink=value=>roles && Object.hasOwn(roles,value) ? roles[value] : value;
+  const color=read(ex.ex_color(i));
+  if (color) {
+    const value=token(color);
+    if (kind!==3 || bare || value!=='AccentColor') style.color=ink(value);
+  }
   for (let j=0; j<ex.ex_style_count(i); ++j) {
-    const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
+    const key=read(ex.ex_style_key(i,j));
+    let value=token(read(ex.ex_style_value(i,j)));
+    if (roles && (key.endsWith('-color') || ['background','fill','stroke','color'].includes(key)))
+      value=ink(value);
     if (key==='href' && inline && !svg) {
       // An inline run with an href is a link even when it also carries emphasis.
       // Use the browser URL rules from web/src/sanitize.rs before activating it.
@@ -115,6 +122,7 @@ export function describe(ex, read, i) {
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
+    else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }
     else if (key === 'contextPopover') attrs['data-context']=value;
     else if (key === 'dataTransfer') transfer=value;
     else if (key==='autofocus' || key==='inert') { if (value==='true') attrs[key]=''; }
