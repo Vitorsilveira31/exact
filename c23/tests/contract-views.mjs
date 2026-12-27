@@ -13,6 +13,7 @@ import {wheel} from './wheel.mjs';
 import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
 import {windowVisibility} from './window-visibility.mjs';
+import {widgetKeys} from './widget-keys.mjs';
 import {dragHandles} from './drag-handles.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
@@ -148,6 +149,7 @@ try {
   await selectionPopover(check);
   await buttonCaptions(check);
   await windowVisibility(check);
+  await widgetKeys(check);
   await dragHandles(check);
   await rangeViews(check);
   await fieldsets(check);

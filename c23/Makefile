@@ -49,6 +49,7 @@ build/exact: $(RUNTIME) headless.c build/app.h
 	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@ -lm
 
 web: build/web/index.html
+build/web/index.html: ../web/src/tab-recovery.js ../web/src/tab-keys.js ../web/src/grid-keys.js ../web/src/press-keys.js
 build/web/index.html: ../web/src/intersect.js ../web/src/layout-pan.js ../web/src/press-haptic.js ../web/src/height-drag.js ../web/src/motion-runtime.js
 web-file: build/web/index.html
 	cp build/web/index.html build/exact.html

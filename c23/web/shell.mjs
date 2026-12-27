@@ -7,6 +7,7 @@ import { binding, describe } from './props.js';
 import { headReader, metadataTags } from './head.js';
 import { browserRoles, usesRolePair } from './roles.mjs';
 import { motionPlan, template } from './motion.mjs';
+import { widgetKeys } from './widgets.mjs';
 import { settingsPlan } from './settings.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
@@ -106,7 +107,9 @@ if (lineMenus.length) css+='@supports (appearance:base-select){'
   +'select:has(>button) option:not([hidden]){display:grid;grid-template-columns:auto 1fr;column-gap:.5em;align-content:center;padding-block:.35em}'
   +'select:has(>button) option small{grid-column:2;white-space:normal;font-size:.85em;color:color-mix(in srgb,currentColor 65%,transparent)}'
   +'selectedcontent small{display:none}}';
-const dynamic = haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const fieldset=indices.some(i=>tag(i)==='fieldset');
+const keyboardScript=widgetKeys(indices,i=>read(ex.ex_role(i)),i=>describe(ex,read,i,roles),schema,fieldset,i=>ex.ex_parent(i));
+const dynamic = !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -122,7 +125,7 @@ const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
 if (indices.some(i=>tag(i)==='dl')) css+='@layer{[data-exact-layout=d]{margin-block:1em}}';
 if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
-if (indices.some(i=>tag(i)==='fieldset')) {
+if (fieldset) {
   css+='fieldset,legend{border:0;margin:0;padding:0;min-inline-size:0}';
   css+=':is(fieldset,legend)>button:not([data-exact-layout=b]){display:flex;justify-content:center;box-sizing:border-box;appearance:auto}';
 }
@@ -331,7 +334,7 @@ if (ex.ex_build_page) {
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
-  const script = shortcuts + resize + (movement.before + (await bundle.outputs[0].text()) + movement.after).replace(/<\/script/gi,'<\\/script');
+  const script = shortcuts + resize + (movement.before + (await bundle.outputs[0].text()) + movement.after + keyboardScript).replace(/<\/script/gi,'<\\/script');
   if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');

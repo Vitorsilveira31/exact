@@ -165,7 +165,7 @@ static bool style_attr(Node *n, char *key) {
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","-exact-exit-animation","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
-        "scroll-behavior","vertical-align","aria-orientation","aria-expanded","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
+        "scroll-behavior","vertical-align","aria-orientation","aria-expanded","aria-colindex","aria-rowindex","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",
         "max-width","max-height","scroll-start","intersect-margin","reach-margin","content-visibility","contain-intrinsic-height",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
@@ -1317,6 +1317,8 @@ static void check_attrs(Node *n) {
     if (n->radio && !n->option) n->option = "\"on\"";
     if (toggle && n->radio) fail("radio cannot be a switch");
     if (toggle && !n->role) n->role="\"switch\"";
+    if (web_target && n->selected && n->role && !eq(n->role,"\"tab\""))
+        put_style(n,"aria-selected",format("(%s?\"true\":\"false\")",n->selected));
     if (style_value(n,"multiple")) {
         const char *type=style_value(n,"type");
         if (n->kind!=EX_INPUT || !type || (!eq(type,"\"file\"") && !eq(type,"\"email\"")))

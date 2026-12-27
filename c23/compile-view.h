@@ -237,10 +237,7 @@ static bool action_parameter(Component *def, char *key) {
             char *param=name();
             need(":");
             if (eq(param,key)) return take("action");
-            if (type()==CALLBACK && take("(") && !take(")")) {
-                do { type(); } while (take(","));
-                need(")");
-            }
+            if (type()==CALLBACK) callback_signature();
         } while (take(","));
         need(")");
     }
@@ -308,9 +305,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                     format("nav_param(%s,%s,\"handle\",1)",buffer(),visit)},false);
                 continue;
             }
-            if(t==CALLBACK && take("(")) {
-                if(!take(")")){do {type();}while(take(","));need(")");}
-            }
+            if(t==CALLBACK) callback_signature();
             if (at==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); continue; }
             if (at==argc) fail("expected argument '%s'",key);
             args[at] = component_argument(args[at], t);
@@ -356,13 +351,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             need(":");
             Type t = type();
             if(take("?")) t|=OPTIONAL;
-            if(t==CALLBACK && take("(") && !take(")")){
-                do {
-                    char *start=p;name();if(!take(":"))p=start;
-                    type();
-                }while(take(","));
-                need(")");
-            }
+            if(t==CALLBACK) callback_signature();
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;

@@ -30,6 +30,13 @@ class Imports(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         return result.stdout
 
+    def test_named_callback_argument(self):
+        source = (c23.parent / "web/tests/routes/widgets.contract").read_text()
+        named = self.generate(source, "--web")
+        anonymous = self.generate(source.replace("pick: action(value: string)", "pick: action(string)"), "--web")
+        self.assertEqual(named, anonymous)
+        self.assertIn(b'aria-colindex', named)
+
     def test_mode_pins(self):
         fixture = c23.parent / "web/tests/fixtures/mode-viewport"
         app = (fixture / "app.contract").read_text()

@@ -11,6 +11,18 @@ static Expr callback_value(ActionCall call) {
 static ActionCall callback_call(Expr value) {
     return callbacks[atoi(as(value,CALLBACK))];
 }
+// An action prop may describe arguments as either types or name: type.
+// The names belong to the signature, not to the consumer's scope.
+static void callback_signature(void) {
+    if (!take("(") || take(")")) return;
+    do {
+        char *start=p;
+        name();
+        if (!take(":")) p=start;
+        type();
+    } while (take(","));
+    need(")");
+}
 static void action_arguments(ActionCall *call, bool direct) {
     if (take(")")) return;
     do {

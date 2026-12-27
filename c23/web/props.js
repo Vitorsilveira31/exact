@@ -61,6 +61,17 @@ export function describe(ex, read, i, roles) {
   put('data-testid', read(ex.ex_id(i)));
   if (surface) attrs['data-exact-surface']=tag.split('-')[0];
   put('role',role || (tag==='list' ? 'list' : ''));
+  if ((role==='toolbar' || role==='grid') && !(ex.ex_event_mask(i)&65536))
+    attrs['data-exact-arrows']='';
+  if (role==='button' && name!=='button' && ex.ex_pressable(i)) {
+    for (let ancestor=parent; ancestor>=0; ancestor=ex.ex_parent(ancestor)) {
+      const group=read(ex.ex_role(ancestor));
+      if (group!=='toolbar' && group!=='grid') continue;
+      attrs['data-exact-press']='';
+      attrs.tabindex='0';
+      break;
+    }
+  }
   if (ex.ex_has_label(i)) attrs['aria-label'] = read(ex.ex_label(i));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));
   put('aria-controls', read(ex.ex_controls(i)));
@@ -77,7 +88,7 @@ export function describe(ex, read, i, roles) {
     style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
     style['font-weight'] = heading<=2 ? '700' : '600';
   }
-  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)) || !!(ex.ex_event_mask(i)&47));
+  let bare = kind===3 && (role==='gridcell' || ex.ex_rich_button(i) || !!read(ex.ex_icon(i)) || !!(ex.ex_event_mask(i)&47));
   if (kind===3) {
     attrs.type = 'button';
     for (let j=0; j<ex.ex_style_count(i); ++j) {
@@ -239,7 +250,7 @@ export function describe(ex, read, i, roles) {
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
-    if (block || parentTag==='view') {
+    if (block || parentTag==='view' || (parentTag==='box' && read(ex.ex_role(parent))==='gridcell')) {
       let grid=false;
       for (let j=0;j<ex.ex_style_count(parent);++j) {
         if (read(ex.ex_style_key(parent,j))==='display') grid=read(ex.ex_style_value(parent,j)).endsWith('grid');
