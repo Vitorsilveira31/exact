@@ -7,7 +7,8 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   const parent=virtual ? document.createElement('div') : host;
   let retained=new Map(), previousCount=0, scheduled=false, reached=false;
   let heights=[], prefix=[0];
-  const inner=virtual && ex.ex_height(index)>0;
+  const buttons=virtual && ex.ex_kind(index+1)===3 && ex.ex_flex(index)>0;
+  const inner=virtual && (buttons || ex.ex_height(index)>0);
   const port=inner ? host : document.scrollingElement;
   let report=false, startKey;
   if (LIST_SCROLL && virtual && (ex.ex_control_mask(index)&128))
@@ -180,7 +181,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       // A measured composite owns its natural layout inside a separate
       // virtual position. Its children and handlers stay keyed to the data.
       if (virtual) {
-        row.composite ??= ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
+        row.composite ??= buttons || ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
         next.set(key,row);
         continue;
       }
@@ -189,6 +190,19 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
         before=root.nextSibling;
       }
       next.set(key,row);
+    }
+    // Keep keyboard focus when scrolling past a button. A changed or
+    // removed key must never inherit another row's focus or click target.
+    if (buttons && parent.contains(document.activeElement)) {
+      for (const [key,row] of retained) {
+        if (next.has(key) || !row.slot?.contains(document.activeElement)) continue;
+        if (row.position<count && ex.ex_list_bind(index,row.position) &&
+            ex.ex_visible(index+1) && read(ex.ex_row_key(index+1))===key) {
+          update(row);
+          next.set(key,row);
+        }
+        break;
+      }
     }
     ex.ex_list_bind(index,-1);
     const slots=[];
@@ -217,10 +231,15 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
         root=row.slot;
       }
       Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[row.position]+'px'});
-      root.setAttribute('role','listitem');
-      root.setAttribute('aria-posinset',String(row.position+1));
-      root.setAttribute('aria-setsize',String(count));
-      if (root!==before) parent.insertBefore(root,before);
+      if (root.getAttribute('role')!=='listitem') root.setAttribute('role','listitem');
+      if (root.getAttribute('aria-posinset')!==String(row.position+1))
+        root.setAttribute('aria-posinset',String(row.position+1));
+      if (root.getAttribute('aria-setsize')!==String(count))
+        root.setAttribute('aria-setsize',String(count));
+      if (root!==before) {
+        if (buttons && root.parentElement===parent && parent.moveBefore) parent.moveBefore(root,before);
+        else parent.insertBefore(root,before);
+      }
       before=root.nextSibling;
     }
     let changed=false;

@@ -47,6 +47,7 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
 }
 // A callback can reuse its object and text buffers on every iteration.
 // Copy the full result before invoking it again, including nested arrays.
+static int mapped_rows, projected_strings;
 static bool record_maps, mapped_type[ARRAY], ordered_type[ARRAY], ordered_projection;
 static bool nested_row(Type t) { return t==NUMBERS || t==LIST; }
 static bool matrix_type(Type t) { return t==MATRIX || t==TEXT_ROWS; }
@@ -58,6 +59,10 @@ static char *row_field(Expr x) {
 }
 static Expr map_records(Expr source, Expr value, NumericMap *map) {
     record_maps=true;
+    if (web_target && source.type==RANGE && strspn(source.code,"0123456789")==strlen(source.code)) {
+        int length=atoi(source.code);
+        if (length>mapped_rows && length<=2048) mapped_rows=length;
+    }
     Type result;
     if (nested_row(value.type)) {
         result=value.type==LIST ? TEXT_ROWS : MATRIX;
@@ -171,6 +176,25 @@ static Expr map_numbers(Expr source) {
         return (Expr){NUMBERS, format("project%d(%s%s)", k, source.code, map.args)};
     }
     char *body = as(value, STRING);
+    // A direct .join can stream into a single text buffer. Otherwise
+    // retain each string before the callback reuses its scratch space.
+    char *after=p;
+    if (web_target && range && !(take(".") && take("join"))) {
+        p=after;
+        if (strspn(source.code,"0123456789")!=strlen(source.code) || atoi(source.code)>2048)
+            fail("expected a literal string map size up to 2048");
+        int n=atoi(source.code);
+        if (!n) return (Expr){LIST,format("literal_list(%s,(const char *[]){0})",list_buffer())};
+        if (n>projected_strings) projected_strings=n;
+        add_numeric_helper(format(
+            "static const List *project%d(List *out%s){out->count=0;"
+            "for(int i=0;i<%d && !overflow;++i){"
+            "if(out->count==(int)(sizeof out->item/sizeof *out->item)){overflow=1;break;}"
+            "append_text(out->item[out->count++],sizeof *out->item,0,%s);}return out;}",
+            k,map.params,n,body));
+        return (Expr){LIST,format("project%d(%s%s)",k,list_buffer(),map.args)};
+    }
+    p=after;
     need("."); need("join"); need("(");
     char *separator = as(expression(0), STRING);
     need(")");

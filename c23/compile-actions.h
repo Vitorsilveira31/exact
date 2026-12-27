@@ -305,6 +305,7 @@ static void body(int parent) {
             bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
+            if (web_target && b->value.type==NUMBERS) rhs=typed_empty(rhs,NUMBERS);
             if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
             if (rhs.type & OPTIONAL) {
                 if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;

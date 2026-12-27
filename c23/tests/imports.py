@@ -30,6 +30,18 @@ class Imports(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         return result.stdout
 
+    def test_bounded_catalogue(self):
+        app = (c23.parent / "web/tests/workloads/inbox.contract").read_text()
+        large = self.generate(app.replace("range(127)", "range(2000)"), "--web")
+        self.assertIn(b"#define EX_STRING_ROWS 2000", large)
+        self.assertIn(b"#define EX_NUMBER_CAP 2000", large)
+        self.generate(app.replace("number[2000]", "number[2049]"), "--web",
+                      refusal="unsupported number list capacity")
+        self.generate(app.replace("range(127)", "range(2049)"), "--web", refusal="string map size")
+        small = self.generate('component App:\n  view:\n    text "List"\n', "--web")
+        self.assertNotIn(b"EX_STRING_ROWS", small)
+        self.assertNotIn(b"EX_NUMBER_CAP", small)
+
     def test_named_callback_argument(self):
         source = (c23.parent / "web/tests/routes/widgets.contract").read_text()
         named = self.generate(source, "--web")

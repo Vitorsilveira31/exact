@@ -22,6 +22,7 @@ import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {guardedTurn} from './guarded-turn.mjs';
+import {inbox} from './inbox.mjs';
 import {queryWindow,queryList} from './query-window.mjs';
 import {savedAddress,splitAddress} from './scroll-ownership.mjs';
 import {declaredSplits,stackBranches} from './declared-splits.mjs';
@@ -164,6 +165,7 @@ try {
   await fieldsets(check);
   await selects(check);
   await guardedTurn(check);
+  await inbox(check);
   await queryWindow(check);
   await queryList(check);
   await atomPress(check);

@@ -212,7 +212,7 @@ static Type type(void) {
         if (!take("[")) return NUMBER;
         open_number_list=*p==']';
         int limit=open_number_list ? EX_ROWS : integer();
-        if (limit<1 || limit>1024) fail("unsupported number list capacity");
+        if (limit<1 || limit>(web_target ? 2048 : 1024)) fail("unsupported number list capacity");
         declared_limit=limit;
         declared_flags=false;
         if (limit>number_limit) number_limit=limit;

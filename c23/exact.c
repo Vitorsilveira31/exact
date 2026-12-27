@@ -346,6 +346,8 @@ typedef struct {
     char item[128][256];
 #elif defined(EX_DUO)
     char item[EX_ROWS][1024];
+#elif defined(EX_STRING_ROWS)
+    char item[EX_STRING_ROWS][256];
 #else
     char item[EX_ROWS][256];
 #endif

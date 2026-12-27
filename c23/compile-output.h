@@ -247,10 +247,12 @@ static void generate(void) {
     if (viewport_density && reads_density) puts("#define EX_WATCH_DENSITY 1");
     if (derive_budget) puts("#define EX_DERIVE_BUDGET 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
+    if (projected_strings>EX_ROWS) printf("#define EX_STRING_ROWS %d\n",projected_strings);
+    int row_capacity=mapped_rows>max_literal_rows?mapped_rows:max_literal_rows;
     if (ordered_projection) {
         puts("#define EX_SORTED_ROWS 1024");
         puts("#define EX_PROJECTED_RESPONSE 262144");
-    } else if (max_literal_rows>64) printf("#define EX_SORTED_ROWS %d\n",max_literal_rows);
+    } else if (row_capacity>64) printf("#define EX_SORTED_ROWS %d\n",row_capacity);
     for (int i=0;i<count;++i) if (projected_rows[i]) printf("#define EX_PROJECTED_%d 1\n",i);
     if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
