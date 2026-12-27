@@ -10,14 +10,27 @@ int ex_page_online(int online) { (void)online; return 0; }
 #endif
 #ifdef EX_VIEWPORT
 int ex_wants_viewport(void) { return 1; }
-int ex_viewport(int width, int height, int reduced, int pointer) {
+static int sample_viewport(int width, int height, int reduced, int pointer, int transparency) {
     if (overflow || width <= 0 || height <= 0 || width > 32768 || height > 32768 || pointer < 0 ||
         pointer > 2)
         return 0;
     pending = model;
-    pending.viewport = (Viewport){width, height, !!reduced, pointer};
+    pending.viewport = (Viewport){.width=width,.height=height,.reduced=!!reduced,.pointer=pointer};
+#ifdef EX_TRANSPARENCY
+    pending.viewport.transparency=!!transparency;
+#else
+    (void)transparency;
+#endif
     return commit();
 }
+int ex_viewport(int width, int height, int reduced, int pointer) {
+    return sample_viewport(width,height,reduced,pointer,0);
+}
+#ifdef EX_TRANSPARENCY
+EX_API(ex_media) int ex_media(int width, int height, int reduced, int pointer, int transparency) {
+    return sample_viewport(width,height,reduced,pointer,transparency);
+}
+#endif
 #else
 int ex_wants_viewport(void) { return 0; }
 int ex_viewport(int width, int height, int reduced, int pointer) {

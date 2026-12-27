@@ -10,6 +10,9 @@ typedef struct {
 } DeviceEvent;
 typedef struct {
     int width, height, reduced, pointer;
+#ifdef EX_TRANSPARENCY
+    int transparency;
+#endif
 } Viewport;
 [[maybe_unused]] static const Json *page_online_record(bool online) {
     static Json field,record;
@@ -19,12 +22,17 @@ typedef struct {
 }
 [[maybe_unused]] static const Json *viewport_record(const Viewport *v) {
     static const char *ptr[] = {"fine", "coarse", "none"};
-    static Json fields[4], record;
+    static Json fields[5], record;
     fields[0] = (Json){.key = "width", .kind = J_NUMBER, .number = v->width};
     fields[1] = (Json){.key = "height", .kind = J_NUMBER, .number = v->height};
     fields[2] = (Json){.key = "prefersReducedMotion", .kind = J_BOOL, .number = v->reduced};
     fields[3] = (Json){.key = "pointer", .kind = J_STRING, .text = ptr[v->pointer]};
+#ifdef EX_TRANSPARENCY
+    fields[4] = (Json){.key = "prefersReducedTransparency", .kind = J_BOOL, .number = v->transparency};
+    record = provider_object(fields, 5);
+#else
     record = provider_object(fields, 4);
+#endif
     return &record;
 }
 [[maybe_unused]] static double quotient(double a, double b) {

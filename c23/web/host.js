@@ -19,9 +19,12 @@ ex.ex_init();
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
-  const sample=()=>ex.ex_viewport(innerWidth,innerHeight,+reduced.matches,none.matches ? 2 : +coarse.matches);
+  const transparency=ex.ex_media && matchMedia('(prefers-reduced-transparency:reduce)');
+  const sample=()=>(ex.ex_media || ex.ex_viewport)(innerWidth,innerHeight,+reduced.matches,
+    none.matches ? 2 : +coarse.matches,+!!transparency?.matches);
   sample();
   const changed=()=>{ if (sample()) refresh(); };
+  transparency?.addEventListener('change',changed);
   window.addEventListener('resize',changed);
   for (const query of [reduced,coarse,none]) query.addEventListener('change',changed);
 }
@@ -258,6 +261,7 @@ function updateImage(i, item, attrs) {
 }
 
 function refresh() {
+  if (EXIT_ROWS) exactExits.begin(items,ex);
   let scrolls;
   const modal = SHEETS ? ex.ex_modal() : -1;
   const outlet = modal >= 0 ? ex.ex_parent(modal) : -1;
@@ -343,6 +347,7 @@ function refresh() {
     if ((METER || TERMINAL) && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
+  if (EXIT_ROWS) exactExits.end();
   // Wait for the children to provide scroll extents. Re-rendering
   // with an unchanged binding preserves the reader's manual scroll.
   if (scrolls) for (const [el,top,left] of scrolls) el.scrollTo({top,left});

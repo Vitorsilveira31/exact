@@ -10,7 +10,7 @@ static bool storm_used,album_used;
 static char *storm_counter;
 static int provider_count;
 static Type geo_type;
-static bool viewport_used, online_used, device_fact[MAX_PROVIDERS];
+static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
 static bool device_binding(char *name) {
     Binding *b=lookup(name);
     if (!b) return false;
@@ -361,6 +361,7 @@ static void provider_decl(char *binding, char *id) {
             char *key=s->fields[j];
             Type t=s->types[j];
             if ((eq(key,"width") || eq(key,"height")) && t==NUMBER) continue;
+            if (eq(key,"prefersReducedTransparency") && t==BOOL) { transparency_used=true; continue; }
             if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
             if (eq(key,"pointer") && t==STRING) continue;
             fail("unsupported viewport property '%s'",key);

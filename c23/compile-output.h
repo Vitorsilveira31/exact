@@ -113,6 +113,7 @@ static void generate(void) {
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
     bool generic_host=uses_generic_host();
     if (scroll_rows && generic_host) puts("#define EX_SCROLL_KEYS 1");
+    if (transparency_used) puts("#define EX_TRANSPARENCY 1");
     puts("#ifndef EX_CONFIG");
     emit_languages();
     emit_cldr();
@@ -255,7 +256,7 @@ static void generate(void) {
     if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
     if (online_used) puts("model.online=true;");
-    if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
+    if (viewport_used) puts("model.viewport=(Viewport){.width=390,.height=844};");
     if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)
         puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"

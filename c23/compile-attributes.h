@@ -88,7 +88,7 @@ static bool style_attr(Node *n, char *key) {
         "navigationDetent","navigationDetentRequest","navigationGrabber","navigationSelectedDetent",
         "position-area","system-bars-hidden","toolbarPlacement","heightDragFor","data-keyboard-screen","focusGuide","tab-bar-minimize","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
-        "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
+        "navigationSource","sharedElement","-exact-layout-transition","-exact-exit-animation","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "scroll-behavior","vertical-align","aria-orientation","aria-expanded","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",

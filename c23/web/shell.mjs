@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
+import { motionPlan } from './motion.mjs';
 import { settingsPlan } from './settings.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
@@ -171,6 +172,8 @@ if (book) {
     +'[role=radio]{border-radius:6px;font-size:13px!important}'
     +'[role=radio][aria-checked=true]{background-color:color-mix(in srgb,CanvasText 10%,transparent)!important}';
 }
+const movement=motionPlan(ex,read,indices);
+css+=movement.css;
 let markup = '', policy='';
 if (ex.ex_build_page) {
   const { publish } = await import('./static-pages.mjs');
@@ -179,6 +182,7 @@ if (ex.ex_build_page) {
   process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
 } else if (dynamic) {
   const defs = {
+    EXIT_ROWS: movement.exit,
     PAGE_ONLINE: !!ex.ex_page_online,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     PERMISSION_SITES: permission.length ? permission : null,
@@ -212,7 +216,7 @@ if (ex.ex_build_page) {
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
-  const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
+  const script = resize + (movement.before + (await bundle.outputs[0].text()) + movement.after).replace(/<\/script/gi,'<\\/script');
   if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');

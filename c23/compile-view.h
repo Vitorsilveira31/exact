@@ -1299,7 +1299,22 @@ static void view(int parent, int level, char *visible) {
         next();
         // An indented attribute line continues the opening tag. Leave actual
         // child lines for recursive view parsing.
-        while (indent > level && (alpha(*p) || *p == '-')) {
+        while (indent > level && (alpha(*p) || *p == '-' || *p == ':')) {
+            if (take(":active")) {
+                int nested=block(indent);
+                while (indent==nested) {
+                    char *key=name();
+                    if (!(eq(key,"scale") || eq(key,"opacity") || eq(key,"translate") ||
+                          eq(key,"rotate"))) fail("unsupported :active property '%s'",key);
+                    need("=");
+                    Expr x=atom();
+                    char *value=x.type==NUMBER ? style_number(x.code,false) : as(x,STRING);
+                    put_style(n,format("active-%s",key),value);
+                    next();
+                }
+                continue;
+            }
+            if (*p==':') break;
             char *save = p;
             take("-");
             name();

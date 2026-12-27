@@ -136,6 +136,12 @@ export function describe(ex, read, i) {
     else if (key === 'border' && value.endsWith(' -exact-separator'))
       style.border=value.replace('-exact-separator','light-dark(#3c3c431f,#54545880)');
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
+    else if (key === '-exact-layout-transition') attrs['data-exact-move']=value;
+    else if (key === '-exact-exit-animation') attrs['data-exact-exit']=value;
+    else if (key.startsWith('active-')) {
+      attrs['data-exact-'+key]='';
+      style['--exact-'+key]=value;
+    }
     else if (key === 'placeholder-color') {
       if (value && value !== 'none') style['--exact-placeholder'] = value;
     } else if (key === 'line-clamp') {
