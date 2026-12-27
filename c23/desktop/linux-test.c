@@ -1089,6 +1089,9 @@ static void check_lab(void) {
     text("ts-result", "1 → 4");
 }
 
+#ifdef EX_STREAM_HOST
+#include "gtk-stream-test.h"
+#endif
 #ifdef EX_LIST_HOST
 #include "gtk-lists-test.h"
 #endif
@@ -1127,6 +1130,10 @@ static gboolean drive(gpointer data) {
         check_svg_gallery();
     } else if (!strcmp(fixture, "motion-gallery")) {
         check_motion();
+#endif
+#ifdef EX_STREAM_HOST
+    } else if (!strcmp(fixture, "stream-fixture")) {
+        check_streams();
 #endif
 #ifdef EX_LIST_HOST
     } else if (!strcmp(fixture, "carousel") || !strcmp(fixture, "carousel-dark")) {

@@ -6,6 +6,7 @@ const app = document.getElementById('exact-root');
 const presentation = EXACT_SCREENS && (await import('./screens.js')).presentation;
 const video = EXACT_VIDEO && (await import('./media.js')).video;
 const recordList = EXACT_RECORDS && (await import('./lists.js')).recordList;
+const streams = EXACT_STREAMS && (await import('./streams.js')).streams;
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
@@ -49,6 +50,7 @@ function mount(ex) {
   const wide = EXACT_TABS && matchMedia('(min-width: 840px)');
   const router = EXACT_ROUTED && navigation(ex, read, write, refresh);
   const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
+  const updateStreams = EXACT_STREAMS && streams(ex, memory, read, refresh);
   const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
@@ -381,6 +383,7 @@ function mount(ex) {
     if (EXACT_SCREENS) screens();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
+    if (EXACT_STREAMS) updateStreams();
     if (EXACT_GEO) locate();
     if (EXACT_TIMERS) schedule();
     if (EXACT_VIDEO) {

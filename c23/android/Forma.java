@@ -128,11 +128,13 @@ final class Forma {
     }
 
     private int solid(int node, String value) {
-        if (value.startsWith("-exact-") || value.equals("Field") || value.equals("FieldText")) {
+        if (value.startsWith("-exact-") || value.equals("Field") || value.equals("FieldText")
+                || value.equals("AccentColor")) {
             int dark = Native.dark(node, night);
             if (palettes[dark] == null) palettes[dark] = new Material(context, dark != 0);
             Material palette = palettes[dark];
             switch (value) {
+                case "AccentColor": return palette.primary;
                 case "FieldText":
                 case "-exact-label": return palette.ink;
                 case "-exact-secondary-label": return palette.variant;

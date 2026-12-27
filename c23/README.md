@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **17 of 60 application entry
+C for the selected screen and its actions. **18 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -23,6 +23,13 @@ source files.
   strip and the virtualized 25,000-card strip use the same dimensions.
   The C projection measures one full cycle of repeated widths or post
   types and reuses those offsets when a scroll jumps ahead.
+* [Stream Fixture](../apps/stream-fixture/app.contract) requests only
+  the app's loopback server on port 4340 after a mode is selected. The
+  C port of the mapper handles partial envelopes and fragmented WebSocket
+  messages. Standalone execution parses frames. The dedicated agent's
+  decoder instrumentation and throughput gate are separate. Running the
+  [original server](../apps/stream-fixture/serve.mjs) on first use needs
+  macOS to produce the recordings. Tests supply local data.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -109,8 +116,8 @@ uses the appearance markers in [element.rs](../host/web/src/element.rs).
 
 | Target | Requirements and limitations |
 | --- | --- |
-| [Linux](desktop/README.md#linux) | GTK 3, pkg-config, libcurl for HTTPS sources and libwebpdemux for animated images, Fontconfig for fonts and FFmpeg for video. GTK draws the widgets using a subset of Exact's neutral metrics. |
-| [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. HTTPS sources enable the Internet permission. |
+| [Linux](desktop/README.md#linux) | GTK 3, pkg-config, libcurl for HTTPS sources or local streams (WebSocket support for streams) and libwebpdemux for animated images, Fontconfig for fonts and FFmpeg for video. GTK draws the widgets using a subset of Exact's neutral metrics. |
+| [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. Network and stream sources enable the Internet permission. |
 | [Web](web/host.js) | The DOM and the original stylesheet. This path has its own event adapter. |
 | [iOS and macOS](apple/README.md) | Xcode, UIKit and AppKit. Pending testing with Apple SDKs. |
 | [Windows](desktop/README.md#windows-x64) | MinGW-w64 and Win32. Pending testing on Windows. |
@@ -186,6 +193,8 @@ Video Player checks source changes, delayed seek coalescing, playback
 events, progress, focus and fullscreen requests.
 Carousel visits all 25,000 cards, checks cumulative pixel offsets and
 rebinds a nested inbox and strip in both feed modes.
+Stream Fixture covers split AVCC, SEMU with 64-bit timestamps, three
+simultaneous feeds, errors, cancellation and stale deliveries.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

@@ -80,13 +80,16 @@ public final class Widgets {
 
     private void exercise(String contract, boolean night) throws Exception {
         if (contract.equals("motion-gallery") || contract.equals("update-lab")
-                || contract.equals("variable-type") || contract.equals("video-player")) {
+                || contract.equals("variable-type") || contract.equals("video-player")
+                || contract.equals("stream-fixture")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
         var activity = Robolectric.buildActivity(Main.class);
         Video video = contract.equals("video-player") ? new Video() : null;
         if (video != null) activity.get().media = video;
+        StreamFixture stream = contract.equals("stream-fixture") ? new StreamFixture() : null;
+        if (stream != null) activity.get().sockets = stream;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -95,6 +98,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "stream-fixture":
+                    stream.exercise(root);
+                    break;
                 case "carousel":
                     Carousel.exercise(root);
                     break;

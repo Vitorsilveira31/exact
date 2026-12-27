@@ -116,7 +116,9 @@ final class Motion {
                     x = number(pair[0]);
                     if (pair.length > 1) y = number(pair[1]);
                     break;
-                case "rotate": rotate = number(value); break;
+                case "rotate":
+                    rotate = number(value.endsWith("deg") ? value.substring(0, value.length() - 3) : value);
+                    break;
                 case "scale": scale = number(value); break;
                 case "color":
                 case "background-color": color = Color.parseColor(value); break;
@@ -284,6 +286,8 @@ final class Motion {
                 Pose pose = stops.computeIfAbsent(Native.framePercent(j), k -> new Pose());
                 pose.set(decode(Native.frameKey(j)), decode(Native.frameValue(j)).trim());
             }
+            // A 'to' declaration alone starts at the identity transform.
+            for (var stops : rules.values()) stops.putIfAbsent(0, new Pose());
         }
         return rules.get(name);
     }

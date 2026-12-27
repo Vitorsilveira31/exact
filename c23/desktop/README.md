@@ -135,6 +135,15 @@ visible range. Eager constructs all 2,000 cards or all 200 posts. Each
 nested list mounts when its post enters the viewport and then follows
 its own eager or virtualized mode.
 
+Stream Fixture (`APP=../apps/stream-fixture/app.contract`) needs libcurl
+7.86 or newer built with WebSocket support. With the sample server on
+127.0.0.1 port 4340, choose a mode to connect to one or three local
+feeds. Stop closes the connections while the square keeps turning.
+The host accepts only the three loopback URLs from the Contract data,
+disables proxies and redirects and feeds HTTP slices and WebSocket
+message boundaries to C. As in the original app outside its test agent,
+the frames are parsed without decoding their video.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -321,6 +330,25 @@ inbox separately from the feed.
     $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/carousel
   GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/carousel carousel
   GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/carousel carousel-dark
+)
+```
+
+The Stream Fixture test uses its own temporary loopback port, synthetic
+AVCC and SEMU payloads and real HTTP and WebSocket connections. It covers
+the spinner, split writes, single and mixed feeds, Stop and refusal to
+follow a redirect.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/stream-fixture/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_STREAM_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -lm -o build/gtk/stream
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/stream stream-fixture
 )
 ```
 

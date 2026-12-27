@@ -12,6 +12,9 @@ static gboolean rendering;
 static GtkWidget *overlay, *shade;
 static int presented = -1;
 static void refresh(void);
+#ifdef EX_STREAM_HOST
+#include "gtk-stream.h"
+#endif
 #ifdef EX_VIDEO_HOST
 #include "gtk-video.h"
 #endif
@@ -463,6 +466,9 @@ static void update_layers(void) {
 
 static void refresh(void) {
     rendering = TRUE;
+#ifdef EX_STREAM_HOST
+    update_streams();
+#endif
 #ifdef EX_LISTEN_HOST
     update_listener();
 #endif
@@ -816,6 +822,9 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_STREAM_HOST
+        if (*property(i, "animation") && (w = turn_widget(i))) break;
+#endif
 #ifdef EX_LIST_HOST
         if (ex_list_end(i)) {
             w = record_port(i, -1, -1);
@@ -1067,7 +1076,7 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #endif
 
 int main(int argc, char **argv) {
-#ifdef EX_HTTP_HOST
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST)
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         g_printerr("Could not initialize libcurl\n");
         return 1;
@@ -1075,6 +1084,14 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_STREAM_HOST
+    network = curl_multi_init();
+    if (!network) {
+        curl_global_cleanup();
+        return 1;
+    }
+    channels = g_new0(Stream, ex_stream_count());
+#endif
 #ifdef EX_LISTEN_HOST
     ex_listen_enable();
 #endif
@@ -1169,6 +1186,11 @@ int main(int argc, char **argv) {
         if (requests[i]) g_cancellable_cancel(g_task_get_cancellable(requests[i]));
     drain_requests();
     g_free(requests);
+#endif
+#ifdef EX_STREAM_HOST
+    shutdown_streams();
+#endif
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST)
     curl_global_cleanup();
 #endif
 #ifdef EX_LISTEN_HOST

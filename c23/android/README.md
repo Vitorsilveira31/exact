@@ -122,6 +122,16 @@ strips and inboxes. Virtualized lists copy only rows intersecting their
 viewport, including after a jump. The C runtime provides the actual row
 offsets, including variable widths and vertical margins.
 
+`APP=../apps/stream-fixture/app.contract` reads only the original fixture
+endpoints at `127.0.0.1:4340`. Run the
+[fixture server](../../apps/stream-fixture/serve.mjs) on the development
+computer and use `adb reverse tcp:4340 tcp:4340` for an attached Android
+device. The APK declares Internet access. Its socket transport accepts
+the local HTTP byte stream and binary WebSocket messages, with a bounded
+buffer per stream and no redirects. C parses the AVCC and SEMU frames.
+As in the original app outside its test agent, no codec runs. Stop closes
+the connections.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

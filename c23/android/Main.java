@@ -50,6 +50,8 @@ public final class Main extends Activity {
     private Motion motion;
     private VariableType type;
     Player.Factory media = android.media.MediaPlayer::new;
+    Streams.Factory sockets = java.net.Socket::new;
+    private Streams streams;
     private Orientation orientation;
     private LocationProvider location;
     private boolean refreshing;
@@ -87,6 +89,7 @@ public final class Main extends Activity {
         });
 
         int slots = Native.requestCount();
+        if (Native.streamCount() != 0) streams = new Streams(sockets, this::refresh);
         tokens = new int[slots];
         if (slots > 0) {
             jobs = new Future<?>[slots];
@@ -232,6 +235,7 @@ public final class Main extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (streams != null) streams.destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (location != null) location.destroy();
         if (network != null) {
@@ -533,6 +537,7 @@ public final class Main extends Activity {
             views[0].requestFocus();
         }
         if (network != null) syncRequests();
+        if (streams != null) streams.sync();
         if (location != null) location.sync();
     }
 }

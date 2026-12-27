@@ -5,6 +5,7 @@ static char *provider_reads[MAX_REQUESTS];
 static int provider_count;
 static Type geo_type;
 static bool viewport_used;
+static int stream_count;
 static void module_import(void) {
     bool status = false, shape = false;
     // Only the implemented projection is exposed. A request for other
@@ -90,6 +91,15 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result,"multiplier",NUMBER);
         ProbeConfig values=probe_config(0);
         provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
+    } else if (eq(id, "screen")) {
+        char *mode=as(expression(0),STRING);
+        need(",");
+        char *track=as(expression(0),STRING);
+        result=provider_result();
+        provider_shape(result,"Feed",2);
+        provider_field(result,"live",BOOL);
+        provider_field(result,"failed",STRING);
+        provider_reads[i]=format("feed_record(&model.feeds[%d],%s,%s)",stream_count++,mode,track);
     } else if (eq(id,"cards") || eq(id,"posts")) {
         bool posts=eq(id,"posts");
         char *n=as(expression(0),NUMBER);
@@ -162,6 +172,7 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (geo_used) puts("#define EX_GEO 1");
     if (listen_used) puts("#define EX_LISTEN 1");

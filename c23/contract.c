@@ -917,6 +917,7 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");

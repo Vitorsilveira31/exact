@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **17 of 60 entry points**. A launch means compilation
+The current result is **18 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -64,7 +64,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
 | [apps/spark](../apps/spark/app.contract) | Line 54 · `color="AccentColor"` |
 | [apps/sparkline](../apps/sparkline/app.contract) | 40 market rows, chart geometry, Freeze, Run and Tick |
-| [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 19 · `resource a = screen(first, "a") as shape Feed else empty()` |
+| [apps/stream-fixture](../apps/stream-fixture/app.contract) | Three independent loopback feeds, chunked AVCC and SEMU framing. Agent decode gate excluded |
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Ten stages and shape presses. Native effects differ by renderer |
 | [apps/textflow](../apps/textflow/app.contract) | Line 39 · `resource parts = sceneGeometry(scene, elapsed, proseWidth) as …` |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |

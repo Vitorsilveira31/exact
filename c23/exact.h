@@ -91,6 +91,19 @@ EX_API(ex_list_count) int ex_list_count(int i);
 EX_API(ex_list_bind) int ex_list_bind(int i, int row);
 // Logical pixels before row, including margins. count gives total extent.
 EX_API(ex_list_offset) int ex_list_offset(int i, int row);
+// Local Stream Fixture transport. Use the current token for each
+// delivery. Set final=1 at a WebSocket message boundary, any value for
+// HTTP. Return 0 for a stale event, 1 if parsed, 2 for a UI change.
+EX_API(ex_stream_count) int ex_stream_count(void);
+EX_API(ex_stream_token) int ex_stream_token(int i);
+EX_API(ex_stream_url) const char *ex_stream_url(int i);
+EX_API(ex_stream_data) int ex_stream_data(int i,int token,const unsigned char *data,int size,int final);
+EX_API(ex_stream_error) int ex_stream_error(int i,int token,const char *reason);
+EX_API(ex_stream_frames) int ex_stream_frames(int i);
+EX_API(ex_stream_timestamp) double ex_stream_timestamp(int i);
+#ifdef __wasm__
+EX_API(ex_stream_buffer) unsigned char *ex_stream_buffer(void); // 65536 bytes
+#endif
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

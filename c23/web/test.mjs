@@ -27,6 +27,7 @@ const samples = [
   ['variable-type', 'apps/variable-type/app.contract'],
   ['video-player', 'apps/video-player/app.contract'],
   ['carousel', 'apps/carousel/app.contract'],
+  ['stream-fixture', 'apps/stream-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -113,6 +114,63 @@ function locationAPI() {
   } });
 }
 
+function streamFixture() {
+  const nativeFetch = globalThis.fetch;
+  const connections = globalThis.connections = [];
+  globalThis.fetch = async (request, options) => {
+    const url = String(request.url || request);
+    if (!url.startsWith('http://127.0.0.1:4340/')) return nativeFetch(request, options);
+    const connection = { url, active: true };
+    connections.push(connection);
+    const body = new ReadableStream({
+      start(controller) {
+        const signal = options?.signal || request.signal;
+        signal?.addEventListener('abort', () => {
+          if (connection.active) controller.close();
+          connection.active = false;
+        });
+        const avcc = Uint8Array.of(0, 0, 0, 5, 1, 1, 66, 224, 30, 0, 0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 2);
+        controller.enqueue(avcc.slice(0, 2));
+        controller.enqueue(avcc.slice(2));
+      },
+      cancel() { connection.active = false; },
+    });
+    const response = new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
+    Object.defineProperty(response, 'url', { value: url });
+    return response;
+  };
+  globalThis.WebSocket = class extends EventTarget {
+    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+    constructor(url) {
+      super();
+      this.url = String(url);
+      this.active = true;
+      this.readyState = 0;
+      connections.push(this);
+      setTimeout(() => {
+        if (!this.active) return;
+        this.readyState = 1;
+        this.emit(new Event('open'));
+        const frame = new Uint8Array(70000);
+        frame.set([83, 69, 77, 85, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 1, 103, 66, 224, 30]);
+        this.emit(new MessageEvent('message', { data: frame.buffer }));
+      }, 0);
+    }
+    emit(event) { this.dispatchEvent(event); this['on' + event.type]?.(event); }
+    close() {
+      this.active = false;
+      this.readyState = 3;
+      this.emit(new CloseEvent('close', { code: 1000, wasClean: true }));
+    }
+  };
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    if (result.instance?.exports?.ex_stream_frames) globalThis.feeds = result.instance.exports;
+    return result;
+  };
+}
+
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
   page.setDefaultTimeout(20000);
@@ -135,6 +193,7 @@ async function exercise(dir, sample, width, scheme, variant) {
   const weather = sample === 'weather-now' && await weatherFixture(page);
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
   if (sample === 'variable-type') await page.emulateMedia({ reducedMotion: 'reduce' });
+  if (sample === 'stream-fixture') await page.addInitScript(streamFixture);
   if (sample === 'orientation-fixture') {
     await page.addInitScript(screenAPIs);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -678,6 +737,36 @@ async function exercise(dir, sample, width, scheme, variant) {
       await id('feed-page').click();
       await id('strip').evaluate(el => { el.scrollLeft = 0; });
       await id('card-0').waitFor();
+    } else if (sample === 'stream-fixture') {
+      const live = count => page.waitForFunction(count => ['a', 'b', 'c'].every((name, i) =>
+        document.querySelector('[data-testid="' + name + '"]').textContent === (i < count ? name + ' live' : '')), count);
+      const framesAt = list => page.waitForFunction(list => list.every((n, i) => feeds.ex_stream_frames(i) === n), list);
+      assert.equal(await id('spinner').evaluate(el => getComputedStyle(el).animationName), 'turn');
+      await capture();
+      await id('ios-split').click();
+      await live(1);
+      if (variant === 'c23') {
+        await framesAt([2, 0, 0]);
+        assert.equal(await page.evaluate(() => connections[0].url), 'http://127.0.0.1:4340/ios/stream.avcc?split=1024');
+      }
+      await id('duo').click();
+      await live(3);
+      if (variant === 'c23') {
+        await framesAt([2, 2, 1]);
+        assert.equal(await page.evaluate(() => feeds.ex_stream_timestamp(2)), 4294967304);
+      }
+      await capture();
+      for (const mode of ['three-android', 'three-ios', 'android', 'ios']) {
+        await id(mode).click();
+        await live(mode.startsWith('three') ? 3 : 1);
+        if (variant === 'c23') {
+          const n = mode.includes('android') ? 1 : 2;
+          await framesAt(mode.startsWith('three') ? [n, n, n] : [n, 0, 0]);
+        }
+      }
+      await id('stop').click();
+      await live(0);
+      if (variant === 'c23') assert(await page.evaluate(() => connections.every(c => !c.active)));
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -788,7 +877,8 @@ try {
         const stage = resolve('build/reference-input', sample);
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
-        if (sample === 'listen-fixture') copyFileSync('../apps/listen-fixture/app.ts', resolve(stage, 'app.ts'));
+        if (sample === 'listen-fixture' || sample === 'stream-fixture')
+          copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
         if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')
           cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
         const design = '../' + path.replace(/\.contract$/, '.forma');

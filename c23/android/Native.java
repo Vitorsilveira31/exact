@@ -14,6 +14,13 @@ final class Native {
     private static native void init();
     static native int count();
     static native int requestCount();
+    static native int streamCount();
+    static native int streamToken(int slot);
+    static native byte[] streamUrl(int slot);
+    static native int streamData(int slot, int token, byte[] data, int count, int boundary);
+    static native int streamError(int slot, int token, String reason);
+    static native int streamFrames(int slot);
+    static native double streamTimestamp(int slot);
     static native int requestToken(int slot);
     static native byte[] requestUrl(int slot);
     static native int respond(int slot, int token, byte[] json);

@@ -18,6 +18,34 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_requestCount(JNIEnv *, jclass) 
     return ex_request_count();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_streamCount(JNIEnv *, jclass) {
+    return ex_stream_count();
+}
+
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_streamTimestamp(JNIEnv *, jclass, jint i) {
+    return ex_stream_timestamp(i);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_streamData(JNIEnv *env, jclass, jint i, jint token,
+                                                           jbyteArray bytes, jint size, jint boundary) {
+    if (!bytes || size < 0 || size > (*env)->GetArrayLength(env, bytes)) return 0;
+    if (!size) return ex_stream_data(i, token, NULL, 0, boundary);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int result = ex_stream_data(i, token, (const unsigned char *)data, size, boundary);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_streamError(JNIEnv *env, jclass, jint i, jint token,
+                                                            jstring reason) {
+    const char *code = reason ? (*env)->GetStringUTFChars(env, reason, NULL) : NULL;
+    if (reason && !code) return 0;
+    int result = ex_stream_error(i, token, code);
+    if (reason) (*env)->ReleaseStringUTFChars(env, reason, code);
+    return result;
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoToken(JNIEnv *, jclass) {
     return ex_geo_token();
 }
@@ -186,6 +214,8 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listOffset(JNIEnv *, jclass, ji
     return ex_list_offset(i, row);
 }
 INT_AS(requestToken, request_token)
+INT_AS(streamToken, stream_token)
+INT_AS(streamFrames, stream_frames)
 INT_AS(styleCount, style_count)
 
 static jbyteArray utf8(JNIEnv *env, const char *s) {
@@ -210,6 +240,10 @@ STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
 STRING_METHOD(option)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_streamUrl(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_stream_url(i));
+}
 
 JNIEXPORT void JNICALL Java_dev_exact_c23_Native_setTime(JNIEnv *, jclass, jdouble ms) {
     ex_set_time(ms);
