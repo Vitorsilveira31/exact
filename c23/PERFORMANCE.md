@@ -1,5 +1,9 @@
 # Exact 3 build times and output sizes
 
+For the cost of compiling the generators, platform tools and app,
+see [first builds and disk usage](COLD_BUILD.md). The same report
+covers [rebuilding after an edit](COLD_BUILD.md#rebuilding-the-same-c23-app).
+
 ## Web comparison across 14 apps
 
 The Rust publisher finished faster in 11 of the 14 original examples

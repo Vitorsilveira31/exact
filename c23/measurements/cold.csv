@@ -1,0 +1,19 @@
+app,platform,language,scenario,common_tool_s,platform_tool_s,app_s,wall_s,retained_bytes,published_bytes,with_sources_and_dependencies_bytes,notes
+hello,web,C23,cold,13.6639,0,0.5848,14.2487,311296,286,381579264,Wasm + HTML
+hello,web,Rust,cold,647.7202,0,15.4354,663.1556,3055136768,572,4125900800,CLI development build
+apple-tabs,web,C23,after-hello,0,0,4.4902,4.4902,421888,59379,381689856,Replaces previous output
+apple-tabs,web,Rust,after-hello,0,0,18.9615,18.9615,3055333376,138629,4126097408,Keeps Hello in separate directory
+hello,linux,C23,cold,11.4796,0,10.7869,22.2666,397312,141248,381665280,GTK3
+hello,linux,Rust,cold,647.7202,652.6518,0.5196,1300.8916,4296790016,9921662,5402693632,GTK4 desktop
+apple-tabs,linux,C23,after-hello,0,0,13.9703,13.9703,446464,171928,381714432,Replaces previous output
+apple-tabs,linux,Rust,after-hello,0,522.2380,0.3676,522.6056,4563955712,11227330,5669859328,Keeps Hello in separate directory
+hello,android,C23,cold,15.0801,0,41.6857,56.7658,4763648,594442,386031616,"SDK 36, build-tools 37"
+hello,android,Rust,cold,647.7202,382.5124,816.0451,1846.2777,6163283968,6783444,7234048000,"SDK 36, build-tools 37, app-drop"
+apple-tabs,android,C23,after-hello,0,0,4.2339,4.2339,4866048,614922,386134016,Replaces previous output
+apple-tabs,android,Rust,after-hello,0,0,624.2833,624.2833,6477643776,10797588,7548407808,Keeps Hello in separate directory
+hello,web,C23,original-cold,13.66389,0,0.58482,14.24871,311296,286,381579264,Default flags
+hello,linux,C23,original-cold,11.47965,0,10.78692,22.26657,397312,141248,381665280,Default flags
+hello,android,C23,original-cold,9.79110,0,32.74621,42.53731,4726784,594442,385994752,"SDK 35, build-tools 35"
+apple-tabs,web,C23,original-cold,9.99153,0,1.59101,11.58254,421888,59379,381689856,Default flags
+apple-tabs,linux,C23,original-cold,10.29311,0,5.23207,15.52518,446464,171928,381714432,Default flags
+apple-tabs,android,C23,original-cold,9.49397,0,34.65148,44.14545,4829184,614922,386097152,"SDK 35, build-tools 35"

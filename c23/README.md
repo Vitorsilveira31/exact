@@ -8,8 +8,9 @@ outside the three game HUDs launch. See the [coverage list](COVERAGE.md)
 for the behavior exercised in each one. The platform adapters cover
 these examples and only a subset of the full Exact APIs.
 
-Compare [build times and output sizes](PERFORMANCE.md) for C23 and Rust
-on the Web and see C23 results for all 39 apps on Web, Linux and Android.
+Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
+Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
+and [Web output sizes with prebuilt tools](PERFORMANCE.md).
 
 ## Build an app
 
