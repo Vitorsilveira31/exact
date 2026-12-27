@@ -59,6 +59,7 @@ public final class Main extends Activity {
     private Storm storm;
     private Orientation orientation;
     private Navigation navigation;
+    private Gestures gestures;
     private Surfaces surfaces;
     private LocationProvider location;
     Fences.Service regions;
@@ -151,6 +152,8 @@ public final class Main extends Activity {
         LinearLayout[] flow = new LinearLayout[views.length];
         Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++) {
+            if (modern && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
+                gestures = new Gestures(page, views, forma, this::refresh);
             if (modern && navigation == null && forma.has(i, "navigationBar"))
                 navigation = new Navigation(this, page, views, forma, material);
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
@@ -214,7 +217,8 @@ public final class Main extends Activity {
             views[i] = view;
             type.attach(i, view, forma);
             surfaces.attach(i, view);
-            if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
+            if (gestures != null) gestures.attach(i, view);
+            else if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
                 ((TextView) view).setFontFeatureSettings("'tnum'");
             int pad = dp(Native.padding(i));
@@ -340,6 +344,7 @@ public final class Main extends Activity {
     }
 
     @Override protected void onPause() {
+        if (gestures != null) gestures.pause();
         for (View view : views) if (view instanceof Player) ((Player) view).active(false);
         motion.pause();
         if (location != null) location.pause();
@@ -509,6 +514,8 @@ public final class Main extends Activity {
                 if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
                 if ("scroll".equals(decode(Native.tag(i))) && forma.prop(i, "scroll-snap-type").startsWith("x "))
                     return new Shared.Tray(this, true);
+                if (gestures != null && "list".equals(decode(Native.tag(i))))
+                    return new Orientation.Scroller(this);
                 if (Native.parent(i) >= 0 && "scroll".equals(decode(Native.tag(i))))
                     return new Orientation.Scroller(this);
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
@@ -702,7 +709,7 @@ public final class Main extends Activity {
                     && !forma.prop(i, "transition").startsWith("filter "))
                 SvgEffects.style(view, forma.prop(i, "filter"));
             if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
-            type.update(i, view, forma);
+            if (gestures == null || !forma.has(i, "gesture")) type.update(i, view, forma);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
@@ -736,6 +743,7 @@ public final class Main extends Activity {
         refreshing = false;
         orientation.sync(views);
         if (navigation != null) navigation.sync();
+        if (gestures != null) gestures.sync();
         motion.schedule();
         int target = Native.takeFocusTarget();
         if (target >= 0) {

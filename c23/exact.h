@@ -85,6 +85,14 @@ EX_API(ex_effect_args) const char *ex_effect_args(void);
 EX_API(ex_effect_pop) void ex_effect_pop(void);
 EX_API(ex_event_mask) int ex_event_mask(int i);
 // EX_PAN passes displacement since the previous sample in logical pixels.
+enum {
+    EX_SWIPE_LEFT=1, EX_SWIPE_RIGHT, EX_TRANSFORM_RELEASE, EX_DOUBLE_CLICK, EX_LONG_PRESS,
+    EX_PAN_RELEASE, EX_HEIGHT_RELEASE, EX_DETENT_RELEASE
+};
+EX_API(ex_gesture_mask) int ex_gesture_mask(int i);
+EX_API(ex_gesture) int ex_gesture(int i,int kind,double x,double y,double scale,double vx,double vy,double vs);
+EX_API(ex_row_key) const char *ex_row_key(int i);
+EX_API(ex_reorder) int ex_reorder(int target,const char *item,const char *before,const char *from);
 EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);
 EX_API(ex_key) int ex_key(int i,const char *key,int shift);
 EX_API(ex_wants_viewport) int ex_wants_viewport(void);

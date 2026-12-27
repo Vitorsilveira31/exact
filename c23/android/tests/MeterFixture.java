@@ -19,7 +19,7 @@ final class MeterFixture {
         }
     }
 
-    private static void touch(View view, long start, int action, int distance) {
+    static void touch(View view, long start, int action, int distance) {
         int count = distance == 0 ? 1 : 2;
         MotionEvent.PointerCoords[] coordinates = new MotionEvent.PointerCoords[count];
         MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[count];

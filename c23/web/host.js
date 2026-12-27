@@ -3,6 +3,7 @@ import { sources } from './requests.js';
 import { attachMeter } from './meter.js';
 import { attachList, timers } from './lists.js';
 import { navigation, setupSheet } from './navigation.js';
+import { gestures } from './gestures.js';
 
 const bytes = Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
 const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes);
@@ -14,6 +15,7 @@ const updateRequests = SOURCE && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
+const motion = GESTURES && gestures(ex, read, write, refresh);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -67,6 +69,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
   });
   parent.append(el);
+  if (GESTURES) motion.attach(el,i,tag,attrs);
   const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
   const list = end && attachList(ex, i, el, read, write, refresh);
@@ -109,6 +112,7 @@ function refresh() {
     const { el, glyph, old } = item;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
+    if (GESTURES) motion.row(el, i);
     if (!ex.ex_visible(i) && name !== 'dialog') {
       style.display = 'none';
       // An unbound list slot may carry the first item's generated identifier.

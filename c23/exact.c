@@ -34,6 +34,8 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
+    const char *row_key;
+    int release_mask;
     int style_count, layer, asset_size, svg, pressable, mask, inset;
     const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
@@ -232,6 +234,16 @@ static void append_list(List *dst, const List *src, int start, int end) {
     dst->count = 0;
     append_list(dst, a, 0, a->count);
     append_list(dst, b, 0, b->count);
+    return dst;
+}
+[[maybe_unused]] static int list_index(const List *src, const char *value) {
+    for (int j=0; j<src->count; ++j) if (equal(src->item[j],value)) return j;
+    return -1;
+}
+[[maybe_unused]] static const List *except_value(List *dst, const List *src, const char *value) {
+    dst->count=0;
+    for (int j=0; j<src->count; ++j)
+        if (!equal(src->item[j],value)) append_list(dst,src,j,j+1);
     return dst;
 }
 static int offset(int v, int n) {
@@ -529,6 +541,7 @@ static int commit(void) {
 #include "presentation.h"
 #include "provider-events.h"
 #include "device.h"
+#include "releases.h"
 #include "video.h"
 #include "store-events.h"
 #include "row-templates.h"

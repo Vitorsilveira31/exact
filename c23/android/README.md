@@ -61,6 +61,13 @@ deselection and edit calls on the declared 127.0.0.1 port 4740. It does not
 inherit a browser session or sign in to the Studio server. The offline tests
 supply a simulated peer and cover a refused request, edit JSON and polling.
 
+Apple Gestures tracks swipe resistance and thresholds, pinch and drag,
+the hold sequence, height stops and nested sheet scrolling in Android.
+The C actions receive the release values in logical pixels and own the
+next positions. The example's small reorder lists mount one view per
+compiled row and use a drag preview over the page. C validates the keys
+and the destination group before changing either list.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

@@ -85,6 +85,11 @@ final class Native {
     static native int pressable(int node);
     static native int inset(int node);
     static native int eventMask(int node);
+    static native int gestureMask(int node);
+    static native int gesture(int node, int kind, double x, double y, double scale,
+                              double vx, double vy, double vs);
+    static native byte[] rowKey(int node);
+    static native int reorder(int target, byte[] item, byte[] before, byte[] from);
     static native int flowLine(int node, double x, double y, double width, double height);
     static native double flowLeft(int index);
     static native double flowRight(int index);

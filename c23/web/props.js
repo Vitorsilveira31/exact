@@ -5,10 +5,10 @@ export function binding(ex) {
   const decoder = new TextDecoder();
   const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
   const encoder = new TextEncoder();
-  function write(value) {
+  function write(value, offset=0, limit=1024) {
     const bytes = encoder.encode(value);
-    if (bytes.length >= 1024 || bytes.includes(0)) return 0;
-    const dst = ex.ex_buffer();
+    if (offset + bytes.length >= limit || bytes.includes(0)) return 0;
+    const dst = ex.ex_buffer() + offset;
     memory.set(bytes, dst);
     memory[dst + bytes.length] = 0;
     return dst;
@@ -86,6 +86,8 @@ export function describe(ex, read, i) {
     else if (key === 'detents') stops = value;
     else if (key === 'viewport-fit') viewport = value;
     else if (key === 'navigationPresentation') attrs.navigationpresentation = value;
+    else if (key === 'gesture') attrs['data-exact-gesture'] = value;
+    else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
     else if (key === 'placeholder-color') {
       if (value && value !== 'none') style['--exact-placeholder'] = value;

@@ -21,6 +21,8 @@ const sheets = routed && indices.some(i => Array.from({ length: ex.ex_style_coun
 const sources = ex.ex_request_count() > 0;
 const timers = ex.ex_timer_count() > 0;
 const lists = indices.some(i => ex.ex_list_end(i)>0);
+const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
+  {length:ex.ex_style_count(i)}, (_,j)=>read(ex.ex_style_key(i,j))).includes('reorderFor'));
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const dialogs = indices.some(i => tag(i) === 'dialog');
@@ -40,7 +42,7 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
     symbols[name] = art[2];
   }
 }
-const dynamic = routed || sources || dialogs || photos || meter || timers || lists ||
+const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 if (indices.some(i => ex.ex_kind(i) === 3))
@@ -59,14 +61,16 @@ if (sheets) {
   resize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
-if (indices.some(i => tag(i) === 'svg') || tokens) css += 'html{color-scheme:light dark}';
+if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
+if (indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')) || tokens)
+  css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 let markup = '';
 if (dynamic) {
   const defs = {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
-    METER: meter, TIMERS: timers, LISTS: lists, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    METER: meter, TIMERS: timers, LISTS: lists, GESTURES: gestures, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',

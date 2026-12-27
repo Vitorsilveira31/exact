@@ -443,7 +443,11 @@ static gboolean scroll_sections(GtkWidget *w, GdkEventScroll *event, gpointer da
     return gtk_adjustment_get_value(a) != old;
 }
 
+#include "gtk-gestures.h"
+
 static GtkWidget *modern_scroll(GtkWidget *w, int i) {
+    GtkWidget *gesture = gesture_frame(w, i);
+    if (gesture) return gesture;
     bool list = !strcmp(ex_tag(i), "list");
     if (!list && !strcmp(ex_tag(i), "header") && (ex_event_mask(i) & EX_HOVER)) {
         GtkWidget *box = gtk_event_box_new();
@@ -798,6 +802,7 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+    update_gesture(w, i);
 #ifdef EX_HTTP_HOST
     if (!strcmp(ex_tag(i), "image") && !*ex_icon(i)) modern_photo(w, i);
 #endif

@@ -7,10 +7,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
 import { board, studio, studioOrigin } from './test-studio.mjs';
+import { tryGestures } from './test-gestures.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -102,6 +103,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       assert.equal(brotliCompressSync(bytes).length,118);
     } else if (sample === 'studio') {
       await studio(page, id, control, capture);
+    } else if (sample === 'apple-gestures') {
+      await tryGestures(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

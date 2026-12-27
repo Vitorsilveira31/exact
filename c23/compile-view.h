@@ -17,6 +17,8 @@ typedef struct {
     int mask;
     char *custom[10],*limit_check;
     char *on_close,*on_cancel;
+    char *row_key, *release, *drop;
+    int release_mask;
     char *gesture, *dimensions[6], *submit, *media[7];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
@@ -60,6 +62,7 @@ static void insets(Node *n) {
 }
 #include "compile-component-events.h"
 #include "compile-device.h"
+#include "compile-releases.h"
 #include "compile-video.h"
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
@@ -81,7 +84,7 @@ static bool style_attr(Node *n, char *key) {
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
-        "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
+        "gesture", "reorderFor", "reorderGroup", "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
         "font-variation-settings", "tabindex", "border", "translate", "scale",
         "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
         "paused","currentTime","flex-direction",NULL
@@ -241,7 +244,7 @@ static void attrs(Node *n) {
             n->mask|=EX_CONTEXTMENU;
             continue;
         }
-        if (map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
+        if (release_attr(n,k) || map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
@@ -1045,8 +1048,9 @@ static void view(int parent, int level, char *visible) {
                 continue;
             }
             as(sequence, LIST);
-            if (!index) fail("expected list index");
-            need(index);
+            bool keyed = !index || (modern && take(item));
+            if (!index) need(item);
+            if (!keyed) need(index);
             int first = block(level);
             char *start = p, *after = cursor;
             int saved_line = line, saved = bound;
@@ -1058,8 +1062,10 @@ static void view(int parent, int level, char *visible) {
                 indent = first;
                 line = saved_line;
                 bind(item, (Expr){STRING, format("(%s)->item[%d]", list, i)}, false);
-                bind(index, (Expr){NUMBER, format("%d", i)}, false);
+                if (index) bind(index, (Expr){NUMBER, format("%d", i)}, false);
+                int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
+                if (keyed && count>root) nodes[root].row_key=format("(%s)->item[%d]", list,i);
                 bound = saved;
             }
             continue;

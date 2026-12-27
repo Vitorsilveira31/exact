@@ -501,6 +501,8 @@ static void check_studio(void) {
 }
 #endif
 
+#include "gtk-gestures-test.h"
+
 static void check_modern(const char *fixture) {
     if (!strcmp(fixture, "forma-starter")) {
         text("starter-count", "0 actions");
@@ -511,6 +513,7 @@ static void check_modern(const char *fixture) {
         tap("starter-icon");
         text("starter-count", "4 actions");
     } else if (!strcmp(fixture, "apple-alerts")) check_alerts();
+    else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();
     else if (!strcmp(fixture, "apple-appearance")) check_appearance();
     else if (!strcmp(fixture, "apple-fields")) check_fields();

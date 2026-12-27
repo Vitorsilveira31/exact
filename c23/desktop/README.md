@@ -44,6 +44,7 @@ The checks cover the following interactions.
 | `apple-navigation` | Detail links, back, scroll, navigation bar and fitted sheet |
 | `apple-tabs` | Product details, back, tab switching and modal cover |
 | `apple-appearance` | Inherited pointer behavior, opacity, sticky headers, hover and scroll snapping |
+| `apple-gestures` | Swipes, hold and drag, photo transform, drawer, scroll handoff and reorder by pointer, keyboard and menu |
 | `apple-fields` | Focus, keyboard hints, placeholder and draft preservation |
 | `apple-text` | Whitespace, wrapping, ellipsis, opacity and disabled text |
 | `tier2-text` | Selectable inline runs, three column widths and right-to-left text |
@@ -65,3 +66,9 @@ Names must be alphanumeric. The transport uses no redirects or proxies
 for these routes. GTK does not import browser credentials. A server
 requiring a browser session may refuse requests. The tests use an
 in-process service substitute and never connect to a Studio server.
+
+In Apple Gestures, use the grips to move items. Press Space, use the
+arrows, then Enter to drop or Escape to cancel. Clicking a grip opens
+the move actions. The original list has twelve rows. GTK mounts those
+rows together and scrolls at the edges while dragging. Pinching uses
+GTK's zoom gesture. The tests inject zoom events without a touch panel.

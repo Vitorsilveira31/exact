@@ -43,6 +43,49 @@ static void deliver_page(int slot, int start, int last) {
     n+=snprintf(data+n,sizeof data-n,"]}");
     CHECK(ex_respond(slot,ex_request_token(slot),data,n));
 }
+static int release(const char *id, int kind, double value) {
+    return ex_gesture(find(id),kind,0,value,1,0,0,0);
+}
+static void gestures(void) {
+    CHECK(ex_gesture_mask(find("swipe-card"))==6);
+    CHECK(release("swipe-card",EX_SWIPE_RIGHT,0) && text("Swipes: 1 (right)")>=0);
+    CHECK(release("swipe-card",EX_SWIPE_LEFT,0) && text("Swipes: 2 (left)")>=0);
+    CHECK(!release("swipe-row-Row B",EX_SWIPE_RIGHT,0));
+    CHECK(release("swipe-row-Row B",EX_SWIPE_LEFT,0) && find("swipe-row-Row B")<0);
+    CHECK(find("swipe-row-Row C")>=0);
+    int photo=find("photo-card");
+    CHECK(!ex_gesture(photo,EX_TRANSFORM_RELEASE,20,30,-1,0,0,0));
+    CHECK(ex_gesture(photo,EX_TRANSFORM_RELEASE,20,30,1.5,0,0,0));
+    CHECK(EQ(style(photo,"translate"),"20px 30px") && EQ(style(photo,"scale"),"1.5"));
+    CHECK(release("photo-card",EX_DOUBLE_CLICK,0) && EQ(style(photo,"scale"),"1"));
+    CHECK(release("hold-drag-card",EX_LONG_PRESS,0));
+    CHECK(release("hold-drag-card",EX_PAN_RELEASE,0) && text("Holds: 1 · Drops: 1")>=0);
+    CHECK(release("height-drawer",EX_HEIGHT_RELEASE,124) && text("Drawer: 124px")>=0);
+    press("toggle-drawer");
+    CHECK(text("Drawer: 64px")>=0);
+    CHECK(release("detent-sheet",EX_DETENT_RELEASE,-110) && text("Detent: -110px")>=0);
+    press("close-sheet");
+    CHECK(text("Detent: 0px")>=0);
+    press("tab-reorder");
+    int single=find("single-list"),todo=find("col-todo"),done=find("col-done");
+    CHECK(!release("swipe-card",EX_SWIPE_LEFT,0));
+    CHECK(EQ(ex_row_key(find("single-grip-t2")),"t2"));
+    CHECK(ex_reorder(single,"t3","t1","single-list"));
+    CHECK(text("1. Single List (t3, t1, t2, t4)")>=0);
+    CHECK(ex_reorder(single,"t1","","single-list"));
+    CHECK(text("1. Single List (t3, t2, t4, t5)")>=0);
+    CHECK(!ex_reorder(done,"t1","","single-list"));
+    CHECK(!ex_reorder(done,"bad","","col-todo"));
+    CHECK(!ex_reorder(todo,"c1","bad","col-todo"));
+    CHECK(ex_reorder(done,"c2","","col-todo"));
+    CHECK(ex_reorder(done,"c3","c2","col-todo"));
+    CHECK(text("2. Group Board (Todo: c1 | Done: c3,c2)")>=0);
+    CHECK(text("Drops: 4 · c3:col-todo->col-done@c2")>=0);
+    CHECK(ex_reorder(todo,"c2","c1","col-done"));
+    CHECK(text("2. Group Board (Todo: c2,c1 | Done: c3)")>=0);
+    press("reset-reorder");
+    CHECK(text("Drops: 0 · none")>=0);
+}
 static void answer(int slot, int status, const char *data) {
     CHECK(ex_respond_status(slot, ex_request_token(slot), status, data, (int)strlen(data)));
 }
@@ -94,7 +137,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "studio")) studio();
+    if (EQ(app, "apple-gestures")) gestures();
+    else if (EQ(app, "studio")) studio();
     else if (EQ(app, "hello")) {
         CHECK(ex_count() == 1 && text("Hello world") == 0);
     } else if (EQ(app, "forma-starter")) {

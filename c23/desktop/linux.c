@@ -739,6 +739,7 @@ static void neutral_look(GtkWidget *window) {
         ".exact button { font-weight: 500; }"
         ".exact button.record { color: @ink; font-weight: normal; padding: 0; border: none; }"
         ".exact button.record:hover { background: @tertiary; }"
+        ".exact button.grip { background:transparent; padding:0; min-height:0; min-width:0; border:none; }"
         ".exact button.icon-only { padding: 0 5px; }"
         ".exact button.toggle:checked { background: alpha(@accent,.12); color: @accent; }"
         ".exact button.bordered:hover { background: alpha(@ink,.04); }"
@@ -1368,7 +1369,7 @@ int main(int argc, char **argv) {
 #endif
                 !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
-#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST)
+#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST) || defined(EX_MODERN_HOST)
             else if (!strcmp(property(parent, "justify-content"), "space-between") && i == parent + 1)
                 gtk_box_pack_start(GTK_BOX(box), item, TRUE, TRUE, 0);
 #endif

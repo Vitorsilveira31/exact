@@ -527,6 +527,18 @@ static Expr atom(void) {
             x=word_method(x);
         } else if ((x.type & ARRAY) && take("map")) {
             x=map_join(x);
+        } else if (x.type==LIST && take("indexOf")) {
+            need("(");
+            char *value=as(expression(0),STRING);
+            need(")");
+            x=(Expr){NUMBER,format("list_index(%s,%s)",x.code,value)};
+        } else if (x.type==LIST && take("filter")) {
+            need("(");
+            char *v=name();
+            need("=>"); need(v); need("!=");
+            char *value=as(expression(0),STRING);
+            need(")");
+            x.code=format("except_value(%s,%s,%s)",list_buffer(),x.code,value);
         } else if (x.type==LIST && take("join")) {
             need("(");
             char *sep=as(expression(0),STRING);
@@ -848,6 +860,7 @@ static Type inferred_type(int level, const char *param) {
     return t;
 }
 
+static Type reorder_type;
 static void action(int level) {
     char *id = name();
     if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
@@ -861,7 +874,14 @@ static void action(int level) {
             if (a->count >= MAX_ARGS) fail("too many action parameters");
             int i = a->count++;
             a->params[i] = name();
-            a->types[i] = take(":") ? type() : inferred_type(level, a->params[i]);
+            if (take(":")) {
+                if (take("ReorderEvent")) {
+                    if (!reorder_type) reorder_type=imported_shape((Shape){.name="ReorderEvent",
+                        .fields={"from","to"},.types={STRING,STRING},.count=2});
+                    a->types[i]=reorder_type;
+                } else a->types[i]=type();
+                if (take("?")) a->types[i]|=OPTIONAL;
+            } else a->types[i]=inferred_type(level, a->params[i]);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
             bind(a->params[i], (Expr){a->types[i], arg}, false);
@@ -1202,6 +1222,7 @@ static void generate(void) {
     emit_store_bindings();
     emit_media_events();
     emit_gestures();
+    emit_releases();
     emit_tools();
     emit_component_events();
     if(fence_import) {
@@ -1253,6 +1274,8 @@ static void generate(void) {
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
         if (n.inset) printf("nodes[%d].inset=1;\n",i);
+        if (n.row_key) printf("nodes[%d].row_key=%s;\n",i,n.row_key);
+        if (n.release_mask) printf("nodes[%d].release_mask=%d;\n",i,n.release_mask);
         if (n.mask) printf("nodes[%d].mask=%d;\n",i,n.mask);
         if (n.svg) printf("nodes[%d].svg=1;\n",i);
         if (n.call && n.event==PRESS) printf("nodes[%d].pressable=1;\n",i);

@@ -255,6 +255,12 @@ INT_AS(requestToken, request_token)
 INT_AS(streamToken, stream_token)
 INT_AS(streamFrames, stream_frames)
 INT_AS(styleCount, style_count)
+INT_AS(gestureMask, gesture_mask)
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_gesture(JNIEnv *, jclass, jint i, jint kind,
+        jdouble x, jdouble y, jdouble scale, jdouble vx, jdouble vy, jdouble vs) {
+    return ex_gesture(i, kind, x, y, scale, vx, vy, vs);
+}
 
 static jbyteArray utf8(JNIEnv *env, const char *s) {
     jsize size = (jsize)strlen(s);
@@ -391,22 +397,34 @@ JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_fenceRadius(JNIEnv *, jclass
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceAck(JNIEnv *, jclass, jint token, jint ok) {
     return ex_fence_ack(token, ok);
 }
-static int region_name(JNIEnv *env, jbyteArray bytes, char out[128]) {
+static int short_name(JNIEnv *env, jbyteArray bytes, char out[128]) {
     int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
     if (n <= 0 || n >= 128) return 0;
     (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)out);
     out[n] = 0;
     return !memchr(out, 0, n);
 }
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_rowKey(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_row_key(i));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_reorder(JNIEnv *env, jclass, jint target,
+        jbyteArray item, jbyteArray before, jbyteArray from) {
+    char key[128], next[128] = {0}, src[128];
+    return short_name(env, item, key) && short_name(env, from, src)
+        && before && (!(*env)->GetArrayLength(env, before) || short_name(env, before, next))
+        && ex_reorder(target, key, next, src);
+}
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceRestore(JNIEnv *env, jclass, jbyteArray bytes,
                                                             jdouble lat, jdouble lon, jdouble radius) {
     char name[128];
-    return region_name(env, bytes, name) && ex_fence_restore(name, lat, lon, radius);
+    return short_name(env, bytes, name) && ex_fence_restore(name, lat, lon, radius);
 }
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceEvent(JNIEnv *env, jclass, jbyteArray bytes,
                                                           jint inside, jdouble ms) {
     char name[128];
-    return region_name(env, bytes, name) && ex_fence_event(name, inside, ms);
+    return short_name(env, bytes, name) && ex_fence_event(name, inside, ms);
 }
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_notificationTitle(JNIEnv *env, jclass) {
     return utf8(env, ex_notification_title());
