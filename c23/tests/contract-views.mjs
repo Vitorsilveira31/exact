@@ -221,6 +221,21 @@ try {
     assert.equal(await get('label').textContent(),'big 30');
   });
   await check('segments',viewportSegments);
+  await check('caltrain-home/hover',async get=>{
+    const state=()=>Promise.all(['count','hot','outer'].map(id=>get(id).textContent()));
+    assert.deepEqual(await state(),['0','','false']);
+    await get('first').hover();
+    assert.deepEqual(await state(),['1','first','false']);
+    await get('second').hover();
+    assert.deepEqual(await state(),['3','second','true']);
+    await get('panel').hover();
+    assert.deepEqual(await state(),['4','','true']);
+    await get('remove').click();
+    assert.equal(await get('second').isVisible(),false);
+    assert.deepEqual(await state(),['4','','false']);
+    await get('first').hover();
+    assert.deepEqual(await state(),['5','first','false']);
+  },'web/tests');
   await check('root-styles',async get=>{
     const style=(key,prop)=>get(key).evaluate((el,p)=>getComputedStyle(el)[p],prop);
     const colors=['rgb(255, 0, 0)','rgb(0, 0, 255)','rgb(0, 128, 0)'];

@@ -1120,7 +1120,7 @@ static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, HOVER_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -1150,6 +1150,10 @@ static char *action_invocation(int event, bool direct) {
             if (event==FOCUS_INPUT) focus_events=true;
             ++n;
         }
+    } else if (event==HOVER_INPUT) {
+        if (n==a->count || a->types[n]!=BOOL) fail("expected hover(bool)");
+        args=format("%s%sequal(data,\"true\")",args,n?",":"");
+        ++n;
     } else if (event != PRESS) {
         if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);

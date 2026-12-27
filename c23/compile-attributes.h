@@ -575,9 +575,8 @@ static void attrs(Node *n) {
         }
         if(eq(k,"hover")){
             need("=");
-            Action *a=find_action(name());
-            if(!a || a->count!=1 || a->types[0]!=BOOL || n->custom[6]) fail("expected hover(bool)");
-            n->custom[6]=format("act%td(equal(data,\"true\"));",a-actions);
+            if(n->custom[6]) fail("duplicate hover listener");
+            n->custom[6]=handler(HOVER_INPUT);
             n->mask|=EX_HOVER;
             continue;
         }
