@@ -208,6 +208,7 @@ static void init_services(void) {
     }
 }
 static char *row_maps[256];
+static bool row_matches[256];
 static int row_map_count;
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
@@ -219,10 +220,20 @@ static Expr map_join(Expr list) {
     need("=>");
     int before = bound;
     bind(key, (Expr){(Type)(list.type & ~ARRAY), "row"}, false);
-    char *value = as(expression(0), STRING);
+    Expr mapped=expression(0);
     bound = before;
     need(")");
     need(".");
+    if (mapped.type==BOOL && take("includes")) {
+        need("(");
+        char *want=as(expression(0),BOOL);
+        need(")");
+        int i=row_map_count++;
+        row_matches[i]=true;
+        row_maps[i]=mapped.code;
+        return (Expr){BOOL,format("map_contains%d(%s,%s)",i,list.code,want)};
+    }
+    char *value=as(mapped,STRING);
     need("join");
     need("(");
     char *sep = as(expression(0), STRING);
@@ -233,6 +244,12 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
+        if (row_matches[i]) {
+            printf("static int map_contains%d(const Json *list,int want){"
+                   "for (const Json *row=list?list->first:NULL;row;row=row->next){"
+                   "if (!!(%s)==!!want) return 1;}return 0;}\n",i,row_maps[i]);
+            continue;
+        }
         printf("static const char *map_join%d(const Json *list,const char *sep){static char "
                "out[JSON_BYTES*2];\n",
                i);

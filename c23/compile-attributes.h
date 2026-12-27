@@ -1,7 +1,7 @@
 // Parse styles, control bindings, module props and event handlers.
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",

@@ -1,0 +1,124 @@
+// HTML-like content in a Contract still uses native GTK widgets. The head
+// supplies window metadata and a fragment names a widget in the scroll view.
+typedef struct {
+    guint scroll;
+    char *location;
+} DocumentState;
+
+static void free_document(gpointer data) {
+    DocumentState *doc = data;
+    if (doc->scroll) g_source_remove(doc->scroll);
+    g_free(doc->location);
+    g_free(doc);
+}
+
+static gboolean document_scroll(gpointer data) {
+    DocumentState *doc = data;
+    doc->scroll = 0;
+    GtkWidget *root = widgets[0];
+    GtkWidget *frame = gtk_widget_get_ancestor(root, GTK_TYPE_SCROLLED_WINDOW);
+    if (!frame || gtk_widget_in_destruction(root)) return G_SOURCE_REMOVE;
+    GtkAdjustment *y = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(frame));
+    gtk_container_check_resize(GTK_CONTAINER(gtk_widget_get_toplevel(root)));
+    int left = 0, top = 0;
+    const char *fragment = strchr(doc->location, '#');
+    if (fragment && fragment[1]) {
+        char *id = g_uri_unescape_string(fragment + 1, NULL);
+        for (int i = 0; id && i < ex_count(); ++i) {
+            if (!widgets[i] || !ex_visible(i) || strcmp(ex_dom_id(i), id)) continue;
+            gtk_widget_translate_coordinates(widgets[i], root, 0, 0, &left, &top);
+            break;
+        }
+        g_free(id);
+    }
+    gtk_adjustment_set_value(y, MAX(0, top));
+    return G_SOURCE_REMOVE;
+}
+
+static void update_head(int i) {
+    GtkWidget *root = widgets[0];
+    GtkWidget *window = gtk_widget_get_toplevel(root);
+    if (!GTK_IS_WINDOW(window)) return;
+    if (*property(i, "title")) gtk_window_set_title(GTK_WINDOW(window), property(i, "title"));
+    atk_object_set_description(gtk_widget_get_accessible(window), property(i, "description"));
+    DocumentState *doc = g_object_get_data(G_OBJECT(root), "document-state");
+    if (!doc || !g_strcmp0(doc->location, ex_location())) return;
+    g_free(doc->location);
+    doc->location = g_strdup(ex_location());
+    if (!doc->scroll) doc->scroll = g_timeout_add(1, document_scroll, doc);
+}
+
+static void configure_document(GtkWidget *w, int i) {
+    const char *tag = ex_tag(i);
+    int parent = ex_parent(i);
+    if (parent < 0 || !widgets[0]) return;
+    bool nav = !strcmp(tag, "nav");
+    bool document = g_object_get_data(G_OBJECT(widgets[0]), "document-state") != NULL;
+    if (!document && nav && !strcmp(ex_tag(parent), "header")) {
+        GtkWidget *root = widgets[0];
+        g_object_set_data_full(G_OBJECT(root), "document-state", g_new0(DocumentState, 1), free_document);
+        gtk_window_set_default_size(GTK_WINDOW(gtk_widget_get_toplevel(root)), 1020, 760);
+        if (GTK_IS_BOX(root)) {
+            gtk_container_set_border_width(GTK_CONTAINER(root), 16);
+            gtk_box_set_spacing(GTK_BOX(root), 12);
+        }
+        document = true;
+    }
+    if (!document) return;
+    AtkObject *a = gtk_widget_get_accessible(w);
+    if (GTK_IS_BOX(w)) {
+        if (nav || !strcmp(tag, "tr")) {
+            gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
+            gtk_box_set_spacing(GTK_BOX(w), 10);
+            if (nav) atk_object_set_role(a, ATK_ROLE_LANDMARK);
+            else {
+                gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
+                atk_object_set_role(a, ATK_ROLE_TABLE_ROW);
+            }
+        } else if (!strcmp(tag, "table")) atk_object_set_role(a, ATK_ROLE_TABLE);
+        else if (!strcmp(tag, "th")) atk_object_set_role(a, ATK_ROLE_TABLE_COLUMN_HEADER);
+        else if (!strcmp(tag, "td")) atk_object_set_role(a, ATK_ROLE_TABLE_CELL);
+        else if (!strcmp(tag, "article")) atk_object_set_role(a, ATK_ROLE_ARTICLE);
+        if (!nav && !ex_gap(i)) gtk_box_set_spacing(GTK_BOX(w), 10);
+    }
+    if (GTK_IS_LABEL(w) && ex_kind(parent) != EX_BUTTON) {
+        gtk_label_set_selectable(GTK_LABEL(w), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+    }
+    if (GTK_IS_BUTTON(w) || GTK_IS_ENTRY(w) || GTK_IS_LINK_BUTTON(w))
+        gtk_widget_set_halign(w, GTK_ALIGN_START);
+}
+
+static void document_code(GtkLabel *label, const char *text, PangoAttrList *attrs) {
+    if (!g_str_has_prefix(text, "```\n") || !g_str_has_suffix(text, "\n```") || strlen(text) < 8) return;
+    char *code = g_strndup(text + 4, strlen(text) - 8);
+    gtk_label_set_text(label, code);
+    g_free(code);
+    pango_attr_list_insert(attrs, pango_attr_family_new("monospace"));
+}
+
+static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
+    int i = GPOINTER_TO_INT(data), size = ex_asset_size(i);
+    if (!ex_visible(i) || size <= 0 || !ex_asset_data(i)) return FALSE;
+    GdkPixbuf *picture = g_object_get_data(G_OBJECT(w), "document-image");
+    if (!picture) {
+        GInputStream *bytes = g_memory_input_stream_new_from_data(ex_asset_data(i), size, NULL);
+        picture = gdk_pixbuf_new_from_stream(bytes, NULL, NULL);
+        g_object_unref(bytes);
+        if (!picture) return FALSE;
+        g_object_set_data_full(G_OBJECT(w), "document-image", picture, g_object_unref);
+    }
+    cairo_scale(cr, (double)ex_width(i) / gdk_pixbuf_get_width(picture),
+                    (double)ex_height(i) / gdk_pixbuf_get_height(picture));
+    gdk_cairo_set_source_pixbuf(cr, picture, 0, 0);
+    cairo_paint(cr);
+    return TRUE;
+}
+
+#ifdef EX_GTK_TEST
+int gtk_test_visit(const char *path) {
+    if (!ex_go(path)) return 0;
+    refresh();
+    return 1;
+}
+#endif

@@ -28,7 +28,7 @@ static void route_block(int level, int parent) {
         } else
             r->tab = parent < 0 ? 0 : routes[parent].tab;
         r->parent = parent;
-        if (eq(r->name, "notfound") && end()) {
+        if (eq(r->name, "notfound")) {
             if (tab || index == 0) fail("invalid notfound route");
             r->pattern = "\"\"";
         } else {
@@ -42,10 +42,10 @@ static void route_block(int level, int parent) {
                     r->detents = string();
                 }
             }
-            if (take("render")) {
-                need("=");
-                need("build");
-            }
+        }
+        if (take("render")) {
+            need("=");
+            if (!take("request")) need("build");
         }
         next();
         if (indent > level) route_block(indent, index);
@@ -99,6 +99,13 @@ static char *nav_statement(void){
     char *at=p;
     char *op=name();
     p=at;
+    Binding *local_nav=lookup(op);
+    if (local_nav && local_nav->value.type==STACK && !strncmp(local_nav->value.code,"(&preview",9)) {
+        int slot=atoi(local_nav->value.code+9);
+        need(op);
+        return format("pending.nav=preview%d_nav;for(int j=0;j<%d;++j) pending.tabs[j]=preview%d[j];",
+                      slot,tab_count,slot);
+    }
     if(eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
         return nav_operation();
     char *cond=as(expression(-1),BOOL);
@@ -125,7 +132,13 @@ static Expr route_call(char *id) {
         need(")");
         return (Expr){STRING, format("(%s)->fragment", v)};
     }
-    need(router);
+    if (eq(id,"top") && !take(router)) {
+        Binding *target=lookup(name());
+        if (!target || target->value.type!=STACK) fail("expected navigation value");
+        need(")");
+        return (Expr){ENTRY,format("nav_top(%s)",target->value.code)};
+    }
+    if (!eq(id,"top")) need(router);
     need(")");
     if (eq(id, "top")) return (Expr){ENTRY, format("nav_top(%s)", active_stack)};
     if (eq(id, "stack")) return (Expr){STACK, active_stack};

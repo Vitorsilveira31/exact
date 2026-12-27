@@ -104,8 +104,8 @@ static const char *module_title(void) {
 }
 
 static const char *module_label(GtkWidget *w, int i, const char *name) {
-    (void)w;
-    (void)i;
+    if (!strcmp(ex_tag(i), "image") && *property(i, "alt")) return property(i, "alt");
+    if (GTK_IS_LINK_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w))) return gtk_button_get_label(GTK_BUTTON(w));
 #ifdef EX_VIEWER_HOST
     if (w == viewer.area) return property(i, "description");
 #endif

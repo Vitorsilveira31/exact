@@ -17,11 +17,12 @@ import { tryReports, mockReports } from './test-sentry.mjs';
 import { tryCheck, tryReading } from './test-panes.mjs';
 import { tryViewer, mockVideo } from './test-viewer.mjs';
 import { tryTerminal } from './test-terminal.mjs';
+import { tryFixture } from './test-fixture.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
-  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal'];
+  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal','web-fixture'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -81,7 +82,17 @@ async function exercise(sample, directory, width, scheme, variant) {
       if (url.pathname === '/mock/fail') return route.fulfill({status:404,body:''});
       return route.fulfill({path:resolve('../apps/apple-images/assets/sample.png')});
     }
-    const file = resolve(directory, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    let path=url.pathname==='/' ? '/index.html' : url.pathname;
+    if (sample==='web-fixture' && route.request().isNavigationRequest()) {
+      // C emits a single document, the optional reference emits a route manifest.
+      path='/index.html';
+      if (variant==='reference') {
+        const routes=JSON.parse(readFileSync(resolve(directory,'routes.json'),'utf8'));
+        const entry=routes.find(r=>r.url===url.pathname+url.search || r.pattern===url.pathname);
+        path='/'+(entry?.document || '404.html');
+      }
+    }
+    const file = resolve(directory, '.' + path);
     if (!file.startsWith(resolve(directory)+sep) || !existsSync(file)) return route.abort();
     return route.fulfill({ path: file });
   });
@@ -109,6 +120,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (sample === 'form-check' || sample === 'reading-room')
       await page.frameLocator('#reference iframe').locator('h1').waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
+    if (sample==='web-fixture') await id('hero-image').evaluate(el=>el.decode());
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
       await page.getByText('Remote image: error').waitFor();
@@ -147,6 +159,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryViewer(page,capture);
     } else if (sample === 'surface-terminal') {
       await tryTerminal(page,id,capture);
+    } else if (sample === 'web-fixture') {
+      await tryFixture(page,id,capture,variant);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

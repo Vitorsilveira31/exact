@@ -1,5 +1,7 @@
 // Contract 3 additions to the Linux host. Keep optional typography,
 // sticky section headers and local notifications out of smaller hosts.
+#include "gtk-document.h"
+
 static bool modern_cover(int i) {
     return ex_absolute(i) && *property(i, "z-index") && ex_inset(i);
 }
@@ -82,11 +84,15 @@ static void modern_label(GtkWidget *w, int i) {
         }
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
+    } else if (!strcmp(property(i, "markup"), "markdown")) {
+        document_code(label, ex_text(i), attrs);
     } else if (!strcmp(property(i, "white-space"), "normal")) {
         char *text = normal_whitespace(ex_text(i));
         gtk_label_set_text(label, text);
         g_free(text);
     }
+    if (ex_parent(i) >= 0 && !strcmp(ex_tag(ex_parent(i)), "th"))
+        pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
     gtk_label_set_attributes(label, attrs);
     pango_attr_list_unref(attrs);
     int clamp = pixels(property(i, "line-clamp"));
@@ -333,17 +339,18 @@ static bool modern_detent(GtkWidget *body, GdkRectangle *rect) {
 }
 
 static bool modern_visible(int i) {
+    if (!strcmp(ex_tag(i), "head")) return false;
     if (!strcmp(ex_tag(i), "header") && !strcmp(property(ex_parent(i), "navigationBar"), "none")) return false;
     return ex_visible(i);
 }
 
 static gboolean local_link(GtkLinkButton *button, gpointer data) {
     const char *href = gtk_link_button_get_uri(button);
-    if (*href == '/' && href[1] != '/' && ex_press(GPOINTER_TO_INT(data))) refresh();
 #ifndef EX_GTK_TEST
     // The navigation sample's explicit external link uses GTK's URL handler.
     if (!strcmp(href, "https://example.com")) return FALSE;
 #endif
+    if (*href == '/' && href[1] != '/' && ex_press(GPOINTER_TO_INT(data))) refresh();
     return TRUE;
 }
 
@@ -763,6 +770,7 @@ static GtkWidget *modern_widget(int i) {
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : 20, ex_height(i) ? ex_height(i) : 20);
         atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
         if (*ex_icon(i)) g_signal_connect(w, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
+        else if (ex_asset_size(i) > 0) g_signal_connect(w, "draw", G_CALLBACK(draw_asset), GINT_TO_POINTER(i));
 #ifdef EX_HTTP_HOST
         else g_signal_connect(w, "draw", G_CALLBACK(draw_photo), GINT_TO_POINTER(i));
 #endif
@@ -804,6 +812,7 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 }
 
 static void modern_configure(GtkWidget *w, int i) {
+    configure_document(w, i);
 #ifdef EX_TERMINAL_HOST
     if (GTK_IS_LABEL(w) && !strcmp(property(i, "flex-grow"), "1")) {
         gtk_widget_set_hexpand(w, TRUE);
@@ -865,16 +874,21 @@ static void modern_update(GtkWidget *w, int i) {
     if (!strcmp(ex_tag(i), "badge-preview")) gtk_widget_queue_draw(w);
 #endif
 #ifdef EX_HTTP_HOST
-    if (!strcmp(ex_tag(i), "image") && !*ex_icon(i)) modern_photo(w, i);
+    if (!strcmp(ex_tag(i), "image") && !*ex_icon(i) && !ex_asset_size(i)) modern_photo(w, i);
 #endif
     if (!ex_visible(i)) {
         if (*property(i, "detents")) g_object_set_data(G_OBJECT(w), "expanded", NULL);
         return;
     }
+    if (!strcmp(ex_tag(i), "head")) update_head(i);
     GtkWidget *back = g_object_get_data(G_OBJECT(w), "return");
     if (back) gtk_widget_set_visible(back, ex_can_back() && (ex_modal() < 0 || ex_parent(i) == ex_modal()));
     if (GTK_IS_LINK_BUTTON(w)) {
-        if (inline_container(i)) gtk_button_set_label(GTK_BUTTON(w), ex_text(i + 1));
+        if (inline_container(i)) {
+            char *text = button_name(i);
+            if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)), text)) gtk_button_set_label(GTK_BUTTON(w), text);
+            g_free(text);
+        }
         gtk_link_button_set_uri(GTK_LINK_BUTTON(w), property(i, "href"));
     }
     if (GTK_IS_IMAGE(w) && !strcmp(ex_tag(i), "svg")) modern_vector(w, i);

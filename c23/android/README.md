@@ -132,6 +132,14 @@ pane reports the capacity limit until a slot becomes free. Measure draws
 the 200 by 60 grid on animation frames. Timing reflects this Android
 renderer. The sample never starts a shell.
 
+Web Fixture presents the article as a scrollable Android document. Local
+links update the same navigation stack as the Contract. A fragment scrolls
+to the matching section and a local path such as `/products?category=storage`
+can be passed as an explicit launch intent's data. The Activity takes its
+title from the active page metadata. The two bundled SVG drawings use
+Android paths, solid fills and strokes. The lazy illustration is parsed
+when first drawn. The feed and the address check stay local.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

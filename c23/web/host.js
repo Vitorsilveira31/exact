@@ -24,6 +24,7 @@ const report = SENTRY && (await import('./sentry.js')).sentry(ex,read,write,refr
 const panes = PANES && (await import('./panes.js')).panes(ex,read,write,refresh);
 const viewer = VIEWER && (await import('./viewer.js')).attachVideo;
 const terminal = TERMINAL && (await import('./terminal.js')).attachTerminal;
+const content = METADATA && (await import('./fixture.js')).content(ex,read);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -45,6 +46,7 @@ function icon(name) {
 
 for (let i = 0; i < ex.ex_count(); ++i) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i));
+  if (METADATA && tag==='head') continue;
   const { name, attrs, stops } = describe(ex, read, i);
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
@@ -100,7 +102,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   if (end) i = end-1;
 }
 
-function updateImage(i, item) {
+function updateImage(i, item, attrs) {
   const source = ex.ex_visible(i) && read(ex.ex_text(i));
   if (source === item.source) return;
   if (item.url) URL.revokeObjectURL(item.url);
@@ -117,10 +119,16 @@ function updateImage(i, item) {
   img.onload = () => done(16384,'');
   img.onerror = () => done(32768,'error');
   img.referrerPolicy = 'no-referrer';
+  img.decoding = 'async';
+  img.loading = attrs.loading || 'eager';
+  if (attrs.fetchpriority) img.fetchPriority = attrs.fetchpriority;
+  if (ex.ex_width(i)) img.width = ex.ex_width(i);
+  if (ex.ex_height(i)) img.height = ex.ex_height(i);
   const size = ex.ex_asset_size(i);
   if (size) {
     const data = new Uint8Array(ex.memory.buffer, ex.ex_asset_data(i), size);
-    item.url = URL.createObjectURL(new Blob([data],{type:'image/png'}));
+    const type = source.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+    item.url = URL.createObjectURL(new Blob([data],{type}));
     img.src = item.url;
   } else if (/^https:\/\//i.test(source) || /^http:\/\/127\.0\.0\.1:1\//.test(source)) {
     img.src = source;
@@ -131,10 +139,10 @@ function refresh() {
   for (let i=0; i<items.length; ++i) {
     const item = items[i];
     if (!item) continue;
-    if (PHOTOS && item.el.localName === 'img') updateImage(i, item);
-    const { el, glyph, old } = item;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
+    if (PHOTOS && name==='img') updateImage(i,item,attrs);
+    const { el, glyph, old } = item;
     if (GESTURES) motion.row(el, i);
     if (!ex.ex_visible(i) && name !== 'dialog') {
       style.display = 'none';
@@ -151,7 +159,10 @@ function refresh() {
     else if (name === 'input' || name==='select') {
       const value = read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
-    } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
+    } else if (!glyph && (text || old?.text) && text !== old?.text) {
+      if (METADATA && node.markup==='markdown') content.markdown(el,text);
+      else el.textContent = text;
+    }
     item.old = node;
     if (STOCK) stock.render(el,i,attrs);
     if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
@@ -170,6 +181,7 @@ function refresh() {
     }
   }
   if (ROUTED) routes.update();
+  if (METADATA) content.update();
   if (SOURCE) updateRequests();
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();

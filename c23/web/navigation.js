@@ -8,13 +8,17 @@ export function navigation(ex, items, read, write, refresh) {
     if (ex.ex_back()) refresh();
   }
   if (online) {
-    if (location.pathname !== '/' && !location.pathname.endsWith('/index.html'))
-      ex.ex_go(write(location.pathname));
+    const path = (location.pathname.endsWith('/index.html') ? '/' : location.pathname)
+      + location.search + location.hash;
+    if (path !== '/') {
+      const ptr = write(path);
+      if (ptr) ex.ex_go(ptr);
+    }
     current = { path:route() };
     history.replaceState(current,'');
     addEventListener('popstate', ({ state }) => {
       if (!state?.path) return;
-      if (current.previous === state.path && route() !== state.path) {
+      if (current.previous === state.path && route().split('#')[0] !== state.path.split('#')[0]) {
         ex.ex_back();
         if (ex.ex_dialog()>=0) {
           // A dirty form intercepted Back. Restore the current URL without

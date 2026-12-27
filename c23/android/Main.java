@@ -77,6 +77,8 @@ public final class Main extends Activity {
     Panes panes;
     private Viewer viewer;
     private Terminal terminal;
+    private Fixture fixture;
+    private boolean[] metadata;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -170,6 +172,9 @@ public final class Main extends Activity {
         LinearLayout[] flow = new LinearLayout[views.length];
         Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++) {
+            if (modern && fixture == null && "article".equals(decode(Native.tag(i)))
+                    && !decode(Native.navKey(0)).isEmpty())
+                fixture = new Fixture(this, page, views, forma);
             if (modern && panes == null && "reference-page".equals(decode(Native.tag(i))))
                 panes = new Panes(this, forma, this::refresh);
             if (modern && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
@@ -191,6 +196,11 @@ public final class Main extends Activity {
         int templateEnd = 0;
         for (int i = 0; i < views.length; i++) {
             if (i < templateEnd) continue;
+            if (modern && "head".equals(decode(Native.tag(i)))) {
+                if (metadata == null) metadata = new boolean[views.length];
+                metadata[i] = true;
+                continue;
+            }
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
@@ -239,6 +249,7 @@ public final class Main extends Activity {
             views[i] = view;
             type.attach(i, view, forma);
             surfaces.attach(i, view);
+            if (fixture != null) fixture.prepare(i, view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -285,6 +296,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (fixture != null && "tr".equals(decode(Native.tag(parent)))) grow = 1;
                 if (terminal != null && forma.has(i, "flex-grow")) grow = Forma.number(forma.prop(i, "flex-grow"));
                 if (panes != null && row && forma.prop(i, "width").endsWith("%")) {
                     String percent = forma.prop(i, "width");
@@ -314,6 +326,7 @@ public final class Main extends Activity {
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
+                if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
                 if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
@@ -549,6 +562,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (fixture != null) {
+            View element = fixture.create(i);
+            if (element != null) return element;
+        }
         if (terminal != null) {
             View area = terminal.create(i);
             if (area != null) return area;
@@ -737,8 +754,10 @@ public final class Main extends Activity {
         syncBack(canBack);
         boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
         boolean[] hasChild = new boolean[views.length];
+        String title = null;
         if (shared != null) shared.begin();
         for (int i = 0; i < views.length; i++) {
+            if (metadata != null && metadata[i] && Native.visible(i) != 0) title = forma.prop(i, "title");
             View view = views[i];
             if (view == null) continue;
             boolean shown = Native.visible(i) != 0 && (shared == null || shared.shown(i));
@@ -791,6 +810,7 @@ public final class Main extends Activity {
             if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
             if (gestures == null || !forma.has(i, "gesture")) type.update(i, view, forma);
             String label = decode(Native.label(i));
+            if (view instanceof Fixture.Picture) label = forma.prop(i, "alt");
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Frame) ((Frame)view).update(i, forma);
             if (view instanceof Viewer) ((Viewer)view).update(forma);
@@ -809,6 +829,7 @@ public final class Main extends Activity {
             if (view instanceof TextView && !(view instanceof Surfaces.Paragraph)) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));
+                if (fixture != null) value = fixture.content(i, value);
                 if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
@@ -823,9 +844,11 @@ public final class Main extends Activity {
                 if (text instanceof Material.IconButton) ((Material.IconButton) text).update(Native.pressed(i));
             }
         }
+        if (title != null && !TextUtils.equals(title, getTitle())) setTitle(title);
         refreshing = false;
         orientation.sync(views);
         if (navigation != null) navigation.sync();
+        if (fixture != null) fixture.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
         int target = Native.takeFocusTarget();

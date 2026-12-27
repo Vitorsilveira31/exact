@@ -87,7 +87,7 @@ public final class Widgets {
                 || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
                 || contract.equals("frame") || contract.equals("navigation-forms") || contract.equals("sentry")
                 || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")
-                || contract.equals("surface-terminal")) {
+                || contract.equals("surface-terminal") || contract.equals("web-fixture")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -159,6 +159,9 @@ public final class Widgets {
                     break;
                 case "surface-terminal":
                     TerminalFixture.exercise(root);
+                    break;
+                case "web-fixture":
+                    WebFixture.exercise(activity.get(), root);
                     break;
                 case "live-video":
                     viewer.exercise(root, requests);

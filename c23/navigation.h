@@ -359,3 +359,19 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
         if (stack->entries[i].id==id) return true;
     return false;
 }
+
+[[maybe_unused]] static const char *nav_search(char *out, const Visit *entry, const char *key) {
+    const char *s=entry->url;
+    while (*s && *s!='?') ++s;
+    while (*s) {
+        const char *start=++s;
+        while (*s && *s!='&' && *s!='=') ++s;
+        char name[CAP]={0};
+        nav_decode(name,start,(int)(s-start),true);
+        if (*s=='=') ++s;
+        start=s;
+        while (*s && *s!='&') ++s;
+        if (equal(name,key)) return nav_decode(out,start,(int)(s-start),true);
+    }
+    return "";
+}

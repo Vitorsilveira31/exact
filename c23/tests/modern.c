@@ -54,6 +54,45 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void fixture(void) {
+    CHECK(find("marketing-page")>=0 && ex_asset_size(find("hero-image"))>0);
+    press("nav-counter");
+    press("counter-increment");
+    CHECK(EQ(ex_text(find("counter-value")),"1"));
+    press("nav-products");
+    press("filter-storage");
+    CHECK(EQ(ex_location(),"/products?category=storage"));
+    CHECK(find("product-fold-box")>=0 && find("product-paper-lamp")<0);
+    press("product-fold-box");
+    CHECK(EQ(ex_location(),"/products/fold-box?category=storage"));
+    CHECK(find("product-detail")>=0 && find("product-missing")<0);
+    press("cart-add");
+    CHECK(EQ(ex_text(find("cart-badge")),"Cart: 1"));
+    press("product-return");
+    CHECK(EQ(ex_location(),"/products?category=storage"));
+    press("filter-light");
+    CHECK(find("product-fold-box")<0 && find("product-paper-lamp")>=0);
+    CHECK(ex_go("/products/not-here") && find("product-missing")>=0);
+    press("nav-docs");
+    press("article-images-link");
+    CHECK(EQ(ex_location(),"/docs#images") && find("article-table")>=0);
+    press("nav-form");
+    CHECK(ex_input(find("reply-address"),"example"));
+    press("form-submit");
+    CHECK(find("form-error")>=0);
+    CHECK(ex_input(find("reply-address"),"a@example.net") && ex_submit(find("reply-address")));
+    CHECK(find("form-success")>=0);
+    press("nav-live");
+    CHECK(EQ(ex_text(find("live-count")),"0 updates"));
+    CHECK(ex_timer_delay(0)==1000);
+    press("live-mark");
+    for(int j=0;j<5;++j) CHECK(ex_timer_fire(0));
+    CHECK(ex_timer_delay(0)<0 && text("Shelf cleared")>=0 && text("Marked")>=0);
+    press("nav-home");
+    press("nav-live");
+    CHECK(EQ(ex_text(find("live-count")),"0 updates") && text("Unmarked")>=0);
+    CHECK(ex_go("/missing-page") && find("notfound-page")>=0);
+}
 static void terminal(void) {
     int i=find("terminal-1");
     CHECK(i>0 && EQ(style(i,"name"),"shell 1") && EQ(style(i,"work"),"lines"));
@@ -488,7 +527,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "surface-terminal")) terminal();
+    if (EQ(app, "web-fixture")) fixture();
+    else if (EQ(app, "surface-terminal")) terminal();
     else if (EQ(app, "live-video")) viewer();
     else if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));
     else if (EQ(app, "sentry")) sentry();

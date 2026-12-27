@@ -326,6 +326,13 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"searchParam")) {
+        char *entry=as(expression(0),ENTRY);
+        need(",");
+        char *key=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
+    }
     if (eq(id,"parseNumber")) {
         char *arg = as(expression(0), STRING);
         need(")");

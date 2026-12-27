@@ -108,6 +108,18 @@ static void body(int parent) {
         } else if (take("let")) {
             char *id = name();
             need("=");
+            if (router && take("go")) {
+                need("("); need(router); need(",");
+                char *url=as(expression(0),STRING);
+                need(")");
+                int slot=local++;
+                emit(format("Navigation preview%d_nav=model.nav;NavStack preview%d[%d];"
+                            "for(int j=0;j<%d;++j) preview%d[j]=model.tabs[j];"
+                            "nav_apply(route_table,&preview%d_nav,preview%d,NAV_GO,%s);",
+                            slot,slot,tab_count,tab_count,slot,slot,slot,url));
+                bind(id,(Expr){STACK,format("(&preview%d[preview%d_nav.selected])",slot,slot)},false);
+                next(); continue;
+            }
             Expr e = expression(0);
             if (e.type == VISIT_IDS) {
                 bind(id, e, false);

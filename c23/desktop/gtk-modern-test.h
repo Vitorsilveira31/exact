@@ -502,6 +502,7 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#include "gtk-document-test.h"
 #ifdef EX_TERMINAL_HOST
 #include "gtk-terminal-test.h"
 #endif
@@ -564,6 +565,7 @@ static void check_modern(const char *fixture) {
 #ifdef EX_TERMINAL_HOST
     else if (!strcmp(fixture, "surface-terminal")) check_terminals();
 #endif
+    else if (!strcmp(fixture, "web-fixture")) check_document();
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();
     else if (!strcmp(fixture, "apple-appearance")) check_appearance();

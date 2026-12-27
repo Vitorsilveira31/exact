@@ -584,9 +584,30 @@ static void view(int parent, int level, char *visible) {
         }
         char *tag = name();
         if (eq(tag,"head")) {
+            if (count==MAX_NODES || parent<0) fail("expected nested page metadata");
+            Node *meta=&nodes[count++];
+            meta->tag=tag;
+            meta->kind=EX_COLUMN;
+            meta->parent=parent;
+            meta->visible=visible;
             need("title"); need("=");
-            string();
+            meta->styles[0].key="title";
+            meta->styles[0].value=string();
+            meta->style_count=1;
+            if (take("status")) {
+                need("=");
+                int j=meta->style_count++;
+                meta->styles[j].key="status";
+                meta->styles[j].value=format("\"%d\"",integer());
+            }
             next();
+            if (indent>level && take("description")) {
+                need("=");
+                int j=meta->style_count++;
+                meta->styles[j].key="description";
+                meta->styles[j].value=string();
+                next();
+            }
             continue;
         }
         if (eq(tag, "children")) {
@@ -643,7 +664,9 @@ static void view(int parent, int level, char *visible) {
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if (eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
+        } else if (eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
+                   eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
+                   eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
@@ -728,7 +751,8 @@ static void view(int parent, int level, char *visible) {
             for (int k=0;k<n->style_count;++k) {
                 if (!eq(n->styles[k].key,"href")) continue;
                 char *url=n->styles[k].value;
-                if (strncmp(url,"\"\\057",5) || !strncmp(url+5,"\\057",4)) continue;
+                if (strncmp(url,"nav_path(",9) && strncmp(url,"join(",5) &&
+                    (strncmp(url,"\"\\057",5) || !strncmp(url+5,"\\057",4))) continue;
                 n->event=PRESS;
                 n->call=format("return dispatch(-2,%s);",url);
             }

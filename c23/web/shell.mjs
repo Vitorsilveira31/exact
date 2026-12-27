@@ -33,6 +33,7 @@ const viewer = indices.some(i => tag(i)==='live-video');
 const capture = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('captureScreens');
 const sentry = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('startReporting');
 const dialogs = indices.some(i => tag(i) === 'dialog');
+const metadata = indices.some(i => tag(i) === 'head');
 const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
 const symbols = {};
@@ -54,6 +55,8 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
 const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
+if (metadata) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}'
+  + ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))
   css += '@layer{[data-exact-layout=b]{box-sizing:content-box}button[data-exact-layout=b]:disabled{opacity:.45}}';
 if (indices.some(i => ex.ex_kind(i) === 4))
@@ -96,7 +99,7 @@ if (dynamic) {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, TERMINAL: terminal, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',

@@ -80,7 +80,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -98,12 +98,17 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma sentry form-check reading-room live-video surface-terminal; do
+            navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
 test "$errors" = 0
 ```
+
+The Surface Terminal and Web Fixture checks draw the sample log and
+the two bundled SVGs with Android's native graphics library. The suite
+also checks four-pane capacity, zoom, scroll, the measurement grid,
+query and fragment navigation, local validation and all five feed updates.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

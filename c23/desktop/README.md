@@ -62,6 +62,7 @@ The checks cover the following interactions.
 | `reading-room` | Embedded CSS and links, tabs and history, search, zoom, visibility, snapshot and docking |
 | `live-video` | Chunked MJPEG, letterboxing, pointer events, pause, timeout and reconnect |
 | `surface-terminal` | Generated log, drag, pinch, follow latest, pane limit and measurement grid |
+| `web-fixture` | Original SVGs, guide fragments, product filters, cart, local form and timed packing feed |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -201,3 +202,12 @@ the log, Lines resumes it and Newest follows incoming lines. Drag or use
 the wheel to read older entries. Pinch or hold Control while scrolling
 to zoom. Measure draws the 200 by 60 grid on GTK display frames for a
 minute, then shows frame count, missed updates and longest gap.
+
+## Web Fixture
+
+GTK opens Foldroom at its home route. The original SVGs are bundled in
+the executable. The guide uses native selectable labels, headings,
+monospace code blocks and table cells. Follow a section link to jump to
+its heading. Use Alt+Left or a mouse Back button to return through the
+contract's visit stack. The reply form performs local validation only.
+The packing feed adds one row per second until it reaches five.

@@ -423,6 +423,16 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_rowKey(JNIEnv *env, jclas
     return utf8(env, ex_row_key(i));
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_location(JNIEnv *env, jclass) {
+    return utf8(env, ex_location());
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_go(JNIEnv *env, jclass, jbyteArray path) {
+    char value[128];
+    if (!short_name(env, path, value) || value[0] != '/' || value[1] == '/') return 0;
+    return ex_go(value);
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_terminalRow(JNIEnv *env, jclass, jint i, jint row, jint shown) {
     return utf8(env, ex_terminal_row(i, row, shown));
 }

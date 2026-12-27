@@ -23,11 +23,12 @@ export function describe(ex, read, i) {
   const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
+      'nav','article','table','caption','thead','tbody','tr','th','td',
       'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
   const attrs = {}, style = {};
-  let stops, viewport;
+  let stops, viewport, markup;
   const put = (key, value) => { if (value) attrs[key] = value; };
   const px = (key,value) => { if (value) style[key] = value+'px'; };
   const token = key => {
@@ -96,7 +97,8 @@ export function describe(ex, read, i) {
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
-      'enterkeyhint','href','value'].includes(key)) attrs[key] = value;
+      'enterkeyhint','href','value','scope','alt','loading','fetchpriority'].includes(key)) attrs[key] = value;
+    else if (key==='markup') markup = value;
     else if (key === 'detents') stops = value;
     else if (key === 'viewport-fit') viewport = value;
     else if (key === 'navigationPresentation') attrs.navigationpresentation = value;
@@ -129,5 +131,5 @@ export function describe(ex, read, i) {
     }
   }
   if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
-  return { name, style, attrs, text, stops, viewport };
+  return { name, style, attrs, text, stops, viewport, markup };
 }
