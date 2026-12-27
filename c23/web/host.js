@@ -326,6 +326,10 @@ function refresh() {
   if (CAPTURE) capture();
   if (SENTRY) report();
   if (PANES) panes.commands();
+  if (FOCUS_TARGET) {
+    const id=read(ex.ex_take_focus_id());
+    if (id) document.getElementById(id)?.focus();
+  }
 }
 refresh();
 if (FIELDBOOK) book.workspace();

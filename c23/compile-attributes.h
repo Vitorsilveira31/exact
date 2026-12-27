@@ -63,7 +63,7 @@ static bool style_attr(Node *n, char *key) {
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
-        "max-width","max-height","scroll-start","reach-margin",
+        "max-width","max-height","scroll-start","reach-margin","content-visibility","contain-intrinsic-height",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",

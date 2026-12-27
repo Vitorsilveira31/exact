@@ -6,6 +6,9 @@
     return true;
 }
 
+#ifndef EX_SORTED_ROWS
+#define EX_SORTED_ROWS 64
+#endif
 #ifdef EX_RECORD_MAPS
 enum { MAP_NODES=8192 };
 typedef struct {

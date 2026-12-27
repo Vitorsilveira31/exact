@@ -718,6 +718,16 @@ static void view(int parent, int level, char *visible) {
                 int period=s->period;
                 bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
                                (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
+                // A sorted resource must retain every key for reordering,
+                // including off-screen links and fragment targets.
+                if (web_target && ordered_type[element] && !in_repeat && parent>=0 && parent+1==count &&
+                    nodes[parent].kind==EX_COLUMN && !s->rows && !period) {
+                    for (int j=0;j<resource_count;++j) {
+                        ResourceDecl *r=&resources[j];
+                        if (!r->completion && !r->family && r->source->result==sequence.type)
+                            ordered_projection=projected=true;
+                    }
+                }
                 // A page can exceed the eager row bound. Keep the last accepted
                 // page visible through refreshes of the same request.
                 if (modern && !in_repeat && parent>=0 && parent+1==count &&

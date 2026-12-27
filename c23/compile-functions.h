@@ -30,7 +30,7 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
 }
 // A callback can reuse its object and text buffers on every iteration.
 // Copy the full result before invoking it again, including nested arrays.
-static bool record_maps, mapped_type[ARRAY];
+static bool record_maps, mapped_type[ARRAY], ordered_type[ARRAY], ordered_projection;
 static Expr map_records(Expr source, Expr value, NumericMap *map) {
     record_maps=mapped_type[value.type]=true;
     int id=numeric_count;
@@ -115,28 +115,30 @@ static Expr map_numbers(Expr source) {
 static Expr sort_items(Expr source, Expr key, char *params, char *args, bool desc) {
     bool records=source.type&ARRAY, strings=source.type==LIST;
     int id=numeric_count;
+    if (records) ordered_type[source.type&~ARRAY]=true;
     char *key_setup, *project, *keys;
     if (key.type==NUMBER) {
-        key_setup="double weights[64];";
+        key_setup="double weights[capacity];";
         project=format("weights[i]=%s;",key.code);
         keys="weights,NULL";
     } else {
-        key_setup="static char labels[64][CAP];";
+        key_setup="static char labels[capacity][CAP];";
         project=format("copy_text(labels[i],%s);",as(key,STRING));
         keys="NULL,labels";
     }
-    char *begin=records ? "int n=json_count(xs);const Json *rows[64],*row=xs?xs->first:NULL;" :
+    char *begin=records ? "int n=json_count(xs);const Json *rows[capacity],*row=xs?xs->first:NULL;" :
                 strings ? "int n=xs->count;" : "int n=xs.count;";
     char *copy=records ? "rows[i]=row;row=row->next;" : "";
     char *finish=records ?
-        "static Json out,items[64];out=(Json){.kind=J_ARRAY,.count=n,.first=n?items:NULL};"
+        "static Json out,items[capacity];out=(Json){.kind=J_ARRAY,.count=n,.first=n?items:NULL};"
         "for(int i=0;i<n;++i){items[i]=*rows[order[i]];items[i].next=i+1<n?items+i+1:NULL;}return &out;" :
         strings ? "out->count=0;for(int i=0;i<n;++i)append_list(out,xs,order[i],order[i]+1);return out;" :
         "Numbers out={.count=n};for(int i=0;i<n;++i)out.items[i]=xs.items[order[i]];return out;";
     add_numeric_helper(format(
-        "static %s ordered%d(%s%s){%s%sint order[64];if(n>64){overflow=1;n=0;}"
+        "static %s ordered%d(%s%s){enum {capacity=%s};%s%sint order[capacity];if(n>capacity){overflow=1;n=0;}"
         "for(int i=0;i<n;++i){%s%s}list_order(order,n,%s,%d);%s}",
-        ctype_name(source.type),id,strings?"List *out,":"",params,begin,key_setup,project,copy,keys,desc,finish));
+        ctype_name(source.type),id,strings?"List *out,":"",params,records?"EX_SORTED_ROWS":"64",
+        begin,key_setup,project,copy,keys,desc,finish));
     return (Expr){source.type,format("ordered%d(%s%s)",id,strings?format("%s,",list_buffer()):"",args)};
 }
 
@@ -185,8 +187,8 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     }
     if (records && filter) {
         add_numeric_helper(format(
-            "static const Json *collect%d(%s){static Json out,items[64];out=(Json){.kind=J_ARRAY};%s%s"
-            "if (out.count==64){overflow=1;return NULL;}Json *v=&items[out.count++];*v=*row;v->next=NULL;"
+            "static const Json *collect%d(%s){static Json out,items[EX_SORTED_ROWS];out=(Json){.kind=J_ARRAY};%s%s"
+            "if (out.count==EX_SORTED_ROWS){overflow=1;return NULL;}Json *v=&items[out.count++];*v=*row;v->next=NULL;"
             "if(out.count==1)out.first=v;else v[-1].next=v;}return &out;}",id,params,loop,test));
         return (Expr){source.type,format("collect%d(%s)",id,args)};
     }

@@ -24,7 +24,7 @@ export function sources(ex, read, refresh) {
         local || diagnostics || url.protocol === 'https:');
       if (url.username || url.password || !(get || operation))
         throw Error('Invalid source URL');
-      bytes = new Uint8Array(65535);
+      bytes = new Uint8Array(RESPONSE_LIMIT);
       timeout = setTimeout(() => controller.abort(), 15000);
       const headers = { Accept: 'application/json' };
       const body = operation ? read(ex.ex_request_body(i)) || undefined : undefined;

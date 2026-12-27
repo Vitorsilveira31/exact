@@ -175,6 +175,8 @@ if (dynamic) {
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),
+    RESPONSE_LIMIT: Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535),
+    FOCUS_TARGET: flags.includes('#define EX_TARGETS 1'),
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),

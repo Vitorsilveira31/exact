@@ -38,6 +38,12 @@ typedef struct {
     w->measured = 0;
 }
 [[maybe_unused]] static void card_at(RecordWindow *w, int n) {
+    // Consecutive projected rows need only follow the next link.
+    if (w->period == -4 && n > 0 && w->row == n - 1 && w->item) {
+        w->row = n;
+        w->item = w->item->next;
+        return;
+    }
     w->row = n;
     if (n < 0) {
         w->item = NULL;
