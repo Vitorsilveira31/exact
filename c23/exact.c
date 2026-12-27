@@ -475,6 +475,7 @@ static const char *meter_level(char *dst,double value) {
 #include "sdui.h"
 #include "fieldbook.h"
 #include "dates.h"
+#include "tab-panels.h"
 #include "files.h"
 #include "sheet.h"
 #include "shop.h"

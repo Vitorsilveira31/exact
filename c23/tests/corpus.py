@@ -25,7 +25,8 @@ SHARED = {
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
                    "deep-derive fill-state-when init-order nested nonfinite-prop-action "
                    "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
-                   "prop-sharing-refused props tail-call"),
+                   "prop-sharing-refused props tab-eligibility tab-list tab-order tab-panel-in-list "
+                   "tab-panels tab-rows tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",

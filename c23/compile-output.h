@@ -82,6 +82,7 @@ static void generate(void) {
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
+    if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
     puts("#ifndef EX_CONFIG");
     emit_languages();
     emit_cldr();
@@ -153,6 +154,14 @@ static void generate(void) {
         puts(field[i]);
     }
     puts("} model, pending, previous;");
+    if (panel_count) {
+        puts("static const TabPanel panels[EX_TAB_PANELS]={");
+        for (int j=0;j<panel_count;++j) {
+            PanelSite site=panel_sites[j];
+            printf("{%d,%d,&model.s%d},\n",site.node,site.root,site.state);
+        }
+        puts("};");
+    }
     emit_persistence();
     if (fieldbook) {
         const char *props[]={"activeFolder","query","pageIndex","selectedId","edits","committed"};
@@ -249,6 +258,7 @@ static void generate(void) {
     }
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
+    else if (panel_count) puts("static void render_panels(void);");
     // Keep the optimizer's working set bounded on large screens. Never
     // split in the middle of a repeated body or a list binding.
     int chunks=0,chunk_at[MAX_NODES]={0};
@@ -287,13 +297,23 @@ static void generate(void) {
         printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
     emit_timer_conditions();
     if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
-    if (template_count && resource_count)
+    // Reproject only the view. Each pass opens at least one panel or
+    // terminates, without issuing new effects or refreshing providers.
+    if(panel_count) {
+        puts("for(int pass=0;pass<=EX_TAB_PANELS;++pass){");
+        if (template_count) printf("render_rows(0,%d);\n",count);
+        else puts("render_panels();");
+        printf("if(overflow || !open_panels(nodes,%d,panels)) break;\n",count);
+        puts("if(pass==EX_TAB_PANELS) overflow=1;\n}");
+    }
+    if ((template_count || panel_count) && resource_count)
         puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
              "model.refresh[i]=0; }");
     if(template_count) {
         if (resource_count && !modern) fail("unsupported mixed projection with list templates");
-        printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
-    }
+        if (!panel_count) printf("render_rows(0,%d);\n",count);
+        puts("}\nstatic void render_rows(int first,int last) {");
+    } else if (panel_count) puts("}\nstatic void render_panels(void) {");
     for(int j=1;j<=chunks;++j)printf("render_part%d();\n",j);
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
@@ -343,7 +363,8 @@ static void generate(void) {
             else printf("static Style styles%d[%d];\n", i, n.style_count);
             printf("nodes[%d].styles=styles%d;nodes[%d].style_count=%d;\n", i, i, i, n.style_count);
             for (int j = 0; j < n.style_count; ++j)
-                printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
+                printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key,
+                       eq(n.styles[j].key,"href") ? "\"\"" : n.styles[j].value);
         }
         if (n.layer) printf("nodes[%d].layer=%s;\n",i,n.layer);
         if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
@@ -390,6 +411,10 @@ static void generate(void) {
                format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
                n.visible);
         printf("nodes[%d].visible=1;\n", i);
+        // Empty slots have no path parameters. Only resolve a link after
+        // its parent and row have both become visible.
+        for (int j=0;j<n.style_count;++j) if (eq(n.styles[j].key,"href"))
+            printf("styles%d[%d].value=%s;\n",i,j,n.styles[j].value);
         if (n.tag && eq(n.tag,"video")) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_video_assets(i);
@@ -428,7 +453,7 @@ static void generate(void) {
         }
     }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
-    if (resource_count && !template_count)
+    if (resource_count && !template_count && !panel_count)
         puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
              "model.refresh[i]=0; }");
     puts("}");

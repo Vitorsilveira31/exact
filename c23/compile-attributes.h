@@ -742,10 +742,8 @@ static void attrs(Node *n) {
             else if (n->kind == EX_BUTTON && take("\"switch\"")) n->role="\"switch\"";
             else if (n->kind == EX_BUTTON && take("\"radio\""))
                 n->role = "\"radio\"";
-            else {
-                need("\"heading\"");
-                heading = true;
-            }
+            else if (take("\"heading\"")) heading = true;
+            else n->role=as(atom(),STRING);
         } else if (eq(k, "aria-level")) {
             n->heading = integer();
             if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");

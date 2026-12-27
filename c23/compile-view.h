@@ -261,6 +261,8 @@ static void component(int parent, int level, char *visible, char *id) {
         need(")");
     }
     int member = block(0);
+    bool slot_first=take("slot");
+    if (slot_first) next();
     bool lane=false;
     for(int i=0;i<argc;++i)
         if(args[i].type>=RECORD && !strncmp(args[i].code,"provider",8)) lane=true;
@@ -335,9 +337,9 @@ static void component(int parent, int level, char *visible, char *id) {
         in_repeat=true;
         visible="props[row].visible";
     }
-    if (take("slot")) {
+    if (slot_first || take("slot")) {
         slot = &call;
-        next();
+        if (!slot_first) next();
     } else {
         slot = NULL;
         if (call.fill.indent >= 0) fail("component '%s' has no slot", id);
@@ -481,6 +483,31 @@ static bool direct_record_key(const char *item, const char *index) {
     }
     p = saved;
     return direct;
+}
+// Use a model field so a panel's first visit follows its keyed row, just
+// like child component state. A nested route starts its own search zone.
+typedef struct { int node, root, state; } PanelSite;
+static PanelSite panel_sites[MAX_NODES];
+static int panel_count;
+static char *panel_children(int i) {
+    Node *n=&nodes[i];
+    if (tab_context>=0 || in_repeat || !n->role) return "1";
+    // Props and derives preserve literal strings in the compiler's escaped form.
+    static const char *literal;
+    if (!literal) literal=data_string("tabpanel",8);
+    if (!eq(n->role,"\"tabpanel\"") && !eq(n->role,literal)) return "1";
+    int root=-1;
+    for (int j=n->parent;j>=0;j=nodes[j].parent) {
+        if (nodes[j].list_rows) return "1";
+        if (root<0 && nodes[j].nav_key) root=j;
+    }
+    if (root<0 || !nodes[root].nav_back) return "1";
+    if (states==MAX_LINES) fail("too many state fields");
+    int s=states++;
+    field[s]=format("bool s%d;",s);
+    init[s]=format("model.s%d=false;",s);
+    panel_sites[panel_count++]=(PanelSite){i,root,s};
+    return format("model.s%d",s);
 }
 static void view(int parent, int level, char *visible) {
     enter();
@@ -1228,7 +1255,7 @@ static void view(int parent, int level, char *visible) {
         }
         if (indent > level) {
             if (n->kind != EX_ROW && n->kind != EX_COLUMN) fail("unexpected children under '%s'", tag);
-            view(index, indent, "1");
+            view(index, indent, panel_children(index));
         }
     }
     --depth;
