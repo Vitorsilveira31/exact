@@ -87,3 +87,72 @@ static char *test_sound_check(void) {
     }
     return format("%stest_sound(%s,%s,%d)",has?"":"!",src,at?at:"-1",cancelled);
 }
+
+// Compile inline corpus steps only into the headless test binary.
+static char *tests[MAX_LINES];
+static int steps, cases;
+static void test_cases(void) {
+    while (indent == 0 && take("test")) {
+        char *title=string();
+        if (oracle_count) {
+            // script.rs uses the fixture path relative to semantics/ and the test title.
+            const char *file=path;
+            for (const char *s=path;(s=strstr(s,"/corpus/"));++s) file=s+1;
+            if (steps==MAX_LINES) fail("too many test steps");
+            tests[steps++]=format("oracle_begin(%s \": \" %s);",data_string(file,(int)strlen(file)),title);
+        }
+        ++cases;
+        if (steps==MAX_LINES) fail("too many test steps");
+        tests[steps++] = "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
+        int level = block(0);
+        while (indent == level) {
+            char *step;
+            if (take("clock")) {
+                if (take("until")) {
+                    need("state");
+                    char *check=test_state_check(true);
+                    need("within");
+                    integer();
+                    step=format("test_land(); if (!(%s)) { fprintf(stderr,\"unmet wait at line %d\\n\"); ++errors; }",check,line);
+                } else if (take("settle")) step = "test_settle();";
+                else if (take("data")) step = "test_data_clock();";
+                else {
+                    need("+");
+                    space();
+                    if (!digit(*p)) fail("expected clock milliseconds");
+                    step = format("test_advance(%s);", number_literal());
+                }
+                if (!end()) fail("unexpected clock syntax");
+            } else if (take("tap")) {
+                step = format("test_press(find(%s));", string());
+            } else if (take("type")) {
+                char *i = format("find(%s)", string());
+                step = format("test_input(%s,%s);", i, string());
+            } else {
+                need("expect");
+                char *check;
+                if (take("state"))
+                    check = test_state_check(false);
+                else if (take("sound")) check=test_sound_check();
+                else if (take("tree")) {
+                    bool has = take("has");
+                    if (!has) need("missing");
+                    check = format("(%sex_visible(find(%s)))", has ? "" : "!", string());
+                } else {
+                    need("text");
+                    char *i = format("find(%s)", string());
+                    need("==");
+                    need("\"");
+                    char *text=read_literal('"',true);
+                    ++p;
+                    check=format("test_text_is(%s,%s,sizeof(%s)-1)",i,text,text);
+                }
+                step = format("if (!(%s)) { fprintf(stderr,\"failed at line %d\\n\"); ++errors; }",
+                              check, line);
+            }
+            if (steps==MAX_LINES) fail("too many test steps");
+            tests[steps++] = step;
+            next();
+        }
+    }
+}
