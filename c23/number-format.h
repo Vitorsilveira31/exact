@@ -18,8 +18,20 @@ static void number_parts(NumberParts *p, double x, enum NumberStyle style, int m
     if (style == FMT_PERCENT) power += 2;
     p->scale = 0;
     if (compact) {
+#ifdef EX_LANGUAGE_FORMATS
+        // The table can omit a magnitude or use a non-Western scale.
+        Phrase entries = lang_field(LF_compact);
+        for (int i = 0; i < entries.n && p->scale < power; ++i)
+            if (entries.s[i] == 31) ++p->scale;
+        Phrase size = lang_part(lang_item(LF_compact,p->scale),0);
+        if (size.n) {
+            int shown = phrase_number(size);
+            if (shown >= 0 && shown <= p->scale + 1) power -= p->scale + 1 - shown;
+        }
+#else
         p->scale = power < 3 ? 0 : power < 12 ? power / 3 : 4;
         power -= p->scale * 3;
+#endif
         maximum = power < 1 ? 1 - power : 0;
     }
     int point = p->point = power >= 0 ? 2 + power : 2;
@@ -40,6 +52,9 @@ static void number_parts(NumberParts *p, double x, enum NumberStyle style, int m
     p->end = cut;
 }
 
+#ifdef EX_LANGUAGE_FORMATS
+#include "localized-number.h"
+#else
 [[maybe_unused]] static const char *format_number(char *out, double value, enum NumberStyle style,
                                                  int minimum, int maximum, const char *symbol) {
     if (!(value >= -DBL_MAX && value <= DBL_MAX)) return "";
@@ -84,4 +99,5 @@ static void number_parts(NumberParts *p, double x, enum NumberStyle style, int m
     *s = 0;
     return out;
 }
+#endif
 #endif

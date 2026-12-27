@@ -14,6 +14,7 @@ static void emit_row_match(RowSet *r) {
     }
     printf("},%d,fields,sizeof fields/sizeof *fields/%d); }\n",r->count,r->count);
 }
+#include "compile-cldr.h"
 static void generate(void) {
     if (target && eq(target, "linux")) {
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
@@ -24,6 +25,8 @@ static void generate(void) {
             header = nodes[i].tag && eq(nodes[i].tag, "dialog");
         if (header) puts("#define EX_HEADER_BAR 1");
     }
+    if (language_count && (dates_used || number_formats)) puts("#define EX_LANGUAGE_FORMATS 1");
+    if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
@@ -76,6 +79,8 @@ static void generate(void) {
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     puts("#ifndef EX_CONFIG");
+    emit_languages();
+    emit_cldr();
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
     if (effects_used) puts("#define EX_EFFECTS 1");

@@ -10,6 +10,10 @@ const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes);
 const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
+if (LOCALIZED) {
+  for (const tag of navigator.languages) if (ex.ex_language(write(tag))) break;
+  document.documentElement.lang = read(ex.ex_language_tag());
+}
 ex.ex_init();
 // performanceNow() is relative to this app's boot. Leave the committed
 // values alone until an event actually reaches a handler.

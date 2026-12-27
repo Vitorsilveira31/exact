@@ -1308,7 +1308,7 @@ int main(int argc, char **argv) {
     }
 #endif
     gtk_init(&argc, &argv);
-    ex_init();
+    initialize_model();
 #ifdef EX_PERSIST_HOST
     open_settings();
 #endif

@@ -78,7 +78,8 @@ if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
 const persist = !!ex.ex_persist_count;
 const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_count() : 0}, (_, i) =>
   read(ex.ex_persist_key(i)).split(':').at(-1)));
-const dynamic = persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const localized = !!ex.ex_language;
+const dynamic = localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -167,6 +168,7 @@ if (book) {
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
+    LOCALIZED: localized,
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),
@@ -217,7 +219,8 @@ if (dynamic) {
   }
   markup = render(parts[0]);
 }
-process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
+const language = localized ? read(ex.ex_language_tag()) : 'en';
+process.stdout.write('<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
   + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame || shop || train ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

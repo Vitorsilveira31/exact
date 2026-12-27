@@ -11,7 +11,10 @@ final class Native {
     static final int COLUMN = 0, ROW = 1, TEXT = 2, BUTTON = 3, INPUT = 4, TOGGLE = 5;
     static final int MAX_RESPONSE = 65535;
 
-    private static native void init();
+    private static void init() {
+        initLanguage(java.util.Locale.getDefault().toLanguageTag());
+    }
+    private static native void initLanguage(String tag);
     static void freshSheet() {
         if (sheet() && sheetToken(0)==0) init();
     }

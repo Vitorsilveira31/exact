@@ -194,6 +194,8 @@ static bool html_space(char c) {
     out[n] = 0;
     if (n) tree[i].label = out;
 }
+#include "languages.h"
+#include "language-format.h"
 #include "decimal.h"
 #include "number-format.h"
 #ifdef EX_TRIG

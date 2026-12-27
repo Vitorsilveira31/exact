@@ -14,6 +14,9 @@ EX_API(ex_response_buffer) char *ex_response_buffer(void);
 // valid until the next event. No query returns a null string.
 enum { EX_ROWS = 16, EX_ECHO_ROWS = 20, EX_COINS = 40 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
+// Localized apps select the first matching language before initialization.
+int ex_language(const char *tag);
+const char *ex_language_tag(void);
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
 // An EX_PERSIST app stages validated JSON slots together. A refused apply

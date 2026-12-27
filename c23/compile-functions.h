@@ -249,7 +249,7 @@ static Expr number_format_call(void) {
     char *arg = as(expression(0), NUMBER);
     need(",");
     const char *style = "FMT_DECIMAL", *symbol = "\"\"";
-    int minimum = 0, maximum = 0;
+    int minimum = 0, maximum = 0, currency = -1;
     if (take("\"compact\"")) style = "FMT_COMPACT";
     else if (take("\"file\"")) style = "FMT_FILE";
     else if (take("\"currency\"")) {
@@ -268,6 +268,7 @@ static Expr number_format_call(void) {
         size_t i = 0, total = sizeof currencies / sizeof currencies[0];
         while (i < total && !eq(code, data_string(currencies[i].code, 3))) ++i;
         if (i == total) fail("unsupported currency code");
+        currency = (int)i;
         symbol = data_string(currencies[i].symbol, (int)strlen(currencies[i].symbol));
         minimum = maximum = currencies[i].digits;
     } else {
@@ -277,11 +278,14 @@ static Expr number_format_call(void) {
     }
     need(")");
     number_formats = true;
+    if (language_count)
+        return (Expr){STRING,format("local_number(%s,%s,%s,%d,%d,%d)",buffer(),arg,style,minimum,maximum,currency)};
     return (Expr){STRING,format("format_number(%s,%s,%s,%d,%d,%s)",buffer(),arg,style,minimum,maximum,symbol)};
 }
 
 static bool trig_used;
 static Expr call(char *id) {
+    if (eq(id,"t")) return translated_text();
     if (eq(id, "sin") || eq(id, "cos")) {
         char *arg = as(expression(0), NUMBER);
         need(")");

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -31,6 +32,9 @@ SHARED = {
     "fns": "basic in-actions records-options",
     "lists": "construct positions",
     "format": "date-iso date-key format-day format-decimal number-compact number-styled time-date to-fixed",
+    "localized": "texts",
+    "localized-formats": "formats",
+    "localized-formats-at": "formats",
     "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
                 "print-stress random-draws sin-branch sin-cos-sum"),
     "options": "compare match-expr match-stmt match-view",
@@ -121,9 +125,19 @@ def check_group(group, directory, compiler, cc, rust=None):
                 raise SystemExit(f"{fixture} reported an unexpected test count\n{result}")
             if rust:
                 split = starts[0].start()
-                (directory / "app.contract").write_text(source[:split], encoding="utf-8")
-                (directory / "app.test.contract").write_text(source[split:], encoding="utf-8")
-                report = run([rust, "test", "app.test.contract"], directory, fixture)
+                # Each Rust entry needs its own neighboring catalogs and base
+                # language. Never leave these files beside the next fixture.
+                with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                    sidecar = Path(tmp)
+                    strings = fixture.with_name("strings")
+                    if strings.is_dir():
+                        shutil.copytree(strings, sidecar / "strings")
+                        manifest = fixture.with_name("app.json")
+                        if manifest.is_file():
+                            shutil.copyfile(manifest, sidecar / "app.json")
+                    (sidecar / "app.contract").write_text(source[:split], encoding="utf-8")
+                    (sidecar / "app.test.contract").write_text(source[split:], encoding="utf-8")
+                    report = run([rust, "test", "app.test.contract"], sidecar, fixture)
                 if f"{len(starts)} tests, 0 failed" not in report.splitlines():
                     raise SystemExit(f"{fixture} reported an unexpected Rust test count\n{report}")
             files += 1

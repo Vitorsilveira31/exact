@@ -470,6 +470,7 @@ static Expr transform(Expr list,bool sort) {
     emit(format("if (!(%s)){%s=0;break;}}",value,output));
     return (Expr){BOOL,output};
 }
+#include "compile-languages.h"
 #include "compile-functions.h"
 static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
@@ -1386,6 +1387,7 @@ int main(int argc, char **argv) {
     web_target = target && eq(target, "web");
     entry_path = path = argv[argc - 1];
     read_manifest();
+    read_languages(argv[0]);
     read_design();
     FILE *f = fopen(path, "rb");
     if (!f) {

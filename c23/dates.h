@@ -79,7 +79,7 @@ static char *calendar_number(char *out, int n, int width) {
     *out = 0;
     return out;
 }
-static char *calendar_word(char *out, const char *text, int limit) {
+[[maybe_unused]] static char *calendar_word(char *out, const char *text, int limit) {
     while (*text && limit-- > 0) *out++ = *text++;
     *out = 0;
     return out;
@@ -127,6 +127,9 @@ static char *calendar_iso(char *out, CalendarDate date) {
     *value = (Json){.kind=J_NUMBER, .number=n};
     return value;
 }
+#ifdef EX_LANGUAGE_FORMATS
+#include "localized-dates.h"
+#else
 static const char *calendar_month(CalendarDate date) {
     static const char *const months[] = {"January","February","March","April","May","June",
         "July","August","September","October","November","December"};
@@ -221,4 +224,5 @@ static char *calendar_print(char *out, CalendarDate date, enum CalendarStyle sty
     }
     return out;
 }
+#endif
 #endif

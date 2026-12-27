@@ -9,7 +9,15 @@ static_assert(EX_COLUMN == dev_exact_c23_Native_COLUMN && EX_ROW == dev_exact_c2
               EX_TEXT == dev_exact_c23_Native_TEXT && EX_BUTTON == dev_exact_c23_Native_BUTTON &&
               EX_INPUT == dev_exact_c23_Native_INPUT && EX_TOGGLE == dev_exact_c23_Native_TOGGLE);
 
-JNIEXPORT void JNICALL Java_dev_exact_c23_Native_init(JNIEnv *, jclass) {
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_initLanguage(JNIEnv *env, jclass, jstring tag) {
+#ifdef EX_LANGUAGES
+    const char *language = (*env)->GetStringUTFChars(env, tag, NULL);
+    if (!language) return;
+    ex_language(language);
+    (*env)->ReleaseStringUTFChars(env, tag, language);
+#else
+    (void)env; (void)tag;
+#endif
     ex_init();
 }
 

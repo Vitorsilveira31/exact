@@ -7,6 +7,19 @@
 #include "gtk-duo-icons.h"
 #endif
 
+static void initialize_model(void) {
+#ifdef EX_LANGUAGES
+    for (const char *const *l = g_get_language_names(); *l; ++l) {
+        char *tag = g_strndup(*l, strcspn(*l, ".@"));
+        g_strdelimit(tag, "_", '-');
+        int selected = ex_language(tag);
+        g_free(tag);
+        if (selected) break;
+    }
+#endif
+    ex_init();
+}
+
 static bool system_dark;
 
 static const char *property(int i, const char *key) {
