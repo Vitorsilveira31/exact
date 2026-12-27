@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h
 build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -35,9 +35,10 @@ build/exact.html: build/web/index.html
 	$(BUN) web/shell.mjs --inline > $@.new
 	mv $@.new $@
 
-build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/shell.mjs \
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/screens.js web/shell.mjs \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
                       ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
+                      ../host/web/navigation/page-scroll.js ../host/web/navigation/sheet-stack.js ../host/web/navigation/facts.js \
                       ../host/web/index.html ../host/web/look.mjs \
                       ../host/web/neutral.css ../host/web/scheme.js ../kernel/tables/schema.json \
                       ../host/web-js/page-style.mjs ../scripts/scheme-colours.mjs
@@ -86,6 +87,9 @@ test: build/contract
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/forma.c -o build/tests/forma && \
 		build/tests/forma "$$app" || errors=1; \
 	done; \
+	build/contract ../apps/orientation-fixture/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/orientation.c -o build/tests/orientation && \
+	build/tests/orientation || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

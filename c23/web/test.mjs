@@ -17,6 +17,7 @@ const samples = [
   ['weather-now', 'apps/weather-now/app.contract'],
   ['theme-fixture', 'apps/theme-fixture/app.contract'],
   ['forma-host', 'apps/forma-host/app.contract'],
+  ['orientation-fixture', 'apps/orientation-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -68,6 +69,30 @@ async function weatherFixture(page) {
   return { forecasts, queries, loading };
 }
 
+// A desktop Chromium session cannot rotate a real mobile device. Observe
+// both hosts' requests and releases at the browser API boundary.
+function screenAPIs() {
+  window.rotation = null;
+  window.awake = false;
+  Object.defineProperties(screen.orientation, {
+    lock: { value: async type => { window.rotation = type; } },
+    unlock: { value: () => { window.rotation = null; } },
+  });
+  Object.defineProperty(navigator, 'wakeLock', { value: {
+    async request(type) {
+      if (type !== 'screen') throw Error('Unexpected wake lock');
+      const sentinel = new EventTarget();
+      window.awake = true;
+      sentinel.release = async () => {
+        sentinel.released = true;
+        window.awake = false;
+        sentinel.dispatchEvent(new Event('release'));
+      };
+      return sentinel;
+    },
+  } });
+}
+
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
   page.setDefaultTimeout(20000);
@@ -80,6 +105,10 @@ async function exercise(dir, sample, width, scheme, variant) {
     return route.fulfill({ path });
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
+  if (sample === 'orientation-fixture') {
+    await page.addInitScript(screenAPIs);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
   const id = name => page.getByTestId(name);
   const frames = [];
   async function capture() {
@@ -243,6 +272,56 @@ async function exercise(dir, sample, width, scheme, variant) {
       await message('pinned', 'Pinned');
       assert.equal(await id('window-said').innerText(), 'Cool ×2');
       assert.equal(await id('pinned-said').innerText(), 'Pinned ×1');
+    } else if (sample === 'orientation-fixture') {
+      // Follow apps/orientation-fixture/test/drive.mjs through nested locks.
+      const step = async (name, orientation, awake = false) => {
+        if (name) await id(name).click();
+        // The original JS host updates navigator.wakeLock on render commits.
+        // A native dialog command can open without triggering a commit.
+        await page.waitForFunction(([orientation, awake, variant]) =>
+          window.rotation === orientation && (variant === 'c23' ? window.awake : !!window.exact.wakelock().held) === awake,
+        [orientation, awake, variant]);
+      };
+      await step(null, null);
+      await capture();
+      await step('page-portrait', 'portrait');
+      await step('page-none', null);
+      await step('page-current', await page.evaluate(() => screen.orientation.type));
+      await step('page-none', null);
+      await step('page-landscape', 'landscape');
+      await step('open-dialog', 'landscape', true);
+      await page.locator('dialog:modal').waitFor();
+      await capture();
+      await step('close-dialog', 'landscape');
+      await step('open-dialog', 'landscape', true);
+      await page.keyboard.press('Escape');
+      await page.locator('dialog:modal').waitFor({ state: 'hidden' });
+      await step(null, 'landscape');
+      await step('page-portrait', 'portrait');
+      await step('open-sheet', 'landscape');
+      await page.waitForURL('https://exact.test/sheet');
+      await capture();
+      await step('sheet-none', 'portrait');
+      await step('sheet-landscape', 'landscape');
+      await step('open-over', 'landscape');
+      await page.waitForURL('https://exact.test/over');
+      assert.equal(await page.locator('[role="dialog"][aria-modal="true"]:not([inert])').count(), 1);
+      await capture();
+      await step('close-over', 'landscape');
+      await step('close-sheet', 'portrait');
+      await step('page-none', null);
+      await step('root-portrait', 'portrait');
+      await step('open-landscape', 'landscape');
+      await page.waitForURL('https://exact.test/landscape');
+      await capture();
+      await step('landscape-back', 'portrait');
+      await page.waitForURL('https://exact.test/');
+      await step('page-any', 'any');
+      await step('page-portrait', 'portrait');
+      await step('side-landscape', null);
+      await step('side-none', 'portrait');
+      await step('page-sideways', 'portrait');
+      assert.equal(await id('page-word').innerText(), 'Page: sideways');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {

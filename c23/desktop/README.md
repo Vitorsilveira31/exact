@@ -70,6 +70,14 @@ as described in [the desktop bar rules](../../host/painted/src/presenter/bars.rs
 The active page fills its stack. Arbitrary overlapping layers and
 animated transitions are still unsupported.
 
+With `APP=../apps/orientation-fixture/app.contract`, try Landscape screen,
+Dialog and Sheet → Sheet over it. Close or Escape dismisses the top
+layer and restores focus. The upper sheet receives input while the page
+below stays mounted. GTK wraps buttons in aligned columns, which can
+change their spacing. The runtime computes orientation and screen wake
+requests. Like the original Linux host, this build leaves display rotation
+and idle behavior to the system.
+
 With `APP=../apps/windows-desk/app.contract`, try a sample, New document,
 or editing the title and body. Save As clears the unsaved flag in the
 Contract. It writes no file. Opening files, applying the font, making the
@@ -109,7 +117,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
   cc -std=c23 $(pkg-config --cflags gtk+-3.0) \
     -c desktop/linux-test.c -o "$out/test.o" || exit 1
   errors=0
-  for name in hello select-walk-fixture material-specimens windows-desk \
+  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture \
               counter input-change testid-dynamic when-else \
               checkbox-checked checkbox-unchecked filled-button filled-button-disabled filled-button-icon \
               icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
@@ -118,7 +126,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
               tonal-button tonal-button-disabled navigation-bar top-app-bar top-app-bar-up
   do
     case "$name" in
-      hello|select-walk-fixture|material-specimens|windows-desk) file=../apps/$name/app ;;
+      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture) file=../apps/$name/app ;;
       counter) file=../semantics/corpus/counter ;;
       input-change) file=../semantics/corpus/actions/$name ;;
       testid-dynamic|when-else) file=../semantics/corpus/views/$name ;;

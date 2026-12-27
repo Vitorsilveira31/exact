@@ -46,6 +46,7 @@ public final class Main extends Activity {
     private View[] views;
     private Material material;
     private Forma forma;
+    private Orientation orientation;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -68,6 +69,7 @@ public final class Main extends Activity {
         ScrollView page = new ScrollView(this);
         material = new Material(this, dark);
         forma = new Forma(this, material, dark);
+        orientation = new Orientation(this, material, this::up);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -97,6 +99,7 @@ public final class Main extends Activity {
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
             View view = create(i);
+            if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
                 if (stacked[i]) {
@@ -120,6 +123,8 @@ public final class Main extends Activity {
             int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
             if (view instanceof Forma.Circle) height = MATCH_PARENT;
             if (Native.height(i) > 0) height = dp(Native.height(i));
+            // Dialogs and sheets attach to their own window when active.
+            if (view instanceof Orientation.Panel) continue;
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
                 page.addView(view, width, height);
@@ -133,7 +138,8 @@ public final class Main extends Activity {
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
-                if (row && Native.start(parent) == 0 && height == WRAP_CONTENT) height = MATCH_PARENT;
+                if (row && Native.start(parent) == 0 && height == WRAP_CONTENT
+                        && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
                     container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1));
                 } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
@@ -155,7 +161,7 @@ public final class Main extends Activity {
     }
 
     private void up() {
-        if (Native.back() != 0) refresh();
+        if ((Native.dialog() >= 0 ? Native.dismiss() : Native.back()) != 0) refresh();
     }
 
     // Leave Android's normal task-level Back behavior in place at the root.
@@ -185,6 +191,7 @@ public final class Main extends Activity {
             network = null;
         }
         syncBack(false);
+        orientation.destroy();
         super.onDestroy();
     }
 
@@ -263,6 +270,11 @@ public final class Main extends Activity {
             case Native.ROW:
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
+                if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
+                if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
+                if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
+                if (Native.parent(i) >= 0 && "scroll".equals(decode(Native.tag(i))))
+                    return new Orientation.Scroller(this);
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
                 if ("progress".equals(decode(Native.tag(i)))) return material.progress();
                 if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
@@ -366,6 +378,7 @@ public final class Main extends Activity {
         refreshing = true;
         boolean canBack = Native.canBack() != 0;
         syncBack(canBack);
+        boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
         boolean[] hasChild = new boolean[views.length];
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
@@ -378,7 +391,7 @@ public final class Main extends Activity {
             view.setTag(id.isEmpty() ? null : id);
             if (!shown) continue;
             int parent = Native.parent(i);
-            if (parent >= 0 && Native.absolute(i) == 0) {
+            if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 if (hasChild[parent] && view instanceof Material.Tab && gap == 0) gap = dp(8);
@@ -396,7 +409,7 @@ public final class Main extends Activity {
             forma.apply(i, view);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
-            if (view instanceof Material.TopBar) ((Material.TopBar) view).update(canBack);
+            if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof TextView) {
@@ -415,6 +428,7 @@ public final class Main extends Activity {
             }
         }
         refreshing = false;
+        orientation.sync(views);
         if (network != null) syncRequests();
     }
 }

@@ -16,7 +16,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 35 Contracts come directly from this checkout, including the 24 Material
+All 36 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -26,6 +26,8 @@ without contacting a server.
 Theme Fixture and Forma Host run in both system schemes. The tests check
 mode changes, inherited colors, pinned previews, the SVG circle and
 Android swatch drawing and logs across Activity recreation.
+Orientation Fixture follows the original drive's taps, checking requested
+orientations, dialog cancellation, wake flags, nested sheets and conflicts.
 
 ```sh
 make build/contract
@@ -37,7 +39,8 @@ javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" 
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host) source="../apps/$1/app.contract" ;;
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture)
+            source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
         testid-dynamic|when-else) source="../semantics/corpus/views/$1.contract" ;;
@@ -54,7 +57,8 @@ run_widget_test() {
 }
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
-            weather-now theme-fixture forma-host material-specimens navigation-bar top-app-bar top-app-bar-up \
+            weather-now theme-fixture forma-host orientation-fixture \
+            material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \
             filled-button filled-button-disabled tonal-button tonal-button-disabled \

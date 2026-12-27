@@ -1,5 +1,6 @@
 package dev.exact.c23;
 
+import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPaint;
@@ -39,6 +41,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import static android.content.pm.ActivityInfo.*;
+import static android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -66,6 +70,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "orientation-fixture":
+                    orientation(activity.get(), root);
+                    break;
                 case "theme-fixture":
                     themeFixture(root, night);
                     break;
@@ -151,6 +158,99 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static void tap(View root, String tag) {
+        View view = root.findViewWithTag(tag);
+        assertNotNull(tag, view);
+        assertTrue(tag, view.performClick());
+    }
+
+    private static Dialog open(View root, String tag) {
+        tap(root, tag);
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        return dialog;
+    }
+
+    private static boolean awake(Main main) {
+        return (main.getWindow().getAttributes().flags & FLAG_KEEP_SCREEN_ON) != 0;
+    }
+
+    // apps/orientation-fixture/test/drive.mjs, with requestedOrientation
+    // as the Android observation. Robolectric cannot turn a physical screen.
+    private static void orientation(Main main, View root) {
+        layout(root);
+        View first = root.findViewWithTag("page-none");
+        View last = root.findViewWithTag("page-sideways");
+        assertTrue(last.getTop() > first.getTop());
+        assertTrue(last.getBottom() <= ((View) last.getParent()).getHeight());
+        int free = main.getRequestedOrientation();
+        int portrait = SCREEN_ORIENTATION_SENSOR_PORTRAIT;
+        int landscape = SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        assertEquals(SCREEN_ORIENTATION_UNSPECIFIED, free);
+        assertFalse(awake(main));
+        tap(root, "page-portrait");
+        assertEquals(portrait, main.getRequestedOrientation());
+        tap(root, "page-none");
+        assertEquals(free, main.getRequestedOrientation());
+        tap(root, "page-current");
+        assertEquals(SCREEN_ORIENTATION_LOCKED, main.getRequestedOrientation());
+        tap(root, "page-none");
+        assertEquals(free, main.getRequestedOrientation());
+        tap(root, "page-landscape");
+        assertEquals(landscape, main.getRequestedOrientation());
+        Dialog alert = open(root, "open-dialog");
+        View body = alert.getWindow().getDecorView();
+        assertNotNull(body.findViewWithTag("dialog-wakelock"));
+        assertTrue(awake(main));
+        assertTrue((alert.getWindow().getAttributes().flags & FLAG_KEEP_SCREEN_ON) != 0);
+        assertEquals(landscape, main.getRequestedOrientation());
+        tap(root, "page-none");
+        assertEquals(landscape, main.getRequestedOrientation());
+        tap(body, "close-dialog");
+        assertFalse(alert.isShowing());
+        assertFalse(awake(main));
+        open(root, "open-dialog").cancel();
+        ShadowLooper.idleMainLooper();
+        assertFalse(awake(main));
+        assertEquals(-1, Native.dialog());
+        tap(root, "page-portrait");
+        assertEquals(portrait, main.getRequestedOrientation());
+        Dialog sheet = open(root, "open-sheet");
+        View sheetBody = sheet.getWindow().getDecorView();
+        assertNotNull(sheetBody.findViewWithTag("sheet"));
+        assertEquals(landscape, main.getRequestedOrientation());
+        tap(sheetBody, "sheet-none");
+        assertEquals(portrait, main.getRequestedOrientation());
+        tap(sheetBody, "sheet-landscape");
+        Dialog over = open(sheetBody, "open-over");
+        assertTrue(sheet.isShowing());
+        assertEquals(landscape, main.getRequestedOrientation());
+        tap(over.getWindow().getDecorView(), "close-over");
+        assertFalse(over.isShowing());
+        assertTrue(sheet.isShowing());
+        tap(sheetBody, "close-sheet");
+        assertFalse(sheet.isShowing());
+        assertEquals(portrait, main.getRequestedOrientation());
+        tap(root, "page-none");
+        tap(root, "root-portrait");
+        tap(root, "open-landscape");
+        assertNotNull(root.findViewWithTag("landscape-screen"));
+        assertEquals(landscape, main.getRequestedOrientation());
+        tap(root, "landscape-back");
+        assertEquals(portrait, main.getRequestedOrientation());
+        tap(root, "page-any");
+        assertEquals(free, main.getRequestedOrientation());
+        tap(root, "page-portrait");
+        tap(root, "side-landscape");
+        assertEquals(-1, Native.orientation());
+        assertEquals(free, main.getRequestedOrientation());
+        tap(root, "side-none");
+        tap(root, "page-sideways");
+        assertEquals(portrait, main.getRequestedOrientation());
+        assertEquals("Page: sideways", ((TextView) root.findViewWithTag("page-word")).getText());
     }
 
     private static int ground(View view) {

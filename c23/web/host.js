@@ -3,6 +3,7 @@ import { listItem } from '../../host/web/navigation/lists.js';
 import { placeTabBar } from '../../host/web/navigation/tab-bar.js';
 
 const app = document.getElementById('exact-root');
+const presentation = EXACT_SCREENS && (await import('./screens.js')).presentation;
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
@@ -40,6 +41,7 @@ function mount(ex) {
   const router = EXACT_ROUTED && navigation(ex, read, write, refresh);
   const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
+  const screens = EXACT_SCREENS && presentation(ex, items, refresh);
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
@@ -60,9 +62,12 @@ function mount(ex) {
     let content = el;
     if (tag === 'header') {
       el.dataset.exactBar = '';
+    } else if (EXACT_SCREENS && tag === 'dialog') {
+      // The browser owns the dialog's display while it is in the top layer.
     } else if (tag === 'scroll') {
       el.dataset.scroll = 'true';
-      el.style.display = 'flow-root';
+      if (parent < 0) el.style.display = 'flow-root';
+      el.style.position = 'relative';
     } else if (svg || tag === 'view') {
       if (tag === 'svg') el.style.overflow = 'hidden';
     } else if (EXACT_MODULES && tag === 'exact-swatch') {
@@ -175,7 +180,8 @@ function mount(ex) {
         for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur'])
           el.addEventListener(event, () => delete el.dataset.pressed);
       }
-      if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', () => {
+      if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', e => {
+        if (EXACT_SCREENS && el.hasAttribute('command')) e.preventDefault();
         ex.ex_press(i);
         refresh();
       });
@@ -204,7 +210,7 @@ function mount(ex) {
     if (weight) el.style.flex = String(weight);
     if (parent < 0) {
       if (!el.style.position) el.style.position = 'relative';
-      if (kind === text) el.style.display = 'flow-root';
+      if (kind === text || (EXACT_SCREENS && tag === 'main')) el.style.display = 'flow-root';
       if (EXACT_ROUTED) {
         el.style.isolation = 'isolate';
         el.setAttribute('navigationBack', read(ex.ex_nav_back(i)));
@@ -232,7 +238,7 @@ function mount(ex) {
       }
       // Inactive branches and list wrappers do not count for :first-child
       // or :last-child. Preserve the controls and listeners across updates.
-      if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel') || (EXACT_LIST && branch !== el)) {
+      if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
         const item = items[i];
         if (!visible && !item.anchor) {
           item.anchor = document.createComment('');
@@ -277,6 +283,7 @@ function mount(ex) {
       }
     });
     if (EXACT_ROUTED) router(header, returning);
+    if (EXACT_SCREENS) screens();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
   }
@@ -326,7 +333,11 @@ function design(ex, read) {
       if (key === '-exact-mode') {
         boundary = true;
         el.dataset.xPin = value;
-      } else if (key === 'hatch') el.dataset.hatch = value;
+      } else if (EXACT_SCREENS && (key === 'orientationlock' || key === 'wakelock'))
+        el.setAttribute('data-exact-' + key, value);
+      else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
+        el.setAttribute(key, value);
+      else if (key === 'hatch') el.dataset.hatch = value;
       else if (['viewBox', 'cx', 'cy', 'r'].includes(key)) el.setAttribute(key, value);
       else {
         if (key === 'color-scheme') boundary = true;
@@ -453,7 +464,7 @@ function navigation(ex, read, write, refresh) {
     if (!EXACT_BACK || !header) return;
     const heading = header.querySelector('[role="heading"]');
     let button = header.shadowRoot?.querySelector('button[part="back"]');
-    const pushed = !!ex.ex_can_back();
+    const pushed = !!ex.ex_can_back() && (!EXACT_SCREENS || (ex.ex_modal() < 0 && ex.ex_dialog() < 0));
     if (pushed && !button) {
       const root = header.attachShadow({ mode: 'open' });
       root.innerHTML = EXACT_BACK;

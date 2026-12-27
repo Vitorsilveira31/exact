@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **7 of 60 entry points**. A launch means compilation
+The current result is **8 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -53,7 +53,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 16 · `style Tile` |
 | [apps/native-fixture](../apps/native-fixture/app.contract) | Line 47 · `resource surfaceClock = exactTime() as shape SurfaceClock` |
 | [apps/oauth-fixture](../apps/oauth-fixture/app.contract) | Line 8 · `use … from "@exact/oauth"` |
-| [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Line 34 · `orientationlock=rootLock` |
+| [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Pages, nested sheets, dialog, orientation and wake ownership |
 | [apps/photo-editor](../apps/photo-editor/app.contract) | Line 24 · `use … from "@exact/media-capture"` |
 | [apps/photos-fixture](../apps/photos-fixture/app.contract) | Line 11 · `use … from "@exact/photos"` |
 | [apps/realworld](../apps/realworld/app.contract) | Line 9 · `tab home "/" render=cached` |

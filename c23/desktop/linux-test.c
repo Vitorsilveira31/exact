@@ -1,5 +1,7 @@
 // Drive the GTK controls and observe their rendered values, including the
-// test IDs GTK exposes after an action. No direct access to the C23 model.
+// test IDs GTK exposes after an action. Read OS requests through the host
+// API, as the Linux orientation drive does without turning the display.
+#include "../exact.h"
 #include <gtk/gtk.h>
 #include <string.h>
 
@@ -367,6 +369,80 @@ static void check_forma(bool dark) {
     }
 }
 
+// Follow apps/orientation-fixture/test/drive.mjs, including the dialog
+// steps the original headless Linux drive skips.
+static void check_orientation(void) {
+    CHECK(!ex_orientation() && !ex_wake());
+    text("page-word", "Page: none");
+    GtkWidget *first = find(window, "page-none"), *last = find(window, "page-sideways");
+    CHECK(first && last);
+    if (!first || !last) return;
+    int x, y, x2, y2;
+    CHECK(gtk_widget_translate_coordinates(first, window, 0, 0, &x, &y));
+    CHECK(gtk_widget_translate_coordinates(last, window, 0, 0, &x2, &y2));
+    CHECK(y2 > y && y2 < y + 2 * (gtk_widget_get_allocated_height(first) + 8));
+    tap("page-portrait");
+    CHECK(ex_orientation() == 3);
+    tap("page-none");
+    CHECK(!ex_orientation());
+    tap("page-current");
+    CHECK(ex_orientation() == 31);
+    tap("page-none");
+    CHECK(!ex_orientation());
+    tap("page-landscape");
+    text("page-word", "Page: landscape");
+    CHECK(ex_orientation() == 12);
+    GtkWidget *open = find(window, "open-dialog");
+    CHECK(open);
+    if (!open) return;
+    gtk_widget_grab_focus(open);
+    for (int i = 0; i < 2; ++i) {
+        tap("open-dialog");
+        CHECK(ex_wake() && ex_orientation() == 12);
+        GtkWidget *dialog = find(window, "dialog");
+        CHECK(dialog && find(window, "dialog-wakelock") && !gtk_widget_is_sensitive(open));
+        if (!dialog) return;
+        CHECK(atk_object_get_role(gtk_widget_get_accessible(dialog)) == ATK_ROLE_DIALOG);
+        CHECK(gtk_window_get_focus(GTK_WINDOW(window)) == find(window, "close-dialog"));
+        if (i) key(window, GDK_KEY_Escape, 0);
+        else tap("close-dialog");
+        CHECK(!ex_wake() && !find(window, "dialog") && gtk_widget_is_sensitive(open));
+        CHECK(gtk_window_get_focus(GTK_WINDOW(window)) == open);
+    }
+    tap("page-portrait");
+    tap("open-sheet");
+    CHECK(!gtk_widget_is_sensitive(open));
+    text("sheet-word", "Sheet: landscape");
+    CHECK(ex_orientation() == 12);
+    tap("sheet-none");
+    CHECK(ex_orientation() == 3);
+    tap("sheet-landscape");
+    tap("open-over");
+    CHECK(ex_orientation() == 12 && find(window, "over"));
+    GtkWidget *under = find(window, "sheet");
+    CHECK(under && !gtk_widget_is_sensitive(under));
+    tap("close-over");
+    CHECK(under && gtk_widget_is_sensitive(under));
+    tap("close-sheet");
+    CHECK(ex_orientation() == 3 && !find(window, "sheet"));
+    tap("page-none");
+    tap("root-portrait");
+    tap("open-landscape");
+    CHECK(ex_orientation() == 12 && !find(window, "page"));
+    text(NULL, "Landscape");
+    tap("landscape-back");
+    CHECK(ex_orientation() == 3);
+    tap("page-any");
+    CHECK(ex_orientation() == 15);
+    tap("page-portrait");
+    tap("side-landscape");
+    CHECK(ex_orientation() == -1);
+    tap("side-none");
+    tap("page-sideways");
+    text("page-word", "Page: sideways");
+    CHECK(ex_orientation() == 3);
+}
+
 #ifdef EX_HTTP_HOST
 #include <curl/curl.h>
 extern void drain_requests(void);
@@ -482,6 +558,8 @@ static gboolean drive(gpointer data) {
         check_slots();
     } else if (!strcmp(fixture, "windows-desk")) {
         check_desk();
+    } else if (!strcmp(fixture, "orientation-fixture")) {
+        check_orientation();
     } else if (!strcmp(fixture, "theme-fixture") || !strcmp(fixture, "theme-fixture-dark")) {
         check_theme(g_str_has_suffix(fixture, "-dark"));
     } else if (!strcmp(fixture, "forma-host") || !strcmp(fixture, "forma-host-dark")) {

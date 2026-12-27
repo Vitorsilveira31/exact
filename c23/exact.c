@@ -20,7 +20,7 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
-    int style_count;
+    int style_count, layer;
     const char *controls, *nav_key, *nav_back;
 } Node;
 
@@ -220,6 +220,7 @@ static int offset(int v, int n) {
 }
 #include "navigation.h"
 #include "sources.h"
+[[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
 
 void ex_init(void) {
@@ -340,7 +341,12 @@ static int commit(void) {
     render();
     return 0;
 }
+#include "presentation.h"
+
 static int event(int i, const char *value) {
+#ifdef EX_PRESENTATION
+    if (!active_node(i)) return 0;
+#endif
     if (overflow || !ex_visible(i) || ex_disabled(i)) return 0;
     pending = model;
     if (!dispatch(i, value)) return 0;
@@ -348,8 +354,9 @@ static int event(int i, const char *value) {
 }
 #ifdef EX_ROUTES
 static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
-int ex_can_back(void) { return !overflow && selected_stack()->count > 1; }
+int ex_can_back(void) { return !overflow && (ex_dialog() >= 0 || selected_stack()->count > 1); }
 int ex_back(void) {
+    if (ex_dialog() >= 0) return ex_dismiss();
     if (!ex_can_back()) return 0;
     pending = model;
     dispatch(-1, "");
@@ -366,13 +373,16 @@ int ex_go(const char *path) {
     return commit();
 }
 #else
-int ex_can_back(void) { return 0; }
-int ex_back(void) { return 0; }
+int ex_can_back(void) { return ex_dialog() >= 0; }
+int ex_back(void) { return ex_dismiss(); }
 const char *ex_location(void) { return ""; }
 int ex_go(const char *path) { (void)path; return 0; }
 #endif
 int ex_press(int i) {
     if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE) return 0;
+#ifdef EX_PRESENTATION
+    if (*property(i, "commandfor")) return dialog_command(i);
+#endif
     return event(i, "");
 }
 static int text_event(int i, const char *s) {

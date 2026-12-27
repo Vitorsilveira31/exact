@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **7 of 60 application entry
+C for the selected screen and its actions. **8 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,10 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Orientation Fixture](../apps/orientation-fixture/app.contract) resolves
+  the orientation requests from the page, nested sheets and independent
+  controls. The dialog only requests a wake lock while open. The actual
+  lock depends on platform support and user agent policy.
 * [Theme Fixture](../apps/theme-fixture/app.contract) reads the original
   design, changes the app mode and swaps the two dark preview pins.
 * [Forma Host](../apps/forma-host/app.contract) supplies theme values to
@@ -125,7 +129,8 @@ CHROMIUM_PATH=/path/to/chromium bun web/test.mjs
 The first command compiles the inline tests of selected
 [semantics fixtures](../semantics/corpus) and two boundary tests. It also runs
 the original Weather Now app against deterministic JSON responses and checks
-theme changes in both Forma examples.
+theme changes in both Forma examples. The orientation checks follow the
+interactions from the original app’s drive script.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

@@ -49,6 +49,14 @@ logs changed colors and lengths under `ExactForma`. The two `exact-swatch`
 slots belong to the Apple module. Their boxes remain empty on Android and
 the message counts stay at zero.
 
+`APP=../apps/orientation-fixture/app.contract` exercises page and sheet
+orientation locks. Open Dialog to hold the screen awake until you close
+or cancel it. Opening a second sheet retains the one underneath, including
+its lock when the new sheet has none. The C runtime selects the active
+locks and Android requests the corresponding orientation. Device policy
+can override the request. Robolectric checks requests and wake flags.
+Physical rotation and display sleep require a device.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -92,5 +100,6 @@ The C23 adapter does not implement route transitions or predictive
 Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
-IDs, offline Weather Now responses, theme changes and the Material specimens.
+IDs, offline Weather Now responses, theme changes, orientation locks and
+the Material specimens.
 These checks do not establish pixel parity.

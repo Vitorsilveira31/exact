@@ -37,6 +37,26 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_back(JNIEnv *, jclass) {
     return ex_back();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_dialog(JNIEnv *, jclass) {
+    return ex_dialog();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_dismiss(JNIEnv *, jclass) {
+    return ex_dismiss();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_modal(JNIEnv *, jclass) {
+    return ex_modal();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_wake(JNIEnv *, jclass) {
+    return ex_wake();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_orientation(JNIEnv *, jclass) {
+    return ex_orientation();
+}
+
 #define INT_AS(name, fn)                                                               \
     JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_##name(JNIEnv *, jclass, jint i) { \
         return ex_##fn(i);                                                            \

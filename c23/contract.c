@@ -815,6 +815,7 @@ static void parse(void) {
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
+    if (presentation) puts("#define EX_PRESENTATION 1");
     emit_design();
     emit_routes();
     emit_sources();
@@ -823,6 +824,7 @@ static void generate(void) {
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (presentation) puts("int dialog;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
@@ -858,6 +860,7 @@ static void generate(void) {
             for (int j = 0; j < n.style_count; ++j)
                 printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
         }
+        if (n.layer) printf("nodes[%d].layer=%s;\n",i,n.layer);
         if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
         if (n.rich) printf("nodes[%d].rich=1;\n", i);
         if (n.list_rows) printf("nodes[%d].list_rows=1;\n", i);
@@ -901,6 +904,7 @@ static void generate(void) {
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
     }
+    if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count)
         puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
              "model.refresh[i]=0; }");

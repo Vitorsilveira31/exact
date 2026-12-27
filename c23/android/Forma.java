@@ -48,7 +48,7 @@ final class Forma {
         }
     }
 
-    private String prop(int node, String key) {
+    String prop(int node, String key) {
         var names = styles.get(node);
         Integer i = names == null ? null : names.get(key);
         return i == null ? "" : decode(Native.styleValue(node, i));

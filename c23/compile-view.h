@@ -5,7 +5,7 @@ typedef struct {
     bool radio;
     int height, full_height, font_size, margin_top, min_zero;
     char *tag, *dom_id, *option;
-    char *nav_key, *nav_back, *controls, *selected;
+    char *layer, *nav_key, *nav_back, *controls, *selected;
     bool absolute, relative, inset;
     bool rich, tabular, list_rows;
     char *font, *color;
@@ -17,6 +17,7 @@ typedef struct {
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
+static bool presentation;
 static int count;
 static int length(void) {
     bool quoted = take("\"");
@@ -41,13 +42,16 @@ static void insets(Node *n) {
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "color-scheme", "-exact-mode", "background-color", "background-image", "border-style",
-        "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", NULL
+        "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
+        "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock", NULL
     };
     bool length_value = eq(key, "border-radius") || eq(key, "border-width");
     bool svg_number = eq(key, "cx") || eq(key, "cy") || eq(key, "r");
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
     if (!length_value && !svg_number && !names[k]) return false;
+    if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
+        eq(key,"wakelock") || eq(key,"navigationPresentation")) presentation = true;
     for (int j = 0; j < n->style_count; ++j)
         if (eq(n->styles[j].key, key)) fail("duplicate property '%s'", key);
     if (n->style_count == 64) fail("too many view properties");
@@ -404,6 +408,38 @@ static void component(int parent, int level, char *visible, char *id) {
     scope = call.scope;
     restore(after);
 }
+// A stack with one conditional template per route only needs one view
+// subtree for each route kind. Resolve it against its latest visit. Modal
+// presentation keeps the previous page visible behind the active sheets.
+static bool screen_templates(int parent, int level, char *item, char *list, char *visible) {
+    if (parent < 0 || !nodes[parent].nav_key) return false;
+    Position first = position();
+    if (!take("if") || !take(item) || !take(".") || !take("name") || !take("==") || !take("\"")) {
+        restore(first);
+        return false;
+    }
+    restore(first);
+    int saved = bound;
+    while (indent == level) {
+        need("if");
+        need(item);
+        need(".");
+        need("name");
+        need("==");
+        char *route = string();
+        char *entry = format("nav_recent(%s,%s)", list, route);
+        bind(item, (Expr){ENTRY,entry},false);
+        int index = count;
+        view(parent, block(level), format("(%s&&equal(%s->name,%s))",visible,entry,route));
+        if (count == index || !nodes[index].nav_key) fail("expected a keyed route screen");
+        for (int k = index+1; k<count; ++k)
+            if (nodes[k].parent == parent) fail("expected a single route screen");
+        nodes[index].layer = format("(int)(%s-(%s)->entries)+1",entry,list);
+        bound = saved;
+    }
+    presentation = true;
+    return true;
+}
 static void view(int parent, int level, char *visible) {
     enter();
     while (indent == level) {
@@ -447,6 +483,8 @@ static void view(int parent, int level, char *visible) {
                 if (indent <= level) fail("expected a view after for");
                 Position first = position();
                 int saved = bound, previous_tab = tab_context;
+                if (!tabs && !index && screen_templates(parent, first.indent, item, list, visible))
+                    continue;
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
                 bool page = !tabs && strstr(p, "navigationKey=") != NULL;
@@ -524,11 +562,15 @@ static void view(int parent, int level, char *visible) {
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
         if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
-            eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag, "exact-swatch") ||
+            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag, "exact-swatch") ||
             eq(tag, "view") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;
             n->tag = tag;
             n->list_rows = eq(tag,"list");
+            if (eq(tag, "dialog")) {
+                presentation = true;
+                n->visible = format("(%s&&model.dialog==%d)",visible,index+1);
+            }
         } else if (eq(tag, "option")) {
             if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag, "select"))
                 fail("option outside select");
@@ -544,7 +586,11 @@ static void view(int parent, int level, char *visible) {
             n->kind = EX_ROW;
         else if (eq(tag, "input"))
             n->kind = EX_INPUT;
-        else if (eq(tag, "text")) {
+        else if (eq(tag, "text") || (tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' && !tag[2])) {
+            if (tag[0] == 'h') {
+                n->heading = tag[1] - '0';
+                n->is_heading = true;
+            }
             n->kind = EX_TEXT;
             n->text = as(atom(), STRING);
         } else if (eq(tag, "button")) {

@@ -27,6 +27,11 @@ const ink = nodes.map(i => read(ex.ex_color(i))).filter(Boolean);
 const labels = new Set(ink.filter(name => name.startsWith('-exact-')));
 const design = ex.ex_token_count() > 0 || nodes.some(i => ex.ex_style_count(i)) ||
   ink.some(name => !labels.has(name));
+const screens = tags.has('dialog') || nodes.some(i => {
+  for (let j = 0; j < ex.ex_style_count(i); ++j)
+    if (['navigationPresentation', 'orientationlock', 'wakelock'].includes(read(ex.ex_style_key(i, j)))) return true;
+  return false;
+});
 const body = textStyleBodies.indexOf(16);
 let typography = '';
 for (let i = 0; i < ex.ex_token_count(); ++i) {
@@ -80,6 +85,7 @@ const bundle = await Bun.build({
     EXACT_COLORS: JSON.stringify(labels.size > 0),
     EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
     EXACT_DESIGN: JSON.stringify(design),
+    EXACT_SCREENS: JSON.stringify(screens),
     EXACT_SVG: JSON.stringify(tags.has('svg')),
     EXACT_MODULES: JSON.stringify(tags.has('exact-swatch')),
     EXACT_ROUTED: JSON.stringify(routed),
@@ -98,6 +104,11 @@ for (const level of levels) elements += '<h' + level + ' data-fontshorthand>';
 if (nodes.some(i => ex.ex_height(i))) elements += '<div data-exact-said>';
 if (tags.has('list')) elements += '<div data-exact-list role data-exact-said data-scroll><div data-exact-list-item role>';
 if (tags.has('scroll')) elements += '<div data-scroll data-exact-policy>';
+if (screens) elements += '<html data-exact-scroll-locked><dialog open><button command commandfor>' +
+  '<html data-scrolldocument><div data-exact-frame data-exact-page-stack data-exact-page-scroller ' +
+  'data-exact-page-fits data-exact-page-holds data-exact-page-held>' +
+  '<main data-exact-scrim><div navigationpresentation data-exact-covered data-exact-dialog tabindex aria-modal inert ' +
+  'data-exact-sheet-geometry data-exact-sheet-step data-exact-under-sheet data-exact-sheet-stacked>';
 if (tags.has('svg')) elements += '<svg viewBox><circle cx cy r fill stroke>';
 if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulename data-exact-on data-nativeviewprops><div data-hatch>';
 if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';

@@ -19,6 +19,11 @@ final class Native {
     static native int respond(int slot, int token, byte[] json);
     static native int canBack();
     static native int back();
+    static native int dialog();
+    static native int dismiss();
+    static native int modal();
+    static native int wake();
+    static native int orientation();
     static native int kind(int node);
     static native int parent(int node);
     static native int start(int node);

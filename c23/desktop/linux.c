@@ -5,6 +5,8 @@
 
 static GtkWidget **widgets;
 static gboolean rendering;
+static GtkWidget *overlay, *shade;
+static int presented = -1;
 
 #ifdef EX_HTTP_HOST
 #include <curl/curl.h>
@@ -313,6 +315,82 @@ static char *button_name(int i) {
     return g_string_free(name, FALSE);
 }
 
+// Keep modal pages mounted over the previous route. Each has an independent
+// viewport, so scrolling a sheet cannot displace the page or its header.
+static gboolean position_layer(GtkOverlay *host, GtkWidget *frame, GdkRectangle *rect, gpointer data) {
+    (void)data;
+    GtkWidget *body = g_object_get_data(G_OBJECT(frame), "body");
+    if (!body) return FALSE;
+    int width = gtk_widget_get_allocated_width(GTK_WIDGET(host));
+    int height = gtk_widget_get_allocated_height(GTK_WIDGET(host));
+    GtkStyleContext *context = gtk_widget_get_style_context(frame);
+    // Neutral sheet dimensions from kernel/tables/schema.json.
+    *rect = (GdkRectangle){0, 0, width, height};
+    if (gtk_style_context_has_class(context, "dialog")) {
+        rect->width = CLAMP(width - 32, 1, 416);
+        int natural;
+        gtk_widget_get_preferred_height_for_width(body, rect->width, NULL, &natural);
+        rect->height = CLAMP(natural, 1, MAX(height - 32, 1));
+    } else if (width >= 840) {
+        rect->width = 560;
+        rect->height = CLAMP(height - 128, 1, 720);
+        gtk_style_context_add_class(context, "wide");
+    } else {
+        gtk_style_context_remove_class(context, "wide");
+        rect->y = MIN(12, height - 1);
+        rect->height -= rect->y;
+        return TRUE;
+    }
+    rect->x = (width - rect->width) / 2;
+    rect->y = (height - rect->height) / 2;
+    return TRUE;
+}
+
+static bool is_layer(int i) {
+    return !strcmp(ex_tag(i), "dialog") || !strcmp(property(i, "navigationPresentation"), "modal");
+}
+
+static void add_layer(GtkWidget *body, int i) {
+    GtkWidget *frame = gtk_scrolled_window_new(NULL, NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(frame),
+                                !strcmp(ex_tag(i), "dialog") ? "dialog" : "sheet");
+    gtk_container_add(GTK_CONTAINER(frame), body);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), frame);
+    atk_object_set_role(gtk_widget_get_accessible(body), ATK_ROLE_DIALOG);
+    g_object_set_data(G_OBJECT(body), "frame", frame);
+    g_object_set_data(G_OBJECT(frame), "body", body);
+}
+
+static void update_layers(void) {
+    if (!overlay) return;
+    int top = ex_dialog() >= 0 ? ex_dialog() : ex_modal();
+    if (top == presented) return;
+    GtkWidget *window = gtk_widget_get_toplevel(overlay);
+    GtkWidget *focus = NULL;
+    if (presented >= 0 && !ex_visible(presented))
+        focus = g_object_get_data(G_OBJECT(widgets[presented]), "return-focus");
+    else if (top >= 0)
+        g_object_set_data(G_OBJECT(widgets[top]), "return-focus", gtk_window_get_focus(GTK_WINDOW(window)));
+    gtk_widget_set_sensitive(gtk_bin_get_child(GTK_BIN(overlay)), top < 0);
+    for (int i = 0; i < ex_count(); ++i) {
+        if (!is_layer(i)) continue;
+        GtkWidget *frame = g_object_get_data(G_OBJECT(widgets[i]), "frame");
+        gtk_widget_set_sensitive(frame, i == top);
+        atk_object_notify_state_change(gtk_widget_get_accessible(widgets[i]), ATK_STATE_MODAL, i == top);
+    }
+    gtk_widget_set_visible(shade, top >= 0);
+    if (top >= 0) {
+        GtkWidget *frame = g_object_get_data(G_OBJECT(widgets[top]), "frame");
+        gtk_overlay_reorder_overlay(GTK_OVERLAY(overlay), shade, -1);
+        gtk_overlay_reorder_overlay(GTK_OVERLAY(overlay), frame, -1);
+    }
+    if (focus && gtk_widget_is_sensitive(focus) && gtk_widget_is_visible(focus))
+        gtk_widget_grab_focus(focus);
+    else if (top >= 0)
+        gtk_widget_child_focus(widgets[top], GTK_DIR_TAB_FORWARD);
+    presented = top;
+}
+
 static void refresh(void) {
     rendering = TRUE;
     for (int i = 0; i < ex_count(); ++i) {
@@ -383,7 +461,10 @@ static void refresh(void) {
         g_free(caption);
         gtk_widget_set_sensitive(w, !ex_disabled(i));
         gtk_widget_set_visible(w, ex_visible(i));
+        GtkWidget *frame = g_object_get_data(G_OBJECT(w), "frame");
+        if (frame) gtk_widget_set_visible(frame, ex_visible(i));
     }
+    update_layers();
     rendering = FALSE;
 #ifdef EX_HTTP_HOST
     start_requests();
@@ -454,11 +535,13 @@ static gboolean go_back(void) {
 // held through a pop must not consume a second route on autorepeat.
 static gboolean navigation_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
     (void)data;
-    if (event->keyval != GDK_KEY_Left && event->keyval != GDK_KEY_Back) return FALSE;
+    if (event->keyval != GDK_KEY_Left && event->keyval != GDK_KEY_Back &&
+        event->keyval != GDK_KEY_Escape) return FALSE;
     if (event->type == GDK_KEY_RELEASE) {
         g_object_set_data(G_OBJECT(window), "back-key", NULL);
         return FALSE;
     }
+    if (event->keyval == GDK_KEY_Escape && presented < 0) return FALSE;
     if (event->keyval == GDK_KEY_Left &&
         (event->state & gtk_accelerator_get_default_mod_mask()) != GDK_MOD1_MASK) return FALSE;
     if (g_object_get_data(G_OBJECT(window), "back-key")) return TRUE;
@@ -567,6 +650,11 @@ static void neutral_look(GtkWidget *window) {
         "  box-shadow: 0 1px 2px rgba(0,0,0,.16); }"
         ".exact .route-header { background: @page; color: @ink; border-bottom: 1px solid @edge;"
         "  padding: 6px 16px; min-height: 40px; }"
+        ".exact flowboxchild { padding: 0; margin: 0; }"
+        ".exact .shade { background-color: alpha(#000,.2); }"
+        ".exact .dialog viewport { border-radius: 12px; }"
+        ".exact .sheet viewport { border-radius: 12px 12px 0 0; }"
+        ".exact .sheet.wide viewport { border-radius: 32px; }"
         ".exact .tab-bar { background: @page; border-top: 1px solid @edge; }"
         ".exact .tab-bar button { min-height: 44px; padding: 6px 8px; border: none; border-radius: 0;"
         "  background: transparent; color: alpha(@ink,.6); font-size: 12px; }"
@@ -603,6 +691,14 @@ static GtkWidget *make_widget(int i) {
             w = gtk_drawing_area_new();
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
             g_signal_connect(w, "draw", G_CALLBACK(draw_svg), GINT_TO_POINTER(i));
+            break;
+        }
+        if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")) {
+            w = gtk_flow_box_new();
+            gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w), GTK_SELECTION_NONE);
+            gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(w), 1);
+            gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(w), ex_gap(i));
+            gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(w), ex_gap(i));
             break;
         }
         if (!strcmp(ex_tag(i), "select")) {
@@ -743,6 +839,13 @@ static GtkWidget *make_widget(int i) {
 }
 
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
+    if (ex_parent(i) >= 0 && !strcmp(ex_tag(i), "scroll")) {
+        GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_container_add(GTK_CONTAINER(scroll), w);
+        g_object_set_data(G_OBJECT(w), "frame", scroll);
+        w = scroll;
+    }
     if (GTK_IS_TEXT_VIEW(w)) {
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
         gtk_style_context_add_class(gtk_widget_get_style_context(scroll), "textarea");
@@ -793,15 +896,26 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
-    if (*ex_nav_key(0)) {
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    GtkWidget *root = scroll;
+    for (int i = 0; i < ex_count(); ++i) {
+        if (!is_layer(i)) continue;
+        root = overlay = gtk_overlay_new();
+        gtk_container_add(GTK_CONTAINER(overlay), scroll);
+        shade = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_style_context_add_class(gtk_widget_get_style_context(shade), "shade");
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), shade);
+        g_signal_connect(overlay, "get-child-position", G_CALLBACK(position_layer), NULL);
+        break;
+    }
+    if (*ex_nav_key(0) || overlay) {
         gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
         g_signal_connect(window, "key-press-event", G_CALLBACK(navigation_key), NULL);
         g_signal_connect(window, "key-release-event", G_CALLBACK(navigation_key), NULL);
         g_signal_connect(window, "button-press-event", G_CALLBACK(navigation_mouse), NULL);
     }
 
-    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_container_add(GTK_CONTAINER(window), scroll);
+    gtk_container_add(GTK_CONTAINER(window), root);
     widgets = g_new0(GtkWidget *, ex_count());
     for (int i = 0; i < ex_count(); ++i) {
         if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle")) continue;
@@ -810,7 +924,13 @@ int main(int argc, char **argv) {
         GtkWidget *item = layout_widget(i, widgets[i]);
         if (parent < 0)
             gtk_container_add(GTK_CONTAINER(scroll), item);
-        else {
+        else if (is_layer(i))
+            add_layer(item, i);
+        else if (GTK_IS_FLOW_BOX(widgets[parent])) {
+            gtk_widget_set_halign(item, GTK_ALIGN_START);
+            gtk_flow_box_insert(GTK_FLOW_BOX(widgets[parent]), item, -1);
+            gtk_widget_set_can_focus(gtk_widget_get_parent(item), FALSE);
+        } else {
             // The current route fills the stack. The runtime keeps all
             // other routes and panels hidden until selected.
             GtkWidget *box = widgets[parent];
@@ -818,7 +938,8 @@ int main(int argc, char **argv) {
             gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
         }
     }
-    gtk_widget_show_all(scroll);
+    gtk_widget_show_all(root);
+    if (shade) gtk_widget_hide(shade);
     refresh();
     gtk_widget_show(window);
     int status = 0;

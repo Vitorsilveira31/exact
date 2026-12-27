@@ -60,6 +60,14 @@ EX_API(ex_can_back) int ex_can_back(void);
 EX_API(ex_back) int ex_back(void);
 EX_API(ex_location) const char *ex_location(void);
 EX_API(ex_go) int ex_go(const char *path);
+// The top sheet/dialog is a node index or -1. A lock returns a mask of
+// portrait and landscape primary/secondary bits, with current (16) and
+// natural (32) flags. Zero means no lock and -1 means a conflict.
+EX_API(ex_dialog) int ex_dialog(void);
+EX_API(ex_dismiss) int ex_dismiss(void);
+EX_API(ex_modal) int ex_modal(void);
+EX_API(ex_orientation) int ex_orientation(void);
+EX_API(ex_wake) int ex_wake(void);
 EX_API(ex_dom_id) const char *ex_dom_id(int i);
 EX_API(ex_option) const char *ex_option(int i);
 EX_API(ex_switch) int ex_switch(int i);
