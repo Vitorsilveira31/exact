@@ -92,10 +92,21 @@ The corpus target runs the original inline tests under `semantics/corpus`. Suppl
 run the shared cases in both engines. The command reports cases that
 run only in the C23 inline test runner separately.
 
+To compare the initial Web views from the standalone `contract/corpus`
+fixtures, run the following with the original CLI and Chromium installed.
+The command stores both PNGs per fixture in `c23/build/contract-screens/`.
+
+~~~sh
+CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
+  WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
+~~~
+
 See [Android widget tests](android/tests/README.md) for Robolectric with the C
 library loaded through JNI. Tests use controlled responses for sample
 addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
+The separate [Android screenshot check](android/compare/README.md) compares
+Hello and Apple Tabs against the original Kotlin renderer and Rust JNI.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only
