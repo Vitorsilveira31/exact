@@ -14,7 +14,7 @@ app's imports, providers or UI work on its target platform. See
 
 **Visual comparisons with Rust.** Chromium matched all 138 pairs across
 22 apps, including the original 84. The [native comparisons](#native-comparisons)
-include GTK windows on Linux and ten Android views from two apps on
+include GTK windows on Linux and eleven Android views from three apps on
 Robolectric. Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -140,8 +140,28 @@ from that denominator.
 
 A further 37 programs contain 39 scripts with no authored assertions.
 The suite executes all of them, covering all 294 inline programs. It
-does not infer equivalence from the absence of a crash. Eight separate
-property files are outside this run.
+does not infer equivalence from the absence of a crash.
+
+The [property runner](tests/properties.py) checks all eight separate
+`.test.contract` files in [properties](../semantics/corpus/properties)
+outside the inline totals. `make -C c23 test-corpus` runs both suites.
+
+| Property files | Observed result |
+| --- | --- |
+| `holds`, `stays` | Two original scripts pass. The C runner checks 14 state and action properties across their inputs. |
+| `false`, `stays-false` | Two supplemental taps expose the intended counterexample in each file. |
+| `cone-clock`, `cone-resource` | The compiler refuses observations that depend on time or a resource. The diagnostic names the intermediate function or derives. |
+| `never-then` | The tap succeeds. The failed continuation is attributed to `bad`. |
+| `clock-until` | Two of three scripts pass with generated test data. In the second, the wait at line 12 ends the script with an unmet condition. |
+
+The [synchronous wait](../semantics/difftest/src/settle.rs) processes a
+pending reply without advancing a timer. A separate test exercises the
+timer and reload steps after the unmet wait. The plain Rust CLI lacks
+the `save` provider and also fails the first script in `clock-until`.
+Its `test` command checks the script steps in `holds` and `stays`.
+The additional property evaluations follow the
+[differential runner](../semantics/difftest/src/property.rs).
+The C runner supports `after` for synchronous inputs only.
 
 The [pure assertion check](tests/asserts.py) separately evaluates the
 five original top-level assertions in Caltrain and the seven imported
@@ -285,7 +305,8 @@ refusals. The Rust diagnostics fall into these groups.
 The next checks exercise behavior beyond the decision to publish.
 
 * [Browser checks](tests/contract-views.mjs) passed on 18 files in
-  `contract/corpus` and the original Web route fixture
+  `contract/corpus`, four [Web form fixtures](tests/fieldsets.mjs)
+  and the original route fixture
   [history-commits-split](../web/tests/routes/history-commits-split.contract).
   These checks exercise
   conditional styles and dimensions, nested scroll offsets, responsive
@@ -307,6 +328,11 @@ The next checks exercise behavior beyond the decision to publish.
   inline link focusability, list semantics, light and dark [role colours](web/roles.mjs)
   and focus retention during pointer input. The Web route test checks
   that an unnumbered heading defaults to level two before and after navigation.
+* The four form fixtures and the route fixture also matched the initial
+  Rust PNG in all five cases. The form tests exercise disabled button
+  styles, the first legend exemption, nested groups, keyboard submission
+  and default selections. Use `make -C c23 compare-web-controls` with
+  the same `RUST_EXACT` and `CHROMIUM_PATH` settings as above.
 * [Range tests](tests/derive_limits.py) check the boundary at 65,535
   and 65,536 items, guarded reads and shared budgets for repeated reads
   within one text binding. C23 reports `CallLimit` without the Rust VM's
@@ -541,11 +567,12 @@ the original ARM64 APKs byte for byte.
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
 | apple-tabs | 9/9 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
+| apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 
-All 3,698,400 pixels, visible label counts and test ID counts matched.
+All 4,068,240 pixels, visible label counts and test ID counts matched.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
 and zero system insets. The test uses a controlled product response.
-It excludes system bars, hardware, device fonts and other screen sizes.
+It excludes open dialogs, system bars, hardware, device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
 
