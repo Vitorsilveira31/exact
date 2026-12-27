@@ -27,6 +27,11 @@ enum { NAV_PUSH, NAV_REPLACE, NAV_SELECT, NAV_OPEN, NAV_BACK, NAV_GO };
 static Visit *nav_last(NavStack *s) { return &s->entries[s->count - 1]; }
 [[maybe_unused]] static const Visit *nav_top(const NavStack *s) { return &s->entries[s->count - 1]; }
 
+// Hidden slots still bind attributes. Give them a valid visit.
+[[maybe_unused]] static const Visit *nav_frame(const NavStack *s, int row) {
+    return row < s->count ? s->entries + row : nav_top(s);
+}
+
 [[maybe_unused]] static const Visit *nav_recent(const NavStack *s, const char *name) {
     for (int j = s->count - 1; j >= 0; --j)
         if (equal(s->entries[j].name,name)) return &s->entries[j];

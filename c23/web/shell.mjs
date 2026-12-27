@@ -27,7 +27,7 @@ const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
-const flags = readFileSync('build/app.h','utf8');
+const flags = readFileSync('build/wasm/app.h','utf8');
 const chat = flags.includes('#define EX_LOCAL_CHAT 1');
 const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const player = flags.includes('#define EX_PLAYER 1');
@@ -70,6 +70,8 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
 const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
+const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
+if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
 if (metadata) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}'
   + ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))
@@ -138,7 +140,7 @@ if (book) {
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
-    SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
+    SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,

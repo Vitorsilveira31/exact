@@ -55,3 +55,59 @@ use platform controls, metrics and symbols. The Web host uses DOM and
 the upstream CSS assets for alerts and modal routes. The meter draws
 the same solid rectangles directly without loading a GPU shader. Device
 permissions, online services and physical hardware need separate testing.
+
+## Web pixel comparison
+
+All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
+compares a fresh C23 screenshot with a fresh screenshot of the static
+Web build from the Exact 3 Rust publisher. It covers 42 states at
+390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
+The other 25 apps lack a complete reference run. This comparison covers
+neither native platforms nor other browser configurations.
+
+| Original app | Identical PNG pairs |
+| --- | ---: |
+| apple-tabs | 6/6 |
+| apple-alerts | 6/6 |
+| shop | 14/14 |
+| apple-appearance | 4/4 |
+| apple-list | 6/6 |
+| apple-vectors | 4/4 |
+| forma-starter | 4/4 |
+| hello | 2/2 |
+| notes | 8/8 |
+| process-identity | 2/2 |
+| stocktake | 6/6 |
+| studio | 6/6 |
+| tier2-text | 4/4 |
+| web-fixture | 12/12 |
+
+Install the [Web test dependencies](README.md#test-and-measure) and
+[Stocktake dependencies](README.md#stocktake-dependencies). Set
+EXACT_REFERENCE to the parent of the 14 published app directories.
+Each directory has the name above and contains its own index.html,
+routes and assets. For tier2-text the publisher needs an app.json with
+a name and app identifier alongside the unmodified app.contract.
+
+~~~sh
+cd c23
+EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
+  bun web/test.mjs --parity
+~~~
+
+Each pair is saved in build/screens under its app and viewport. The
+test checks the frame count and compares the entire PNG without masks
+or tolerance. Both pages receive the same test data, including a shared
+random identity that changes on reload. Shop reads the example catalog
+from apps/shop/data. In apple-tabs the Rust overlay intercepts clicks,
+so the test activates those controls through the DOM on the reference
+page and uses the pointer on the C23 page.
+
+Reference runs start Chromium with `--disable-partial-raster` for both
+pages. Reusing previously painted tiles can round the edges of native
+controls differently even between runs of the same build. Regular Web
+tests and the shipped pages keep the browser defaults. Against the
+archived Rust screenshots with the original browser settings, 82 of
+84 pairs matched. Two pixels on the rounded search field in Shop
+differed by one color level at each width. The archived comparison
+also covered the process identifier with a mask.

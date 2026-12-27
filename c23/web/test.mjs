@@ -26,7 +26,7 @@ import { trySdui } from './test-sdui.mjs';
 import { tryFieldbook, mockBook } from './test-fieldbook.mjs';
 import { tryFiles, mockFiles } from './test-files.mjs';
 import { trySheet, mockSheet } from './test-sheet.mjs';
-import { tryShop } from './test-shop.mjs';
+import { tryShop, shopResponse } from './test-shop.mjs';
 import { tryTrain } from './test-train.mjs';
 import { tryDuo } from './test-duo.mjs';
 
@@ -35,17 +35,40 @@ const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alert
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
   'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files','sheet','shop','caltrain','duo-lab'];
-const selected = process.argv.slice(2);
-for (const sample of selected) assert(apps.includes(sample));
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+// Number of states per viewport with complete static Web references.
+const parityFrames = {
+  'apple-tabs':3, 'apple-alerts':3, 'apple-appearance':2, 'apple-list':3,
+  'apple-vectors':2, 'forma-starter':2, hello:1, 'tier2-text':2,
+  'process-identity':1, studio:3, stocktake:3, notes:4, 'web-fixture':6, shop:7,
+};
+const parity = process.argv[2]==='--parity';
 const reference = process.env.EXACT_REFERENCE;
+if (parity) {
+  assert.equal(process.argv.length,3,'--parity runs the full comparison');
+  assert(reference,'Set EXACT_REFERENCE to the directory of Rust Web builds');
+}
+const selected = parity ? Object.keys(parityFrames) : process.argv.slice(2);
+for (const sample of selected) assert(apps.includes(sample));
+// Compare freshly painted pixels on both sides. A partial repaint can
+// round native control edges differently depending on the previous tile.
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  args: reference ? ['--disable-partial-raster'] : [],
+});
 
-async function exercise(sample, directory, width, scheme, variant) {
+async function exercise(sample, directory, width, scheme, variant, identities) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   // Duo includes a full-size local photo and thousands of controls. On a
   // busy build machine its standalone document can take longer to decode.
   if (sample==='duo-lab') page.setDefaultNavigationTimeout(30000);
+  // Share the external inputs between the two documents. Keep the UUID
+  // visible in the image and give each reload a different identity.
+  if (identities) await page.addInitScript(ids=>{
+    const index = Number(sessionStorage.getItem('visit') || 0);
+    sessionStorage.setItem('visit', String(index+1));
+    crypto.randomUUID = () => ids[index];
+  },identities);
   const errors = [];
   const inventory = sample==='navigation-forms' && mockInventory();
   const origin = sample==='sentry' ? 'http://127.0.0.1:48761' :
@@ -88,6 +111,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       errors.push('Unexpected request to '+url.origin);
       return route.abort();
     }
+    if (sample==='shop' && variant==='reference' && url.origin==='https://shop.example')
+      return shopResponse(route,url);
     if (notes && url.origin==='https://notes.example') return notes.request(route,url);
     if (reports && url.href===reports.url) return reports.request(route);
     if (inventory && url.origin===origin && url.pathname.startsWith('/api/')) return inventory.request(route,url);
@@ -113,6 +138,11 @@ async function exercise(sample, directory, width, scheme, variant) {
       return route.fulfill({path:resolve('../apps/apple-images/assets/sample.png')});
     }
     let path=url.pathname==='/' ? '/index.html' : url.pathname;
+    if (sample==='shop' && variant==='reference' && route.request().isNavigationRequest()) {
+      if (path.startsWith('/collection/')) path='/routes/1.html';
+      else if (path.startsWith('/product/')) path='/routes/2.html';
+      else if (path==='/search' || path==='/cart') path+='/index.html';
+    }
     if (notes && route.request().isNavigationRequest() && url.pathname!=='/')
       path=variant==='c23' ? '/index.html' : /^\/notes\/[^/]+$/.test(url.pathname) ? '/routes/1.html' : '/404.html';
     if (sample==='web-fixture' && route.request().isNavigationRequest()) {
@@ -129,15 +159,17 @@ async function exercise(sample, directory, width, scheme, variant) {
     return route.fulfill({ path: file });
   });
   const id = name => page.getByTestId(name);
-  const tap = name => id(name).click();
+  // The original unkeyed frames cover the Rust tab strip. Activate the
+  // fixture through the DOM there. Keep real pointer clicks on the C app.
+  const tap = name => sample==='apple-tabs' && variant==='reference'
+    ? id(name).evaluate(el=>el.click()) : id(name).click();
   const click = label => page.getByText(label,{ exact:true }).click();
   const words = name => id(name).innerText();
   const frames = [];
   async function capture() {
     await page.mouse.move(-1, -1);
     await page.evaluate(() => document.fonts.ready);
-    const data = await page.screenshot({ animations:'disabled', caret:'hide',
-      mask: sample === 'process-identity' ? [id('identity')] : [] });
+    const data = await page.screenshot({ animations:'disabled', caret:'hide' });
     const folder = resolve('build/screens', sample, width+'-'+scheme);
     mkdirSync(folder,{recursive:true});
     writeFileSync(resolve(folder,variant+'-'+frames.length+'.png'),data);
@@ -219,7 +251,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     } else if (sample==='sheet') {
       await trySheet(page,id,capture);
     } else if (sample==='shop') {
-      await tryShop(page,id,capture);
+      await tryShop(page,id,capture,variant);
     } else if (sample==='caltrain') {
       await tryTrain(page,id,capture);
     } else if (sample==='duo-lab') {
@@ -352,6 +384,13 @@ async function exercise(sample, directory, width, scheme, variant) {
     } else if (sample === 'apple-tabs') {
       await tap('row-2');
       await id('detail-title').waitFor();
+      if (variant==='c23') {
+        const behind = id('screen-home');
+        assert(await behind.isVisible());
+        assert(await behind.evaluate(el=>el.inert));
+        assert(await id('screen-detail').evaluate(el=>el===document.activeElement));
+        assert.equal(await behind.evaluate(el=>el.getBoundingClientRect().height),page.viewportSize().height);
+      }
       await capture();
       await tap('tab-search');
       await id('search-title').waitFor();
@@ -382,6 +421,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await id('alert').waitFor();
       await capture();
       await tap('keep');
+      // A native dialog dispatches close in a later task.
+      await id('state').filter({hasText:/^keep\|1$/}).waitFor();
       assert.equal(await words('state'),'keep|1');
       await tap('widen');
       await click('Disable action');
@@ -466,17 +507,22 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
 }
 
+let matched = 0;
 try {
   for (const sample of selected.length ? selected : apps) {
     try {
       const dir = 'build/web';
       execFileSync('make',['web','APP=../apps/'+sample+'/app.contract']);
       for (const [width, scheme] of [[390,'light'],[1024,'dark']]) {
-        const actual = await exercise(sample,dir,width,scheme,'c23');
+        const identities = sample==='process-identity' && reference
+          ? [crypto.randomUUID(), crypto.randomUUID()] : null;
+        const actual = await exercise(sample,dir,width,scheme,'c23',identities);
         if (reference) {
-          const expected = await exercise(sample,resolve(reference,sample),width,scheme,'reference');
+          const expected = await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
+          if (parity) assert.equal(expected.length,parityFrames[sample],sample+' frame count at '+width);
           assert.equal(actual.length,expected.length);
           for (let i=0;i<actual.length;i++) assert(actual[i].equals(expected[i]), sample+' frame '+i+' differs at '+width);
+          matched += actual.length;
         }
       }
       console.log('PASS',sample);
@@ -485,4 +531,6 @@ try {
       console.error('FAIL',sample,err);
     }
   }
+  if (parity) assert.equal(matched,84,'Exact 3 Web screenshot pairs');
+  if (reference) console.log('Identical PNG pairs:',matched);
 } finally { await browser.close(); }

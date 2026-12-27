@@ -11,7 +11,7 @@
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path;
 static int line, indent;
-static bool modern, shop_app, duo;
+static bool modern, shop_app, duo, web_target;
 static void view_arguments(char *,size_t);
 static char *p;
 static int buffers, lists;
@@ -1162,11 +1162,12 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-output.h"
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fputs("usage: contract app.contract > app.h\n", stderr);
+    web_target = argc == 3 && !strcmp(argv[1], "--web");
+    if (argc != 2 && !web_target) {
+        fputs("usage: contract [--web] app.contract > app.h\n", stderr);
         return 2;
     }
-    path = argv[1];
+    path = argv[web_target ? 2 : 1];
     read_design();
     FILE *f = fopen(path, "rb");
     if (!f) {

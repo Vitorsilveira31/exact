@@ -69,6 +69,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name);
   if (glyph) el.append(icon(glyph));
   if (tag === 'image' && attrs['aria-label']) el.removeAttribute('aria-hidden');
+  if (STACK_FRAMES) routes.attach(i,el);
   if (sheet) setupSheet(el, i, stops, routes.back);
   if (kind === 3 || (name !== 'canvas' && ex.ex_pressable(i))) el.addEventListener('click', e => {
     if (name === 'a') {
@@ -163,9 +164,9 @@ function refresh() {
   for (let i=0; i<items.length; ++i) {
     const item = items[i];
     if (!item) continue;
-    // Duo retains thousands of inspector controls across its routes.
+    // Inactive visits and inspectors keep their controls mounted.
     // Their attributes will be read again when the route becomes active.
-    if (DUO && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
+    if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
     if (CALTRAIN) rail.style(node);

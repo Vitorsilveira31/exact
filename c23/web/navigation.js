@@ -4,6 +4,25 @@ export function navigation(ex, items, read, write, refresh) {
   const online = /^https?:$/.test(location.protocol);
   const route = () => read(ex.ex_location());
   let sheet, current;
+  // An unkeyed outlet keeps previous visits painted under the active
+  // visit. Only the front page participates in focus and hit testing.
+  const frames = [];
+  let front;
+  function attach(i, el) {
+    const parent = ex.ex_parent(i);
+    if (parent < 0 || !read(ex.ex_nav_key(i)) || !read(ex.ex_nav_back(parent)) || read(ex.ex_nav_key(parent))) return;
+    frames.push({i,el});
+    el.dataset.routeFrame = '';
+    el.tabIndex = -1;
+  }
+  function updateFrames() {
+    const next = frames.findLast(frame => ex.ex_visible(frame.i));
+    if (next === front) return;
+    const moved = !!front;
+    for (const frame of frames) frame.el.inert = frame !== next;
+    front = next;
+    if (moved && front) front.el.focus({preventScroll:true,focusVisible:true});
+  }
   function back() {
     if (ex.ex_back()) refresh();
   }
@@ -34,6 +53,7 @@ export function navigation(ex, items, read, write, refresh) {
     });
   }
   function update() {
+    if (STACK_FRAMES) updateFrames();
     const closing = sheet?.open;
     if (SHEETS) {
       const next = items[ex.ex_modal()]?.el;
@@ -63,7 +83,7 @@ export function navigation(ex, items, read, write, refresh) {
       history.pushState(current,'',current.path);
     }
   }
-  return { update, back };
+  return { update, back, attach:STACK_FRAMES && attach };
 }
 
 export function setupSheet(node, i, detents, back) {

@@ -685,6 +685,30 @@ static void view(int parent, int level, char *visible) {
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
                 bool page = !tabs && (duo || caltrain || strstr(p, "navigationKey=") != NULL);
+                // A keyed page inside an unkeyed outlet paints the stack in
+                // order. Share one template across visits, including its rows.
+                if (web_target && page && parent>=0 && nodes[parent].nav_back &&
+                    !nodes[parent].nav_key && !in_repeat && !index && eq(list,active_stack)) {
+                    int start=count, first_buffer=buffers;
+                    in_repeat=true;
+                    bind(item,(Expr){ENTRY,format("nav_frame(%s,row)",list)},false);
+                    view(parent,first.indent,format("(%s&&row<(%s)->count)",visible,list));
+                    bound=saved;
+                    in_repeat=false;
+                    for (int k=start; k<count; ++k) {
+                        Node *n=&nodes[k];
+                        if (n->mask || n->submit || n->state_end || repeats[k].rows || templates[k].sequence ||
+                            (n->call && (n->event!=PRESS || strstr(n->call,"buf["))))
+                            fail("stack frames expect stateless views and plain press actions");
+                    }
+                    int size=count-start, scratch=buffers-first_buffer;
+                    if (!size || size>(MAX_NODES-start)/EX_ROWS) fail("too many route nodes");
+                    if (scratch>(4096-first_buffer)/EX_ROWS) fail("too many route bindings");
+                    repeats[start]=(Repeat){start,size,EX_ROWS,scratch};
+                    count=start+size*EX_ROWS;
+                    buffers=first_buffer+scratch*EX_ROWS;
+                    continue;
+                }
                 int limit = duo?1:tabs ? tab_count : page ? 1 : EX_ROWS;
                 for (int j = 0; j < limit; ++j) {
                     restore(first);

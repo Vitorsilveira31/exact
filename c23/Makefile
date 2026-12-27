@@ -7,6 +7,7 @@ WASMCC ?= clang
 WASM_OPT ?= -Oz
 WASMFLAGS ?= --target=wasm32 -std=c23 $(WASM_OPT) -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
 .PHONY: all generate headless web linux windows macos ios ios-device android
+.PHONY: generate-web
 all: headless
 
 build:
@@ -18,9 +19,19 @@ build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h c
 
 # APP may change to an older file. Keep the generated header's timestamp
 # stable when the program is unchanged.
-generate: build/contract
-	build/contract "$(APP)" > build/app.new
-	@if cmp -s build/app.new build/app.h; then $(RM) build/app.new; else mv build/app.new build/app.h; fi
+# Web expands unkeyed stacks into multiple frames. Keep its header
+# separate so building a native app cannot overwrite the Wasm input.
+generate: header_dir = build
+generate: contract_flags =
+generate-web: header_dir = build/wasm
+generate-web: contract_flags = --web
+generate generate-web: build/contract
+	@mkdir -p $(header_dir)
+	build/contract $(contract_flags) "$(APP)" > $(header_dir)/app.new
+	@cd $(header_dir) && if cmp -s app.new app.h; then $(RM) app.new; else mv app.new app.h; fi
+
+build/wasm/app.h: generate-web
+	@test -f $@
 
 build/app.h: generate
 	@test -f $@
@@ -47,8 +58,8 @@ build/wasm.flags build/linux.flags: check-options | build
 	@printf '%s\n' '$(subst ','"'"',$(flags))' > $@.new
 	@if cmp -s $@.new $@; then $(RM) $@.new; else mv $@.new $@; fi
 
-build/app.wasm: build/wasm.flags $(RUNTIME) build/app.h
-	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
+build/app.wasm: build/wasm.flags $(RUNTIME) build/wasm/app.h
+	$(WASMCC) $(WASMFLAGS) -Ibuild/wasm exact.c -o $@
 
 linux: build/exact-linux
 build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
