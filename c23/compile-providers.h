@@ -477,29 +477,37 @@ static void provider_decl(char *binding, char *id) {
         result=(Type)(result|ARRAY);
         provider_reads[i]=format("coins_record(%s)",version);
     } else if (eq(id, "echo")) {
-        if (listen_used) fail("only one local listener supported");
-        char *path = as(expression(0), STRING);
-        need(",");
-        char *on = as(expression(0), BOOL);
-        need(",");
-        char *takeover = as(expression(0), BOOL);
-        result = provider_result();
-        provider_shape(result, "Echo", 4);
-        provider_field(result, "status", STRING);
-        provider_field(result, "supported", BOOL);
-        provider_field(result, "waiting", NUMBER);
-        Shape *s = &shapes[result - RECORD];
-        Type row = NUMBER;
-        for (int j = 0; j < s->count; ++j)
-            if (eq(s->fields[j], "lines")) row = s->types[j];
-        if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
-        row = (Type)(row & ~ARRAY);
-        provider_shape(row, "Line", 2);
-        shapes[row-RECORD].rows=EX_ECHO_ROWS;
-        provider_field(row, "key", STRING);
-        provider_field(row, "text", STRING);
-        listen_used = true;
-        provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
+        Expr payload=expression(0);
+        // The runner in contract/cli/tests/it/records.rs answers a single
+        // record with that same record. A live listener takes three inputs.
+        if (test_oracle && payload.type>=RECORD && payload.type<ARRAY) {
+            result=provider_result();
+            provider_reads[i]=as(payload,result);
+        } else {
+            if (listen_used) fail("only one local listener supported");
+            char *path = as(payload, STRING);
+            need(",");
+            char *on = as(expression(0), BOOL);
+            need(",");
+            char *takeover = as(expression(0), BOOL);
+            result = provider_result();
+            provider_shape(result, "Echo", 4);
+            provider_field(result, "status", STRING);
+            provider_field(result, "supported", BOOL);
+            provider_field(result, "waiting", NUMBER);
+            Shape *s = &shapes[result - RECORD];
+            Type row = NUMBER;
+            for (int j = 0; j < s->count; ++j)
+                if (eq(s->fields[j], "lines")) row = s->types[j];
+            if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
+            row = (Type)(row & ~ARRAY);
+            provider_shape(row, "Line", 2);
+            shapes[row-RECORD].rows=EX_ECHO_ROWS;
+            provider_field(row, "key", STRING);
+            provider_field(row, "text", STRING);
+            listen_used = true;
+            provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
+        }
     } else if (test_oracle)
         result=oracle_decl(i,id);
     else

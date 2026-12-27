@@ -31,7 +31,7 @@ export function describe(ex, read, i) {
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
-  let stops, viewport, markup, transfer;
+  let stops, viewport, markup, transfer, scrollTop, scrollLeft;
   const put = (key, value) => { if (value) attrs[key] = value; };
   const px = (key,value) => { if (value) style[key] = value+'px'; };
   const token = key => {
@@ -89,7 +89,7 @@ export function describe(ex, read, i) {
   px('gap', ex.ex_gap(i));
   px('margin-top', ex.ex_margin_top(i));
   if (ex.ex_flex(i)) style.flex = ex.ex_flex(i);
-  if (ex.ex_absolute(i)) { style.position = 'absolute'; style.inset = '0'; }
+  if (ex.ex_absolute(i)) { style.position = 'absolute'; if (ex.ex_inset(i)) style.inset = '0'; }
   else if (ex.ex_relative(i) || (read(ex.ex_nav_back(i)) && !!read(ex.ex_nav_key(i)))) style.position = 'relative';
   const py = ex.ex_padding(i), x = ex.ex_padding_x(i);
   if (py || x) style.padding = py+'px '+x+'px';
@@ -107,7 +107,9 @@ export function describe(ex, read, i) {
       'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (key === 'contextPopover') attrs['data-context']=value;
     else if (key === 'dataTransfer') transfer=value;
-    else if (key==='autofocus') { if (value==='true') attrs.autofocus=''; }
+    else if (key==='autofocus' || key==='inert') { if (value==='true') attrs[key]=''; }
+    else if (key==='scrollTop') scrollTop=Number(value);
+    else if (key==='scrollLeft') scrollLeft=Number(value);
     else if (key==='multiple' || key==='document') {
       if (value==='true') attrs[key==='document' ? 'data-exact-scroll-document' : key]='';
     }
@@ -149,5 +151,5 @@ export function describe(ex, read, i) {
     }
   }
   if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
-  return { name, style, attrs, text, stops, viewport, markup, transfer };
+  return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
 }

@@ -277,8 +277,23 @@ static Expr match_expression(void) {
             value = (Expr){type, "((Numbers){0})"};
         else value = expression(0);
         bound = saved;
+        // A state initialized with none may first be read through a match.
+        // The concrete branch fixes the type of its unwrapped payload.
+        if (count==1 && type==OPEN_VALUE && value.type!=OPEN_VALUE) {
+            Expr prior=typed_argument((Expr){type,branches[0]},value.type);
+            type=prior.type;
+            branches[0]=prior.code;
+        } else if (count && value.type==OPEN_VALUE && type!=OPEN_VALUE) {
+            value=typed_argument(value,type);
+        }
         if (!count || (type == OPTIONAL && (value.type & OPTIONAL))) type = value.type;
         if (value.type == OPTIONAL && (type & OPTIONAL)) value.type = type;
+        if (length_expression && count && type==NUMBER && value.type==STRING) {
+            for (int j=0;j<count;++j)
+                branches[j]=concat(format("decimal(%s,%s)",buffer(),branches[j]),"\"px\"");
+            type=STRING;
+        } else if (length_expression && count && type==STRING && value.type==NUMBER)
+            value=(Expr){STRING,concat(format("decimal(%s,%s)",buffer(),value.code),"\"px\"")};
         branches[count++] = as(value, type);
         take(",");
     }

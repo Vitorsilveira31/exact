@@ -64,14 +64,16 @@ const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({len
 const meter = surface('meter'), terminal = surface('terminal');
 const chevron = grouped && indices.some(i=>tag(i)==='link');
 if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
-  const { symbols: table } = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
+  const { symbols: table, symbolAliases } = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
   if (chevron) symbols['symbol:forward-chevron']=table.find(([name])=>name==='forward-chevron')[2];
   for (const i of indices) {
     const name = read(ex.ex_icon(i)) || (tag(i) === 'image' ? read(ex.ex_text(i)) : '');
     if (!name.startsWith('symbol:')) continue;
     const key = name.slice(7);
     if (duo && duo.icons[key]) { symbols[name]=duo.icons[key]; continue; }
-    const art = table.find(([portable, sf]) => key === portable || key === 'sf/' + sf);
+    const spelling=key.replace(/^sf\//,'').replace(/[._]/g,'-');
+    const role=symbolAliases.find(([alias])=>alias===spelling)?.[1];
+    const art=table.find(([portable,sf])=>key===portable || key==='sf/'+sf || portable===role);
     if (!art) throw Error('Unsupported icon: ' + name);
     symbols[name] = art[2];
   }
@@ -82,7 +84,7 @@ const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_c
 const localized = !!ex.ex_language;
 const permission = Array.from({length:ex.ex_service_count()},(_,i)=>i)
   .filter(i=>read(ex.ex_service_name(i))==='geolocationPermission');
-const dynamic = !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const dynamic = !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -146,8 +148,9 @@ if (chat || history || player || grouped || sheets || indices.some(i => tag(i) =
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 if (sdui) css += sdui.demoCss;
+if (indices.some(i=>Array.from({length:ex.ex_style_count(i)},(_,j)=>read(ex.ex_style_key(i,j))).includes('popover')))
+  css+='[popover]:not(:popover-open){display:none!important}';
 if (files) css += '[popover=auto]{box-sizing:border-box;padding:5px;border-radius:6px;border:1px solid GrayText;}'
-  +'[popover=auto]:not(:popover-open){display:none!important}'
   +'[popover=auto]>button{text-align:start;padding:6px}'
   +'[data-testid=drag-text]{display:flex;text-decoration:none}';
 if (sheet) css += 'textarea{resize:none;box-sizing:border-box}body{min-width:636px}';
@@ -177,6 +180,7 @@ if (ex.ex_build_page) {
 } else if (dynamic) {
   const defs = {
     PAGE_ONLINE: !!ex.ex_page_online,
+    WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
@@ -236,8 +240,15 @@ if (ex.ex_build_page) {
   }
   markup = render(parts[0]);
 }
+// Only recognized tokens belong in the viewport metadata.
+const root=describe(ex,read,0);
+const initialFit=(!routed && ['auto','cover','contain'].includes(root.viewport)) ? root.viewport :
+  (meter || stock || badge || frame || shop || train ? 'cover' : '');
+const keyboard=root.style['interactive-widget'];
+const viewport=(initialFit ? ',viewport-fit='+initialFit : '') +
+  (!routed && ['resizes-content','resizes-visual','overlays-content'].includes(keyboard) ? ',interactive-widget='+keyboard : '');
 const language = localized ? read(ex.ex_language_tag()) : 'en';
 if (!ex.ex_build_page) process.stdout.write('<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
-  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame || shop || train ? ',viewport-fit=cover' : '')
+  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + viewport
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

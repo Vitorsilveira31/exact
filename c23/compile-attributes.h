@@ -90,7 +90,7 @@ static bool style_attr(Node *n, char *key) {
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
-        "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
+        "scroll-behavior","vertical-align","aria-orientation","aria-expanded","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",
         "max-width","max-height","scroll-start","reach-margin","content-visibility","contain-intrinsic-height",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
@@ -130,6 +130,11 @@ static bool style_attr(Node *n, char *key) {
     for (int j = 0; j < n->style_count; ++j)
         if (eq(n->styles[j].key, key)) fail("duplicate property '%s'", key);
     if (n->style_count == 64) fail("too many view properties");
+    if (eq(key,"autofocus") || eq(key,"inert")) {
+        char *value=take("=") ? as(atom(),BOOL) : "1";
+        put_style(n,key,format("(%s?\"true\":\"false\")",value));
+        return true;
+    }
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
@@ -167,7 +172,9 @@ static void dimension(Node *n,int k,int *target) {
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
     n->styles[j].key=keys[k];
+    length_expression=true;
     Expr value=atom();
+    length_expression=false;
     if (value.type==STRING) { n->styles[j].value=value.code; return; }
     n->dimensions[k]=as(value,NUMBER);
     n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),n->dimensions[k]),"\"px\"");
@@ -637,6 +644,11 @@ static void attrs(Node *n) {
                 if(n->style_count==64)fail("too many styles");
                 n->styles[n->style_count].key=k;
                 n->styles[n->style_count++].value="\"auto\"";
+            } else if (*p=='-' || *p=='(') {
+                length_expression=true;
+                Expr value=atom();
+                length_expression=false;
+                put_style(n,k,value.type==NUMBER?style_number(value.code,true):as(value,STRING));
             } else n->margin_top = length();
         }
         else if (eq(k, "min-width") || eq(k, "min-height")) {
@@ -936,13 +948,14 @@ static void style_decl(void) {
                 if (d->style_count==64)fail("too many styles");
                 d->styles[d->style_count].key=key;
                 d->styles[d->style_count++].value="\"100%\"";
-                next();continue;
+                if (end()) next();
+                continue;
             }
             int pixels=length();
             if (eq(key,"width")) d->width=pixels;
             else d->height=pixels;
         } else if (!style_attr(d,key)) fail("unsupported class property '%s'",key);
-        next();
+        if (end()) next();
     }
     bound=saved;
 }
@@ -975,9 +988,21 @@ static void choose_class(Node *out,int index) {
     Node other;
     choose_class(&other,branch.no);
     const Node *b=&other;
-    if (out->width!=b->width || out->height!=b->height || out->gap!=b->gap ||
-        out->padding!=b->padding || out->top!=b->top || out->font_size!=b->font_size)
-        fail("conditional classes require common fixed dimensions");
+    // A property present on only one side of a conditional class
+    // reverts to the default when that side is inactive.
+    int *yes[]={&out->width,&out->height,&out->font_size,&out->padding,&out->gap,&out->top};
+    int no[]={b->width,b->height,b->font_size,b->padding,b->gap,b->top};
+    for (int i=0;i<6;++i) {
+        if (!out->dimensions[i] && !b->dimensions[i] && *yes[i]==no[i]) continue;
+        int y=*yes[i], n=no[i];
+        char *a=out->dimensions[i], *z=b->dimensions[i];
+        if (i==5) {
+            a=a?a:y?format("%d",y-1):out->dimensions[3]?out->dimensions[3]:format("%d",out->padding);
+            z=z?z:n?format("%d",n-1):b->dimensions[3]?b->dimensions[3]:format("%d",b->padding);
+        }
+        out->dimensions[i]=format("(%s?%s:%s)",branch.condition,a?a:format("%d",y),z?z:format("%d",n));
+        *yes[i]=0;
+    }
     if (out->color || b->color)
         out->color=format("(%s?%s:%s)",branch.condition,out->color?out->color:"\"\"",b->color?b->color:"\"\"");
     for (int i=0;i<b->style_count;++i)
@@ -1007,6 +1032,10 @@ static void apply_class(Node *n) {
         n->inset|=base->inset;
         n->offsets|=base->offsets;
     }
+    int fixed[]={n->width || n->full_width,n->height || n->full_height,n->font_size,n->padding,n->gap,n->top};
+    static const char *keys[]={"width","height","font-size","padding","gap","padding-top"};
+    for(int d=0;d<6;d++)
+        if (!fixed[d] && !n->dimensions[d] && !style_value(n,keys[d])) n->dimensions[d]=base->dimensions[d];
     if(!n->top)n->top=base->top;
     bool paints_flag = !n->color && base->color && strstr(base->color,"class_flag");
     if(!n->color)n->color=specialize_style(base->color,n->class_arg);
@@ -1041,9 +1070,8 @@ static void check_attrs(Node *n) {
     apply_class(n);
     disabled_look(n);
     bool heading = n->is_heading, toggle = n->toggle;
-    if (!duo && ((n->inset && !n->absolute) || (n->absolute && !n->inset && !n->offsets)))
-        fail("absolute position requires inset or offsets");
-    if (n->heading && !heading) fail("aria-level requires a heading");
+    if (!duo && n->inset && !n->absolute) fail("inset requires absolute position");
+    if (n->heading && !heading) n->heading=0;
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
     if (heading && !n->heading) n->heading = 1;
     if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");

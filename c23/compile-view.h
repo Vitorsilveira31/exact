@@ -1212,7 +1212,7 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
             n->tag=tag;
             space();
-            if (web_target && (*p != '"' || !strncmp(p,"\"/",2))) {
+            if (web_target && (*p != '"' || !strncmp(p,"\"/",2) || !strncmp(p,"\"app:/",6))) {
                 n->text = as(atom(), STRING);
             } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
@@ -1277,7 +1277,7 @@ static void view(int parent, int level, char *visible) {
             space();
             char *at=p;
             bool title=false;
-            if (alpha(*p)) {name();title=!take("=");p=at;}
+            if (alpha(*p)) {char *word=name();title=!take("=") && !eq(word,"autofocus") && !eq(word,"inert");p=at;}
             if (title || *p == '"' || *p == '`' || *p == '(' ||
                 (alpha(*p) && p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] == '.'))
                 n->text = as(atom(), STRING);
@@ -1339,9 +1339,13 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (n->kind == EX_BUTTON && !n->text) {
+            if (indent <= level && n->label) {
+                n->rich=true;
+                continue;
+            }
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if (!strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || ((album_used || (web_target && (strstr(p," width=") || strstr(p," height=")))) && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;
@@ -1349,10 +1353,9 @@ static void view(int parent, int level, char *visible) {
             if (duo && !strncmp(p,"image \"symbol:",14)) {
                 need("image");n->icon=string();next();if(indent<=level)continue;
             } else if (take("image")) {
-                need("\"symbol:");
-                char *symbol = name();
-                need("\"");
-                n->icon = format("\"symbol:%s\"", symbol);
+                space();
+                if (strncmp(p,"\"symbol:",8)) fail("expected a symbolic button image");
+                n->icon=string();
                 if(take("aria-hidden")) {need("=");need("true");}
                 next();
                 if (indent <= level) continue;

@@ -3,12 +3,14 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
-const apps = readdirSync('../apps', {recursive:true, withFileTypes:true})
-  .filter(e => e.isFile() && e.name === 'app.contract')
+const corpus=process.argv[2]==='--corpus';
+const root=corpus ? '../contract/corpus' : '../apps';
+const apps = readdirSync(root, {recursive:true, withFileTypes:true})
+  .filter(e => e.isFile() && (corpus ? e.name.endsWith('.contract') : e.name==='app.contract'))
   .map(e => e.parentPath + '/' + e.name)
-  .filter(path => path.slice('../apps/'.length).split('/').length >= 3)
+  .filter(path => corpus || path.slice('../apps/'.length).split('/').length >= 3)
   .sort();
-if (!apps.length) throw Error('No nested app.contract entry points found');
+if (!apps.length) throw Error('No Contracts found under '+root);
 
 let ready=0, failed=0, refused=0;
 for (const app of apps) {
@@ -33,5 +35,5 @@ for (const app of apps) {
     ++refused;
   }
 }
-console.log('Nested Web contracts',apps.length,'ready',ready,'build failures',failed,'boot failures',refused);
+console.log(corpus?'Contract corpus':'Nested Web contracts',apps.length,'ready',ready,'build failures',failed,'boot failures',refused);
 if (!ready) process.exitCode=1;

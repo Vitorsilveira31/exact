@@ -176,6 +176,16 @@ test-compiler: build/contract
 	build/contract ../semantics/corpus/actions/commands.contract > build/commands/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/commands exact.c tests/commands.c -lm -o build/commands/check
 	build/commands/check
+	@set -e; for name in root components; do \
+		dir=build/derive/$$name; mkdir -p "$$dir"; \
+		build/contract --web ../contract/corpus/derive-form/$$name.contract > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I"$$dir" exact.c tests/derive.c -lm -o "$$dir/check"; \
+		"$$dir/check"; \
+	done
+	mkdir -p build/records
+	build/contract --test-oracle ../contract/corpus/records.contract > build/records/app.h
+	$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/records exact.c tests/records.c -lm -o build/records/check
+	build/records/check
 	mkdir -p build/surface-names
 	build/contract --test-oracle ../semantics/corpus/components/view-surface-names.contract > build/surface-names/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/surface-names exact.c tests/surface-names.c -o build/surface-names/check -lm
@@ -227,7 +237,10 @@ test: test-compiler
 		"$$dir/check" "$$name"; \
 	done
 
-.PHONY: audit-web
+.PHONY: audit-web audit-contract-web
+audit-contract-web:
+	$(BUN) tests/audit-web.mjs --corpus
+
 audit-web:
 	$(BUN) tests/audit-web.mjs
 
@@ -243,6 +256,7 @@ test-web:
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
 	$(BUN) tests/controls.mjs
+	$(BUN) tests/contract-views.mjs
 	$(BUN) tests/timers.mjs
 	$(MAKE) web APP=tests/persist/app.contract
 	$(BUN) tests/persist.mjs

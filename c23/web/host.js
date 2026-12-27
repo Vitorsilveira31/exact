@@ -16,6 +16,15 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 ex.ex_init();
+if (WATCH_VIEWPORT) {
+  const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+  const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
+  const sample=()=>ex.ex_viewport(innerWidth,innerHeight,+reduced.matches,none.matches ? 2 : +coarse.matches);
+  sample();
+  const changed=()=>{ if (sample()) refresh(); };
+  window.addEventListener('resize',changed);
+  for (const query of [reduced,coarse,none]) query.addEventListener('change',changed);
+}
 if (PAGE_ONLINE) {
   ex.ex_page_online(+navigator.onLine);
   const update=()=>{ if (ex.ex_page_online(+navigator.onLine)) refresh(); };
@@ -116,6 +125,9 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     e.stopPropagation();
     if (ex.ex_press(i)) refresh();
   });
+  if (kind===3 && !DUO) el.addEventListener('mousedown',event=>{
+    if (items[i]?.old?.style.retainFocus==='true') event.preventDefault();
+  });
   if (kind===5) el.addEventListener('change',()=>{
     if (ex.ex_press(i)) refresh();
     else el.checked=!!ex.ex_checked(i);
@@ -154,6 +166,16 @@ for (let i = 0; i < ex.ex_count(); ++i) {
         if (el.isConnected && ex.ex_scroll(i,el.scrollLeft,el.scrollTop)) refresh();
       });
     },{passive:true});
+  }
+  if (!FILES && !SHEET && (ex.ex_event_mask(i)&256)) {
+    el.addEventListener('contextmenu',event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      if (!ex.ex_event(i,256,write(''))) return;
+      refresh();
+      const menu=document.getElementById(el.dataset.context);
+      if (menu?.hasAttribute('popover') && !menu.matches(':popover-open')) menu.showPopover();
+    });
   }
   if (ex.ex_event_mask(i) & 4096) {
     for (const event of ['pointerenter','pointerleave']) el.addEventListener(event, () => {
@@ -224,6 +246,7 @@ function updateImage(i, item, attrs) {
 }
 
 function refresh() {
+  let scrolls;
   const modal = SHEETS ? ex.ex_modal() : -1;
   const outlet = modal >= 0 ? ex.ex_parent(modal) : -1;
   for (let i=0; i<items.length; ++i) {
@@ -294,6 +317,8 @@ function refresh() {
       else if (METADATA && node.markup==='markdown') content.markdown(el,text);
       else el.textContent = text;
     }
+    if (node.scrollTop!==old?.scrollTop || node.scrollLeft!==old?.scrollLeft)
+      (scrolls??=[]).push([el,node.scrollTop,node.scrollLeft]);
     item.old = node;
     if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
     if (SHOP && item.updateShop) item.updateShop();
@@ -302,6 +327,9 @@ function refresh() {
     if ((METER || TERMINAL) && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
+  // Wait for the children to provide scroll extents. Re-rendering
+  // with an unchanged binding preserves the reader's manual scroll.
+  if (scrolls) for (const [el,top,left] of scrolls) el.scrollTo({top,left});
   // Options acquire their values after the parent in document order.
   for (const item of items) if (item?.el.localName==='select' && item.el.value!==item.value)
     item.el.value=item.value;

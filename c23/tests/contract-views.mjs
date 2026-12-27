@@ -1,0 +1,124 @@
+// Exercise the Contract front end's standalone fixtures in their own
+// documents. Do not supply any data from a live provider.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {chromium} from 'playwright-core';
+
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+async function check(name, run) {
+  if (process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
+  execFileSync('make',['-s','web','APP=../contract/corpus/'+name+'.contract'],{stdio:'inherit'});
+  const body=readFileSync('build/web/index.html');
+  const page=await browser.newPage({viewport:{width:390,height:810}});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  const url='https://views.invalid/';
+  await page.route('**/*',route=>route.request().url()===url ?
+    route.fulfill({body,contentType:'text/html'}) : route.abort());
+  try {
+    await page.goto(url);
+    await run(id=>page.getByTestId(id),page);
+    assert.deepEqual(errors,[]);
+    console.log('PASS contract/corpus/'+name);
+  } finally { await page.close(); }
+}
+const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
+
+try {
+  await check('styles',async get=>{
+    assert.equal(await css(get('card'),'padding'),'16px');
+    assert.equal(await css(get('card'),'gap'),'10px');
+    assert.equal(await css(get('tight'),'padding'),'4px');
+    assert.equal(await css(get('tight'),'background-color'),'rgb(0, 0, 0)');
+    assert.equal(await css(get('chip'),'opacity'),'0.5');
+    assert.equal(await css(get('chip'),'padding'),'');
+    await get('chip').click();
+    assert.equal(await css(get('chip'),'padding'),'12px');
+    assert.equal(await css(get('chip'),'opacity'),'1');
+    await get('chip').click();
+    assert.equal(await css(get('chip'),'padding'),'');
+    assert.equal(await css(get('calc'),'width'),'calc(100% - 89px)');
+  });
+  await check('style-branches',async get=>{
+    assert.equal(await css(get('sheet'),'margin-top'),'auto');
+    assert.equal(await css(get('sheet'),'width'),'50%');
+    assert.equal(await css(get('sheet'),'height'),'auto');
+  });
+  await check('grouped-touch',async get=>{
+    assert.equal(await get('context-choice').isVisible(),false);
+    await get('context-source').click({button:'right'});
+    await get('context-choice').click();
+    assert.equal(await get('context-choice').isVisible(),false);
+    await get('toggle').click();
+    await get('info').click();
+    await get('open').click();
+    assert.equal(await get('facts').textContent(),'true 1 1');
+    await get('delete-item').click();
+    await get('remove-confirm').click();
+    assert.equal(await get('remove-confirm').isVisible(),false);
+  });
+  await check('viewport',async(get,page)=>{
+    await get('narrow').waitFor();
+    await page.setViewportSize({width:900,height:700});
+    await get('wide').waitFor();
+    assert.equal(await get('rail').getAttribute('aria-orientation'),'vertical');
+    await page.setViewportSize({width:899,height:700});
+    await get('narrow').waitFor();
+  });
+  await check('scroll',async (get,page)=>{
+    const rows=get('rows');
+    assert.equal(await css(rows,'scroll-behavior'),'smooth');
+    assert.equal(await rows.evaluate(e=>e.scrollTop),0);
+    await get('above').click();
+    await page.waitForFunction(el=>el.scrollTop===600,await rows.elementHandle());
+    await rows.evaluate(e=>e.scrollTo({top:120,behavior:'instant'}));
+    await get('above').click();
+    assert.equal(await rows.evaluate(e=>e.scrollTop),120);
+  });
+  await check('z-index',async get=>{
+    for (const value of ['auto','0','2','-2']) {
+      for (const id of ['flex-red','grid-red','positioned-red'])
+        assert.equal(await css(get(id),'z-index'),value);
+      assert.equal(await css(get('positioned-red'),'inset'),'');
+      assert.equal(await css(get('flex-blue'),'margin-left'),'-100px');
+      await get('advance').click();
+    }
+  });
+  await check('accessibility',async get=>{
+    await get('first').waitFor();
+    assert.equal(await get('first').getAttribute('autofocus'),'');
+    assert.equal(await get('toggle').getAttribute('autofocus'),null);
+    assert.equal(await get('mixed').getAttribute('aria-pressed'),'mixed');
+    assert.equal(await get('inert-box').evaluate(e=>e.inert),true);
+    assert.equal(await get('heading').evaluate(e=>e.localName),'h2');
+    assert.equal(await get('level-only').evaluate(e=>e.localName),'div');
+    await get('other').click();
+    assert.equal(await get('live-count').textContent(),'Count 1');
+    await get('name-it').click();
+    assert.equal(await get('unnamed').getAttribute('aria-label'),'Add');
+    assert.equal(await get('live-count').getAttribute('aria-live'),'polite');
+  });
+  await check('insets',async(get,page)=>{
+    const meta=await page.locator('meta[name=viewport]').getAttribute('content');
+    assert.match(meta,/viewport-fit=cover/);
+    assert.match(meta,/interactive-widget=resizes-visual/);
+    await get('idle').waitFor();
+    await get('note').fill('Draft');
+    await get('editing').waitFor();
+    await get('retain').click();
+    assert.equal(await get('note').evaluate(e=>e===document.activeElement),true);
+    await get('dismiss').click();
+    await get('idle').waitFor();
+    assert.equal(await get('note').inputValue(),'Draft');
+    assert.equal(await get('under').getAttribute('aria-label'),'Under the note');
+    assert.equal(await get('under').textContent(),'');
+  });
+  await check('inline-image',async get=>{
+    assert.equal(await css(get('dot'),'vertical-align'),'middle');
+    assert.equal(await css(get('emoji-b'),'vertical-align'),'-0.2em');
+    assert.equal(await get('emoji-b').getAttribute('alt'),':wave:');
+    assert.equal(await get('message').textContent(),'hello  there');
+  });
+} finally { await browser.close(); }
