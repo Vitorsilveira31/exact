@@ -120,15 +120,26 @@ bun tests/static-pages.mjs /absolute/path/to/static-blog
 
 Of 294 programs with inline tests under `semantics/corpus`, 257 have
 at least one inline assertion. The [corpus selection](tests/corpus.py)
-runs **594 original tests with 1,641 assertions in 247 of those 257
-programs**. Sidecar tests and scripts without assertions are excluded
+passes **610 original tests with 1,671 assertions in 256 of those 257
+programs**. The remaining program has the same three failed expectations
+in both engines. Sidecar files and scripts without assertions are excluded
 from that denominator.
 
 | Execution | Programs | Tests | Assertions |
 | --- | ---: | ---: | ---: |
-| Same checks in C23 and the Rust CLI | 143 | 426 | 1,208 |
-| C23 inline runner only | 52 | 101 | 238 |
-| C23 with generated test data | 52 | 67 | 195 |
+| Same checks in C23 and the Rust CLI | 144 | 430 | 1,218 |
+| C23 inline runner only | 55 | 107 | 245 |
+| C23 with generated test data | 57 | 73 | 208 |
+
+A further 37 programs contain 39 scripts with no authored assertions.
+The suite executes all of them, covering all 294 inline programs. It
+does not infer equivalence from the absence of a crash. Eight separate
+property files are outside this run.
+
+The [pure assertion check](tests/asserts.py) separately evaluates the
+five original top-level assertions in Caltrain and the seven imported
+from Shop's helpers. The test also checks an intentionally false
+predicate, its source location and the unchanged release header.
 
 The Rust CLI stops at a refused initialization or event, and its text
 queries omit SVG tspan content. Some timers require host scheduling
@@ -142,16 +153,33 @@ The third group uses `--test-oracle` and `EX_TEST`. It follows the
 upstream differential runner's seeded generator for resource reads,
 mutations, continuations and queues. The seed includes the original
 fixture path and test name. Ordinary app builds still require a provider.
-The [source value checks](tests/oracle.c) also check 56 visible values
-across eleven programs, including duplicate row keys and forwarded input.
+The [source value checks](tests/oracle.c) also check 74 visible values
+across thirteen programs, including duplicate row keys and forwarded input.
 Seven of those programs have no original assertions and are outside the
 table. These checks do not run the full Rust and Lean differential suite.
 
 Two original row deletion programs pass in both engines. A third,
 `views/delete-row-contexts`, expects three buttons to be absent.
-Both engines generate them. A separate [card test](tests/delete-cards.test.contract)
+Both engines generate them. The runner checks the original failure at
+lines 157, 158 and 163 in C23. With `RUST_EXACT` it also verifies all
+three diagnostics from the original script in the Rust CLI. A separate [card test](tests/delete-cards.test.contract)
 checks those IDs and their actions against the current Rust behavior.
 It is excluded from the counts above.
+
+[Route text](tests/location-values.mjs) tests cover mixed-case names,
+long paths, malformed UTF-8 and decoded zero bytes. Direct text bindings
+retain embedded zeroes through `ex_text_length`, the Web renderer and
+[Android JNI](android/tests/LocationText.java). Operations requiring a
+terminated C string still reject this input. The GTK label API does
+not preserve embedded zeroes.
+
+The [command tests](tests/commands.c) check issue order and rollback.
+[Scroll tests](tests/scroll-into-view.mjs) check ordered dispatch to
+elements and keyed rows on Web. A virtual list can locate an unmounted
+row by evaluating its key against the current data.
+[Timed commands](tests/timed-commands.mjs) check argument encoding and
+cancellation without an audio or MIDI device. Passing them does not
+establish playback, hardware delivery or timing on a real device.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
@@ -175,7 +203,9 @@ Run both engines from the repository root with
 make -C c23 test-corpus RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-The virtual clock checks 32 of the 33 timer programs, including gated
+The virtual clock runs 33 timer programs. Of these, 32 include
+assertions. The input budget script has no assertions of its own.
+The suite checks gated
 and keyed tasks, frame deadlines, fractional advances and refused actions.
 Wait and tolerance options are limited to virtual time. The C23 publisher
 rejects them in real builds, as the Rust Web publisher does. The separate
@@ -350,13 +380,16 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | apple-alerts | 4/4 |
 | apple-appearance | 4/4 |
 | apple-fields | 4/4 |
+| apple-images | 4/4 |
 | apple-navigation | 4/4 |
 | apple-text | 4/4 |
 | apple-vectors | 4/4 |
 | forma-starter | 4/4 |
 | tier2-text | 4/4 |
 
-All **36 of 36** pairs matched. Product Tabs has an animated progress
+All **40 of 40** pairs matched. Apple Images checks the bundled PNG,
+the themed symbol and a failed request to the original loopback
+address with no server listening. Product Tabs has an animated progress
 indicator and did not settle for the static-window test.
 
 The Tier2 Text row covers the initial and resized windows. After selecting
@@ -364,7 +397,8 @@ the 190, 270 and 330 pt widths at 390 × 810 in light mode, 31, 29 and
 12 pixels differed. Resizing away and back changed only the Rust captures.
 The differences then measured 2, 0 and 0 pixels, respectively.
 
-All four additional Apple Text comparisons with `--scale 2` also matched.
+All eight additional Apple Text and Apple Images comparisons with
+`--scale 2` also matched.
 These runs are separate from the default scale table.
 
 Android's [Robolectric tests](android/tests/README.md) exercise the C23

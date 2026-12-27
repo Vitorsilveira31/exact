@@ -42,7 +42,7 @@ SHARED = {
     "persist": "records",
     "properties": "settle",
     "records": "build-copy equality length-field nested-equality option-fields",
-    "routes": "fragment tabs verbs",
+    "routes": "fragment location-values tabs verbs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators uppercase",
@@ -104,6 +104,26 @@ ORACLE = {
 }
 
 
+# Scripts without a single authored expectation test execution only. Keep
+# them out of the assertion totals even when we check extra values below.
+SCRIPTS = {
+    "actions": "match-first scroll-into-view",
+    "actions/calls": "prop-row",
+    "components": "fill-per-row fill-twice slot-in-rows",
+    "edge": ("input-handler-not-change key-signed-zero range-input-text resource-arg-signed-zero "
+             "resource-chain row-action-root-write"),
+    "format": "now-formatted",
+    "mutations": "refresh send-in-branch",
+    "properties": "suggest-frame suggest-parameter suggest-stays suggest-then suggest-whole",
+    "resources": "primitive record-args select-outside",
+    "rows": ("bool-keys duplicate-keys filter-toggle-keys input-in-rows mutation-rows-reset "
+             "nested-each outer-slot-from-inner-row row-in-component-in-row row-init-chain "
+             "string-keys-dup when-in-row"),
+    "shell": "assigned-send queue",
+    "timers": "input-budget",
+}
+
+
 def run(command, directory, fixture):
     result = subprocess.run(command, cwd=directory, capture_output=True, text=True)
     if result.returncode:
@@ -119,9 +139,9 @@ def check_group(group, directory, compiler, cc, rust=None):
             source = fixture.read_bytes().decode("utf-8")
             starts = list(re.finditer(r"^test ", source, re.MULTILINE))
             expects = len(re.findall(r"^  expect ", source, re.MULTILINE))
-            if not starts or not expects:
-                raise SystemExit(f"{fixture} has no scripted assertions")
-            flags = ["--test-oracle"] if group is ORACLE else []
+            if not starts or (expects == 0) != (group is SCRIPTS):
+                raise SystemExit(f"Wrong test selection for {fixture} with {expects} assertions")
+            flags = ["--test-oracle"] if group is ORACLE or group is SCRIPTS else []
             header = run([compiler, *flags, fixture], directory, fixture)
             (directory / "app.h").write_text(header, encoding="utf-8")
             app = directory / "check"
@@ -151,7 +171,8 @@ def check_group(group, directory, compiler, cc, rust=None):
             tests += len(starts)
             assertions += expects
     label = "C23 + Rust" if rust else "C23"
-    scope = "shared" if group is SHARED else "seeded test sources" if group is ORACLE else "inline only"
+    scope = ("shared" if group is SHARED else "seeded test sources" if group is ORACLE
+             else "execution only" if group is SCRIPTS else "inline only")
     print(f"{label} ({scope}) {files} programs, {tests} tests, {assertions} assertions", flush=True)
 
 
@@ -211,7 +232,32 @@ def check_deletes(directory, compiler, cc, rust):
     # engine omits all three buttons. Check current behavior separately,
     # without counting this as a pass of the original fixture.
     fixture = CORPUS / "views/delete-row-contexts.contract"
-    source = fixture.read_bytes().decode("utf-8").split("\ntest ", 1)[0] + "\n"
+    original = fixture.read_bytes().decode("utf-8")
+    source = original.split("\ntest ", 1)[0] + "\n"
+    # Verify the unchanged negative result as well. A changed diagnostic,
+    # a crash, an extra failure or a newly passing script all require review.
+    names = ["outside-delete", "optout-delete", "ungrouped-delete"]
+    lines = [f'  expect tree missing "{name}"' for name in names]
+    expected = [original.splitlines().index(line) + 1 for line in lines]
+    header.write_text(run([compiler, fixture], directory, fixture), encoding="utf-8")
+    run([*cc, "-DEX_TEST", "-I", directory, C23 / "exact.c", C23 / "headless.c",
+         "-o", app, "-lm"], directory, fixture)
+    result = subprocess.run([app], cwd=directory, capture_output=True, text=True)
+    failures = [f"failed at line {line}" for line in expected]
+    if (result.returncode != 1 or result.stderr.splitlines() != failures
+            or result.stdout.strip() != "5 tests, 3 failures"):
+        raise SystemExit(f"Unexpected deletion results in C23\n{result.stdout}{result.stderr}")
+    if rust:
+        (directory / "app.contract").write_text(source, encoding="utf-8")
+        (directory / "app.test.contract").write_text(original[len(source):], encoding="utf-8")
+        result = subprocess.run([rust, "test", "app.test.contract"], cwd=directory,
+                                capture_output=True, text=True)
+        report = result.stdout + result.stderr
+        if (result.returncode != 1 or "5 tests, 1 failed" not in report.splitlines()
+                or report.count("error[verify.false]") != len(names)
+                or re.findall(r'expected tree to omit "([^"]+)"', report) != names):
+            raise SystemExit(f"Unexpected deletion results in Rust\n{report}")
+    print("Known failure in delete-row-contexts: 3 unexpected buttons, excluded from passes", flush=True)
     case = (C23 / "tests/delete-cards.test.contract").read_text(encoding="utf-8")
     program = directory / "cards.contract"
     program.write_text(source + case, encoding="utf-8")
@@ -242,6 +288,7 @@ def main():
         check_group(SHARED, Path(tmp), compiler, cc, rust)
         check_group(INLINE, Path(tmp), compiler, cc)
         check_group(ORACLE, Path(tmp), compiler, cc)
+        check_group(SCRIPTS, Path(tmp), compiler, cc)
         check_source_values(Path(tmp), compiler, cc)
         check_input_delivery(Path(tmp), compiler, cc, rust)
         check_deletes(Path(tmp), compiler, cc, rust)
