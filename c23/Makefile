@@ -298,6 +298,7 @@ test-web:
 	$(BUN) tests/location-values.mjs
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
+	$(BUN) tests/markdown.mjs
 	$(BUN) tests/controls.mjs
 	$(BUN) tests/contract-views.mjs
 	$(BUN) tests/timers.mjs

@@ -119,7 +119,11 @@ if (linkAtoms) {
     +'[data-exact-atom-press]{cursor:pointer}';
 }
 if (gestureStyles.has('markup')) {
-  css+='@layer{[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}}';
+  css+='@layer{[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}'
+    +'[data-exact-layout=i]{text-indent:-40px}[data-exact-layout=i]::marker{content:none}'
+    +'[data-exact-layout=i]>span:first-child{display:inline-block;text-align:end;width:40px;white-space:pre;text-indent:0;opacity:.62}'
+    +'[data-exact-layout=i]>span>[role=none]{display:inline list-item;counter-increment:list-item 0;list-style-position:inside}'
+    +'[data-exact-layout=i]>span>[role=none]::marker{font-variant-numeric:inherit}}';
 }
 const dynamic = linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
