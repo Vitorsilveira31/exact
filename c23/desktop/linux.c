@@ -1,4 +1,4 @@
-#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST)) && !defined(_GNU_SOURCE)
+#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
@@ -247,6 +247,12 @@ static char *button_name(int i) {
 }
 
 #ifdef EX_MODERN_HOST
+#ifdef EX_STOCK_HOST
+#include "gtk-stock.h"
+#endif
+#ifdef EX_BADGE_HOST
+#include "gtk-badge.h"
+#endif
 #include "gtk-modern.h"
 #endif
 
@@ -389,8 +395,15 @@ static void local_services(void) {
 static void refresh(void) {
     rendering = TRUE;
     local_services();
+#ifdef EX_STOCK_HOST
+    stock_services();
+    sync_scanner();
+#endif
 #ifdef EX_MODERN_HOST
     modern_identity();
+#ifdef EX_BADGE_HOST
+    badge_services();
+#endif
 #endif
 #ifdef EX_STREAM_HOST
     update_streams();
@@ -509,6 +522,10 @@ static void refresh(void) {
 #endif
         const char *name = *label ? label : fallback;
 #ifdef EX_MODERN_HOST
+#ifdef EX_STOCK_HOST
+        if (!strcmp(ex_tag(i), "camera-box")) name = "Product scanner";
+        if (!strcmp(ex_tag(i), "item-label")) gtk_widget_queue_draw(w);
+#endif
         if (modern_hidden(i)) name = "";
 #endif
         const char *previous = atk_object_get_name(accessible);
@@ -993,7 +1010,7 @@ static GtkWidget *make_widget(int i) {
             w = gtk_button_new();
         if (ex_rich_button(i)) {
             GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(i));
-            if (ex_padding(i) && !ex_explicit_style(i)) {
+            if ((ex_padding(i) || !strcmp(property(i, "justify-content"), "center")) && !ex_explicit_style(i)) {
                 gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
                 gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
             }
@@ -1160,6 +1177,10 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         }
     }
 #ifdef EX_MODERN_HOST
+#ifdef EX_STOCK_HOST
+    if (parent >= 0 && ex_kind(i) == EX_COLUMN && ex_flex(i) && !strcmp(property(i, "justify-content"), "center"))
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+#endif
     if (parent < 0 && !strcmp(property(i, "justify-content"), "center"))
         gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
     if (parent >= 0 && !strcmp(property(parent, "align-items"), "start"))
@@ -1202,6 +1223,9 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_STOCK_HOST
+    start_labels();
+#endif
 #ifdef EX_LIVE_LIST_HOST
     if (!start_store()) {
         g_printerr("Cannot open the conversation store. Existing snapshots were left untouched.\n");
@@ -1235,7 +1259,13 @@ int main(int argc, char **argv) {
 #endif
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     neutral_look(window);
+#ifdef EX_BADGE_HOST
+    gtk_window_set_title(GTK_WINDOW(window), "Badge");
+#elif defined(EX_STOCK_HOST)
+    gtk_window_set_title(GTK_WINDOW(window), "Stocktake");
+#else
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
+#endif
     // Use the Windows Desk opening size for full-height desktop layouts.
 #ifdef EX_HTTP_HOST
     if (ex_request_count() == 130)
@@ -1246,6 +1276,9 @@ int main(int argc, char **argv) {
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
+#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST)
+    gtk_window_set_default_size(GTK_WINDOW(window), 480, 760);
+#endif
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 #ifdef EX_HISTORY_HOST
     gtk_window_set_default_size(GTK_WINDOW(window), 980, 820);
@@ -1365,7 +1398,10 @@ int main(int argc, char **argv) {
 #endif
             if (!strcmp(property(parent, "justify-content"), "center") &&
 #ifdef EX_MODERN_HOST
-                parent != 0 &&
+#ifdef EX_STOCK_HOST
+                ex_kind(parent) == EX_ROW &&
+#endif
+                parent != 0 && !ex_rich_button(parent) &&
 #endif
                 !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
@@ -1395,6 +1431,9 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
+#ifdef EX_STOCK_HOST
+    stop_stock();
+#endif
 #ifdef EX_CANVAS_HOST
     stop_canvas();
 #endif

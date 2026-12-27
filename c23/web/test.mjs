@@ -8,10 +8,12 @@ import { resolve, sep } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
 import { board, studio, studioOrigin } from './test-studio.mjs';
 import { tryGestures } from './test-gestures.mjs';
+import { tryStock, mockDevices } from './test-stock.mjs';
+import { tryBadge } from './test-badge.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -23,6 +25,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   const errors = [];
   const origin = sample === 'studio' ? studioOrigin : 'https://exact.test';
   const control = sample === 'studio' && await board(page);
+  if (sample === 'stocktake') await mockDevices(page);
   const requests = [];
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
@@ -72,7 +75,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   const words = name => id(name).innerText();
   const frames = [];
   async function capture() {
-    await page.mouse.move(width-1, 809);
+    await page.mouse.move(-1, -1);
     await page.evaluate(() => document.fonts.ready);
     const data = await page.screenshot({ animations:'disabled', caret:'hide',
       mask: sample === 'process-identity' ? [id('identity')] : [] });
@@ -105,6 +108,10 @@ async function exercise(sample, directory, width, scheme, variant) {
       await studio(page, id, control, capture);
     } else if (sample === 'apple-gestures') {
       await tryGestures(page,id,capture);
+    } else if (sample === 'stocktake') {
+      await tryStock(page,id,capture);
+    } else if (sample === 'badge') {
+      await tryBadge(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');
@@ -279,7 +286,7 @@ async function exercise(sample, directory, width, scheme, variant) {
       await click('Resize');
       await capture();
       await tap('close-sheet');
-      assert.equal(await words('state'),'keep|4');
+      await id('state').filter({hasText:'keep|4'}).waitFor();
     } else if (sample === 'apple-vectors') {
       assert.equal(await page.locator('[data-testid^="list-row-"]').count(),8);
       await tap('icon-button');

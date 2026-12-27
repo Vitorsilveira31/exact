@@ -648,7 +648,12 @@ static Expr expression(int prec) {
                                  : format("%s((double)%s%s%s)", time_value?"timestamp_value":"number",a,op,b);
         }
     }
-    if (!prec && take("?")) {
+    if (!prec && take("??")) {
+        if (!(x.type&OPTIONAL)) fail("expected an optional value before ??");
+        Type t=x.type&~OPTIONAL;
+        Expr fallback=expression(0);
+        x=(Expr){t,format("(%s?%s:%s)",x.code,project(t,x.code).code,as(fallback,t))};
+    } else if (!prec && take("?")) {
         as(x, BOOL);
         Expr yes = expression(0);
         need(":");
@@ -1125,6 +1130,8 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if(crop_type) puts("#define EX_BADGE 1");
+    if(stock_type) puts("#define EX_STOCK 1");
     if(history_site>=0) puts("#define EX_HISTORY 1");
     if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
     if(reflow_used)puts("#define EX_REFLOW 1");
@@ -1180,7 +1187,7 @@ static void generate(void) {
     if (effects_used) puts("EffectQueue effects;");
     if(canvas_used)puts("Capture capture;");
     if (meter_used) puts("float zoom;");
-    if(live_list) puts("int completed;");
+    if(live_list || service_count) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
@@ -1393,6 +1400,7 @@ static void generate(void) {
     puts("return errors;\n}\n#endif\n#endif");
 }
 
+#include "compile-arguments.h"
 int main(int argc, char **argv) {
     if (argc != 2) {
         fputs("usage: contract app.contract > app.h\n", stderr);
@@ -1409,6 +1417,7 @@ int main(int argc, char **argv) {
     if (ferror(f) || n == sizeof source || memchr(source, 0, n)) fail("invalid or oversized source");
     fclose(f);
     // Split once. Replaying a for body must see the same line boundaries.
+    view_arguments(source,n);
     limit = source + n;
     for (char *q = source; q < limit; ++q) {
         if (*q == '\r' && q[1] == '\n')

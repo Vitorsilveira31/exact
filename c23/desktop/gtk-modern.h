@@ -455,7 +455,7 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
         gtk_container_add(GTK_CONTAINER(box), w);
         return box;
     }
-    if (!list && strcmp(ex_tag(i), "scroll")) return w;
+    if (!list && strcmp(ex_tag(i), "scroll") && strcmp(property(i, "overflow-y"), "auto")) return w;
     ModernScroll *s = g_new0(ModernScroll, 1);
     s->node = i;
     s->header = -1;
@@ -713,6 +713,13 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_BADGE_HOST
+    if (!strcmp(ex_tag(i), "badge-preview")) return badge_preview(i);
+#endif
+#ifdef EX_STOCK_HOST
+    GtkWidget *stock = stock_view(i);
+    if (stock) return stock;
+#endif
     const char *tag = ex_tag(i);
     if (!strcmp(property(i, "display"), "grid") &&
         !strcmp(property(i, "grid-template-columns"), "repeat(auto-fill, minmax(16rem, 1fr))")) {
@@ -803,6 +810,9 @@ static bool modern_hidden(int i) {
 
 static void modern_update(GtkWidget *w, int i) {
     update_gesture(w, i);
+#ifdef EX_BADGE_HOST
+    if (!strcmp(ex_tag(i), "badge-preview")) gtk_widget_queue_draw(w);
+#endif
 #ifdef EX_HTTP_HOST
     if (!strcmp(ex_tag(i), "image") && !*ex_icon(i)) modern_photo(w, i);
 #endif

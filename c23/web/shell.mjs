@@ -25,8 +25,11 @@ const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
   {length:ex.ex_style_count(i)}, (_,j)=>read(ex.ex_style_key(i,j))).includes('reorderFor'));
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
+const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
+const badge = indices.some(i => tag(i)==='badge-preview');
 const dialogs = indices.some(i => tag(i) === 'dialog');
-const tokens = ex.ex_token_count() > 0;
+const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
+  (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
 const symbols = {};
 const photos = indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:'));
 const meter = indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
@@ -42,14 +45,29 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
     symbols[name] = art[2];
   }
 }
-const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures ||
+const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 if (indices.some(i => ex.ex_kind(i) === 3))
-  css += '[data-exact-layout=b]{box-sizing:content-box}button:disabled{opacity:.45}';
+  css += '@layer{[data-exact-layout=b]{box-sizing:content-box}button[data-exact-layout=b]:disabled{opacity:.45}}';
 if (indices.some(i => ex.ex_kind(i) === 4))
   css += 'input::placeholder{color:var(--exact-placeholder,revert)}';
 if (dialogs) css += readFileSync('../web/src/alert.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').trim();
+if (dialogs) css += 'button[data-destructive=true]:enabled{color-scheme:light dark;color:light-dark(#c90f1a,#fe7367)!important}';
+if (grouped) css += `
+[data-exact-list-style="inset-grouped"] {
+  position:relative;background:Canvas;
+  &>section{width:100%;max-width:720px;margin:0 auto 16px}
+  &>section>header{padding:10px 16px;box-sizing:border-box;font-size:1rem;font-weight:600;color:light-dark(black,white)}
+  & [role=list]{display:flex;flex-direction:column;margin:0 16px;overflow:hidden;border-radius:12px;
+    background:Canvas;border:1px solid light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent))}
+  @supports(corner-shape:superellipse(2)){& [role=list]{border-radius:calc(12px * 1.52);corner-shape:superellipse(1.6)}}
+  & [role=listitem]{display:contents}
+  & [role=listitem]>*{display:flex;flex-direction:row;align-items:center;gap:8px;box-sizing:border-box;
+    min-height:52px;padding:15px 16px;font:inherit;text-align:start;overflow-wrap:break-word;hyphens:auto}
+  & [role=listitem]>button{width:100%;background:none;border:none;appearance:none;color:AccentColor}
+  & [role=listitem] svg{width:1.415rem;height:1.17625rem;margin-right:.5225rem;flex-shrink:0;color:AccentColor}
+}`.replace(/\s+/g,' ');
 let resize = '';
 if (sheets) {
   for (const file of ['route-sheet','route-dialog']) {
@@ -62,7 +80,7 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
-if (indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')) || tokens)
+if (grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
@@ -70,7 +88,7 @@ let markup = '';
 if (dynamic) {
   const defs = {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
-    METER: meter, TIMERS: timers, LISTS: lists, GESTURES: gestures, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures, STOCK: stock, BADGE: badge, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -99,6 +117,6 @@ if (dynamic) {
   markup = render(parts[0]);
 }
 process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + escape(title)
-  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter ? ',viewport-fit=cover' : '')
+  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

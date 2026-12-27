@@ -43,6 +43,94 @@ static void deliver_page(int slot, int start, int last) {
     n+=snprintf(data+n,sizeof data-n,"]}");
     CHECK(ex_respond(slot,ex_request_token(slot),data,n));
 }
+static int service(const char *name) {
+    for (int i=0;i<ex_service_count();++i)
+        if (ex_service_token(i)>0 && EQ(name,ex_service_name(i))) return i;
+    CHECK(0);
+    return -1;
+}
+static void crop(const char *data) {
+    press("edit");
+    int slot=service("edit");
+    CHECK(EQ(ex_service_args(slot),"{}"));
+    CHECK(ex_service_reply(slot,ex_service_token(slot),data,(int)strlen(data)));
+}
+static void badge(void) {
+    int preview=0;
+    while(preview<ex_count() && !EQ(ex_tag(preview),"badge-preview"))++preview;
+    CHECK(ex_visible(preview) && !*style(preview,"token") && text("Original")>=0);
+    CHECK(ex_gap(find("edit"))==10);
+    crop("{\"token\":\"\",\"size\":\"\"}");
+    CHECK(text("Cancelled. Your badge is unchanged.")>=0 && find("reset")<0);
+    crop("{\"token\":\"crop-a\",\"size\":\"512 × 512\"}");
+    CHECK(EQ(style(preview,"token"),"crop-a") && text("512 × 512")>=0);
+    CHECK(text("Edit again")>=0 && text("Badge ready. Edit again or start over.")>=0);
+    crop("{\"token\":\"\",\"size\":\"\"}");
+    CHECK(EQ(style(preview,"token"),"crop-a") && text("512 × 512")>=0);
+    press("reset");
+    CHECK(text("Crop badge")>=0 && !*style(preview,"token"));
+    crop("{\"error\":\"Unavailable\"}");
+    CHECK(text("Editor unavailable. Try again.")>=0);
+}
+static void stock(const char *saved, const char *expected, int write) {
+    int i=service("tally"), token=ex_service_token(i);
+    const char *result=ex_stock_update(i,token,saved,(int)strlen(saved));
+    CHECK(EQ(result,expected));
+    CHECK(ex_stock_commit(i,token,write));
+    CHECK(!ex_stock_commit(i,token,write));
+}
+static void stocktake(void) {
+    CHECK(text("Stocktake")>=0 && text("Try LIME-42")>=0);
+    CHECK(EQ(style(find("list"),"background-color"),"#DDE6D8"));
+    CHECK(EQ(style(find("add"),"background-color"),"#17392D"));
+    press("sample");
+    stock("[]","[[\"LIME-42\",1]]",1);
+    CHECK(text("Total units · 1")>=0 && text("LIME-42")>=0);
+    press("more");
+    stock("[[\"LIME-42\",1]]","[[\"LIME-42\",2]]",1);
+    CHECK(EQ(ex_text(find("quantity")),"2"));
+    press("less");
+    stock("[[\"LIME-42\",2]]","[[\"LIME-42\",1]]",1);
+    press("copy");
+    int i=service("copyLabel");
+    CHECK(EQ(ex_service_args(i),"{\"text\":\"LIME-42\"}"));
+    CHECK(ex_service_reply(i,ex_service_token(i),"true",4));
+    CHECK(text("Label copied")>=0);
+    press("scan");
+    i=service("requestCamera");
+    CHECK(ex_service_reply(i,ex_service_token(i),"false",5));
+    CHECK(text("Camera unavailable. Enter a code instead.")>=0 && find("stop")<0);
+    press("scan");
+    i=service("requestCamera");
+    CHECK(ex_service_reply(i,ex_service_token(i),"true",4));
+    int camera=0;
+    while(camera<ex_count() && !EQ(ex_tag(camera),"camera-box"))++camera;
+    CHECK(ex_visible(camera) && ex_event(camera,EX_SCANNED,"  A.4  "));
+    CHECK(!ex_visible(camera));
+    stock("[[\"LIME-42\",1]]","[[\"A.4\",1],[\"LIME-42\",1]]",1);
+    CHECK(text("Total units · 2")>=0 && text("A.4")>=0);
+    press("list");
+    stock("[[\"LIME-42\",1],[\"A.4\",1]]","[[\"A.4\",1],[\"LIME-42\",1]]",1);
+    CHECK(EQ(ex_text(find("summary")),"A.4  ·  1\nLIME-42  ·  1"));
+    tap("Done");
+    CHECK(ex_input(find("code"),"a+b"));
+    press("add");
+    stock("[]","",0);
+    CHECK(text("Use 1–48 letters, digits, dots, underscores or dashes.")>=0);
+    press("sample");
+    stock("[[\"x\",1],[\"x\",2]]","",0);
+    press("sample");
+    stock("[[\"x\",0.1]]","",0);
+    press("sample");
+    stock("[]","[[\"LIME-42\",1]]",0);
+    CHECK(find("selected")<0 && EQ(ex_text(find("code")),"LIME-42"));
+    ex_init();
+    press("sample");
+    stock("[]","[[\"LIME-42\",1]]",1);
+    press("less");
+    stock("[[\"LIME-42\",1]]","[]",1);
+    CHECK(text("Total units · 0")>=0);
+}
 static int release(const char *id, int kind, double value) {
     return ex_gesture(find(id),kind,0,value,1,0,0,0);
 }
@@ -137,7 +225,9 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "apple-gestures")) gestures();
+    if (EQ(app, "badge")) badge();
+    else if (EQ(app, "stocktake")) stocktake();
+    else if (EQ(app, "apple-gestures")) gestures();
     else if (EQ(app, "studio")) studio();
     else if (EQ(app, "hello")) {
         CHECK(ex_count() == 1 && text("Hello world") == 0);

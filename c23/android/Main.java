@@ -68,6 +68,8 @@ public final class Main extends Activity {
     People.Store store;
     MapView.Tiles tiles;
     private People people;
+    Stock stock;
+    Badge badge;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -95,7 +97,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if (navigation != null && child == views[0] && Native.fullHeight(0) != 0
+                if ((navigation != null || badge != null) && child == views[0] && Native.fullHeight(0) != 0
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
                     child.measure(getChildMeasureSpec(w, usedWidth + getPaddingLeft() + getPaddingRight(),
@@ -122,7 +124,9 @@ public final class Main extends Activity {
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
         if (Native.fenceToken() >= 0) fences = new Fences.Controller(this, this::refresh, regions, saved);
         if (Native.activityToken() >= 0) activities = new Activities(this, this::refresh, saved);
-        if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
+        if (Native.hasService("tally")) stock = new Stock(this, forma, this::refresh, saved);
+        else if (Native.hasService("edit")) badge = new Badge(this, this::refresh);
+        else if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -270,7 +274,7 @@ public final class Main extends Activity {
                 }
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
-                        || view instanceof MapView || view instanceof Orientation.Scroller
+                        || view instanceof MapView || view instanceof Orientation.Scroller || view instanceof Badge.Preview
                         || view instanceof History || view instanceof Shared.Photo || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
@@ -336,6 +340,7 @@ public final class Main extends Activity {
         if (fences != null) fences.resume();
         if (activities != null) activities.resume();
         if (people != null) people.resume();
+        if (stock != null) stock.active(true);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -351,6 +356,7 @@ public final class Main extends Activity {
         if (fences != null) fences.pause();
         if (activities != null) activities.pause();
         if (people != null) people.pause();
+        if (stock != null) stock.active(false);
         super.onPause();
     }
 
@@ -360,6 +366,7 @@ public final class Main extends Activity {
         if (activities != null) activities.save(state);
         for (View view : views) if (view instanceof MapView) ((MapView) view).save(state);
         if (people != null) people.save(state);
+        if (stock != null) stock.save(state);
         super.onSaveInstanceState(state);
     }
 
@@ -369,6 +376,7 @@ public final class Main extends Activity {
         if (fences != null) fences.answered(requestCode);
         if (activities != null && requestCode == Activities.REQUEST) activities.answered();
         if (people != null && requestCode == People.REQUEST) people.answered(names);
+        if (stock != null && requestCode == Stock.REQUEST) stock.answered();
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
@@ -377,6 +385,7 @@ public final class Main extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (badge != null) badge.destroy();
         if (images != null) images.destroy();
         if (streams != null) streams.destroy();
         if (storm != null) storm.destroy();
@@ -490,8 +499,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (badge != null && "badge-preview".equals(decode(Native.tag(i)))) return badge.preview;
         View special = tour == null ? null : tour.create(i);
         if (special == null) special = surfaces.create(i);
+        if (special == null && stock != null) special = stock.create(i);
         if (special != null) return special;
         TextView text;
         switch (Native.kind(i)) {
@@ -700,6 +711,8 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (view instanceof Stock.Label) ((Stock.Label)view).showCode(forma.prop(i, "code"));
+            if (view instanceof Badge.Preview) ((Badge.Preview)view).setCrop(forma.prop(i, "token"));
             if (shared != null) shared.update(i, view);
             if (gallery != null) gallery.update(i, view);
             if (view instanceof Svg.ClipBox) ((Svg.ClipBox) view).update(forma.prop(i, "clip-path"));
@@ -764,6 +777,8 @@ public final class Main extends Activity {
         if (fences != null) fences.sync();
         if (activities != null) activities.sync();
         if (people != null) people.sync();
+        if (stock != null) stock.sync();
+        if (badge != null) badge.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();

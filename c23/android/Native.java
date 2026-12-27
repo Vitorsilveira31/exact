@@ -40,6 +40,12 @@ final class Native {
     static native byte[] serviceArgs(int slot);
     static native int serviceReply(int slot, int token, byte[] json);
     static native int serviceRefresh(int slot);
+    static boolean hasService(String name) {
+        for (int i = 0; i < serviceCount(); i++) if (name.equals(decode(serviceName(i)))) return true;
+        return false;
+    }
+    static native byte[] stockUpdate(int slot, int token, byte[] bytes);
+    static native int stockCommit(int slot, int token, int saved);
     static native int requestCount();
     static native int streamCount();
     static native int streamToken(int slot);

@@ -148,6 +148,12 @@ public final class Widgets {
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
                     break;
+                case "badge":
+                    BadgeFixture.exercise(activity.get(), root);
+                    break;
+                case "stocktake":
+                    StockFixture.exercise(activity.get(), root);
+                    break;
                 case "apple-gestures":
                     GesturesFixture.exercise(root);
                     break;

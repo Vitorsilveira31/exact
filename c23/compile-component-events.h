@@ -41,7 +41,7 @@ static void emit_component_events(void) {
     puts("static int component_event(int i,int kind,const char *data,const Json *camera){"
          "(void)camera;(void)data;(void)i;(void)kind;");
     for (int i = 0; i < count; ++i)
-        for (int j = 0; j < 10; ++j)
+        for (int j = 0; j < 13; ++j)
             if (nodes[i].custom[j])
                 printf("if(i==%d && kind==%d){%s return 1;}\n", i, EX_CHANGE<<j,
                        nodes[i].custom[j]);

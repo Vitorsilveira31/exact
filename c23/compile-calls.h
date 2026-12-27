@@ -24,7 +24,7 @@ static char *forward(char *id, bool arguments) {
     return format("invoke%d(%s);", n, args);
 }
 static void emit_calls(void) {
-    if (!forward_count && !live_list && !remote_mutations) return;
+    if (!forward_count && !live_list && !remote_mutations && !service_count) return;
     for (int j = 0; j < action_count; ++j) {
         Action *a = &actions[j];
         printf("static void act%d(", j);
@@ -40,7 +40,7 @@ static void emit_calls(void) {
             if (a->types[k] != forwards[j].types[k]) fail("action argument type mismatch");
         printf("#define invoke%d act%td\n", j, a - actions);
     }
-    if (!live_list && !remote_mutations) return;
+    if (!live_list && !remote_mutations && !service_count) return;
     puts("static void complete_action(int n){switch(n){");
     for (int j = 0; j < mutation_count; ++j)
         if (then_action[j]) {

@@ -191,6 +191,13 @@ static void apply_theme(GtkWidget *w, int i) {
     if (paint_color(i, property(i, "border-color"), &color)) add_color(css, "border-color", &color);
     int width = pixels(property(i, "border-width")), radius = pixels(property(i, "border-radius"));
 #ifdef EX_MODERN_HOST
+    if ((GTK_IS_ENTRY(w) || GTK_IS_BUTTON(w)) && ex_font_size(i))
+        g_string_append_printf(css, "font-size:%dpx;", ex_font_size(i));
+    if (GTK_IS_ENTRY(w) && g_str_has_prefix(property(i, "border"), "1px solid ") &&
+        paint_color(i, property(i, "border") + strlen("1px solid "), &color)) {
+        g_string_append(css, "border-width:1px; border-style:solid;");
+        add_color(css, "border-color", &color);
+    }
     if (!strcmp(ex_tag(i), "header") && !strcmp(property(ex_parent(i), "navigationBar"), "transparent"))
         g_string_append(css, "background:transparent; border:none;");
     if (!strcmp(property(i, "appearance"), "none"))

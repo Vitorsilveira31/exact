@@ -21,7 +21,7 @@ export function describe(ex, read, i) {
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
   const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
-    tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') : tag === 'paragraph' ? 'p' :
+    tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
@@ -48,15 +48,27 @@ export function describe(ex, read, i) {
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = String(!!ex.ex_pressed(i));
   if (ex.ex_disabled(i)) attrs.disabled = '';
   if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
-  if (heading) attrs['data-exact-layout'] = 'h';
-  if (kind === 3) attrs['data-exact-layout'] = 'b';
+  if (heading) {
+    attrs['data-exact-layout'] = 'h';
+    style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
+    style['font-weight'] = heading<=2 ? '700' : '600';
+  }
+  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)));
+  if (kind===3) {
+    attrs.type = 'button';
+    for (let j=0; j<ex.ex_style_count(i); ++j) {
+      if (read(ex.ex_style_key(i,j))==='appearance') bare = read(ex.ex_style_value(i,j))==='none';
+      if (read(ex.ex_style_key(i,j))==='command' && read(ex.ex_style_value(i,j))==='request-close') bare = true;
+    }
+    if (bare) attrs['data-exact-layout'] = 'b';
+  }
   if (!tag && kind <= 1) {
     style.display = 'flex';
     if (!kind) style['flex-direction'] = 'column';
   }
-  // web/src/projection.rs drops the user-agent chrome before applying
-  // authored styles, even for a button with no explicit appearance.
-  if (kind === 3) Object.assign(style, {
+  // Only a lowered pressable drops browser chrome. A simple text button
+  // retains the platform's native focus, colors and metrics.
+  if (bare) Object.assign(style, {
     background:'none', border:'0', padding:'0', font:'inherit', color:'inherit', 'text-align':'center',
   });
   if (tag === 'scroll' || tag === 'list') style['overflow-y'] = 'auto';
@@ -78,7 +90,7 @@ export function describe(ex, read, i) {
   px('font-size', ex.ex_font_size(i));
   if (ex.ex_tabular(i)) style['font-variant-numeric'] = 'tabular-nums';
   const color = read(ex.ex_color(i));
-  if (color) style.color = token(color);
+  if (color && (kind!==3 || bare || token(color)!=='AccentColor')) style.color = token(color);
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
@@ -87,7 +99,10 @@ export function describe(ex, read, i) {
     else if (key === 'viewport-fit') viewport = value;
     else if (key === 'navigationPresentation') attrs.navigationpresentation = value;
     else if (key === 'gesture') attrs['data-exact-gesture'] = value;
+    else if (key === 'code' && tag==='item-label') attrs.code = value;
+    else if (key === 'token' && tag==='badge-preview') attrs.token = value;
     else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
+    else if (key === 'listStyle') attrs['data-exact-list-style'] = value;
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
     else if (key === 'placeholder-color') {
       if (value && value !== 'none') style['--exact-placeholder'] = value;
@@ -96,7 +111,8 @@ export function describe(ex, read, i) {
       style['-webkit-box-orient'] = 'vertical';
       style['-webkit-line-clamp'] = value;
       style.overflow = 'hidden';
-    } else if (key === 'destructive' && value === 'true') style.color = '#d70015';
+    } else if (key === 'destructive' && value === 'true') attrs['data-destructive'] = 'true';
+    else if (key === 'border-radius' && kind===3 && !bare && value==='0px') continue;
     else if (!['commandfor','command','destructive','navigationBar','listStyle','keyboardDismissMode','surface','viewport-fit'].includes(key)) {
       if (['left','top','bottom','right'].includes(key)) delete style.inset;
       style[key] = value;

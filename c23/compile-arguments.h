@@ -1,0 +1,64 @@
+// Normalize the parenthesized spelling of built-in views to the attribute
+// spelling. Keep nested expressions intact and preserve source line numbers.
+static void view_arguments(char *src, size_t size) {
+    static const char *const tags[]={"row","column","text","input","button","image",
+        "h1","h2","h3","main","list","scroll","item-label","camera-box","badge-preview","svg","path",NULL};
+    char *stop=src+size;
+    for(char *line_start=src;line_start<stop;) {
+        char *start=line_start;
+        while(start<stop && *start==' ')++start;
+        char *q=start;
+        while(q<stop && part(q))++q;
+        bool match=false;
+        for(int i=0;tags[i] && *q=='('; ++i)
+            if((size_t)(q-start)==strlen(tags[i]) && !strncmp(start,tags[i],q-start))match=true;
+        if(match) {
+            char *open=q;
+            int depth=0,newlines=0;
+            char quote=0;
+            for(;q<stop;++q) {
+                if(quote){
+                    if(*q=='\\' && q+1<stop) ++q;
+                    else if(*q==quote)quote=0;
+                    continue;
+                }
+                if(*q=='"' || *q==96) {quote=*q;continue;}
+                if(*q=='(' || *q=='[' || *q=='{')++depth;
+                if(*q==')' || *q==']' || *q=='}') {
+                    if(--depth==0)break;
+                }
+                if(*q==',' && depth==1)*q=' ';
+                if(*q=='\n'){++newlines;*q=' ';}
+                if(*q=='\r')*q=' ';
+            }
+            if(q>=stop)fail("unterminated view arguments");
+            *open=*q=' ';
+            if(newlines) {
+                // Blank lines replace the line breaks consumed by the arguments.
+                // Reserve their bytes by collapsing whitespace between attributes.
+                char *dst=open;
+                quote=0;
+                for (char *at=open;at<=q;++at) {
+                    if(quote) {
+                        *dst++=*at;
+                        if(*at=='\\' && at<q)*dst++=*++at;
+                        else if(*at==quote)quote=0;
+                        continue;
+                    }
+                    if(*at=='"' || *at==96) quote=*at;
+                    if(*at==' ' && dst>open && dst[-1]==' ')continue;
+                    *dst++=*at;
+                }
+                char *endline=q+1;
+                while(endline<stop && *endline!='\n')++endline;
+                size_t n=(size_t)(endline-(q+1));
+                memmove(dst,q+1,n);
+                dst+=n;
+                while(dst<endline)*dst++=newlines-->0 ? '\n':' ';
+                q=endline;
+            }
+        }
+        while(q<stop && *q!='\n')++q;
+        line_start=q<stop?q+1:stop;
+    }
+}

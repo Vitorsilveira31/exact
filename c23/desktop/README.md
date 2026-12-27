@@ -52,6 +52,8 @@ The checks cover the following interactions.
 | `apple-images` | Local and remote image events, fitting, caching and retirement |
 | `apple-list` | Search debounce, cancellation, two pages and virtualization |
 | `studio` | Automatic refresh, responsive grid, selection, JSON edit and HTTP 409 |
+| `stocktake` | Private inventory file, QR round trip, counts, invalid input, camera states and copy |
+| `badge` | Original artwork, cancel, pan, zoom, rotate, crop, Escape and reset |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -72,3 +74,31 @@ arrows, then Enter to drop or Escape to cancel. Clicking a grip opens
 the move actions. The original list has twelve rows. GTK mounts those
 rows together and scrolls at the edges while dragging. Pinching uses
 GTK's zoom gesture. The tests inject zoom events without a touch panel.
+
+## Stocktake
+
+On Debian, install `libqrencode4` and the library providing
+`libzbar.so.0` for the labels and scanner. The host loads these C libraries
+at runtime. Install `xdg-desktop-portal`, a matching desktop backend,
+`gstreamer1.0-tools`, `gstreamer1.0-pipewire` and the GStreamer base,
+good and bad plugins to scan from a camera.
+
+Scan label requests camera access through the desktop portal. GTK uses
+the granted PipeWire descriptor for a local GStreamer preview and stops
+reading when it gets a barcode or the user closes the scanner. No frames
+are saved. Without the scanner, enter a product code or try LIME-42.
+
+The C23 inventory is a separate JSON file under
+`$XDG_DATA_HOME/exact/dev.exact.stocktake/stock-c23.json`. The default
+data directory is `~/.local/share`. A directory lock covers the read and
+atomic replacement. Invalid saved data is left untouched. Tests use a
+temporary inventory, a private clipboard substitute and synthetic camera
+frames containing the QR code rendered by GTK.
+
+## Badge
+
+The C23 host draws the original Midnight illustration in Cairo. The
+modal editor starts with a 960 × 960 selection. Zoom with the slider,
+wheel or pinch, drag or press arrow keys to move, and use Rotate for a
+quarter turn. Done applies the round crop. Escape or Cancel preserves
+the previous preview. The selection is valid only for this session.

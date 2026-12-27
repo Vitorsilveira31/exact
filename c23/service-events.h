@@ -16,11 +16,16 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
     if (token < 1 || ex_service_token(i) != token) return 0;
     Service *s = &services[i];
     const Json *value = json_read(service_buffer, bytes, length);
-    if (value && (value->kind != J_OBJECT || json_member(value, "error"))) value = NULL;
+    if (value && (equal(s->name,"requestCamera") || equal(s->name,"copyLabel"))) {
+        if (value->kind!=J_BOOL) value=NULL;
+    } else if (value && (value->kind != J_OBJECT || json_member(value, "error"))) value = NULL;
     pending = model;
     pending.calls[i].token = 0;
 #ifdef EX_SERVICE_RESULTS
-    if (s->mutation >= 0) pending.replies[s->mutation] = (Result){.external = value, .failed = !value};
+    if (s->mutation >= 0) {
+        pending.replies[s->mutation] = (Result){.external = value, .failed = !value};
+        pending.completed=s->mutation+1;
+    }
 #endif
     const Json *old = s->value;
     s->value = value;

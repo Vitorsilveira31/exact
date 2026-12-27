@@ -6,7 +6,9 @@
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
-#if defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+#ifdef EX_STOCK
+ enum { CAP = 16384 };
+#elif defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 enum { CAP = 4096 };
 #else
 enum { CAP = 1024 };
@@ -522,7 +524,7 @@ int ex_timer_token(int j) {
 static int commit(void) {
     previous = model;
     model = pending;
-#ifdef EX_LIVE_LIST
+#if defined(EX_LIVE_LIST) || defined(EX_SERVICES)
     if(model.completed) {
         int n=model.completed;
         model.completed=0;
@@ -549,6 +551,7 @@ static int commit(void) {
 #include "fence-events.h"
 #include "live-events.h"
 #include "service-events.h"
+#include "stock.h"
 #include "effects.h"
 #include "component-events.h"
 #include "capture-events.h"

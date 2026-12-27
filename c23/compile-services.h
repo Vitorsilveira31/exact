@@ -94,7 +94,13 @@ static struct {
     int mutation;
 } services[32];
 static int service_count;
+static Type stock_type, crop_type;
+static bool camera_module, label_module, paste_module;
 static Type service_type(const char *id, bool action) {
+    if(action && crop_type && eq(id,"edit")) return crop_type;
+    if(action && stock_type && eq(id,"tally")) return stock_type;
+    if(action && camera_module && eq(id,"requestCamera")) return BOOL;
+    if(action && paste_module && eq(id,"copyLabel")) return BOOL;
     if (contacts_import) {
         if (action && eq(id, "selectContacts")) return selection_type;
         if (!action && eq(id, "contactsStatus")) return people_status;
@@ -117,7 +123,17 @@ static int service_call(char *id, int mutation) {
     services[slot].mutation = mutation;
     char *entries = "";
     int count = 0;
-    if (eq(id, "queryContacts") || eq(id, "selectContacts")) {
+    if (eq(id,"tally")) {
+        need("code");need("=");
+        char *code=field_init("code",STRING);
+        need(",");need("change");need("=");
+        entries=format("%s%s",code,field_init("change",STRING));
+        count=2;
+    } else if(eq(id,"copyLabel")) {
+        need("text");need("=");
+        entries=field_init("text",STRING);
+        count=1;
+    } else if (eq(id, "queryContacts") || eq(id, "selectContacts")) {
         need("properties");
         need("=");
         char *list = as(expression(0), LIST);
@@ -157,7 +173,8 @@ static int service_call(char *id, int mutation) {
 static void emit_services(void) {
     if (builder_count) printf("static ObjectStorage objects[%d];\n", builder_count);
     if (!service_count) return;
-    printf("#define EX_CONTACTS 1\n#define EX_SERVICES %d\nstatic Service services[EX_SERVICES];\n",
+    if(contacts_import||calendar_import) puts("#define EX_CONTACTS 1");
+    printf("#define EX_SERVICES %d\nstatic Service services[EX_SERVICES];\n",
            service_count);
     for (int j = 0; j < service_count; ++j)
         if (services[j].mutation >= 0) {

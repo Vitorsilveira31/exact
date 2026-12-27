@@ -34,12 +34,19 @@ Studio injects a local socket substitute before startup. It checks board
 refreshes, delayed polling, HTTP 409, card selection and the JSON edit body.
 Apple Gestures dispatches synthetic touch and multitouch events, including
 hold cancellation, the inner scroll handoff and a drag to an empty list.
+Stocktake uses the pinned ZXing JAR described in the [Android setup](../README.md).
+It reads and writes a temporary inventory and decodes a synthetic QR image.
+Camera permission, preview and clipboard are simulated. Set `ZXING` to the
+verified JAR path for this case.
+Badge checks the illustration's colors and the crop dialog, including pan,
+zoom, rotation, cancellation and reset.
 
 ```sh
 make build/contract
 deps=$PWD/build/widget-deps
 out=$PWD/build/widgets
 mkdir -p "$out"
+ZXING=${ZXING:-../apps/stocktake/modules/labels/android/core-3.5.3.jar}
 javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$deps/*" \
     -proc:none -d "$out" -h "$out" android/*.java android/tests/*.java
 
@@ -47,12 +54,20 @@ run_widget_test() {
     source="../apps/$1/app.contract"
     dir="$out/$1"
     graphics=LEGACY
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter) graphics=NATIVE ;; esac
+    extra=
+    if test "$1" = stocktake; then
+        echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING" | shasum -a 256 -c - || return 1
+        javac --release 11 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$ZXING:$out" \
+            -proc:none -d "$out" android/stock/*.java || return 1
+        graphics=NATIVE
+        extra=:$ZXING
+    fi
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
         -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" &&
-    java -cp "$out:$deps/*" -Dcontract="$1" -Djava.library.path="$dir" \
+    java -cp "$out:$deps/*$extra" -Dcontract="$1" -Djava.library.path="$dir" \
         -Drobolectric.graphicsMode="$graphics" \
         -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
         org.junit.runner.JUnitCore dev.exact.c23.Widgets
@@ -60,7 +75,7 @@ run_widget_test() {
 errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
-            surface-meter apple-list apple-navigation studio apple-gestures; do
+            surface-meter apple-list apple-navigation studio apple-gestures stocktake badge; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

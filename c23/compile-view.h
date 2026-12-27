@@ -15,7 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[10],*limit_check;
+    char *custom[13],*limit_check;
     char *on_close,*on_cancel;
     char *row_key, *release, *drop;
     int release_mask;
@@ -161,6 +161,27 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if (eq(k,"style")) {
+            need("=");need("[");n->class_name=name();need("]");continue;
+        }
+        if (n->tag && ((eq(n->tag,"item-label") && eq(k,"code")) ||
+                       (eq(n->tag,"badge-preview") && eq(k,"token")))) {
+            if(n->style_count>=64)fail("too many props");
+            need("=");
+            int j=n->style_count++;
+            n->styles[j].key=k;n->styles[j].value=as(atom(),STRING);
+            continue;
+        }
+        if (n->tag && eq(n->tag,"camera-box") &&
+            (eq(k,"scanned") || eq(k,"unavailable") || eq(k,"presentationFailed"))) {
+            int j=eq(k,"scanned")?10:eq(k,"unavailable")?11:12;
+            need("=");
+            Action *a=find_action(name());
+            if (!a || a->count!=1 || a->types[0]!=STRING || n->custom[j]) fail("expected a camera event handler");
+            n->custom[j]=format("act%td(data);",a-actions);
+            n->mask|=EX_CHANGE<<j;
+            continue;
+        }
         if (fence_import && (eq(k,"geofenceenter") || eq(k,"geofenceleave"))) {
             if(n->parent!=-1) fail("fence events require a root handler");
             need("=");
@@ -510,9 +531,16 @@ static void style_decl(void) {
             next();continue;
         }
         char *key=take("-")?format("-%s",name()):name();
-        if (eq(key,"color")) {
+        if (eq(key,"appearance") || eq(key,"display")) {
+            if (d->style_count==64)fail("too many class properties");
+            need("=");
+            int j=d->style_count++;
+            d->styles[j].key=key;d->styles[j].value=string();
+        } else if (eq(key,"color")) {
             need("=");
             d->color=as(atom(),STRING);
+        } else if (eq(key,"gap")) {
+            need("=");d->gap=length();
         } else if (eq(key,"padding")) {
             need("=");
             d->padding=length();
@@ -536,6 +564,7 @@ static void apply_class(Node *n) {
     if (!base) fail("unknown style class '%s'",n->class_name);
     if(!n->top)n->top=base->top;
     if(!n->color)n->color=base->color;
+    if(!n->gap && !n->dimensions[4]) n->gap=base->gap;
     if(!n->padding && !n->dimensions[3])n->padding=base->padding;
     if(!n->font_size)n->font_size=base->font_size;
     if (!n->width && !n->full_width && !n->dimensions[0]) n->width=base->width;
@@ -1075,9 +1104,11 @@ static void view(int parent, int level, char *visible) {
             for (;;) {
                 char *cond = as(expression(0), BOOL);
                 view(parent, block(level), format("(%s&&%s)", remaining, cond));
-                if (indent != level || !take("else")) break;
+                if (indent != level) break;
+                bool elif=take("elif");
+                if (!elif && !take("else")) break;
                 remaining = format("(%s&&!%s)", remaining, cond);
-                if (!take("if")) {
+                if (!elif && !take("if")) {
                     view(parent, block(level), remaining);
                     break;
                 }
@@ -1136,6 +1167,9 @@ static void view(int parent, int level, char *visible) {
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
             else if((album_used || canvas_used) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
+        } else if ((crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
+            n->tag=tag;
+            n->kind=EX_COLUMN;
         } else if (eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {

@@ -33,6 +33,13 @@ make -C c23 android APP=../apps/apple-navigation/app.contract
 * The windows, macos and ios targets are experimental and unverified
   for these Exact 3 examples.
 
+## Stocktake dependencies
+
+For Web, run `(cd apps/stocktake && bun install --frozen-lockfile --ignore-scripts)`
+before building Stocktake or running all Web tests. For Android, follow the
+[ZXing instructions](android/README.md). For Linux, see the
+[QR and camera dependencies](desktop/README.md#stocktake).
+
 ## Test and measure
 
 ~~~sh

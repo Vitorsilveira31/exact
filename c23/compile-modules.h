@@ -14,12 +14,14 @@ static Type imported_shape(Shape s) {
 #include "compile-map.h"
 static void import_local(char **names,int n);
 static void module_import(void) {
+    bool grouped=take("{");
     char *names[MAX_FIELDS];
     int n = 0;
     do {
         if (n == MAX_FIELDS) fail("too many imports");
         names[n++] = name();
     } while (take(","));
+    if (grouped) need("}");
     need("from");
     if(take("\"./")) {
         import_local(names,n);
@@ -37,7 +39,27 @@ static void module_import(void) {
         "EventEditorResult",NULL};
     const char *const maps[]={"MapBadge","MapBadgeColors","MapCamera","MapMarker","MapMarkerImage","MapMarkerAnchor",NULL};
     const char *const *exports;
-    if(take("\"@exact/maps\"")) {
+    static const char *const stock[]={"Count","tally",NULL}, *const scanner[]={"requestCamera","camera-box",NULL};
+    static const char *const labels[]={"item-label",NULL}, *const paste[]={"copyLabel",NULL};
+    static const char *const cropper[]={"Crop","edit","badge-preview",NULL};
+    if(take("\"local/cropper\"")) {
+        exports=cropper;
+        crop_type=imported_shape((Shape){.name="Crop",.count=2,
+            .fields={"token","size"},.types={STRING,STRING}});
+    } else if(take("\"local/stock\"")) {
+        exports=stock;
+        stock_type=imported_shape((Shape){.name="Count",.count=4,
+            .fields={"code","quantity","total","summary"},.types={STRING,STRING,STRING,STRING}});
+    } else if(take("\"local/camera\"")) {
+        exports=scanner;
+        camera_module=true;
+    } else if(take("\"local/labels\"")) {
+        exports=labels;
+        label_module=true;
+    } else if(take("\"local/pasteboard\"")) {
+        exports=paste;
+        paste_module=true;
+    } else if(take("\"@exact/maps\"")) {
         exports=maps;
         import_map();
     } else if(take("\"@exact/contacts\"")) {

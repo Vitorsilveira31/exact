@@ -1,4 +1,6 @@
+.DEFAULT_GOAL := apk
 # Build only the selected ABI. A Contract edit relinks libexact.so and the APK.
+.DEFAULT_GOAL := apk
 ABI ?= arm64-v8a
 SDK_PLATFORM ?= android-35
 BUILD_TOOLS ?= 35.0.0
@@ -17,20 +19,37 @@ sources := $(wildcard *.java)
 out := ../build/android
 lib := $(out)/lib/$(ABI)/libexact.so
 
+# Separate bytecode directories prevent a previous Stocktake build from
+# leaving scanner classes or ZXing in the next app's APK.
+java := $(out)/java
+classpath := $(platform)
+ifneq ($(shell grep -s '^.define EX_STOCK ' ../build/app.h),)
+java := $(out)/java-stock
+ZXING ?= ../../apps/stocktake/modules/labels/android/core-3.5.3.jar
+zxing_sha := 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82
+sources += $(wildcard stock/*.java)
+classpath := $(platform):$(ZXING)
+extra := $(ZXING)
+.PHONY: check-zxing
+check-zxing:
+	@echo "$(zxing_sha)  $(ZXING)" | shasum -a 256 -c -
+$(java)/dev_exact_c23_Native.h: $(ZXING) | check-zxing
+endif
+
 .PHONY: apk
 apk: $(out)/$(ABI)/exact.apk
 
-$(out)/dev_exact_c23_Native.h: $(sources) Makefile
-	mkdir -p $(out)/classes
-	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) $(sources)
+$(java)/dev_exact_c23_Native.h: $(sources) Makefile
+	mkdir -p $(java)/classes
+	javac --release 11 -cp "$(classpath)" -d $(java)/classes -h $(java) $(sources)
 
-$(out)/classes.dex: $(out)/dev_exact_c23_Native.h
-	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class
+$(java)/classes.dex: $(java)/dev_exact_c23_Native.h
+	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(java) $(java)/classes/dev/exact/c23/*.class $(extra)
 
-$(lib): bridge.c ../exact.c ../releases.h ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(out)/dev_exact_c23_Native.h
+$(lib): bridge.c ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
-		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(out) bridge.c ../exact.c -o $@ -lm
+		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(java) bridge.c ../exact.c -o $@ -lm
 
 $(out)/debug.keystore:
 	mkdir -p $(out)
@@ -43,6 +62,9 @@ $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET) ' ../build/app.h; then \
 		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
 	else cp $< $@; fi
+	@if grep -Eq '^#define (EX_STOCK|EX_FRAME) ' ../build/app.h; then \
+		sed -i '/<application /i\    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />' $@; \
+	fi
 	@if grep -Eq '^#define (EX_GEO|EX_FENCES) ' ../build/app.h; then \
 		sed -i '/<application /i\    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />' $@; \
 	fi
@@ -57,9 +79,10 @@ $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 		sed -i '/<application /i\    <uses-permission android:name="android.permission.READ_CONTACTS" />\n    <uses-permission android:name="android.permission.READ_CALENDAR" />\n    <uses-permission android:name="android.permission.WRITE_CALENDAR" />' $@; \
 	fi
 
-$(out)/$(ABI)/exact.apk: $(lib) $(out)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml
+$(out)/$(ABI)/exact.apk: $(lib) $(java)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml
 	mkdir -p $(@D)
 	"$(tools)/aapt2" link -I "$(platform)" --manifest $(out)/AndroidManifest.xml -o $(@D)/base.apk
+	cp $(java)/classes.dex $(out)/classes.dex
 	cd $(out) && zip -q -0 $(ABI)/base.apk classes.dex lib/$(ABI)/libexact.so
 	"$(tools)/zipalign" -f -P 16 4 $(@D)/base.apk $(@D)/aligned.apk
 	"$(tools)/apksigner" sign --ks $(out)/debug.keystore --ks-pass pass:android --out $@ $(@D)/aligned.apk

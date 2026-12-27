@@ -68,6 +68,27 @@ next positions. The example's small reorder lists mount one view per
 compiled row and use a drag preview over the page. C validates the keys
 and the destination group before changing either list.
 
+Stocktake requires the original [ZXing Core 3.5.3 JAR](../../apps/stocktake/README.md).
+Set `ZXING` to its absolute path or place it in the labels provider directory
+as described in the example. The build checks the SHA-256 digest before
+using the JAR. Only Stocktake includes these scanner classes.
+
+```sh
+make -C c23 android APP=../apps/stocktake/app.contract ZXING=/absolute/path/to/core-3.5.3.jar
+```
+
+Stocktake requests camera permission after a tap on Scan label. Camera2
+uses the rear camera at 640 × 480 and ZXing reads the luminance plane.
+The camera closes on the first decoded label, cancellation or pause.
+Frames are never stored. The C tally validates and sorts the counts and the
+Android host saves them in a private atomic file. Manual entry also works
+on a device without a camera.
+
+Badge extends the example to Android using the GTK provider's original
+Midnight drawing, 960-pixel square, quarter turns and 1–4× zoom range.
+The editor accepts touch, pinch, keyboard arrows and a mouse wheel.
+The preview decodes only tokens from this process.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

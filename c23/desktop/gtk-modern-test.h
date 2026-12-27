@@ -502,6 +502,12 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_BADGE_HOST
+#include "gtk-badge-test.h"
+#endif
+#ifdef EX_STOCK_HOST
+#include "gtk-stock-test.h"
+#endif
 
 static void check_modern(const char *fixture) {
     if (!strcmp(fixture, "forma-starter")) {
@@ -513,6 +519,12 @@ static void check_modern(const char *fixture) {
         tap("starter-icon");
         text("starter-count", "4 actions");
     } else if (!strcmp(fixture, "apple-alerts")) check_alerts();
+#ifdef EX_STOCK_HOST
+    else if (!strcmp(fixture, "stocktake")) check_stock();
+#endif
+#ifdef EX_BADGE_HOST
+    else if (!strcmp(fixture, "badge")) check_badge();
+#endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();
     else if (!strcmp(fixture, "apple-appearance")) check_appearance();

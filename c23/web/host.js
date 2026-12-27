@@ -16,6 +16,8 @@ const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
 const motion = GESTURES && gestures(ex, read, write, refresh);
+const stock = STOCK && (await import('./stock.js')).stock(ex,read,write,refresh);
+const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -73,7 +75,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
   const list = end && attachList(ex, i, el, read, write, refresh);
-  items[i] = { el, glyph, draw, list };
+  const preview = BADGE && tag==='badge-preview' && badge.preview(el);
+  items[i] = { el, glyph, draw, list, preview };
   if (end) i = end-1;
 }
 
@@ -129,6 +132,8 @@ function refresh() {
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
     item.old = node;
+    if (STOCK) stock.render(el,i,attrs);
+    if (BADGE && item.preview) item.preview(attrs);
     if (METER && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
@@ -143,5 +148,29 @@ function refresh() {
   if (ROUTED) routes.update();
   if (SOURCE) updateRequests();
   if (TIMERS) updateTimers();
+  if (STOCK) stock.services();
+  if (BADGE) badge.services();
 }
 refresh();
+if (GROUPED) {
+  for (const list of document.querySelectorAll('[data-exact-list-style="inset-grouped"]')) {
+    list.setAttribute('role','group');
+    for (const section of list.querySelectorAll(':scope > section')) {
+      const header = section.querySelector(':scope > header');
+      const body = document.createElement('div');
+      body.setAttribute('role','list');
+      if (header) {
+        if (!header.id) header.id = '_exact_group_'+items.findIndex(item=>item?.el===header);
+        body.setAttribute('aria-labelledby',header.id);
+      }
+      for (const row of [...section.children]) {
+        if (row === header) continue;
+        const item = document.createElement('div');
+        item.setAttribute('role','listitem');
+        item.append(row);
+        body.append(item);
+      }
+      section.append(body);
+    }
+  }
+}

@@ -191,6 +191,9 @@ int ex_activity_restore(const char *id,int ended,int promoted);
 int ex_run_tool(const char *name);
 // Module calls are either reads at startup or one-shot user actions.
 // Names and argument objects are stable until a newer token is issued.
+enum { EX_SCANNED=65536, EX_CAMERA_UNAVAILABLE=131072, EX_PRESENTATION_FAILED=262144 };
+EX_API(ex_stock_update) const char *ex_stock_update(int i,int token,const char *bytes,int length);
+EX_API(ex_stock_commit) int ex_stock_commit(int i,int token,int saved);
 EX_API(ex_service_count) int ex_service_count(void);
 EX_API(ex_service_token) int ex_service_token(int i);
 EX_API(ex_service_name) const char *ex_service_name(int i);

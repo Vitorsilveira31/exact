@@ -533,6 +533,21 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceRefresh(JNIEnv *, jclass
     return ex_service_refresh(i);
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_stockUpdate(JNIEnv *env, jclass, jint i, jint token,
+                                                                  jbyteArray bytes) {
+    int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (size <= 0 || size > dev_exact_c23_Native_MAX_RESPONSE) return utf8(env, "");
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return NULL;
+    const char *next = ex_stock_update(i, token, (const char *)data, size);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return utf8(env, next);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_stockCommit(JNIEnv *, jclass, jint i, jint token, jint saved) {
+    return ex_stock_commit(i, token, saved);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respondStatus(JNIEnv *env, jclass, jint slot, jint token,
                                                              jint status, jbyteArray bytes) {
     int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
