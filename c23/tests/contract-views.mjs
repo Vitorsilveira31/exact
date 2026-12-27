@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
+import {focusBubble} from './focus-bubble.mjs';
 
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function check(name, run) {
@@ -141,6 +142,7 @@ try {
     assert.equal(await get('under').getAttribute('aria-label'),'Under the note');
     assert.equal(await get('under').textContent(),'');
   });
+  await check('focus-bubble',focusBubble);
   await check('inline-image',async get=>{
     assert.equal(await css(get('dot'),'vertical-align'),'middle');
     assert.equal(await css(get('emoji-b'),'vertical-align'),'-0.2em');

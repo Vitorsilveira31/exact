@@ -184,6 +184,8 @@ if (ex.ex_build_page) {
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
+    FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
+    STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),
     RESPONSE_LIMIT: Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535),
     CONTROL_COMMANDS: flags.includes('#define EX_CONTROL_COMMANDS 1'),

@@ -40,6 +40,7 @@ static void emit_component_events(void) {
             printf("[[maybe_unused]] static char map_props%d[16384];\n", i);
     puts("static int component_event(int i,int kind,const char *data,const Json *camera){"
          "const char *value=data;(void)camera;(void)value;(void)i;(void)kind;");
+    if (focus_events) puts("const Json *focus_event=camera;");
     for (int i = 0; i < count; ++i)
         for (int j = 0; j < (int)(sizeof nodes[i].custom/sizeof *nodes[i].custom); ++j)
             if (nodes[i].custom[j])

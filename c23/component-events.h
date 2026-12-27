@@ -5,39 +5,70 @@ const char *ex_map_config(void) {return "";}
 #endif
 static int prevented_event;
 int ex_prevented(void) { return prevented_event; }
+#ifdef EX_STOP_EVENTS
+static int stopped_event;
+EX_API(ex_stopped) int ex_stopped(void) { return stopped_event; }
+#endif
 #ifdef EX_COMPONENT_EVENTS
 int ex_event(int i, int kind, const char *data) {
     prevented_event = 0;
+#ifdef EX_STOP_EVENTS
+    stopped_event=0;
+#endif
     if (!data || !ex_visible(i) || ex_disabled(i) || !(ex_event_mask(i) & kind)) return 0;
     int len = 0;
     while (len < CAP && data[len])
         ++len;
     if (len == CAP || !utf8_valid(data, len)) return 0;
     if (kind==EX_HOVER && !equal(data,"true") && !equal(data,"false")) return 0;
-    const Json *camera = NULL;
+    const Json *record = NULL;
+#ifdef EX_FOCUS_EVENTS
+    if (kind==(EX_CHANGE<<13) || kind==(EX_CHANGE<<14) ||
+        kind==(EX_CHANGE<<15) || kind==(EX_CHANGE<<16)) {
+        // Validate the complete event before entering the action. A null
+        // relatedTarget is projected as none by the usual record reader.
+        static char bytes[CAP];
+        static Json values[4];
+        record=json_read_into(bytes,CAP,values,4,data,len);
+        if (!record || record->kind!=J_OBJECT || record->count!=3) return 0;
+        int seen=0;
+        for (const Json *f=record->first;f;f=f->next) {
+            if (equal(f->key,"target") && f->kind==J_STRING) seen|=1;
+            if (equal(f->key,"relatedTarget") && (f->kind==J_STRING || f->kind==J_NULL)) seen|=2;
+            if (equal(f->key,"within") && f->kind==J_BOOL) seen|=4;
+        }
+        if (seen!=7) return 0;
+    }
+#endif
 #ifdef EX_VIEWER
     if ((kind == 65536 || kind == 131072) && equal(ex_tag(i),"live-video")) {
         static Document input;
-        camera=json_read(&input,data,len);
-        if (!camera || camera->kind!=J_OBJECT) return 0;
+        record=json_read(&input,data,len);
+        if (!record || record->kind!=J_OBJECT) return 0;
         if (kind == 65536) {
-            double width=json_num(json_member(camera,"width")), height=json_num(json_member(camera,"height"));
+            double width=json_num(json_member(record,"width")), height=json_num(json_member(record,"height"));
             if (!(width>0 && height>0 && width<=16384 && height<=16384 &&
                   width==(int)width && height==(int)height)) return 0;
-        } else if (!*json_text(json_member(camera,"kind"))) return 0;
+        } else if (!*json_text(json_member(record,"kind"))) return 0;
     }
 #endif
     if (kind == EX_MOVEEND) {
         static Document doc;
-        camera = json_read(&doc, data, len);
-        const Json *zoom = json_member(camera, "zoom");
+        record = json_read(&doc, data, len);
+        const Json *zoom = json_member(record, "zoom");
         if (!zoom || zoom->kind != J_NUMBER || zoom->number < 0 || zoom->number > 30) return 0;
     }
     pending = model;
+#ifdef EX_STOP_EVENTS
+    pending.stopped=0;
+#endif
 #ifdef EX_PRESENTATION
     pending.prevented = 0;
 #endif
-    if (!component_event(i, kind, data, camera) || !commit()) return 0;
+    if (!component_event(i, kind, data, record) || !commit()) return 0;
+#ifdef EX_STOP_EVENTS
+    stopped_event=model.stopped;
+#endif
 #ifdef EX_PRESENTATION
     prevented_event = model.prevented;
 #endif

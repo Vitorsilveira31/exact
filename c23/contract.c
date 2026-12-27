@@ -1100,7 +1100,7 @@ static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -1109,7 +1109,8 @@ static char *action_invocation(int event, bool direct) {
         if(callback && callback->value.type==CALLBACK) call=callback_call(callback->value);
     }
     Action *a=call.action;
-    if(!a && direct && (modern || live_list) && event==PRESS) return forward(id,take("("));
+    if(!a && direct && (modern || live_list) && (event==PRESS || event==FOCUS_INPUT))
+        return forward(id,take("("));
     if (!a) fail("unknown action '%s'", id);
     if (take("(")) action_arguments(&call,direct);
     if (!direct) return callback_value(call).code;
@@ -1119,7 +1120,16 @@ static char *action_invocation(int event, bool direct) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
-    if (event != PRESS) {
+    if (event==FOCUS_INPUT) {
+        // Focus handlers may take just the authored arguments, or one
+        // additional FocusEvent captured from the current DOM listener.
+        if (n<a->count) {
+            if (!focus_event_type || a->types[n]!=focus_event_type) fail("expected FocusEvent in '%s'",id);
+            args=format("%s%sfocus_event",args,n?",":"");
+            focus_events=true;
+            ++n;
+        }
+    } else if (event != PRESS) {
         if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
         args = format("%s%s%s", args, n ? "," : "", event==RANGE_INPUT?"range_value(value)":event == CHANGE ? "!nodes[i].checked" : "value");

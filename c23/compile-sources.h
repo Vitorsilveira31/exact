@@ -40,12 +40,21 @@ static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
+static Type focus_event_type;
+static bool focus_events;
 
 static Type record_type(void) {
     LocalName ref = resolve_local(name());
     for (int i = 0; i < shape_count; ++i)
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    if (web_target && eq(ref.name,"FocusEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="FocusEvent",.count=3,
+            .fields={"target","relatedTarget","within"},.types={STRING,OPTIONAL|STRING,BOOL}};
+        focus_event_type=(Type)(RECORD+shape_count++);
+        return focus_event_type;
+    }
     fail("unknown shape '%s'", ref.name);
 }
 static void shape_decl(bool object) {

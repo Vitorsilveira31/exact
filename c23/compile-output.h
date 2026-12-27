@@ -110,8 +110,7 @@ static void generate(void) {
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
-    bool generic_host=!duo && !local_chat && !chat_history && !player && !files_app &&
-        !sheet_app && !input_shape && !caltrain;
+    bool generic_host=uses_generic_host();
     if (scroll_rows && generic_host) puts("#define EX_SCROLL_KEYS 1");
     puts("#ifndef EX_CONFIG");
     emit_languages();
@@ -123,6 +122,8 @@ static void generate(void) {
     bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) && generic_host);
     if (linked) effects_used=true;
     if (effects_used) puts("#define EX_EFFECTS 1");
+    if (focus_events) puts("#define EX_FOCUS_EVENTS 1");
+    if (stop_events) puts("#define EX_STOP_EVENTS 1");
     if (selections) printf("static MessageSelection selected[%d];\n",selections);
     if (word_count) printf("static Words words[%d];\n",word_count);
     if (shop_app)emit_shop();
@@ -175,6 +176,7 @@ static void generate(void) {
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog,prevented;");
+    if (stop_events) puts("int stopped;");
     if (effects_used) puts("EffectQueue effects;");
     if(canvas_used)puts("Capture capture;");
     if (meter_used) puts("float zoom;");

@@ -150,9 +150,21 @@ for (let i = 0; i < ex.ex_count(); ++i) {
       const mask=524288<<j;
       if (!(ex.ex_event_mask(i)&mask)) continue;
       el.addEventListener(events[j],event=>{
-        const ptr=write(j===6 ? el.value : event.key || '');
-        if (ptr && ex.ex_event(i,mask,ptr)) refresh();
+        // currentTarget belongs to this listener, including each ancestor
+        // in a bubbling focus move. Capture it before any DOM updates.
+        const ptr=write(FOCUS_EVENTS && j<4 ? JSON.stringify({
+          target:event.target.id??'',relatedTarget:event.relatedTarget?.id||null,
+          within:event.relatedTarget!=null && event.currentTarget.contains(event.relatedTarget),
+        }) : j===6 ? el.value : event.key || '');
+        if (!ptr || !ex.ex_event(i,mask,ptr)) return;
+        if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
         if (ex.ex_prevented()) event.preventDefault();
+        // A blur handler can retire its own element mid-transition.
+        // Detach it now so the browser cannot bubble a later focusout
+        // through the old parents or count it inside the new listener.
+        if (FOCUS_EVENTS && j===1 && !ex.ex_visible(i) && el.isConnected)
+          el.replaceWith(items[i].focusAnchor=document.createComment(''));
+        refresh();
       },j===5);
     }
   }
@@ -280,6 +292,10 @@ function refresh() {
       attrs['aria-disabled']='true';
     }
     const { el, glyph, old } = item;
+    if (FOCUS_EVENTS && item.focusAnchor && ex.ex_visible(i)) {
+      item.focusAnchor.replaceWith(el);
+      item.focusAnchor=null;
+    }
     if (CALTRAIN) {
       const parent=items[ex.ex_parent(i)]?.el || document.body;
       if (el.parentNode!==parent) parent.append(el);

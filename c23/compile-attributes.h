@@ -255,7 +255,7 @@ static void attrs(Node *n) {
             if (slot>=0) {
                 need("=");
                 if (n->custom[slot]) fail("duplicate input event");
-                n->custom[slot]=handler(slot>=17?INPUT:PRESS);
+                n->custom[slot]=handler(slot>=17?INPUT:FOCUS_INPUT);
                 n->mask|=EX_CHANGE<<slot;
                 continue;
             }

@@ -1,5 +1,11 @@
 // State, action declarations and atomic updates.
 static bool blur_used, focus_target_used;
+static bool stop_events;
+// Dedicated media and document hosts dispatch their own commands.
+static bool uses_generic_host(void) {
+    return !duo && !local_chat && !chat_history && !player && !files_app &&
+        !sheet_app && !input_shape && !caltrain;
+}
 static int presentation_commands;
 static int state_number_limit[MAX_LINES];
 static void state_decl(void) {
@@ -99,7 +105,11 @@ static void body(int parent) {
         }
         else if (take("stopPropagation")) {
             need("(");need(")");
-            // The native host dispatches keydown to the innermost bound node once.
+            // Native keydown already dispatches once at the innermost handler.
+            if (web_target && uses_generic_host()) {
+                stop_events=true;
+                emit("pending.stopped=1;");
+            }
         } else if (take("preventDefault")) {
             need("(");
             need(")");
