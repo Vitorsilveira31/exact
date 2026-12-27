@@ -27,6 +27,16 @@ EX_API(ex_font_size) int ex_font_size(int i);
 EX_API(ex_margin_top) int ex_margin_top(int i);
 EX_API(ex_min_zero) int ex_min_zero(int i); // bit 0 width, bit 1 height
 EX_API(ex_tag) const char *ex_tag(int i);
+EX_API(ex_absolute) int ex_absolute(int i);
+EX_API(ex_relative) int ex_relative(int i);
+EX_API(ex_selected) int ex_selected(int i);
+EX_API(ex_controls) const char *ex_controls(int i);
+EX_API(ex_nav_key) const char *ex_nav_key(int i);
+EX_API(ex_nav_back) const char *ex_nav_back(int i);
+EX_API(ex_can_back) int ex_can_back(void);
+EX_API(ex_back) int ex_back(void);
+EX_API(ex_location) const char *ex_location(void);
+EX_API(ex_go) int ex_go(const char *path);
 EX_API(ex_dom_id) const char *ex_dom_id(int i);
 EX_API(ex_option) const char *ex_option(int i);
 EX_API(ex_switch) int ex_switch(int i);

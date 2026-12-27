@@ -24,10 +24,17 @@ int main(int argc, char **argv) {
     }
     for (int a = 1; a < argc;) {
         const char *cmd = argv[a++];
+        if (!strcmp(cmd, "back")) {
+            if (ex_back()) continue;
+            fprintf(stderr, "no previous page\n");
+            return 1;
+        }
         if (a == argc) goto usage;
         const char *id = argv[a++];
         int i = find(id);
-        if (!strcmp(cmd, "tap")) {
+        if (!strcmp(cmd, "go")) {
+            if (ex_go(id)) continue;
+        } else if (!strcmp(cmd, "tap")) {
             if (ex_press(i)) continue;
         } else if (!strcmp(cmd, "type") && a < argc) {
             if (ex_input(i, argv[a++])) continue;
@@ -48,7 +55,7 @@ int main(int argc, char **argv) {
     }
     return 0;
 usage:
-    fputs("usage: exact [tap ID | type ID VALUE] ...\n", stderr);
+    fputs("usage: exact [tap ID | type ID VALUE | go URL | back] ...\n", stderr);
     return 2;
 }
 #endif

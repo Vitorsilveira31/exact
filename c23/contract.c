@@ -105,12 +105,13 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST } Type;
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS } Type;
 typedef struct {
     Type type;
     char *code;
 } Expr;
-static const char *types[] = {"int", "int", "const char *", "const List *"};
+static const char *types[] = {"int", "int", "const char *", "const List *",
+                              "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *"};
 static Type type(void) {
     if (take("number")) return NUMBER;
     if (take("string")) {
@@ -234,7 +235,7 @@ static Expr template_string(void) {
         need("${");
         Expr x = expression(0);
         need("}");
-        if (x.type == LIST) fail("cannot interpolate a list");
+        if (x.type >= LIST) fail("cannot interpolate a collection or record");
         char *v = x.code;
         if (x.type == NUMBER) v = format("decimal(%s,%s)", buffer(), v);
         if (x.type == BOOL) v = format("(%s?\"true\":\"false\")", v);
@@ -280,7 +281,11 @@ static void function(void) {
     next();
 }
 
+static char *list_buffer(void);
+#include "compile-routes.h"
 static Expr call(char *id) {
+    if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
+        return route_call(id);
     if (eq(id, "min") || eq(id, "max")) {
         char *a = as(expression(0), NUMBER);
         need(",");
@@ -351,6 +356,12 @@ static Expr primary(void) {
     if (digit(*p)) return (Expr){NUMBER, format("%d", integer())};
     char *id = name();
     if (take("(")) return call(id);
+    if (router && eq(id, router)) {
+        need(".");
+        if (take("tab")) return (Expr){STRING, "model.tabs[model.nav.selected].name"};
+        need("tabs");
+        return (Expr){TABS, "model.tabs"};
+    }
     Binding *b = resolve(id);
     if (!b) fail("unknown name '%s'", id);
     return b->value;
@@ -359,8 +370,12 @@ static Expr atom(void) {
     enter();
     Expr x = primary();
     while (take(".")) {
-        if (take("length")) {
-            x = (Expr){NUMBER, x.type == LIST ? format("(%s)->count", x.code)
+        if (x.type == TAB || x.type == ENTRY)
+            x = route_member(x);
+        else if (x.type == STACK && take("map"))
+            x = stack_map(x);
+        else if (take("length")) {
+            x = (Expr){NUMBER, x.type == LIST || x.type == STACK ? format("(%s)->count", x.code)
                                               : format("units(%s)", as(x, STRING))};
         } else if (take("concat")) {
             need("(");
@@ -374,7 +389,7 @@ static Expr atom(void) {
             need(")");
             x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
         } else if (take("toString")) {
-            if (x.type == LIST) fail("cannot convert a list to string");
+            if (x.type >= LIST) fail("cannot convert a collection or record to a string");
             need("(");
             need(")");
             if (x.type == NUMBER) x.code = format("decimal(%s,%s)", buffer(), x.code);
@@ -421,7 +436,7 @@ static Expr expression(int prec) {
         int rank = ops[i].rank;
         Expr y = expression(rank);
         char *a = x.code, *b = as(y, x.type);
-        if (x.type == LIST) fail("unsupported list operator");
+        if (x.type >= LIST) fail("unsupported collection or record operator");
         if (rank <= 2) {
             as(x, BOOL);
             x = (Expr){BOOL, format("(%s%s%s)", a, rank == 1 ? "||" : "&&", b)};
@@ -504,6 +519,11 @@ static void body(int parent) {
             bind(id, (Expr){e.type, temp}, false);
         } else {
             char *id = name();
+            if (router && eq(id, router)) {
+                emit(nav_statement());
+                next();
+                continue;
+            }
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
             need("=");
@@ -550,7 +570,7 @@ static void action(int level) {
     Action *a = &actions[action_count];
     a->name = id;
     char *args = "";
-    if (take("(")) {
+    if (take("(") && !take(")")) {
         do {
             if (a->count >= MAX_ARGS) fail("too many action parameters");
             int i = a->count++;
@@ -604,6 +624,8 @@ typedef struct {
     bool radio;
     int height, full_height, font_size, margin_top, min_zero;
     char *tag, *dom_id, *option;
+    char *nav_key, *nav_back, *controls, *selected;
+    bool absolute, relative, inset;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
@@ -624,7 +646,9 @@ static void attrs(Node *n) {
                                  "switch",      "align-items", "width",   "buttonStyle", "box-sizing",
                                  "padding-top", "name", "aria-checked", "aria-pressed",
                                  "height", "min-height", "min-width", "margin-top", "id",
-                                 "font-size", "appearance", NULL};
+                                 "font-size", "appearance", "navigationKey", "navigationBack",
+                                 "position", "inset", "display", "flex-direction", "aria-selected",
+                                 "aria-controls", "navigate", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = name();
@@ -643,6 +667,32 @@ static void attrs(Node *n) {
             n->id = as(atom(), STRING);
         else if (eq(k, "id"))
             n->dom_id = as(atom(), STRING);
+        else if (eq(k, "aria-controls"))
+            n->controls = as(atom(), STRING);
+        else if (eq(k, "aria-selected"))
+            n->selected = as(atom(), BOOL);
+        else if (eq(k, "navigationKey"))
+            n->nav_key = as(atom(), STRING);
+        else if (eq(k, "navigationBack")) {
+            need("\"");
+            char *id = name();
+            need("\"");
+            n->nav_back = format("\"%s\"", id);
+            Action *a = find_action(id);
+            if (a && !a->count) back_call = format("act%td();", a - actions);
+        } else if (eq(k, "navigate")) {
+            if (!router || navigate_call) fail("expected a single root navigation action");
+            navigate_call = handler(INPUT);
+        } else if (eq(k, "position")) {
+            if (take("\"relative\"")) n->relative = true;
+            else { need("\"absolute\""); n->absolute = true; }
+        } else if (eq(k, "inset")) {
+            if (length()) fail("only inset=0 is supported");
+            n->inset = true;
+        } else if (eq(k, "display"))
+            need("\"flex\"");
+        else if (eq(k, "flex-direction"))
+            need(n->kind == EX_ROW ? "\"row\"" : "\"column\"");
         else if (eq(k, "font-size"))
             n->font_size = length();
         else if (eq(k, "margin-top"))
@@ -718,7 +768,15 @@ static void attrs(Node *n) {
             } else
                 need("\"text\"");
         } else if (eq(k, "role")) {
-            if (n->kind == EX_ROW && take("\"radiogroup\""))
+            if (n->kind == EX_ROW && take("\"tablist\""))
+                n->role = "\"tablist\"";
+            else if (n->kind == EX_COLUMN && take("\"tabpanel\"")) {
+                n->role = "\"tabpanel\"";
+                if (tab_context >= 0)
+                    n->visible = format("(%s&&model.nav.selected==%d)", n->visible, tab_context);
+            } else if (n->kind == EX_BUTTON && take("\"tab\""))
+                n->role = "\"tab\"";
+            else if (n->kind == EX_ROW && take("\"radiogroup\""))
                 n->role = "\"radiogroup\"";
             else if (n->kind == EX_BUTTON && take("\"radio\""))
                 n->role = "\"radio\"";
@@ -745,6 +803,7 @@ static void attrs(Node *n) {
             n->call = handler(n->event);
         }
     }
+    if (n->absolute != n->inset) fail("absolute position requires inset=0");
     if (n->heading && !heading) fail("aria-level requires a heading");
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
     if (heading && !n->heading) n->heading = 1;
@@ -907,12 +966,48 @@ static void view(int parent, int level, char *visible) {
     while (indent == level) {
         if (take("for")) {
             char *item = name();
-            need(",");
-            char *index = name();
+            char *index = take(",") ? name() : NULL;
             need("in");
-            char *list = as(atom(), LIST);
+            Expr sequence = atom();
+            char *list = sequence.code;
             need("key");
             need("=");
+            if (sequence.type == TABS || sequence.type == STACK) {
+                bool tabs = sequence.type == TABS;
+                need(item);
+                need(".");
+                need(tabs ? "name" : "id");
+                next();
+                if (indent <= level) fail("expected a view after for");
+                Position first = position();
+                int saved = bound, previous_tab = tab_context;
+                // A keyed navigation page projects only the current visit. A
+                // history list without a navigation key displays all visits.
+                bool page = !tabs && strstr(p, "navigationKey=") != NULL;
+                int limit = tabs ? tab_count : page ? 1 : EX_ROWS;
+                for (int j = 0; j < limit; ++j) {
+                    restore(first);
+                    char *show = visible;
+                    char *at = format("%d", j);
+                    if (tabs) {
+                        tab_context = j;
+                        bind(item, (Expr){TAB, format("(&model.tabs[%d])", j)}, false);
+                    } else {
+                        if (page) {
+                            at = format("((%s)->count-1)", list);
+                            show = format("(%s&&%s==%s)", visible, list, active_stack);
+                        } else show = format("(%s&&%d<(%s)->count)", visible, j, list);
+                        bind(item, (Expr){ENTRY, format("(&(%s)->entries[%s])", list, at)}, false);
+                    }
+                    if (index) bind(index, (Expr){NUMBER, at}, false);
+                    view(parent, first.indent, show);
+                    bound = saved;
+                    tab_context = previous_tab;
+                }
+                continue;
+            }
+            as(sequence, LIST);
+            if (!index) fail("expected list index");
             need(index);
             int first = block(level);
             char *start = p, *after = cursor;
@@ -962,7 +1057,7 @@ static void view(int parent, int level, char *visible) {
         n->visible = visible;
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
-        if (eq(tag, "list") || eq(tag, "select")) {
+        if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;
             n->tag = tag;
         } else if (eq(tag, "option")) {
@@ -986,7 +1081,9 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag, "button")) {
             n->kind = EX_BUTTON;
             space();
-            if (*p == '"' || *p == '`' || *p == '(') n->text = as(atom(), STRING);
+            if (*p == '"' || *p == '`' || *p == '(' ||
+                (alpha(*p) && p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] == '.'))
+                n->text = as(atom(), STRING);
         } else
             fail("unsupported tag '%s'", tag);
         attrs(n);
@@ -996,8 +1093,10 @@ static void view(int parent, int level, char *visible) {
             if (indent <= level) fail("missing button title");
             int child = indent;
             if (take("image")) {
-                need("\"symbol:add\"");
-                n->icon = "\"symbol:add\"";
+                need("\"symbol:");
+                char *symbol = name();
+                need("\"");
+                n->icon = format("\"symbol:%s\"", symbol);
                 next();
                 if (indent <= level) continue;
                 if (indent != child) fail("expected a title beside the image");
@@ -1091,6 +1190,7 @@ static Binding *resolve(char *id) {
 static void parse(void) {
     next();
     if (indent != 0) fail("expected component");
+    if (take("routes")) parse_routes();
     while (indent == 0 && take("fn"))
         function();
     index_components();
@@ -1137,6 +1237,7 @@ static void parse(void) {
         need("=");
         Expr e = expression(0);
         if (typed) as(e, t);
+        if (e.type > LIST) fail("unsupported state type");
         char *key = format("s%d", states);
         field[states] = format("%s %s%s;",
                                e.type == STRING ? "char"
@@ -1153,11 +1254,13 @@ static void parse(void) {
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
+    emit_routes();
     printf("static Node nodes[%d];\n", count);
     if (lists) printf("static List lists[%d];\n", lists);
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i)
         puts(field[i]);
     puts("} model, pending, previous;");
@@ -1166,6 +1269,7 @@ static void generate(void) {
         printf("static %s %s;\n", types[e.type], e.code);
     }
     puts("static void initial(void) {");
+    if (router) puts("nav_initial(route_table,&model.nav,model.tabs);");
     for (int i = 0; i < states; ++i)
         puts(init[i]);
     puts("}");
@@ -1180,6 +1284,12 @@ static void generate(void) {
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
         if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
+        if (n.absolute) printf("nodes[%d].absolute=1;\n", i);
+        if (n.relative) printf("nodes[%d].relative=1;\n", i);
+        if (n.controls) printf("nodes[%d].controls=%s;\n", i, n.controls);
+        if (n.nav_key) printf("nodes[%d].nav_key=%s;\n", i, n.nav_key);
+        if (n.nav_back) printf("nodes[%d].nav_back=%s;\n", i, n.nav_back);
+        if (n.selected) printf("nodes[%d].selected=%s;\n", i, n.selected);
         if (n.height) printf("nodes[%d].height=%d;\n", i, n.height);
         if (n.full_height) printf("nodes[%d].full_height=1;\n", i);
         if (n.min_zero) printf("nodes[%d].min_zero=%d;\n", i, n.min_zero);
@@ -1212,6 +1322,12 @@ static void generate(void) {
     }
     puts("}");
     puts("static int dispatch(int i,const char *value) {\n(void)value;\nswitch(i) {");
+    if (router) {
+        printf("case -1: %s return 1;\n", back_call ? back_call :
+               "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
+        if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
+        else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
+    }
     for (int i = 0; i < count; ++i)
         if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
     puts("default: return 0;\n}\n}");

@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-build/contract: contract.c exact.h | build
+build/contract: contract.c exact.h compile-routes.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -24,7 +24,7 @@ build/app.h: generate
 	@test -f $@
 
 headless: build/exact
-build/exact: exact.c exact.h headless.c build/app.h
+build/exact: exact.c exact.h navigation.h headless.c build/app.h
 	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@
 
 web: build/web/index.html build/web/host.js
@@ -36,21 +36,22 @@ build/exact.html: build/web/index.html
 
 build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/shell.mjs \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
+                      ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
                       ../host/web/index.html ../host/web/look.mjs \
                       ../host/web/neutral.css ../host/web/scheme.js ../kernel/tables/schema.json \
                       ../host/web-js/page-style.mjs ../scripts/scheme-colours.mjs
 	$(BUN) web/shell.mjs > build/web/index.new
 	mv build/web/index.new build/web/index.html
-build/web/app.wasm: exact.c exact.h build/app.h
+build/web/app.wasm: exact.c exact.h navigation.h build/app.h
 	mkdir -p build/web
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c exact.c exact.h build/app.h
+build/exact-linux: desktop/linux.c exact.c exact.h navigation.h build/app.h
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0)
 
 windows: build/exact-windows.exe
-build/exact-windows.exe: desktop/windows.c exact.c exact.h build/app.h
+build/exact-windows.exe: desktop/windows.c exact.c exact.h navigation.h build/app.h
 	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32
 
 macos ios ios-device: generate
@@ -63,7 +64,8 @@ CORPUS = ../semantics/corpus
 CASES = counter actions/if-else actions/last-write-wins actions/let actions/params \
         actions/refused-taps actions/swap actions/input-change views/when-else \
         text/length text/trim text/templates text/concat text/search text/compare actions/else-if derives/chain \
-        views/testid-dynamic components/props fns/basic fns/in-actions text/template-escapes text/controls
+        views/testid-dynamic components/props fns/basic fns/in-actions text/template-escapes text/controls \
+        routes/tabs routes/verbs routes/fragment
 .PHONY: test
 test: build/contract
 	@errors=0; for f in $(addprefix $(CORPUS)/,$(CASES)) tests/limits tests/lists; do \

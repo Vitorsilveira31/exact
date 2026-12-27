@@ -12,6 +12,8 @@ typedef struct {
     int radio, pressed;
     int height, full_height, font_size, margin_top, min_zero;
     const char *tag, *dom_id, *option;
+    int absolute, relative, selected;
+    const char *controls, *nav_key, *nav_back;
 } Node;
 
 #ifdef __wasm__
@@ -183,6 +185,7 @@ static int offset(int v, int n) {
     append_list(dst, src, offset(start, src->count), offset(end, src->count));
     return dst;
 }
+#include "navigation.h"
 #include <app.h>
 
 void ex_init(void) {
@@ -211,6 +214,12 @@ int ex_font_size(int i) { return valid(i) ? nodes[i].font_size : 0; }
 int ex_margin_top(int i) { return valid(i) ? nodes[i].margin_top : 0; }
 int ex_min_zero(int i) { return valid(i) ? nodes[i].min_zero : 0; }
 const char *ex_tag(int i) { return valid(i) && nodes[i].tag ? nodes[i].tag : ""; }
+int ex_absolute(int i) { return valid(i) && nodes[i].absolute; }
+int ex_relative(int i) { return valid(i) && nodes[i].relative; }
+int ex_selected(int i) { return valid(i) && nodes[i].selected; }
+const char *ex_controls(int i) { return valid(i) && nodes[i].controls ? nodes[i].controls : ""; }
+const char *ex_nav_key(int i) { return valid(i) && nodes[i].nav_key ? nodes[i].nav_key : ""; }
+const char *ex_nav_back(int i) { return valid(i) && nodes[i].nav_back ? nodes[i].nav_back : ""; }
 const char *ex_dom_id(int i) { return valid(i) && nodes[i].dom_id ? nodes[i].dom_id : ""; }
 const char *ex_option(int i) { return valid(i) && nodes[i].option ? nodes[i].option : ""; }
 int ex_switch(int i) { return valid(i) && nodes[i].toggle; }
@@ -241,10 +250,7 @@ const char *ex_placeholder(int i) {
 const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
-static int event(int i, const char *value) {
-    if (overflow || !ex_visible(i) || ex_disabled(i)) return 0;
-    pending = model;
-    if (!dispatch(i, value)) return 0;
+static int commit(void) {
     previous = model;
     model = pending;
     render();
@@ -254,6 +260,37 @@ static int event(int i, const char *value) {
     render();
     return 0;
 }
+static int event(int i, const char *value) {
+    if (overflow || !ex_visible(i) || ex_disabled(i)) return 0;
+    pending = model;
+    if (!dispatch(i, value)) return 0;
+    return commit();
+}
+#ifdef EX_ROUTES
+static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
+int ex_can_back(void) { return !overflow && selected_stack()->count > 1; }
+int ex_back(void) {
+    if (!ex_can_back()) return 0;
+    pending = model;
+    dispatch(-1, "");
+    return commit();
+}
+const char *ex_location(void) {
+    if (overflow) return "";
+    return nav_top(selected_stack())->location;
+}
+int ex_go(const char *path) {
+    if (overflow || !path || !*path) return 0;
+    pending = model;
+    if (!dispatch(-2, path) && !overflow) return 0;
+    return commit();
+}
+#else
+int ex_can_back(void) { return 0; }
+int ex_back(void) { return 0; }
+const char *ex_location(void) { return ""; }
+int ex_go(const char *path) { (void)path; return 0; }
+#endif
 int ex_press(int i) {
     if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE) return 0;
     return event(i, "");
