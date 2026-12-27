@@ -172,6 +172,32 @@ def check_source_values(directory, compiler, cc):
     print(f"C23 (source values from Rust) {len(cases)} programs checked, {len(extra)} additional", flush=True)
 
 
+def check_input_delivery(directory, compiler, cc, rust):
+    # The original script performs the three edits but has no assertions.
+    # Append independent observations in the temporary directory only.
+    fixture = CORPUS / "edge/input-handler-not-change.contract"
+    body, script = fixture.read_text(encoding="utf-8").split("\ntest ", 1)
+    script = 'test ' + script + '\n  expect state q == "c"\n  expect state changes == 1\n'
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        work = Path(tmp)
+        checked = work / "with-checks.contract"
+        checked.write_text(body + "\n" + script, encoding="utf-8")
+        header = run([compiler, checked], work, fixture)
+        (work / "app.h").write_text(header, encoding="utf-8")
+        app = work / "check"
+        run([*cc, "-DEX_TEST", "-I", work, C23 / "exact.c", C23 / "headless.c",
+             "-o", app, "-lm"], work, fixture)
+        if run([app], work, fixture).strip() != "1 tests, 0 failures":
+            raise SystemExit("expected one C23 input delivery check")
+        if rust:
+            (work / "app.contract").write_text(body + "\n", encoding="utf-8")
+            (work / "app.test.contract").write_text(script, encoding="utf-8")
+            result = run([rust, "test", "app.test.contract"], work, fixture)
+            if "1 tests, 0 failed" not in result.splitlines():
+                raise SystemExit("expected one Rust input delivery check")
+    print("Input and change handlers checked separately", flush=True)
+
+
 def check_deletes(directory, compiler, cc, rust):
     fixture = CORPUS / "views/delete-rows.contract"
     app = directory / "check"
@@ -217,6 +243,7 @@ def main():
         check_group(INLINE, Path(tmp), compiler, cc)
         check_group(ORACLE, Path(tmp), compiler, cc)
         check_source_values(Path(tmp), compiler, cc)
+        check_input_delivery(Path(tmp), compiler, cc, rust)
         check_deletes(Path(tmp), compiler, cc, rust)
 
 

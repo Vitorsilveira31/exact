@@ -794,7 +794,7 @@ static void attrs(Node *n) {
             n->heading = integer();
             if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");
         } else {
-            if (web_target && n->kind==EX_INPUT && n->call && n->event==INPUT &&
+            if (n->kind==EX_INPUT && n->call && n->event==INPUT && !n->custom[19] &&
                 ((eq(k,"change") && !n->commit) || (eq(k,"input") && n->commit))) {
                 n->custom[19]=n->commit?n->call:handler(INPUT);
                 if (n->commit) n->call=handler(INPUT);
