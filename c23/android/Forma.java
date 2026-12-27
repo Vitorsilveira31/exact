@@ -1,0 +1,312 @@
+package dev.exact.c23;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Locale;
+
+import static dev.exact.c23.Native.decode;
+
+// C chooses the value at each node, including inherited mode and scheme
+// pins. Keep the inherited colour's *name* until it reaches the text.
+final class Forma {
+    private final Context context;
+    private final int night;
+    private final Material[] palettes = new Material[2];
+    private final DisplayMetrics metrics;
+    private final HashMap<String, Integer> tokens = new HashMap<>();
+    private final ArrayList<HashMap<String, Integer>> styles = new ArrayList<>();
+    private final String[] foreground;
+
+    Forma(Context context, Material material, boolean dark) {
+        this.context = context;
+        night = dark ? 1 : 0;
+        palettes[night] = material;
+        metrics = context.getResources().getDisplayMetrics();
+        int count = Native.tokenCount();
+        for (int j = 0; j < count; j++) tokens.put(decode(Native.tokenName(j)), j);
+        foreground = new String[Native.count()];
+        for (int i = 0; i < foreground.length; i++) {
+            int n = Native.styleCount(i);
+            HashMap<String, Integer> names = n > 0 ? new HashMap<>() : null;
+            for (int j = 0; j < n; j++) names.put(decode(Native.styleKey(i, j)), j);
+            styles.add(names);
+        }
+    }
+
+    private String prop(int node, String key) {
+        var names = styles.get(node);
+        Integer i = names == null ? null : names.get(key);
+        return i == null ? "" : decode(Native.styleValue(node, i));
+    }
+
+    private String resolve(int node, String name) {
+        Integer index = tokens.get(name);
+        return index == null ? name : decode(Native.tokenValue(node, index, night));
+    }
+
+    private static float number(String raw) {
+        if (raw.endsWith("px")) raw = raw.substring(0, raw.length() - 2);
+        if (raw.isEmpty()) return 0;
+        try {
+            float value = Float.parseFloat(raw);
+            return Float.isFinite(value) ? value : 0;
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    private float px(String length) {
+        if (length.endsWith("rem")) {
+            float rem = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, metrics);
+            return number(length.substring(0, length.length() - 3)) * rem;
+        }
+        return number(length) * metrics.density;
+    }
+
+    // Oklab's coordinates scale with the cube root of linear RGB. Mixing
+    // an opaque colour with black scales each linear channel by weight^3.
+    private static int shade(int channel, float weight) {
+        double s = channel / 255.0;
+        double linear = s <= .04045 ? s / 12.92 : Math.pow((s + .055) / 1.055, 2.4);
+        linear *= weight * weight * weight;
+        double out = linear <= .0031308 ? 12.92 * linear : 1.055 * Math.pow(linear, 1 / 2.4) - .055;
+        return (int) Math.round(out * 255);
+    }
+
+    private int color(int node, String name) {
+        String value = resolve(node, name);
+        if (value.startsWith("color-mix(") && value.endsWith(")")) {
+            String[] parts = value.substring(10, value.length() - 1).split(",");
+            if (parts.length != 3) return Color.TRANSPARENT;
+            String[] source = parts[1].trim().split("\\s+");
+            if (source.length != 2 || !source[1].endsWith("%")) return Color.TRANSPARENT;
+            float weight = Math.max(0, Math.min(1, number(source[1].substring(0, source[1].length() - 1)) / 100));
+            int base = solid(node, resolve(node, source[0]));
+            if (parts[2].trim().equals("transparent"))
+                return (base & 0xffffff) | (Math.round(Color.alpha(base) * weight) << 24);
+            if (parts[0].trim().equals("in oklab") && parts[2].trim().equals("black"))
+                return Color.rgb(shade(Color.red(base), weight), shade(Color.green(base), weight),
+                        shade(Color.blue(base), weight));
+            return Color.TRANSPARENT;
+        }
+        return solid(node, value);
+    }
+
+    private int solid(int node, String value) {
+        if (value.equals("-exact-label") || value.equals("-exact-secondary-label")) {
+            int dark = Native.dark(node, night);
+            if (palettes[dark] == null) palettes[dark] = new Material(context, dark != 0);
+            return value.equals("-exact-label") ? palettes[dark].ink : palettes[dark].variant;
+        }
+        if (value.isEmpty()) return Color.TRANSPARENT;
+        try {
+            return Color.parseColor(value);
+        } catch (IllegalArgumentException ignored) {
+            return Color.TRANSPARENT;
+        }
+    }
+
+    View element(int node) {
+        if (prop(node, "hatch").equals("swatch")) return new Swatch(context, node);
+        if (decode(Native.tag(node)).equals("circle")) return new Circle(context);
+        return null;
+    }
+
+    void apply(int node, View view) {
+        if (tokens.isEmpty() && styles.get(node) == null) return;
+        int parent = Native.parent(node);
+        String name = decode(Native.color(node));
+        if (name.isEmpty() && parent >= 0) name = foreground[parent];
+        foreground[node] = name;
+        if (name != null && !name.isEmpty() && Native.kind(node) == Native.TEXT)
+            ((TextView) view).setTextColor(color(node, name));
+
+        if (view instanceof Button && tokens.containsKey("AccentColor")
+                && decode(Native.buttonStyle(node)).equals("filled")
+                && view.getBackground() instanceof RippleDrawable) {
+            var background = ((RippleDrawable) view.getBackground()).getDrawable(0);
+            if (background instanceof GradientDrawable) {
+                int tint = color(node, "AccentColor");
+                ((GradientDrawable) background).setColor(tint);
+                ((Button) view).setTextColor(Color.luminance(tint) > .179f ? Color.BLACK : Color.WHITE);
+            }
+        }
+        if (view instanceof Swatch) {
+            ((Swatch) view).update(color(node, "swatch.fill"), px(resolve(node, "swatch.inset")),
+                    color(node, "Swatch.ring"), px(resolve(node, "Swatch.ringWidth")));
+        } else if (view instanceof Circle) {
+            ((Circle) view).update(this, node, prop(parent, "viewBox"));
+        } else if (styles.get(node) != null) {
+            background(node, view);
+        }
+    }
+
+    private void background(int node, View view) {
+        String fill = prop(node, "background-color"), image = prop(node, "background-image");
+        String line = prop(node, "border-color");
+        if (fill.isEmpty() && image.isEmpty() && line.isEmpty()) return;
+        Surface surface = view.getBackground() instanceof Surface ? (Surface) view.getBackground() : new Surface();
+        surface.setCornerRadius(px(prop(node, "border-radius")));
+        if (!line.isEmpty()) surface.setStroke(Math.round(px(prop(node, "border-width"))), color(node, line));
+        if (image.startsWith("linear-gradient(") && image.endsWith(")")) {
+            String[] parts = image.substring(16, image.length() - 1).split(",");
+            if (parts.length == 3 && parts[0].trim().equals("90deg")) {
+                surface.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                surface.setColors(new int[]{color(node, parts[1].trim()), color(node, parts[2].trim())});
+            }
+        } else {
+            String transition = prop(node, "transition");
+            int ms = 0;
+            if (transition.startsWith("background-color ") && transition.endsWith("ms"))
+                ms = (int) number(transition.substring(17, transition.length() - 2));
+            surface.fill(color(node, fill), ms);
+        }
+        String shadow = prop(node, "box-shadow"), filter = prop(node, "filter");
+        if (filter.startsWith("drop-shadow(") && filter.endsWith(")"))
+            shadow = filter.substring(12, filter.length() - 1);
+        if (!shadow.isEmpty()) {
+            String[] parts = shadow.split("\\s+", 4);
+            if (parts.length == 4) {
+                if (surface.shadow == null) surface.shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                surface.shadow.setShadowLayer(px(parts[2]), px(parts[0]), px(parts[1]), color(node, parts[3]));
+                if (view.getParent() instanceof ViewGroup) {
+                    ViewGroup parent = (ViewGroup) view.getParent();
+                    parent.setClipChildren(false);
+                    parent.setClipToPadding(false);
+                }
+            }
+        }
+        if (view.getBackground() != surface) view.setBackground(surface);
+    }
+
+    static final class Surface extends GradientDrawable {
+        Paint shadow;
+        private ValueAnimator transition;
+        private int target;
+
+        void fill(int value, int duration) {
+            if (getColor() != null && target == value) return;
+            target = value;
+            if (transition != null) transition.cancel();
+            if (duration <= 0 || getColor() == null || !ValueAnimator.areAnimatorsEnabled()) {
+                setColor(value);
+                return;
+            }
+            transition = ValueAnimator.ofArgb(getColor().getDefaultColor(), value);
+            transition.setDuration(duration);
+            transition.addUpdateListener(frame -> setColor((int) frame.getAnimatedValue()));
+            transition.start();
+        }
+
+        @Override public void draw(Canvas canvas) {
+            if (shadow != null) {
+                Rect r = getBounds();
+                canvas.drawRoundRect(r.left, r.top, r.right, r.bottom, getCornerRadius(), getCornerRadius(), shadow);
+            }
+            super.draw(canvas);
+        }
+    }
+
+    static final class Circle extends View {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float x, y, radius, left, top, width, height, strokeWidth;
+        int fill, stroke;
+
+        Circle(Context context) { super(context); }
+
+        void update(Forma forma, int node, String box) {
+            String[] bounds = box.trim().split("[,\\s]+");
+            if (bounds.length == 4) {
+                left = number(bounds[0]);
+                top = number(bounds[1]);
+                width = number(bounds[2]);
+                height = number(bounds[3]);
+            }
+            x = number(forma.prop(node, "cx"));
+            y = number(forma.prop(node, "cy"));
+            radius = number(forma.prop(node, "r"));
+            fill = forma.color(node, forma.prop(node, "fill"));
+            stroke = forma.color(node, forma.prop(node, "stroke"));
+            String line = forma.prop(node, "stroke-width");
+            strokeWidth = line.isEmpty() ? 1 : number(line);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (width <= 0 || height <= 0 || radius <= 0) return;
+            float scale = Math.min(getWidth() / width, getHeight() / height);
+            int save = canvas.save();
+            canvas.translate((getWidth() - scale * width) / 2, (getHeight() - scale * height) / 2);
+            canvas.scale(scale, scale);
+            canvas.translate(-left, -top);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(fill);
+            canvas.drawCircle(x, y, radius, paint);
+            if (strokeWidth > 0 && stroke != Color.TRANSPARENT) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(stroke);
+                paint.setStrokeWidth(strokeWidth);
+                canvas.drawCircle(x, y, radius, paint);
+            }
+            canvas.restoreToCount(save);
+        }
+    }
+
+    // Android's hatch in apps/forma-host/modules/android/Hatches.kt draws
+    // and logs its resolved inputs. The Apple module alone sends messages.
+    static final class Swatch extends View {
+        private final int node;
+        private final Paint paint = new Paint();
+        private boolean changed;
+        private int drawn;
+        int fill, ring;
+        float inset, ringWidth;
+
+        Swatch(Context context, int node) {
+            super(context);
+            this.node = node;
+        }
+
+        void update(int fill, float inset, int ring, float ringWidth) {
+            if (this.fill == fill && this.inset == inset && this.ring == ring && this.ringWidth == ringWidth) return;
+            this.fill = fill;
+            this.inset = inset;
+            this.ring = ring;
+            this.ringWidth = ringWidth;
+            changed = true;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            paint.setColor(fill);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawRect(inset, inset, getWidth() - inset, getHeight() - inset, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(ringWidth);
+            paint.setColor(ring);
+            float edge = inset + ringWidth / 2;
+            canvas.drawRect(edge, edge, getWidth() - edge, getHeight() - edge, paint);
+            drawn++;
+            if (changed) {
+                changed = false;
+                Log.i("ExactForma", String.format(Locale.ROOT, "swatch #%d #%08x inset %dpx ring #%08x %dpx ×%d",
+                        node, fill, (int) inset, ring, (int) ringWidth, drawn));
+            }
+        }
+    }
+}

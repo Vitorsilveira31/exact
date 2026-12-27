@@ -52,6 +52,13 @@ final class Native {
     static native byte[] tag(int node);
     static native byte[] font(int node);
     static native byte[] color(int node);
+    static native int styleCount(int node);
+    static native byte[] styleKey(int node, int index);
+    static native byte[] styleValue(int node, int index);
+    static native int tokenCount();
+    static native byte[] tokenName(int index);
+    static native byte[] tokenValue(int node, int index, int dark);
+    static native int dark(int node, int dark);
     static native byte[] domId(int node);
     static native byte[] text(int node);
     static native byte[] label(int node);

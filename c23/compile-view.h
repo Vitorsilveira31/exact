@@ -10,6 +10,10 @@ typedef struct {
     bool rich, tabular, list_rows;
     char *font, *color;
     int padding_x;
+    struct { char *key, *value; } styles[64];
+    int style_count;
+    bool is_heading, message;
+    unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
@@ -34,9 +38,28 @@ static void insets(Node *n) {
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
+static bool style_attr(Node *n, char *key) {
+    static const char *names[] = {
+        "color-scheme", "-exact-mode", "background-color", "background-image", "border-style",
+        "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", NULL
+    };
+    bool length_value = eq(key, "border-radius") || eq(key, "border-width");
+    bool svg_number = eq(key, "cx") || eq(key, "cy") || eq(key, "r");
+    int k = 0;
+    while (names[k] && !eq(names[k], key)) ++k;
+    if (!length_value && !svg_number && !names[k]) return false;
+    for (int j = 0; j < n->style_count; ++j)
+        if (eq(n->styles[j].key, key)) fail("duplicate property '%s'", key);
+    if (n->style_count == 64) fail("too many view properties");
+    need("=");
+    int j = n->style_count++;
+    n->styles[j].key = key;
+    n->styles[j].value = length_value ? format("\"%dpx\"", length())
+                          : svg_number ? format("\"%d\"", integer()) : as(atom(), STRING);
+    return true;
+}
 static void attrs(Node *n) {
-    bool heading = false, toggle = false;
-    unsigned long long seen = 0;
+    bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
                                  "placeholder", "disabled",    "checked", "value",       "type",
                                  "role",        "aria-level",  "press",   "input",       "change",
@@ -46,22 +69,27 @@ static void attrs(Node *n) {
                                  "font-size", "appearance", "navigationKey", "navigationBack",
                                  "position", "inset", "display", "flex-direction", "aria-selected",
                                  "aria-controls", "navigate", "font", "font-variant-numeric",
-                                 "color", "text-align", NULL};
+                                 "color", "text-align", "message", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
-        char *k = name();
+        char *k = take("-") ? format("-%s", name()) : name();
+        if (style_attr(n, k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
         if (!keys[key]) fail("unsupported attribute '%s'", k);
-        if (seen & (1ull << key)) fail("duplicate attribute '%s'", k);
-        seen |= 1ull << key;
+        if (n->seen & (1ull << key)) fail("duplicate attribute '%s'", k);
+        n->seen |= 1ull << key;
         if (eq(k, "switch")) {
             toggle = true;
             continue;
         }
         need("=");
-        if (eq(k, "testId"))
+        if (eq(k, "message")) {
+            if (!n->tag || !eq(n->tag,"exact-swatch") || n->call) fail("expected a native message target");
+            n->message = true;
+            n->call = handler(INPUT);
+        } else if (eq(k, "testId"))
             n->id = as(atom(), STRING);
         else if (eq(k, "font"))
             n->font = as(atom(), STRING);
@@ -213,6 +241,11 @@ static void attrs(Node *n) {
             n->call = handler(n->event);
         }
     }
+    n->is_heading = heading;
+    n->toggle = toggle;
+}
+static void check_attrs(Node *n) {
+    bool heading = n->is_heading, toggle = n->toggle;
     if (n->absolute != n->inset) fail("absolute position requires inset=0");
     if (n->heading && !heading) fail("aria-level requires a heading");
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
@@ -227,7 +260,7 @@ static void attrs(Node *n) {
     }
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
@@ -491,7 +524,8 @@ static void view(int parent, int level, char *visible) {
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
         if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
-            (router && eq(tag, "main"))) {
+            eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag, "exact-swatch") ||
+            eq(tag, "view") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;
             n->tag = tag;
             n->list_rows = eq(tag,"list");
@@ -504,7 +538,7 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag, "textarea")) {
             n->kind = EX_INPUT;
             n->tag = tag;
-        } else if (eq(tag, "column") || eq(tag, "main") || eq(tag, "view"))
+        } else if (eq(tag, "column") || eq(tag, "main"))
             n->kind = EX_COLUMN;
         else if (eq(tag, "row"))
             n->kind = EX_ROW;
@@ -526,8 +560,9 @@ static void view(int parent, int level, char *visible) {
         next();
         // An indented attribute line continues the opening tag. Leave actual
         // child lines for recursive view parsing.
-        while (indent > level && alpha(*p)) {
+        while (indent > level && (alpha(*p) || *p == '-')) {
             char *save = p;
+            take("-");
             name();
             bool continuation = take("=");
             p = save;
@@ -535,6 +570,7 @@ static void view(int parent, int level, char *visible) {
             attrs(n);
             next();
         }
+        check_attrs(n);
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;

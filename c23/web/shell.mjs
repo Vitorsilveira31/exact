@@ -23,9 +23,17 @@ const tabs = nodes.some(i => read(ex.ex_role(i)) === 'tablist');
 const { symbols: roles, metrics, textStyles, textStyleBodies, colors } =
   JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
 const fonts = new Set(nodes.map(i => read(ex.ex_font(i))).filter(Boolean));
-const labels = new Set(nodes.map(i => read(ex.ex_color(i))).filter(Boolean));
+const ink = nodes.map(i => read(ex.ex_color(i))).filter(Boolean);
+const labels = new Set(ink.filter(name => name.startsWith('-exact-')));
+const design = ex.ex_token_count() > 0 || nodes.some(i => ex.ex_style_count(i)) ||
+  ink.some(name => !labels.has(name));
 const body = textStyleBodies.indexOf(16);
 let typography = '';
+for (let i = 0; i < ex.ex_token_count(); ++i) {
+  if (read(ex.ex_token_name(i)) !== 'AccentColor') continue;
+  typography += '#exact-root#exact-root :where(:focus-visible:not([aria-invalid=true])){outline:2px solid var(--exact-accent)}' +
+    '#exact-root#exact-root :where(button[data-native]:is([data-button-style=filled],[data-button-style=bordered-prominent]):focus-visible){outline-offset:2px}';
+}
 for (const font of fonts) {
   const row = textStyles.find(([key]) => '-exact-' + key === font);
   if (!row) throw new Error('Unknown text style ' + font);
@@ -71,6 +79,9 @@ const bundle = await Bun.build({
     EXACT_FONTS: JSON.stringify(fonts.size > 0),
     EXACT_COLORS: JSON.stringify(labels.size > 0),
     EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
+    EXACT_DESIGN: JSON.stringify(design),
+    EXACT_SVG: JSON.stringify(tags.has('svg')),
+    EXACT_MODULES: JSON.stringify(tags.has('exact-swatch')),
     EXACT_ROUTED: JSON.stringify(routed),
     EXACT_TABS: JSON.stringify(tabs),
     EXACT_BACK: JSON.stringify(back),
@@ -86,6 +97,9 @@ if (tags.has('header')) elements += '<header data-exact-bar data-exact-back-word
 for (const level of levels) elements += '<h' + level + ' data-fontshorthand>';
 if (nodes.some(i => ex.ex_height(i))) elements += '<div data-exact-said>';
 if (tags.has('list')) elements += '<div data-exact-list role data-exact-said data-scroll><div data-exact-list-item role>';
+if (tags.has('scroll')) elements += '<div data-scroll data-exact-policy>';
+if (tags.has('svg')) elements += '<svg viewBox><circle cx cy r fill stroke>';
+if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulename data-exact-on data-nativeviewprops><div data-hatch>';
 if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';
 if (tags.has('progress')) elements += '<div data-exact-progress aria-busy aria-label>';
 if (fonts.size) elements += '<div data-fontshorthand>';

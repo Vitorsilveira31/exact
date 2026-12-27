@@ -39,6 +39,7 @@ function mount(ex) {
   const wide = EXACT_TABS && matchMedia('(min-width: 840px)');
   const router = EXACT_ROUTED && navigation(ex, read, write, refresh);
   const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
+  const paint = EXACT_DESIGN && design(ex, read);
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
@@ -51,12 +52,30 @@ function mount(ex) {
     const tag = read(ex.ex_tag(i));
     const base = inline ? 'span' : ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
-    const el = document.createElement(!tag || ['list', 'search', 'progress'].includes(tag) ? base : tag);
+    const svg = EXACT_SVG && (tag === 'svg' || tag === 'circle');
+    const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+      : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view'].includes(tag) ? base : tag);
     const role = read(ex.ex_role(i));
     if (role) el.setAttribute('role', role);
     let content = el;
     if (tag === 'header') {
       el.dataset.exactBar = '';
+    } else if (tag === 'scroll') {
+      el.dataset.scroll = 'true';
+      el.style.display = 'flow-root';
+    } else if (svg || tag === 'view') {
+      if (tag === 'svg') el.style.overflow = 'hidden';
+    } else if (EXACT_MODULES && tag === 'exact-swatch') {
+      el.style.display = 'block';
+      el.dataset.nativeviewmodulename = tag;
+      el.dataset.nativeviewprops = '{}';
+      el.dataset.exactOn = 'message';
+      el.addEventListener('exact-native', event => {
+        const detail = event.detail;
+        if (detail?.kind !== 'message' || typeof detail.value !== 'string') return;
+        const ptr = write(detail.value);
+        if (ptr && ex.ex_message(i, ptr)) refresh();
+      });
     } else if (EXACT_PROGRESS && tag === 'progress') {
       el.dataset.exactProgress = '';
       el.setAttribute('role', 'progressbar');
@@ -200,6 +219,7 @@ function mount(ex) {
     let header;
     items.forEach(({ el, branch, content, kind, role, display }, i) => {
       const visible = !!ex.ex_visible(i);
+      if (EXACT_DESIGN) paint(items[i], i, items[ex.ex_parent(i)]);
       if (EXACT_TABS && role === 'tabpanel') {
         el.inert = !visible;
         el.style.visibility = visible ? '' : 'hidden';
@@ -266,6 +286,61 @@ function mount(ex) {
     refresh();
     if (EXACT_ICONS) icons();
   });
+}
+
+// Resolve both schemes in C at each mode boundary. The browser chooses the
+// current scheme and keeps gradients, SVG paint and transitions in CSS.
+function design(ex, read) {
+  const tokens = new Map();
+  for (let j = 0; j < ex.ex_token_count(); ++j) {
+    const name = read(ex.ex_token_name(j));
+    tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
+  }
+  function css(value) {
+    // These paint expressions take local values only. A dynamic value
+    // must not turn into an implicit network load through a CSS URL.
+    if (/[\\'"]|\/\*|(?:url|src|image-set|image)\s*\(/i.test(value)) return '';
+    return value.replace(/[a-zA-Z_-][\w.-]*/g, key =>
+      tokens.has(key) ? 'var(' + tokens.get(key) + ')' : key.startsWith('-exact-') ? 'var(-' + key + ')' : key);
+  }
+  function palette(style, i) {
+    let j = 0;
+    for (const name of tokens.values()) {
+      const light = css(read(ex.ex_token_value(i, j, 0)));
+      const dark = css(read(ex.ex_token_value(i, j, 1)));
+      style.setProperty(name, light === dark ? light : 'light-dark(' + light + ',' + dark + ')');
+      ++j;
+    }
+    if (tokens.has('AccentColor')) {
+      style.setProperty('--exact-accent-design', 'var(--exact-accent)');
+      style.setProperty('--exact-accent-said', 'var(--exact-accent-design)');
+    }
+  }
+  return (item, i, parent) => {
+    const { el } = item;
+    const root = document.documentElement.style;
+    let boundary = !parent;
+    for (let j = 0; j < ex.ex_style_count(i); ++j) {
+      const key = read(ex.ex_style_key(i, j));
+      const value = read(ex.ex_style_value(i, j));
+      if (key === '-exact-mode') {
+        boundary = true;
+        el.dataset.xPin = value;
+      } else if (key === 'hatch') el.dataset.hatch = value;
+      else if (['viewBox', 'cx', 'cy', 'r'].includes(key)) el.setAttribute(key, value);
+      else {
+        if (key === 'color-scheme') boundary = true;
+        if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
+        el.style.setProperty(key, css(value));
+      }
+    }
+    if (boundary) palette(parent ? el.style : root, i);
+    // A child inherits the computed color. Reapply the token when its
+    // scheme or pin changes so that it resolves against the local palette.
+    const color = read(ex.ex_color(i));
+    item.color = color || parent?.color;
+    if (color || (boundary && item.color)) el.style.color = css(item.color);
+  };
 }
 
 // The C program expands the declared URLs and owns the resource state and

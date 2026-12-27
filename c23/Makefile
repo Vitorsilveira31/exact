@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -48,10 +48,10 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
-	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http
+	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
 
 windows: build/exact-windows.exe
 build/exact-windows.exe: desktop/windows.c $(RUNTIME) build/app.h
@@ -81,6 +81,11 @@ test: build/contract
 	build/contract ../apps/weather-now/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/weather.c -o build/tests/weather && \
 	build/tests/weather || errors=1; \
+	for app in theme-fixture forma-host; do \
+		build/contract ../apps/$$app/app.contract > build/tests/app.h && \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/forma.c -o build/tests/forma && \
+		build/tests/forma "$$app" || errors=1; \
+	done; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

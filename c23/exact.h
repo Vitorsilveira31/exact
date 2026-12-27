@@ -22,6 +22,16 @@ EX_API(ex_request_count) int ex_request_count(void);
 EX_API(ex_request_token) int ex_request_token(int i);
 EX_API(ex_request_url) const char *ex_request_url(int i);
 EX_API(ex_respond) int ex_respond(int i, int token, const char *json, int length);
+// Styles retain their original token references. A node resolves a token
+// against the host scheme (dark = 0 or 1), app modes and inherited pins.
+EX_API(ex_style_count) int ex_style_count(int i);
+EX_API(ex_style_key) const char *ex_style_key(int i, int j);
+EX_API(ex_style_value) const char *ex_style_value(int i, int j);
+EX_API(ex_token_count) int ex_token_count(void);
+EX_API(ex_token_name) const char *ex_token_name(int j);
+EX_API(ex_token_value) const char *ex_token_value(int i, int j, int dark);
+EX_API(ex_dark) int ex_dark(int i, int dark);
+EX_API(ex_message) int ex_message(int i, const char *utf8);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

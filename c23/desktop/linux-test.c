@@ -272,6 +272,101 @@ static void check_navigation(GtkWidget *bar) {
     g_list_free(children);
 }
 
+// Sample the GTK draw operation after layout. This checks the actual brush
+// and the SVG, including a mode change on an already mounted widget.
+static unsigned pixel(GtkWidget *w, int x, int y) {
+    if (!w) {
+        CHECK(w);
+        return 0;
+    }
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_t *cr = cairo_create(surface);
+    cairo_translate(cr, -x, -y);
+    gtk_widget_draw(w, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    unsigned value;
+    memcpy(&value, cairo_image_surface_get_data(surface), sizeof value);
+    cairo_surface_destroy(surface);
+    return value & 0xffffff;
+}
+
+static void check_pin(const char *id, unsigned ground, unsigned card, const char *ink) {
+    GtkWidget *preview = find(window, id);
+    CHECK(GTK_IS_BOX(preview));
+    if (!GTK_IS_BOX(preview)) return;
+    CHECK(gtk_widget_get_allocated_width(preview) == 144);
+    CHECK(pixel(preview, 5, 20) == ground);
+    CHECK(pixel(preview, 24, gtk_widget_get_allocated_height(preview) - 18) == card);
+    GtkWidget *label = find(preview, NULL);
+    CHECK(GTK_IS_LABEL(label));
+    if (!label) return;
+    GdkRGBA expected, actual;
+    CHECK(gdk_rgba_parse(&expected, ink));
+    gtk_style_context_get_color(gtk_widget_get_style_context(label), GTK_STATE_FLAG_NORMAL, &actual);
+    CHECK(gdk_rgba_equal(&actual, &expected));
+}
+
+static void check_theme(bool dark) {
+    GtkWidget *page = find(window, "page"), *card = find(window, "card");
+    CHECK(GTK_IS_BOX(page) && GTK_IS_BOX(card));
+    if (!page || !card) return;
+    CHECK(gtk_widget_get_allocated_height(page) == gtk_widget_get_allocated_height(window));
+    CHECK(pixel(page, 1, 1) == (dark ? 0 : 0xffffff));
+    CHECK(pixel(find(window, "dim"), 9, 18) == 0x1d9bf0);
+    GtkBorder border;
+    gtk_style_context_get_border(gtk_widget_get_style_context(card), GTK_STATE_FLAG_NORMAL, &border);
+    CHECK(border.left == 1 && border.bottom == 1);
+    GList *children = gtk_container_get_children(GTK_CONTAINER(card));
+    GtkWidget *gradient = g_list_nth_data(children, 2), *svg = g_list_nth_data(children, 3);
+    g_list_free(children);
+    CHECK(GTK_IS_BOX(gradient) && GTK_IS_DRAWING_AREA(svg));
+    if (!gradient || !svg) return;
+    CHECK(gtk_widget_get_allocated_width(svg) == 24);
+    CHECK(pixel(svg, 12, 12) == (dark ? 0x1a5c8a : 0x8ecdf8));
+    CHECK(pixel(gradient, 8, 12) != pixel(gradient, gtk_widget_get_allocated_width(gradient) - 9, 12));
+    check_pin("light", 0xffffff, 0xf1f3f5, "#0f1419");
+    check_pin("dim-preview", 0x15202b, 0x1e2732, "#f7f9f9");
+    check_pin("black-preview", 0x000000, 0x16181c, "#e7e9ea");
+    tap("dim");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(pixel(page, 1, 1) == (dark ? 0x15202b : 0xffffff));
+    CHECK(pixel(card, 7, 20) == (dark ? 0x1e2732 : 0xf1f3f5));
+    CHECK(pixel(svg, 12, 12) == (dark ? 0x2b7bb5 : 0x8ecdf8));
+    tap("swap");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    check_pin("dim-preview", 0x000000, 0x16181c, "#e7e9ea");
+    check_pin("black-preview", 0x15202b, 0x1e2732, "#f7f9f9");
+    tap("black");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(pixel(page, 1, 1) == (dark ? 0 : 0xffffff));
+    CHECK(pixel(card, 7, 20) == (dark ? 0x16181c : 0xf1f3f5));
+    check_pin("black-preview", 0x15202b, 0x1e2732, "#f7f9f9");
+}
+
+static void check_forma(bool dark) {
+    const char *ids[] = {"window", "pinned", "android-window", "android-pinned"};
+    GdkRGBA warm, cool;
+    CHECK(gdk_rgba_parse(&warm, dark ? "#ff6b6b" : "#c8102e"));
+    CHECK(gdk_rgba_parse(&cool, dark ? "#64b5f6" : "#0a7aff"));
+    for (int phase = 0; phase < 2; ++phase) {
+        if (phase) tap("flip");
+        for (size_t i = 0; i < G_N_ELEMENTS(ids); ++i) {
+            GtkWidget *slot = find(window, ids[i]);
+            CHECK(GTK_IS_BOX(slot));
+            if (!slot) continue;
+            CHECK(gtk_widget_get_allocated_height(slot) == 60);
+            GdkRGBA actual;
+            bool found = gtk_style_context_lookup_color(gtk_widget_get_style_context(slot),
+                                                        "exact_swatch_fill", &actual);
+            CHECK(found && gdk_rgba_equal(&actual, (phase || i % 2) ? &cool : &warm));
+        }
+        // The Apple view and Android hatch have no Linux implementation.
+        text("window-said", " ×0");
+        text("pinned-said", " ×0");
+    }
+}
+
 #ifdef EX_HTTP_HOST
 #include <curl/curl.h>
 extern void drain_requests(void);
@@ -387,6 +482,10 @@ static gboolean drive(gpointer data) {
         check_slots();
     } else if (!strcmp(fixture, "windows-desk")) {
         check_desk();
+    } else if (!strcmp(fixture, "theme-fixture") || !strcmp(fixture, "theme-fixture-dark")) {
+        check_theme(g_str_has_suffix(fixture, "-dark"));
+    } else if (!strcmp(fixture, "forma-host") || !strcmp(fixture, "forma-host-dark")) {
+        check_forma(g_str_has_suffix(fixture, "-dark"));
 #ifdef EX_HTTP_HOST
     } else if (!strcmp(fixture, "weather-now")) {
         check_weather();
@@ -490,6 +589,8 @@ static gboolean drive(gpointer data) {
 
 int test_window(GtkWidget *w, const char *fixture) {
     window = w;
+    if (g_str_has_prefix(fixture, "theme-fixture"))
+        g_object_set(gtk_settings_get_default(), "gtk-enable-animations", FALSE, NULL);
     g_idle_add(drive, (gpointer)fixture);
     gtk_main();
     return failures != 0;

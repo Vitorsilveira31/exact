@@ -74,6 +74,7 @@ INT_AS(richButton, rich_button)
 INT_METHOD(tabular)
 INT_AS(listRows, list_rows)
 INT_AS(requestToken, request_token)
+INT_AS(styleCount, style_count)
 
 static jbyteArray utf8(JNIEnv *env, const char *s) {
     jsize size = (jsize)strlen(s);
@@ -96,6 +97,31 @@ STRING_METHOD(icon)
 STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_styleKey(JNIEnv *env, jclass, jint i, jint j) {
+    return utf8(env, ex_style_key(i, j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_styleValue(JNIEnv *env, jclass, jint i, jint j) {
+    return utf8(env, ex_style_value(i, j));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_tokenCount(JNIEnv *, jclass) {
+    return ex_token_count();
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_tokenName(JNIEnv *env, jclass, jint j) {
+    return utf8(env, ex_token_name(j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_tokenValue(JNIEnv *env, jclass, jint i, jint j,
+                                                                 jint dark) {
+    return utf8(env, ex_token_value(i, j, dark));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_dark(JNIEnv *, jclass, jint i, jint dark) {
+    return ex_dark(i, dark);
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestUrl(JNIEnv *env, jclass, jint slot) {
     return utf8(env, ex_request_url(slot));

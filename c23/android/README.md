@@ -36,6 +36,19 @@ The UI thread passes response bytes to C, which rejects stale replies.
 Destroying the Activity cancels its workers. On recreation the new Activity
 resumes pending requests.
 
+`APP=../apps/theme-fixture/app.contract` loads the adjacent `app.forma`.
+Enable Android's dark theme and tap Dim or Black to see the page and card
+change. Swap pins exchanges the two dark previews in either system theme.
+The C runtime resolves the tokens at each node. Android paints the gradient,
+rounded border, shadows and SVG circle and animates the card color.
+
+In `APP=../apps/forma-host/app.contract`, tap Flip the tone. The first
+Android swatch adopts the pinned swatch's cool fill and ring. As in
+[Hatches.kt](../../apps/forma-host/modules/android/Hatches.kt), the view
+logs changed colors and lengths under `ExactForma`. The two `exact-swatch`
+slots belong to the Apple module. Their boxes remain empty on Android and
+the message counts stay at zero.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -75,9 +88,9 @@ Back to return to Library. The system Back callback is active only while
 a route can be popped. In `navigation-bar.contract`, tap Home, Starred
 or Settings to switch panels. The 64 dp top app bar and 80 dp navigation
 bar use [the original presenter metrics](../../host/painted/src/presenter/bars/look.rs).
-The C23 adapter does not implement transition animations or predictive
+The C23 adapter does not implement route transitions or predictive
 Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
-IDs, offline Weather Now responses and the Material specimens.
+IDs, offline Weather Now responses, theme changes and the Material specimens.
 These checks do not establish pixel parity.

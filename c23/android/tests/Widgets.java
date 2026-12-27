@@ -1,6 +1,7 @@
 package dev.exact.c23;
 
 import android.graphics.Color;
+import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -21,8 +22,12 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPaint;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -40,6 +45,18 @@ import static org.junit.Assert.*;
 @Config(manifest = Config.NONE, sdk = 35)
 public final class Widgets {
     @Test public void originalContract() throws Exception {
+        String contract = System.getProperty("contract");
+        if (contract.equals("theme-fixture") || contract.equals("forma-host")) {
+            // Start a second Activity under the other OS scheme. The C
+            // document keeps its state, as it does after a configuration change.
+            RuntimeEnvironment.setQualifiers("+notnight");
+            exercise(contract, false);
+            RuntimeEnvironment.setQualifiers("+night");
+            exercise(contract, true);
+        } else exercise(contract, false);
+    }
+
+    private void exercise(String contract, boolean night) throws Exception {
         var activity = Robolectric.buildActivity(Main.class);
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
@@ -48,8 +65,13 @@ public final class Widgets {
             ViewGroup content = activity.get().findViewById(android.R.id.content);
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
-            String contract = System.getProperty("contract");
             switch (contract) {
+                case "theme-fixture":
+                    themeFixture(root, night);
+                    break;
+                case "forma-host":
+                    formaHost(root, night);
+                    break;
                 case "hello":
                     assertEquals("Hello world", ((TextView) root).getText().toString());
                     break;
@@ -129,6 +151,94 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static int ground(View view) {
+        return ((GradientDrawable) view.getBackground()).getColor().getDefaultColor();
+    }
+
+    private static void preview(ViewGroup panel, int page, int card, int ink) {
+        assertEquals(page, ground(panel));
+        assertEquals(ink, ((TextView) panel.getChildAt(0)).getCurrentTextColor());
+        assertEquals(card, ground(panel.getChildAt(1)));
+    }
+
+    private static void themeFixture(View root, boolean night) {
+        layout(root);
+        assertEquals("page", root.getTag());
+        ViewGroup column = (ViewGroup) ((ViewGroup) root).getChildAt(0);
+        ViewGroup light = root.findViewWithTag("light");
+        ViewGroup dim = root.findViewWithTag("dim-preview");
+        ViewGroup black = root.findViewWithTag("black-preview");
+        ViewGroup card = root.findViewWithTag("card");
+        assertEquals(night ? 0xff000000 : 0xffffffff, ground(root));
+        assertEquals(night ? 0xff16181c : 0xfff1f3f5, ground(card));
+        assertEquals(night ? 0xffe7e9ea : 0xff0f1419, ((TextView) column.getChildAt(0)).getCurrentTextColor());
+        assertEquals(night ? 0xff71767b : 0xff536471, ((TextView) column.getChildAt(1)).getCurrentTextColor());
+        assertEquals((float) dp(root, 12), ((GradientDrawable) card.getBackground()).getCornerRadius(), 0.51f);
+        ShadowPaint shadow = Shadow.extract(((Forma.Surface) card.getBackground()).shadow);
+        assertEquals(dp(root, 8), shadow.getShadowRadius(), 0.51f);
+        assertEquals(dp(root, 2), shadow.getShadowDy(), 0.51f);
+        assertEquals(night ? 0x992f3336 : 0x99cfd9de, shadow.getShadowColor());
+        var gradient = (Forma.Surface) card.getChildAt(2).getBackground();
+        assertEquals(GradientDrawable.Orientation.LEFT_RIGHT, gradient.getOrientation());
+        assertArrayEquals(new int[]{0xff1d9bf0, ground(card)}, gradient.getColors());
+        ShadowPaint glow = Shadow.extract(gradient.shadow);
+        assertEquals(dp(root, 4), glow.getShadowRadius(), 0.51f);
+        assertEquals(night ? 0xff1a5c8a : 0xff8ecdf8, glow.getShadowColor());
+        Forma.Circle circle = (Forma.Circle) ((ViewGroup) card.getChildAt(3)).getChildAt(0);
+        assertEquals(dp(root, 24), circle.getWidth());
+        assertEquals(dp(root, 24), circle.getHeight());
+        assertEquals(10, circle.radius, 0);
+        assertEquals(0xff1d9bf0, circle.stroke);
+        assertEquals(night ? 0xff1a5c8a : 0xff8ecdf8, circle.fill);
+        circle.draw(new Canvas());
+        assertTrue(Math.abs(dim.getWidth() - black.getWidth()) <= 1);
+        preview(light, 0xffffffff, 0xfff1f3f5, 0xff0f1419);
+        preview(dim, 0xff15202b, 0xff1e2732, 0xfff7f9f9);
+        preview(black, 0xff000000, 0xff16181c, 0xffe7e9ea);
+        root.findViewWithTag("dim").performClick();
+        ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS);
+        assertEquals(night ? 0xff15202b : 0xffffffff, ground(root));
+        assertEquals(night ? 0xff1e2732 : 0xfff1f3f5, ground(card));
+        assertEquals(night ? 0xff2b7bb5 : 0xff8ecdf8, circle.fill);
+        root.findViewWithTag("swap").performClick();
+        preview(dim, 0xff000000, 0xff16181c, 0xffe7e9ea);
+        preview(black, 0xff15202b, 0xff1e2732, 0xfff7f9f9);
+        root.findViewWithTag("swap").performClick();
+        root.findViewWithTag("black").performClick();
+        ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS);
+        assertEquals(night ? 0xff000000 : 0xffffffff, ground(root));
+        assertEquals(night ? 0xff16181c : 0xfff1f3f5, ground(card));
+        preview(dim, 0xff15202b, 0xff1e2732, 0xfff7f9f9);
+    }
+
+    private static void formaHost(View root, boolean night) {
+        layout(root);
+        assertEquals(night ? 0xff000000 : 0xffffffff, ground(root));
+        Forma.Swatch window = root.findViewWithTag("android-window");
+        Forma.Swatch pinned = root.findViewWithTag("android-pinned");
+        assertEquals(dp(root, 60), window.getHeight());
+        assertEquals(dp(root, 16), window.inset, 0.51f);
+        assertEquals(dp(root, 4), window.ringWidth, 0.51f);
+        assertEquals(night ? 0xff64b5f6 : 0xff0a7aff, pinned.fill);
+        assertEquals(night ? 0xff284e6d : 0xff023271, pinned.ring);
+        // The first Activity flips the axis. The recreated Activity keeps it.
+        assertEquals(night ? 0xff64b5f6 : 0xffc8102e, window.fill);
+        assertEquals(night ? 0xff284e6d : 0xff57030e, window.ring);
+        int before = ShadowLog.getLogsForTag("ExactForma").size();
+        window.draw(new Canvas());
+        pinned.draw(new Canvas());
+        root.findViewWithTag("flip").performClick();
+        assertEquals(pinned.fill, window.fill);
+        assertEquals(pinned.ring, window.ring);
+        window.draw(new Canvas());
+        pinned.draw(new Canvas());
+        assertEquals(before + (night ? 2 : 3), ShadowLog.getLogsForTag("ExactForma").size());
+        assertFalse(root.findViewWithTag("window") instanceof Forma.Swatch);
+        assertFalse(root.findViewWithTag("pinned") instanceof Forma.Swatch);
+        assertEquals(" ×0", ((TextView) root.findViewWithTag("window-said")).getText());
+        assertEquals(" ×0", ((TextView) root.findViewWithTag("pinned-said")).getText());
     }
 
     // Never open a socket. Observe the worker's connection options and let

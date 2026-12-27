@@ -268,6 +268,7 @@ static Function functions[256];
 static int function_count;
 
 #include "compile-sources.h"
+#include "compile-forma.h"
 static void function(void) {
     if (function_count == 256) fail("too many functions");
     Function *f = &functions[function_count];
@@ -550,7 +551,9 @@ static void body(int parent) {
             emit("}");
             continue;
         }
-        if (take("refresh")) {
+        if (take("setMode")) {
+            emit(set_mode());
+        } else if (take("refresh")) {
             int which = resource_index(name());
             emit(format("pending.refresh[%d]=1;", which));
         } else if (take("let")) {
@@ -812,6 +815,7 @@ static void parse(void) {
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
+    emit_design();
     emit_routes();
     emit_sources();
     printf("static Node nodes[%d];\n", count);
@@ -819,6 +823,7 @@ static void generate(void) {
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i)
@@ -847,6 +852,12 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.style_count) {
+            printf("static Style styles%d[%d];\n", i, n.style_count);
+            printf("nodes[%d].styles=styles%d;nodes[%d].style_count=%d;\n", i, i, i, n.style_count);
+            for (int j = 0; j < n.style_count; ++j)
+                printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
+        }
         if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
         if (n.rich) printf("nodes[%d].rich=1;\n", i);
         if (n.list_rows) printf("nodes[%d].list_rows=1;\n", i);
@@ -917,6 +928,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     path = argv[1];
+    read_design();
     FILE *f = fopen(path, "rb");
     if (!f) {
         perror(path);

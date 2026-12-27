@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **5 of 60 entry points**. A launch means compilation
+The current result is **7 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -28,16 +28,16 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/completion-storm](../apps/completion-storm/app.contract) | Line 33 · `mutation wave as shape Wave` |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
 | [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |
-| [apps/duo-lab](../apps/duo-lab/app.contract) | Line 1 · `use … from "./arrangement.contract"` |
+| [apps/duo-lab](../apps/duo-lab/app.contract) | app.forma Line 15 · `icons` |
 | [apps/exact-live](../apps/exact-live/app.contract) | Line 99 · `cells: number[]` |
 | [apps/expose](../apps/expose/app.contract) | Line 18 · `use … from "./parts.contract"` |
 | [apps/fieldnotes](../apps/fieldnotes/app.contract) | Line 2 · `use … from "@exact/pedometer"` |
-| [apps/forma-host](../apps/forma-host/app.contract) | Line 16 · `setMode("tone", "cool")` |
+| [apps/forma-host](../apps/forma-host/app.contract) | Mode and pinned tokens. The Android hatch draws the sample. No Apple swatch module in this build |
 | [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Line 7 · `use … from "@exact/geofencing"` |
 | [apps/hello](../apps/hello/app.contract) | Shows “Hello world” |
 | [apps/interaction-gallery](../apps/interaction-gallery/app.contract) | Line 9 · `fn sheetFullOf(bay: Geometry, last: number): number = bay.unav…` |
 | [apps/large-live-list](../apps/large-live-list/app.contract) | Line 31 · `state conversation = "" persist` |
-| [apps/library-gate](../apps/library-gate/app.contract) | Line 14 · `use … from "@exact/cards"` |
+| [apps/library-gate](../apps/library-gate/app.contract) | app.forma Line 9 · `icons` |
 | [apps/lights](../apps/lights/app.contract) | Line 4 · `use … from "@exact/local-network"` |
 | [apps/listen-fixture](../apps/listen-fixture/app.contract) | Line 21 · `resource echo = echo(path, on, takeover) as shape Echo else em…` |
 | [apps/llp](../apps/llp/app.contract) | Line 19 · `theme` |
@@ -67,7 +67,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 8 · `keyframes turn` |
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 12 · `style Tile` |
 | [apps/textflow](../apps/textflow/app.contract) | Line 18 · `resource viewport = exactViewport() as shape Viewport` |
-| [apps/theme-fixture](../apps/theme-fixture/app.contract) | Line 11 · `setMode("dark-style", "dim")` |
+| [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
 | [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |

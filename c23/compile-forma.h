@@ -1,0 +1,203 @@
+// Read the design next to the root contract. Theme expressions are data,
+// never C identifiers. Split the light/dark alternatives once at build time.
+#include <errno.h>
+enum { AXES = 16, VARIANTS = 16, TOKENS = 512, OVERRIDES = 2048 };
+typedef struct {
+    char *name, *value[VARIANTS], *scheme;
+    int count;
+} Axis;
+typedef struct {
+    char *key, *light, *dark;
+    int token, axis;
+    char *variant;
+} Paint;
+static Axis axes[AXES];
+static Paint tokens[TOKENS], overrides[OVERRIDES];
+static int axis_count, token_count, override_count;
+
+static char *data_string(const char *s, int len) {
+    if (len < 1 || len >= CAP) fail("empty or oversized design value");
+    char str[4 * CAP + 1];
+    for (int i = 0; i < len; ++i)
+        sprintf(str + 4 * i, "\\%03o", (unsigned char)s[i]);
+    return format("\"%s\"", str);
+}
+static char *design_name(void) {
+    char *key = name();
+    while (take("."))
+        key = format("%s.%s", key, name());
+    return key;
+}
+static int axis_index(const char *id) {
+    for (int i = 0; i < axis_count; ++i)
+        if (eq(id, axes[i].name)) return i;
+    fail("unknown design axis '%s'", id);
+}
+static char *variant(int i) {
+    char *id = name();
+    for (int j = 0; j < axes[i].count; ++j)
+        if (eq(axes[i].value[j], id)) return id;
+    fail("unknown variant '%s' for axis '%s'", id, axes[i].name);
+}
+static char *set_mode(void) {
+    need("(");
+    need("\"");
+    int i = axis_index(name());
+    need("\"");
+    need(",");
+    need("\"");
+    char *value = variant(i);
+    need("\"");
+    need(")");
+    return format("pending.modes[%d]=\"%s\";", i, value);
+}
+static void axis_decl(void) {
+    if (axis_count == AXES) fail("too many design axes");
+    Axis *a = &axes[axis_count];
+    a->name = name();
+    for (int i = 0; i < axis_count; ++i)
+        if (eq(a->name, axes[i].name)) fail("duplicate axis");
+    ++axis_count;
+    need("=");
+    do {
+        if (a->count == VARIANTS) fail("too many design variants");
+        a->value[a->count++] = name();
+    } while (take("|"));
+    if (take("under")) {
+        need("scheme");
+        need("=");
+        a->scheme = name();
+        if (!eq(a->scheme, "dark") && !eq(a->scheme, "light")) fail("unknown color scheme");
+    }
+    next();
+}
+static char *paint_part(char until) {
+    space();
+    char *s = p;
+    int level = 0;
+    while (*p && (level || *p != until)) {
+        if (!level && (!strncmp(p, "  ", 2) || !strncmp(p, "//", 2))) break;
+        if (*p == '(') ++level;
+        if (*p == ')' && --level < 0) fail("unbalanced theme expression");
+        ++p;
+    }
+    if (level) fail("unfinished theme expression");
+    int n = p - s;
+    while (n && s[n - 1] == ' ')
+        --n;
+    return data_string(s, n);
+}
+static void paint(Paint *t) {
+    if (take("light-dark")) {
+        need("(");
+        t->light = paint_part(',');
+        need(",");
+        t->dark = paint_part(')');
+        need(")");
+    } else
+        t->light = t->dark = paint_part(0);
+    if (take("scheme")) {
+        need("=");
+        need("fixed");
+    }
+}
+static void token_decl(int level, const char *component) {
+    if (token_count == TOKENS) fail("too many design tokens");
+    Paint *t = &tokens[token_count];
+    t->key = design_name();
+    if (component) {
+        t->key = format("%s.%s", component, t->key);
+        need(":");
+        name(); // The native component consumes the typed parameter.
+    }
+    for (int i = 0; i < token_count; ++i)
+        if (eq(t->key, tokens[i].key)) fail("duplicate design token");
+    need("=");
+    paint(t);
+    if (component) p += strlen(p); // Remaining fields describe editor controls.
+    next();
+    while (indent > level) {
+        if (override_count == OVERRIDES) fail("too many token overrides");
+        Paint *v = &overrides[override_count++];
+        need("when");
+        v->token = token_count;
+        v->axis = axis_index(name());
+        need("=");
+        v->variant = variant(v->axis);
+        need(":");
+        paint(v);
+        next();
+    }
+    ++token_count;
+}
+static void read_design(void) {
+    const char *root = path, *file = strrchr(path, '/');
+    file = file ? file + 1 : path;
+    if (!eq(file, "app.contract")) return;
+    char *design = format("%.*sapp.forma", (int)(file - path), path);
+    FILE *f = fopen(design, "rb");
+    if (!f && errno == ENOENT) return;
+    if (!f) fail("cannot read %s", design);
+    path = design;
+    static char file_data[1 << 18];
+    size_t n = fread(file_data, 1, sizeof file_data, f);
+    if (ferror(f) || n == sizeof file_data || memchr(file_data, 0, n)) fail("invalid design file");
+    fclose(f);
+    cursor = file_data;
+    limit = cursor + n;
+    for (char *s = cursor; s < limit; ++s)
+        if (*s == '\n' || *s == '\r') *s = *s == '\r' && s[1] == '\n' ? ' ' : 0;
+    next();
+    need("forma");
+    name();
+    next();
+    while (!indent) {
+        if (take("axes")) {
+            int level = block(0);
+            while (indent == level)
+                axis_decl();
+        } else if (take("theme")) {
+            int level = block(0);
+            while (indent == level)
+                token_decl(level, NULL);
+        } else if (take("component")) {
+            char *component = name();
+            int level = block(0);
+            need("params");
+            level = block(level);
+            while (indent == level)
+                token_decl(level, component);
+        } else
+            fail("unsupported design section near %.40s", p);
+    }
+    if (indent != -1) fail("unexpected indentation");
+    path = root;
+    p = NULL;
+    line = 0;
+}
+static void emit_design(void) {
+    if (axis_count) {
+        printf("#define EX_AXES %d\nstatic const ThemeAxis axes[EX_AXES]={\n", axis_count);
+        for (int i = 0; i < axis_count; ++i) {
+            Axis a = axes[i];
+            int scheme = !a.scheme ? -1 : eq(a.scheme, "dark");
+            printf("{\"%s\",\"%s\",%d},\n", a.name, a.value[0], scheme);
+        }
+        puts("};");
+    }
+    if (token_count) {
+        printf("#define EX_TOKENS %d\nstatic const Token tokens[EX_TOKENS]={\n", token_count);
+        for (int i = 0; i < token_count; ++i)
+            printf("{\"%s\",%s,%s},\n", tokens[i].key, tokens[i].light, tokens[i].dark);
+        puts("};");
+    }
+    if (override_count) {
+        printf("#define EX_OVERRIDES %d\nstatic const Override overrides[EX_OVERRIDES]={\n",
+               override_count);
+        for (int i = 0; i < override_count; ++i) {
+            Paint v = overrides[i];
+            printf("{%d,%d,\"%s\",%s,%s},\n", v.token, v.axis, v.variant, v.light, v.dark);
+        }
+        puts("};");
+    }
+}

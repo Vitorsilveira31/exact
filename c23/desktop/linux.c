@@ -1,6 +1,7 @@
 #include "exact.h"
 #include <gtk/gtk.h>
 #include <string.h>
+#include "gtk-theme.h"
 
 static GtkWidget **widgets;
 static gboolean rendering;
@@ -320,6 +321,7 @@ static void refresh(void) {
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
+        if (ex_token_count() || ex_style_count(i)) apply_theme(w, i);
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
@@ -514,6 +516,7 @@ static void neutral_look(GtkWidget *window) {
     GdkRGBA bg;
     bool dark = gtk_style_context_lookup_color(context, "theme_bg_color", &bg)
                 && bg.red + bg.green + bg.blue < 1.5;
+    system_dark = dark;
     const char *colors = dark ?
         "@define-color page #121212; @define-color ink #fff; @define-color accent #68a5fe;"
         "@define-color surface #1e1e1e; @define-color gray #929292; @define-color edge alpha(#fff,.16);"
@@ -580,12 +583,28 @@ static void neutral_look(GtkWidget *window) {
     g_free(css);
 }
 
+// Equal flex children share the row's whole width. Expanding nonhomogeneous
+// GTK boxes would divide only the space left after measuring each title.
+static bool equal_columns(int i) {
+    int weight = ex_flex(i + 1);
+    if (weight <= 0) return false;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j)
+        if (ex_parent(j) == i && ex_flex(j) != weight) return false;
+    return true;
+}
+
 static GtkWidget *make_widget(int i) {
     GtkWidget *w;
     const char *signal = NULL;
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+        if (!strcmp(ex_tag(i), "svg")) {
+            w = gtk_drawing_area_new();
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
+            g_signal_connect(w, "draw", G_CALLBACK(draw_svg), GINT_TO_POINTER(i));
+            break;
+        }
         if (!strcmp(ex_tag(i), "select")) {
             w = gtk_combo_box_text_new();
             break;
@@ -600,6 +619,8 @@ static GtkWidget *make_widget(int i) {
         GtkOrientation axis = ex_kind(i) == EX_ROW ? GTK_ORIENTATION_HORIZONTAL
                                                     : GTK_ORIENTATION_VERTICAL;
         w = gtk_box_new(axis, ex_gap(i));
+        if (axis == GTK_ORIENTATION_HORIZONTAL && equal_columns(i))
+            gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
         if (!strcmp(ex_role(i), "radiogroup")) {
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "segments");
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_GROUPING);
@@ -702,7 +723,9 @@ static GtkWidget *make_widget(int i) {
             if (ex_heading(i) == 1) {
                 if (!strcmp(ex_tag(ex_parent(i)), "header")) gtk_label_set_yalign(GTK_LABEL(w), .5);
                 if (!size) size = 27;
-            } else if (!size)
+            } else if (!size && ex_heading(i) == 2)
+                size = 21;
+            else if (!size)
                 pango_attr_list_insert(attrs, pango_attr_scale_new(PANGO_SCALE_LARGE));
         }
         if (size)
@@ -765,7 +788,7 @@ int main(int argc, char **argv) {
     neutral_look(window);
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
     // Use the Windows Desk opening size for full-height desktop layouts.
-    if (ex_full_height(0) && strcmp(ex_tag(0), "main"))
+    if (ex_full_height(0) && strcmp(ex_tag(0), "main") && strcmp(ex_tag(0), "scroll"))
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
@@ -781,7 +804,7 @@ int main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(window), scroll);
     widgets = g_new0(GtkWidget *, ex_count());
     for (int i = 0; i < ex_count(); ++i) {
-        if (!strcmp(ex_tag(i), "option")) continue;
+        if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle")) continue;
         int parent = ex_parent(i);
         widgets[i] = make_widget(i);
         GtkWidget *item = layout_widget(i, widgets[i]);

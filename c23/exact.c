@@ -4,6 +4,10 @@
 #include <stddef.h>
 
 enum { CAP = 1024 };
+typedef struct { const char *key, *value; } Style;
+typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
+typedef struct { const char *name, *light, *dark; } Token;
+typedef struct { int token, axis; const char *variant, *light, *dark; } Override;
 typedef struct {
     int parent, kind, padding, gap, flex, heading;
     const char *text, *label, *placeholder, *id;
@@ -15,6 +19,8 @@ typedef struct {
     int absolute, relative, selected;
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
+    const Style *styles;
+    int style_count;
     const char *controls, *nav_key, *nav_back;
 } Node;
 
@@ -231,6 +237,7 @@ void ex_init(void) {
 int ex_ready(void) { return !overflow; }
 int ex_count(void) { return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]); }
 static int valid(int i) { return i >= 0 && i < ex_count(); }
+#include "forma.h"
 int ex_parent(int i) { return valid(i) ? nodes[i].parent : -1; }
 int ex_kind(int i) { return valid(i) ? nodes[i].kind : -1; }
 int ex_commit_only(int i) { return valid(i) && nodes[i].commit; }
@@ -368,9 +375,11 @@ int ex_press(int i) {
     if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE) return 0;
     return event(i, "");
 }
-int ex_input(int i, const char *s) {
-    if (ex_kind(i) != EX_INPUT || !s) return 0;
+static int text_event(int i, const char *s) {
+    if (!s) return 0;
     for (int j = 0; j < CAP; ++j)
         if (!s[j]) return event(i, s);
     return 0;
 }
+int ex_input(int i, const char *s) { return ex_kind(i) == EX_INPUT && text_event(i, s); }
+int ex_message(int i, const char *s) { return equal(ex_tag(i), "exact-swatch") && text_event(i, s); }

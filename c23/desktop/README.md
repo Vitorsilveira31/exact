@@ -40,6 +40,26 @@ rejects redirects and non-2xx responses, and limits each transfer to
 10 seconds and 65,535 bytes. Editing a search cancels its previous
 request. The Contract controls loading, errors and retry.
 
+For the theme fixture, try the two startup schemes separately.
+
+```sh
+make -C c23 linux APP=../apps/theme-fixture/app.contract
+GTK_THEME=Adwaita c23/build/exact-linux
+GTK_THEME=Adwaita:dark c23/build/exact-linux
+```
+
+In the dark scheme, Dim and Black change the page, card, text, shadows,
+gradient and SVG circle. Swap pins exchanges the two dark previews in
+either scheme. GTK uses a rounded box shadow for the gradient's drop
+shadow. The SVG support here covers circles with solid fills and strokes.
+
+The original `APP=../apps/forma-host/app.contract` has an Apple swatch
+and an Android hatch. Linux leaves their slots empty and both message
+counts at zero. GTK exposes their local Forma colors through
+`gtk_style_context_lookup_color`. For example, the `swatch.fill` token
+is named `exact_swatch_fill`. Flip the tone changes that color on the
+window's slots while the pinned slots keep their cool palette.
+
 For tab navigation, build with
 `APP=../apps/material-specimens/specimens/navigation-bar.contract`.
 Click a destination or move focus with Left and Right and press Space.
@@ -106,8 +126,16 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
     esac
     build/contract "$file.contract" > "$out/app.h" &&
     cc -std=c23 -I"$out" exact.c "$out/linux.o" "$out/test.o" \
-      $(pkg-config --libs gtk+-3.0) -o "$out/test" &&
+      $(pkg-config --libs gtk+-3.0) -lm -o "$out/test" &&
     G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name" || errors=1
+  done
+  for name in theme-fixture forma-host
+  do
+    build/contract "../apps/$name/app.contract" > "$out/app.h" &&
+    cc -std=c23 -I"$out" exact.c "$out/linux.o" "$out/test.o" \
+      $(pkg-config --libs gtk+-3.0) -lm -o "$out/test" &&
+    GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name" &&
+    GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name-dark" || errors=1
   done
   exit "$errors"
 )
@@ -128,7 +156,7 @@ a city. It uses the same GTK event loop and worker threads as the app.
   build/contract ../apps/weather-now/app.contract > build/gtk/app.h
   cc -std=c23 -DEX_GTK_TEST -DEX_HTTP_HOST -I. -Ibuild/gtk \
     desktop/linux.c desktop/linux-test.c exact.c \
-    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -o build/gtk/weather-now
+    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -lm -o build/gtk/weather-now
   G_DEBUG=fatal-warnings xvfb-run -a build/gtk/weather-now weather-now
 )
 ```

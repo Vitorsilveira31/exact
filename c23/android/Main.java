@@ -45,6 +45,7 @@ import static dev.exact.c23.Native.decode;
 public final class Main extends Activity {
     private View[] views;
     private Material material;
+    private Forma forma;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -66,6 +67,7 @@ public final class Main extends Activity {
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
         ScrollView page = new ScrollView(this);
         material = new Material(this, dark);
+        forma = new Forma(this, material, dark);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -116,6 +118,7 @@ public final class Main extends Activity {
             if (view instanceof TextView && Native.fontSize(i) > 0)
                 ((TextView) view).setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
             int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
+            if (view instanceof Forma.Circle) height = MATCH_PARENT;
             if (Native.height(i) > 0) height = dp(Native.height(i));
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
@@ -258,6 +261,8 @@ public final class Main extends Activity {
         switch (Native.kind(i)) {
             case Native.COLUMN:
             case Native.ROW:
+                View drawing = forma.element(i);
+                if (drawing != null) return drawing;
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
                 if ("progress".equals(decode(Native.tag(i)))) return material.progress();
                 if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
@@ -388,6 +393,7 @@ public final class Main extends Activity {
                 }
             }
             view.setEnabled(Native.disabled(i) == 0);
+            forma.apply(i, view);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(canBack);

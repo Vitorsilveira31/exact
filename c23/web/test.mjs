@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const reference = process.env.EXACT_REFERENCE;
@@ -15,6 +15,8 @@ const samples = [
   ['slots', 'apps/select-walk-fixture/app.contract'],
   ['windows-desk', 'apps/windows-desk/app.contract'],
   ['weather-now', 'apps/weather-now/app.contract'],
+  ['theme-fixture', 'apps/theme-fixture/app.contract'],
+  ['forma-host', 'apps/forma-host/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -74,7 +76,7 @@ async function exercise(dir, sample, width, scheme, variant) {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     const path = resolve(dir, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
-    if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep)) return route.abort();
+    if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep) || !existsSync(path)) return route.abort();
     return route.fulfill({ path });
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
@@ -200,6 +202,47 @@ async function exercise(dir, sample, width, scheme, variant) {
         '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m';
       const berlin = forecast(52.52, 13.41);
       assert.deepEqual(weather.forecasts, [berlin, berlin, berlin, forecast(-23.55, -46.63)]);
+    } else if (sample === 'theme-fixture') {
+      const color = name => id(name).evaluate(el => getComputedStyle(el).backgroundColor);
+      const black = 'rgb(0, 0, 0)', dim = 'rgb(21, 32, 43)', white = 'rgb(255, 255, 255)';
+      const start = scheme === 'dark' ? black : white;
+      assert.equal(await color('page'), start);
+      assert.equal(await color('light'), white);
+      assert.equal(await color('dim-preview'), dim);
+      assert.equal(await color('black-preview'), black);
+      assert.equal(await page.locator('svg circle').evaluate(el => getComputedStyle(el).stroke), 'rgb(29, 155, 240)');
+      await capture();
+      await id('dim').click();
+      assert.equal(await color('page'), scheme === 'dark' ? dim : white);
+      await capture();
+      await id('swap').click();
+      assert.equal(await color('dim-preview'), black);
+      assert.equal(await color('black-preview'), dim);
+      await capture();
+      await id('black').click();
+      assert.equal(await color('page'), start);
+      assert.equal(await color('black-preview'), dim);
+    } else if (sample === 'forma-host') {
+      const swatch = name => id(name).evaluate(el => getComputedStyle(el).getPropertyValue('--x-swatch-fill'));
+      assert.equal(await page.locator('exact-swatch').count(), 2);
+      assert.equal(await page.locator('[data-hatch="swatch"]').count(), 2);
+      assert.notEqual(await swatch('window'), await swatch('pinned'));
+      assert.equal(await swatch('window'), await swatch('android-window'));
+      assert.equal(await swatch('pinned'), await swatch('android-pinned'));
+      assert.equal(await id('window-said').textContent(), ' ×0');
+      await capture();
+      await id('flip').click();
+      assert.equal(await swatch('window'), await swatch('pinned'));
+      await capture();
+      // No web implementation ships for the Apple view or Android hatch.
+      // Exercise the original browser event protocol independently.
+      const message = (name, value) => id(name).evaluate((el, value) =>
+        el.dispatchEvent(new CustomEvent('exact-native', { detail: { kind: 'message', value } })), value);
+      await message('window', 'Warm');
+      await message('window', 'Cool');
+      await message('pinned', 'Pinned');
+      assert.equal(await id('window-said').innerText(), 'Cool ×2');
+      assert.equal(await id('pinned-said').innerText(), 'Pinned ×1');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -304,11 +347,17 @@ try {
         const stage = resolve('build/reference-input', sample);
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
+        const design = '../' + path.replace(/\.contract$/, '.forma');
+        if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
+        // The real Forma Host roster includes an Apple-only module. The
+        // original web build warns in development and refuses production.
+        const { modules, hatches } = sample === 'forma-host'
+          ? JSON.parse(readFileSync('../' + path.replace(/\.contract$/, '.json'), 'utf8')) : {};
         writeFileSync(resolve(stage, 'app.json'), JSON.stringify({
-          name: sample, app: { name: sample, id: 'com.exact.' + sample },
+          name: sample, app: { name: sample, id: 'com.exact.' + sample }, modules, hatches,
         }));
         execFileSync(process.execPath, ['host/web-js/build.mjs', stage, '--out',
-          resolve(reference, sample), '--render', 'none', '--production'],
+          resolve(reference, sample), '--render', 'none', ...(modules ? [] : ['--production'])],
         { cwd: process.env.EXACT_REFERENCE_ROOT || '..', stdio: 'inherit' });
       }
       execFileSync('make', ['web', 'APP=../' + path], { stdio: 'inherit' });
