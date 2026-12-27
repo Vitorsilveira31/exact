@@ -1006,7 +1006,7 @@ static bool shop_handler(const char *id,int level);
 #include "compile-actions.h"
 
 enum { PRESS, INPUT, CHANGE, RANGE_INPUT };
-static char *handler(int event) {
+static char *action_invocation(int event, bool direct) {
     char *id = name();
     Action *a = find_action(id);
     if (!a) {
@@ -1028,7 +1028,11 @@ static char *handler(int event) {
             do {
                 if (n == a->count) fail("too many arguments to '%s'", id);
                 Expr arg = expression(0);
-                args = format("%s%s%s", args, n ? "," : "", as(arg, a->types[n]));
+                // Only arguments crossing the event boundary are validated
+                // here. A curried callback keeps its captured expression.
+                char *value = as(arg, a->types[n]);
+                if (direct && a->types[n] == NUMBER) value = format("slot_number(%s)", value);
+                args = format("%s%s%s", args, n ? "," : "", value);
                 ++n;
             } while (take(","));
             need(")");
@@ -1048,6 +1052,9 @@ static char *handler(int event) {
     return format("act%td(%s);", a - actions, args);
 }
 
+static char *handler(int event) {
+    return action_invocation(event, true);
+}
 #include "compile-media.h"
 static Expr derived_values[MAX_LINES];
 #include "compile-view.h"

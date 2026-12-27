@@ -306,8 +306,8 @@ static void action(int level) {
     }
     emit(format("[[maybe_unused]] static void act%d(%s) {", action_count++, *args ? args : "void"));
     for (int i = 0; i < a->count; ++i)
-        emit(format(a->types[i] == NUMBER ? "(void)slot_number(a%d);if(overflow)return;"
-                                           : "(void)a%d;", i));
+        emit(format("(void)a%d;", i));
+    emit("if(overflow)return;");
     if (duo && eq(id,"navigate")) {
         block(level);while(indent>level)skip_line();
         emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");

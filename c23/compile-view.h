@@ -220,7 +220,7 @@ static void component(int parent, int level, char *visible, char *id) {
             char *at=p;
             Action *callback=alpha(*p)?find_action(name()):NULL;
             space();
-            if(callback && *p=='(') {p=at;args[argc++]=(Expr){CALLBACK,handler(PRESS)};}
+            if(callback && *p=='(') {p=at;args[argc++]=(Expr){CALLBACK,action_invocation(PRESS,false)};}
             else if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
             else {p=at;args[argc++] = expression(0);}
         } while (take(","));
