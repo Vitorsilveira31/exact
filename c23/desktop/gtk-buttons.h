@@ -42,26 +42,42 @@ static bool native_appearance(int i) {
     return true;
 }
 
+// GTK 4 resolves themed images after layout. Reserve their intrinsic
+// size and defer loading until the frame following the first paint.
+static gboolean load_symbol(GtkWidget *icon, GdkFrameClock *clock, gpointer data) {
+    (void)clock;
+    gtk_image_set_from_icon_name(GTK_IMAGE(icon), data, GTK_ICON_SIZE_BUTTON);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean queue_symbol(GtkWidget *icon, cairo_t *cr, gpointer data) {
+    (void)cr;
+    g_signal_handlers_disconnect_by_func(icon, G_CALLBACK(queue_symbol), data);
+    gtk_widget_add_tick_callback(icon, load_symbol, data, NULL);
+    return FALSE;
+}
+
 // Match host/linux/api/src/lib.rs::symbol for controls whose only
 // content is a themed image. Keep the portable path as a fallback.
 static GtkWidget *themed_symbol(int i) {
     const char *source = ex_icon(i);
     if (!g_str_has_prefix(source, "symbol:")) return NULL;
     static const struct { const char *source, *name; } symbols[] = {
-        {"star-fill", "starred"}, {"alert", "dialog-warning"}, {"add", "list-add"},
-        {"remove", "list-remove"}, {"search", "edit-find"}, {"close", "window-close"},
-        {"back", "go-previous"}, {"forward", "go-next"}, {"delete", "user-trash"},
-        {"edit", "document-edit"}, {"save", "document-save"}, {"settings", "emblem-system"},
-        {"refresh", "view-refresh"}, {"home", "go-home"}, {"sf/arrowtriangle.forward.fill", "pan-end"},
-        {"sf/arrowtriangle.down.fill", "pan-down"}
+        {"star-fill", "starred-symbolic"}, {"alert", "dialog-warning-symbolic"}, {"add", "list-add-symbolic"},
+        {"remove", "list-remove-symbolic"}, {"search", "edit-find-symbolic"}, {"close", "window-close-symbolic"},
+        {"back", "go-previous-symbolic"}, {"forward", "go-next-symbolic"}, {"delete", "user-trash-symbolic"},
+        {"edit", "document-edit-symbolic"}, {"save", "document-save-symbolic"}, {"settings", "emblem-system-symbolic"},
+        {"refresh", "view-refresh-symbolic"}, {"home", "go-home-symbolic"},
+        {"sf/arrowtriangle.forward.fill", "pan-end-symbolic"}, {"sf/arrowtriangle.down.fill", "pan-down-symbolic"}
     };
     for (size_t j = 0; j < G_N_ELEMENTS(symbols); ++j) {
         if (strcmp(source + 7, symbols[j].source)) continue;
-        char symbol[64];
-        g_snprintf(symbol, sizeof symbol, "%s-symbolic", symbols[j].name);
+        const char *symbol = symbols[j].name;
         if (!gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), symbol)) return NULL;
-        GtkWidget *icon = gtk_image_new_from_icon_name(symbol, GTK_ICON_SIZE_BUTTON);
+        GtkWidget *icon = gtk_image_new();
+        gtk_widget_set_size_request(icon, 34, 34);
         gtk_image_set_pixel_size(GTK_IMAGE(icon), 34);
+        g_signal_connect(icon, "draw", G_CALLBACK(queue_symbol), (gpointer)symbol);
         return icon;
     }
     return NULL;
@@ -131,9 +147,13 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     int width = gtk_widget_get_allocated_width(w);
     int height = gtk_widget_get_allocated_height(w);
     int scale = gtk_widget_get_scale_factor(w);
+    // GTK 3 expands the draw clip for the shadow. On a partial redraw,
+    // skip a sibling if the damaged area misses the control itself.
+    GdkRectangle damage, face = {0, 0, width, height};
+    if (!gdk_cairo_get_clip_rectangle(dest, &damage) || !gdk_rectangle_intersect(&face, &damage, NULL))
+        return FALSE;
     // Rasterize each layer once at device scale, independently of the display
     // backend. Avoid temporary buffers for unusually large custom allocations.
-    if (width <= 0 || height <= 0) return FALSE;
     cairo_surface_t *layer = height < 8192 ? paint_layer(width, height + 1, scale) : NULL;
     cairo_t *cr = layer ? cairo_create(layer) : dest;
     cairo_save(cr);
