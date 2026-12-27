@@ -5,11 +5,23 @@ typedef struct {
     Type type;
     bool queue;
     int http_id;
+    int success, failure;
+    int anchor, parent;
+    char *visible;
     int oracle_slot;
     char *answer_type, *oracle_refresh;
 } Mutation;
 static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
+static bool observed_writes, failure_handlers;
+// Two editors can independently declare and send the same operation.
+static int mutation_index(const char *id) {
+    Binding *binding=lookup(id);
+    for (int i=0;i<mutation_count;++i)
+        if (binding ? mutations[i].name==binding->name :
+            !mutations[i].visible && eq(mutations[i].name,id)) return i;
+    return mutation_count;
+}
 static int http_queues;
 static bool http_sends, source_problems;
 static int http_queue_index(int mutation) {
@@ -21,6 +33,12 @@ static bool canvas_used;
 static char *then_action[MAX_REQUESTS];
 static unsigned refresh_after[MAX_REQUESTS];
 static Type failure_type;
+static Type request_failure_type(void) {
+    if (!failure_type)
+        failure_type=imported_shape((Shape){.name="RequestFailure",.count=3,
+            .fields={"message","reason","code"},.types={STRING,STRING,STRING}});
+    return failure_type;
+}
 static Expr failure_projection(void) {
     char *id=name();
     need(")");
@@ -31,12 +49,10 @@ static Expr failure_projection(void) {
                 .fields={"code","message"},.types={STRING,STRING}});
         return (Expr){source_failure|OPTIONAL,"(const Json *)NULL"};
     }
-    if (!failure_type)
-        failure_type=imported_shape((Shape){.name="RequestFailure",.count=3,
-            .fields={"message","reason","code"},.types={STRING,STRING,STRING}});
-    for (int i=0;i<mutation_count;++i)
-        if (eq(mutations[i].name,id))
-            return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",i)};
+    request_failure_type();
+    int slot=mutation_index(id);
+    if (slot<mutation_count)
+        return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",slot)};
     if(fieldbook && eq(id,"library")) return (Expr){failure_type|OPTIONAL,"(const Json *)NULL"};
     for (int i=0;i<resource_count;++i)
         if (!resources[i].completion && eq(resources[i].name,id)) {
@@ -141,13 +157,11 @@ static void mutation_decl(void) {
 }
 static char *send_stmt(void) {
     char *key = name();
-    int i = 0;
-    while (i < mutation_count && !eq(mutations[i].name, key))
-        ++i;
+    int i=mutation_index(key);
     if (i == mutation_count) fail("unknown mutation '%s'", key);
     Type t = mutations[i].type;
     need("=");
-    char *op = name();
+    char *op = source_name();
     need("(");
     char *call;
     if (fieldbook) {

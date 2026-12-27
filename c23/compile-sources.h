@@ -289,10 +289,15 @@ static void check_header_value(SourceDecl *s,const char *v) {
         ++v;
     }
 }
-static void source_decl(void) {
+static void source_at(int parent,const char *api,const char *origin) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
     s->name = name();
+    if (api) {
+        s->name=format("%s.%s",api,s->name);
+        for (int j=0;j<source_count-1;++j)
+            if (eq(sources[j].name,s->name)) fail("duplicate API source '%s'",s->name);
+    }
     need("(");
     if (!take(")")) {
         do {
@@ -335,8 +340,14 @@ static void source_decl(void) {
     bool numeric_list=web_target && s->result==NUMBERS && open_number_list;
     if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !numeric_list)
         fail("expected a scalar or record result");
-    int level = block(0);
-    need("url");
+    int level = block(parent);
+    if (api) {
+        if (take("post")) s->post=true;
+        else need("get");
+        space();
+        if (p[0]!='"' || p[1]!='/' || p[2]=='/') fail("expected an absolute API path");
+        p=format("\"%s%s",origin,p+1);
+    } else need("url");
     space();
     bool loopback=!strncmp(p,"\"http://127.0.0.1:",sizeof "\"http://127.0.0.1:"-1);
     if (loopback) {
@@ -395,7 +406,7 @@ static void source_decl(void) {
         } else if (web_target && !s->post && !s->json && take("graphql")) {
             s->graphql=string();
             graphql_used=s->post=s->json=s->payload=true;
-        } else if (!s->post && take("method")) {
+        } else if (!api && !s->post && take("method")) {
             if (take("\"PATCH\"")) s->patch=true;
             else need("\"POST\"");
             s->post=true;
@@ -413,7 +424,29 @@ static void source_decl(void) {
     if (s->compound && !s->json)
         for (int k=0;k<s->count;++k)
             if (s->payload || s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
-    if (indent > 0) fail("unsupported source directive");
+    if (indent > parent) fail("unsupported source directive");
+}
+static void source_decl(void) {
+    source_at(0,NULL,NULL);
+}
+static void api_decl(void) {
+    char *api=name(), origin[CAP];
+    int member=block(0);
+    need("url");
+    if (!decoded_bytes(string(),origin) || strncmp(origin,"https://",8) || !origin[8] ||
+        origin[8+strspn(origin+8,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:-")])
+        fail("expected a literal HTTPS origin");
+    next();
+    if (indent!=member) fail("expected API sources");
+    while (indent==member) {
+        need("source");
+        source_at(member,api,origin);
+    }
+}
+static char *source_name(void) {
+    char *id=name();
+    if (web_target && take(".")) return format("%s.%s",id,name());
+    return id;
 }
 static int resource_index(char *id) {
     // Siblings may both declare "detail". Resolve the binding in scope.
@@ -509,7 +542,7 @@ static void resource_decl(void) {
     ResourceDecl *r = &resources[i];
     r->name = name();
     need("=");
-    char *id = name();
+    char *id = source_name();
     for (int j = 0; j < source_count; ++j)
         if (eq(sources[j].name, id)) r->source = &sources[j];
     SourceDecl *s = r->source;

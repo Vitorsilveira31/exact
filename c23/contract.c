@@ -1290,6 +1290,7 @@ static void parse(void) {
             need("shopApi");block(0);
             while(indent>0)skip_line();
         }
+        else if (web_target && take("api")) api_decl();
         else if (take("fn")) function();
         else if (take("assert")) pure_assertion();
         else break;

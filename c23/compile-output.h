@@ -175,6 +175,18 @@ static bool passive_tab_state(void) {
     return true;
 }
 
+// Publish only on an accepted turn. Zero cancels a write, while -1
+// drops a closing component's observer without aborting its transport.
+static void publish_sources(void) {
+    puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
+         "model.refresh[i]=0; }");
+    for (int i=0;i<resource_count;++i) {
+        int j=resources[i].completion-1;
+        if (j<0 || !mutations[j].visible) continue;
+        printf("if(!overflow && !model.replies[%d].pending && resources[%d].token>0)"
+               " resources[%d].token=model.observing[%d]?0:-1;\n",j,i,i,j);
+    }
+}
 static void generate(void) {
     if (web_target && passive_tab_state())
         fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
@@ -303,6 +315,7 @@ static void generate(void) {
     live_config();
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
+    if (failure_handlers) puts("#define EX_FAILURE_HANDLERS 1");
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (graphql_used) puts("#define EX_GRAPHQL 1");
     if (visit_reads) puts("#define EX_VISIT_READS 1");
@@ -379,6 +392,7 @@ static void generate(void) {
     if (terminal_surface) puts("unsigned newest;");
     if(duo)puts("int duo_blur;");
     if (mutation_count) printf("#define EX_MUTATIONS %d\nResult replies[EX_MUTATIONS];\n",mutation_count);
+    if (observed_writes) puts("bool observing[EX_MUTATIONS];");
     if (oracle_mutations) puts("TestSend sends[EX_ORACLE_MUTATIONS]; unsigned long long requests;");
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
@@ -634,8 +648,7 @@ static void generate(void) {
         puts("if(pass==EX_TAB_PANELS) overflow=1;\n}");
     }
     if ((template_count || panel_count) && resource_count)
-        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
-             "model.refresh[i]=0; }");
+        publish_sources();
     if(template_count) {
         if (resource_count && !modern) fail("unsupported mixed projection with list templates");
         if (!panel_count) printf("render_rows(0,%d);\n",count);
@@ -697,6 +710,12 @@ static void generate(void) {
             for (int j=key;j<m->end;++j)
                 printf("__builtin_memcpy(&model.drafts%d[draft].s%d,&model.s%d,sizeof model.s%d);\n",key,j,j,j);
             puts("}}");
+        }
+        if (observed_writes) for (int j=0;j<mutation_count;++j) {
+            Mutation *m=&mutations[j];
+            if (!m->visible || m->anchor!=i) continue;
+            printf("model.observing[%d]=(%s && (%s));\n",j,member_parent(m->parent),m->visible);
+            printf("if(!model.observing[%d]) model.replies[%d]=(Result){0};\n",j,j);
         }
         if (component_values[i]) puts(component_values[i]);
         printf(
@@ -820,8 +839,7 @@ static void generate(void) {
     }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count && !template_count && !panel_count)
-        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
-             "model.refresh[i]=0; }");
+        publish_sources();
     puts("}");
     puts("static int dispatch(int i,const char *value) {\n(void)value;");
     if (property_path) puts("pending.property_action=0;");

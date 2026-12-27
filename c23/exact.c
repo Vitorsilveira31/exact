@@ -967,6 +967,9 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
         pending=model;
         http_refresh(i,!r->failed);
         if (!r->failed) complete_action(action);
+#ifdef EX_FAILURE_HANDLERS
+        else complete_action(-action);
+#endif
         return commit();
     }
 #endif

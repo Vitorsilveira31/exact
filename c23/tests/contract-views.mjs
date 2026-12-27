@@ -29,6 +29,7 @@ import {declaredSplits,stackBranches} from './declared-splits.mjs';
 import {coveredRows} from './covered-rows.mjs';
 import {privateRows} from './private-rows.mjs';
 import {replyVisits} from './reply-visits.mjs';
+import {conditionalEditor} from './conditional-editor.mjs';
 import {visitRequests} from './visit-requests.mjs';
 import {openingViews} from './opening-answers.mjs';
 import {storefront} from './storefront.mjs';
@@ -180,6 +181,7 @@ try {
   await visitInputs(check);
   await openingViews(check);
   await visitRequests(check);
+  await conditionalEditor(check);
   await replyVisits(check);
   await check('fixtures/storefront/app',storefront,'web/tests');
   await graphql(check);

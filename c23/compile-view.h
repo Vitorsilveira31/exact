@@ -407,7 +407,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     int outer_action=first_action;
     first_action=action_count;
     int first_call = forward_count;
-    int initial_state=states, initial_requests=resource_count;
+    int initial_state=states, initial_requests=resource_count, initial_writes=mutation_count;
     if(shop_app && eq(id,"ProductScreen")) {
         need("state variantId");skip_line();
         need("state page");skip_line();
@@ -426,6 +426,13 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     while (indent==member) {
         if (take("resource")) {
             component_resource(outlet,parent,visible);
+        } else if (web_target && take("mutation")) {
+            if (in_repeat) fail("repeated rows cannot own sends");
+            int slot=mutation_count;
+            mutation_decl();
+            if (mutations[slot].queue || refresh_after[slot])
+                fail("component writes cannot queue or refresh");
+            if (indent>member) failure_handler(slot);
         } else if (take("state")) {
             if (in_repeat && !editing_rows) fail("large record lists require stateless rows");
             state_decl();
@@ -462,6 +469,19 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     need("view");
     resolve_provided();
     int before=count,before_buffers=buffers;
+    for (int i=initial_writes;i<mutation_count;++i) {
+        Mutation *m=&mutations[i];
+        m->anchor=before;
+        m->parent=parent;
+        m->visible=visible;
+        observed_writes=true;
+        if (then_action[i]) {
+            Action *a=find_action(then_action[i]);
+            if (!a || a->count) fail("expected mutation completion handler");
+            m->success=(int)(a-actions)+1;
+            a->web_reachable=true;
+        }
+    }
     int outer_instance=instance;
     instance=++instances;
     view(parent, block(member), visible);

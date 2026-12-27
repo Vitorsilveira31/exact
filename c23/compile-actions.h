@@ -265,8 +265,7 @@ static void body(int parent) {
                 next();
                 continue;
             }
-            int m=0;
-            while(m<mutation_count && !eq(mutations[m].name,id)) ++m;
+            int m=mutation_index(id);
             if(m<mutation_count) {
                 need("=");
                 if (mutations[m].queue && source_count && take("some")) {
@@ -352,6 +351,27 @@ static Type inferred_type(int level, const char *param) {
     line = old_line;
     indent = old_indent;
     return t;
+}
+
+// A failure arm has the action language and captures this component's
+// props. Its error binding points at the just-delivered response.
+static void failure_handler(int index) {
+    int level=indent, saved=bound;
+    need("on"); need("failed"); need("(");
+    char *key=name();
+    need(")");
+    bind(key,(Expr){request_failure_type(),format("result_error(&model.replies[%d])",index)},false);
+    if (action_count==MAX_LINES) fail("too many actions");
+    current_action=&actions[action_count];
+    current_action->name="";
+    current_action->web_reachable=true;
+    emit(format("static void act%d(void) {",action_count++));
+    mutations[index].failure=action_count;
+    failure_handlers=true;
+    body(level);
+    emit("}");
+    current_action=NULL;
+    bound=saved;
 }
 
 static Type reorder_type;

@@ -102,7 +102,9 @@ export function sources(ex, read, refresh, opening) {
       const token = ex.ex_request_token(i);
       const previous = pending.get(i);
       if (previous?.token === token) continue;
-      previous?.controller.abort();
+      // Closing an editor detaches it from the write. Explicitly
+      // clearing or superseding the write still cancels the transport.
+      if (token>=0) previous?.controller.abort();
       pending.delete(i);
       const visit=VISIT_READS && ex.ex_request_visit(i);
       const entering=VISIT_READS && owners[i]!==visit;

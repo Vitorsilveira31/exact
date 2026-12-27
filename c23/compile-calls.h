@@ -135,12 +135,15 @@ static void emit_calls(void) {
     puts("static void complete_action(int n){switch(n){");
     for (int j = 0; j < mutation_count; ++j)
         if (then_action[j]) {
-            Action *a = find_action(then_action[j]);
+            Action *a = mutations[j].success ? &actions[mutations[j].success-1] : find_action(then_action[j]);
             if (!a || a->count) fail("expected mutation completion handler");
             printf("case %d:", j + 1);
             if (property_path) printf("pending.property_action=%td;",a-actions+1);
             printf("act%td();break;\n",a-actions);
         }
+    for (int j=0;j<mutation_count;++j)
+        if (mutations[j].failure)
+            printf("case -%d:act%d();break;\n",j+1,mutations[j].failure-1);
     puts("}}");
 }
 static void body(int parent);
