@@ -348,8 +348,7 @@ static int unicode_escape(unsigned char out[4],bool allow_zero) {
 
 // Never emit user identifiers or unescaped bytes as C tokens.
 static bool large_literal;
-static char *read_literal(char delimiter,bool allow_zero) {
-    char str[4 * CAP + 2];
+static char *literal_bytes(char delimiter,bool allow_zero,int limit,char *str) {
     int n = 0, bytes = 0;
     str[n++] = '"';
     while (*p && *p != delimiter && !(delimiter == '`' && !strncmp(p, "${", 2))) {
@@ -360,7 +359,7 @@ static char *read_literal(char delimiter,bool allow_zero) {
             if (c == 'u') {
                 unsigned char seq[4];
                 int len = unicode_escape(seq,allow_zero);
-                if ((bytes += len) >= CAP) fail("string too long");
+                if ((bytes += len) >= limit) fail("string too long");
                 for (int j = 0; j < len; ++j)
                     n += sprintf(str + n, "\\%03o", (unsigned)seq[j]);
                 continue;
@@ -372,14 +371,18 @@ static char *read_literal(char delimiter,bool allow_zero) {
             else if (!strchr("\\\"`$", c))
                 fail("unsupported escape");
         }
-        if (++bytes >= CAP) fail("string too long");
+        if (++bytes >= limit) fail("string too long");
         n += sprintf(str + n, "\\%03o", (unsigned)c);
     }
     if (!*p) fail("unfinished string");
     str[n++] = '"';
     str[n] = 0;
-    if (!allow_zero && bytes>=CAP/2) large_literal=true;
+    if (limit==CAP && !allow_zero && bytes>=CAP/2) large_literal=true;
     return format("%s", str);
+}
+static char *read_literal(char delimiter,bool allow_zero) {
+    char str[4 * CAP + 2];
+    return literal_bytes(delimiter,allow_zero,CAP,str);
 }
 static char *literal(char delimiter) { return read_literal(delimiter,false); }
 static char *string(void) {

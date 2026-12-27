@@ -50,3 +50,90 @@ export async function queryWindow(check) {
     }
   },'web/tests');
 }
+
+// Query edits retain the current reading position. A fresh visit starts
+// from the authored offset, and Back restores its own three scroll ports.
+export async function queryList(check) {
+  await check('fixtures/list-window/query',async (get,page)=>{
+    const start='https://views.invalid/', results='/results/a', origin=[0,0,40,0];
+    const frames=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    const position=async move=>{
+      if (move) await page.evaluate(([y,x,top,list])=>{
+        scrollTo(0,y);
+        document.querySelector('[data-testid=pane]').scrollTo(x,top);
+        document.querySelector('[data-testid=list]').scrollTop=list;
+      },move);
+      await frames();
+      const current=await page.evaluate(()=>{
+        const pane=document.querySelector('[data-testid=pane]');
+        return [scrollY,pane.scrollLeft,pane.scrollTop,document.querySelector('[data-testid=list]').scrollTop];
+      });
+      if (move) assert.deepEqual(current,move);
+      return current;
+    };
+    const go=async (action,url)=>{
+      if (action==='back') await page.goBack();
+      else await get(action).evaluate(el=>el.click());
+      const offsets=await position();
+      assert.equal(await get('route').textContent(),url);
+      assert.equal(page.url(),new URL(url,start).href);
+      return offsets;
+    };
+    for (const edit of ['more','few','guard','push','other','open','rev','bound','reveal','focus','link']) {
+      await page.goto(start);
+      const home=await position([160,90,130,80]);
+      if (edit==='guard') assert.deepEqual(await go('guard','/'),home);
+      assert.deepEqual(await go('start',results),origin);
+      const before=await position([1200,110,740,['more','few'].includes(edit)?1680:840]);
+      if (edit==='guard') {
+        assert.deepEqual(await go('guard','/?next=%2Fprivate'),origin);
+        assert.deepEqual(await go('back','/'),home);
+        continue;
+      }
+      if (edit==='push') assert.deepEqual(await go('refuse',results),before);
+      if (['other','push','open','rev'].includes(edit)) {
+        const target=edit==='other'?'/results/b':results;
+        const query=edit==='rev'?'?rev=new':'?show=more';
+        assert.deepEqual(await go(edit,target+query),origin);
+        if (edit==='push') assert.deepEqual(await go('back',results),before);
+        continue;
+      }
+      const after=await go(edit,results+'?show='+edit);
+      if (edit==='bound') assert.deepEqual(after,[1200,110,120,840]);
+      else if (edit==='focus' || edit==='reveal') {
+        assert.equal(after[3],840);
+        if (edit==='focus') {
+          assert.equal(await page.evaluate(()=>document.activeElement.id),'target');
+          assert.ok(after[2]>200 && after[2]<=320);
+        } else assert.equal(after[2],320);
+      } else if (edit==='few') {
+        const limits=await page.evaluate(()=>[document.scrollingElement,document.querySelector('[data-testid=pane]'),
+          document.querySelector('[data-testid=list]')].map(el=>el.scrollHeight-el.clientHeight));
+        assert.deepEqual(after,[limits[0],110,limits[1],limits[2]]);
+      } else assert.deepEqual(after,before);
+      if (edit==='few' || edit==='more') assert.deepEqual(await go('back','/'),home);
+    }
+    for (const [filter,row,index] of [['few',3,3],['skip',8,4],['skip',2,2]]) {
+      await page.goto(start);
+      await go('start',results);
+      await position([0,0,40,row*40+12]);
+      const after=await go(filter,results+'?show='+filter);
+      assert.equal(after[3],index*40+12);
+    }
+  },'web/tests');
+  await check('commit-windows/leaving-split/app',async (get,page)=>{
+    const source=await import('node:fs');
+    const contract=source.readFileSync('../web/tests/commit-windows/leaving-split/app.contract','utf8');
+    const content=contract.match(/text "(.{1024,})"/)[1];
+    assert.equal(await page.getByText(content,{exact:true}).textContent(),content);
+    await get('link').click();
+    await get('tip2').evaluate(el=>el.showPopover());
+    await get('leave').evaluate(el=>el.click());
+    assert.equal(await get('count').textContent(),'1');
+    assert.equal(await get('tip2').count(),0);
+    await get('enter').click();
+    assert.equal(await get('tip2').count(),1);
+    await page.goBack();
+    assert.equal(await page.getByText(content,{exact:true}).textContent(),content);
+  },'web/tests');
+}

@@ -146,10 +146,10 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       // A prepended band moves existing positions. Keep the first visible
       // key and its intra-row offset if that key survived the update.
       const atStart=LIST_START && (ex.ex_event_mask(index)&512) && rect.top<innerHeight;
-      if (count>previousCount && previousCount && (top>0 || atStart) && anchor<previousCount) {
+      if (count!==previousCount && previousCount && (top>0 || atStart) && anchor<previousCount) {
         const old=Array.from(retained.values()).find(r=>r.position===anchor);
         const at=anchor+count-previousCount;
-        if (old && ex.ex_list_bind(index,at) && read(ex.ex_row_key(index+1))===old.key) {
+        if (old && at>=0 && at<count && ex.ex_list_bind(index,at) && read(ex.ex_row_key(index+1))===old.key) {
           hold=at;
           const target=prefix[at]+distance;
           if (inner) host.scrollTop=target;

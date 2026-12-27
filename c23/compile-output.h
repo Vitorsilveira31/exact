@@ -565,6 +565,18 @@ static void generate(void) {
         }
     }
     puts("static void render(void) {");
+    if (guard_route && !guard_pending) {
+        Binding *b=lookup(guard_id);
+        if (!b || b->value.type!=BOOL || strncmp(b->value.code,"model.s",7))
+            fail("expected a boolean state for a synchronous guard");
+        printf("if(!(%s)&&equal(nav_top(%s)->name,\"%s\")) {",b->value.code,active_stack,guard_route->name);
+        if (route_query(guard_redirect,"next")) {
+            printf("char target[CAP]; nav_path(target,route_table,\"%s\",(const char*[]){NULL},"
+                   "(const char*[]){\"next\",nav_top(%s)->location,NULL});",guard_target,active_stack);
+        }
+        printf("nav_apply(route_table,&model.nav,model.tabs,NAV_REPLACE,%s);}\n",
+            route_query(guard_redirect,"next") ? "target" : guard_redirect->pattern);
+    }
     check_persisted_bounds();
     if (number_capacity>EX_ROWS) {
         for (int i=0;i<states;++i) if (state_number_limit[i])

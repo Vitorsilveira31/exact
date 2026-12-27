@@ -243,7 +243,7 @@ static void route_block(int level, int parent) {
         }
         next();
         if (web_target && indent>level && take("when")) {
-            if (!guard_pending) fail("a guarded route needs a pending component");
+            if (!guard_pending && r->component) fail("a guarded outlet needs a pending component");
             if (guard_route || parent<0) fail("expected one guarded child route");
             guard_route=r;
             guard_id=name();
@@ -261,6 +261,12 @@ static void parse_routes(void) {
     if (web_target && take("pending")) { need("="); guard_pending=name(); }
     route_block(block(0), -1);
     if (!tabbed) tab_count = 1;
+    if (guard_route && !guard_pending) {
+        for (int i=0;i<route_count;++i)
+            if (eq(routes[i].name,guard_target)) guard_redirect=&routes[i];
+        if (tabbed || !guard_redirect || guard_redirect==guard_route || !guard_redirect->pattern_text ||
+            strchr(guard_redirect->pattern_text,':')) fail("expected a static guard redirect");
+    }
     if (guard_pending) {
         if (!guard_route || tabbed || declared_splits || query_count || !eq(routes[0].pattern_text,"/"))
             fail("expected a guarded route under a static root");

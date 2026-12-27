@@ -39,10 +39,35 @@ export function navigation(ex, items, read, write, refresh) {
   // position of independent panes and sheets when switching the root.
   const scrollers = [];
   for (let i=0; i<ex.ex_count(); ++i) {
-    if (read(ex.ex_tag(i))!=='scroll') continue;
+    const tag=read(ex.ex_tag(i));
+    if (tag!=='scroll' && !(QUERY_ROUTES && tag==='list')) continue;
     let parent=ex.ex_parent(i);
     while (parent>0 && !read(ex.ex_nav_key(parent))) parent=ex.ex_parent(parent);
     if (parent===0) scrollers.push(i);
+  }
+  // Save the outgoing view before the new list can shrink its scroll
+  // range. A query edit with unchanged identity keeps the live scroll ports.
+  const readings=QUERY_ROUTES && scrollers.length && new Map();
+  function sample() {
+    return [scrollX,scrollY,...scrollers.flatMap(i=>{
+      const el=items[i].el;
+      return [el.scrollLeft,el.scrollTop];
+    })];
+  }
+  function before() {
+    if (visit && visit!==read(ex.ex_nav_key(0))) {
+      readings.set(visit,sample());
+      if (readings.size>128) readings.delete(readings.keys().next().value);
+    }
+  }
+  function place(key) {
+    const saved=readings.get(key);
+    window.scrollTo({left:saved?.[0]??0,top:saved?.[1]??0,behavior:'instant'});
+    scrollers.forEach((i,j)=>{
+      const {el,old}=items[i];
+      el.scrollTo({left:saved?.[2*j+2] ?? old?.scrollLeft ?? 0,
+        top:saved?.[2*j+3] ?? old?.scrollTop ?? 0,behavior:'instant'});
+    });
   }
   // An unkeyed outlet keeps previous visits painted under the active
   // visit. Only the front page participates in focus and hit testing.
@@ -73,6 +98,7 @@ export function navigation(ex, items, read, write, refresh) {
       const ptr = write(path);
       if (ptr) ex.ex_go(ptr);
     }
+    if (readings) history.scrollRestoration='manual';
     current = { path:route() };
     history.replaceState(current,'');
     if (SAVED_ROUTES) publishRouter();
@@ -185,8 +211,11 @@ export function navigation(ex, items, read, write, refresh) {
     if (layout) layout(key);
     else if (ROUTE_SPLIT) splitView(key);
     if (!ROUTE_SPLIT && key && key !== visit && visit) {
-      if (QUERY_ROUTES || SAVED_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
-      for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+      if (readings) place(key);
+      else {
+        if (QUERY_ROUTES || SAVED_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
+        for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+      }
       if (GUARD_PANES) {
         const root=items[0].el;
         if (!root.hasAttribute('tabindex')) root.tabIndex=-1;
@@ -253,7 +282,7 @@ export function navigation(ex, items, read, write, refresh) {
     }
     if (SAVED_ROUTES) publishRouter();
   }
-  return { update, back, prepare:GUARD_PANES && prepare, attach:STACK_FRAMES && attach };
+  return { update, back, before:readings && before, prepare:GUARD_PANES && prepare, attach:STACK_FRAMES && attach };
 }
 
 export function setupSheet(node, i, detents, back) {

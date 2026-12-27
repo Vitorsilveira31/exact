@@ -496,6 +496,21 @@ static void component(int parent, int level, char *visible, char *id, const Rout
 }
 #include "compile-indices.h"
 #include "compile-splits.h"
+
+// Static page copy is a pointer into the generated image. It never passes
+// through a mutable string buffer, so it need not enlarge every model slot.
+static char *long_page_text(void) {
+    if (!web_target || *p!='"' || strlen(p)<CAP) return NULL;
+    char *saved=p++;
+    enum { LIMIT=65536 };
+    static char encoded[4*LIMIT+2];
+    char *text=literal_bytes('"',false,LIMIT,encoded);
+    ++p;
+    space();
+    if (end() || alpha(*p)) return text;
+    p=saved;
+    return NULL;
+}
 // Direct fields and positions can still use the large-list template
 // machinery. Other bounded rows need the actual expression per key.
 static bool direct_record_key(const char *item, const char *index) {
@@ -1213,7 +1228,8 @@ static void view(int parent, int level, char *visible) {
                 n->tag="paragraph";
             }else{
                 n->kind = EX_TEXT;
-                Expr text=expression(0);
+                char *copy=long_page_text();
+                Expr text=copy ? (Expr){STRING,copy} : expression(0);
                 n->text=web_target && text.type==NUMBER ? format("decimal(%s,%s)",buffer(),text.code)
                                                         : as(text,STRING);
             }
