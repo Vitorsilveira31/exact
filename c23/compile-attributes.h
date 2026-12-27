@@ -168,7 +168,8 @@ static bool style_attr(Node *n, char *key) {
         n->start=1;
         n->styles[j].value="\"flex-start\"";
     } else {
-        Expr x = n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
+        Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
+                 n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
@@ -376,6 +377,7 @@ static void attrs(Node *n) {
                 n->call=format("pending.%s=!%s;", value.code+6, value.code);
             } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
                 n->text=as(value,STRING);
+                n->bound_value=state->name;
                 n->event=INPUT;
                 n->call=format("copy_text(pending.%s,value);", value.code+6);
             } else fail("unsupported binding target");
@@ -801,7 +803,7 @@ static void attrs(Node *n) {
                 continue;
             }
             if (n->kind != EX_INPUT && !(n->tag && eq(n->tag,"select"))) fail("expected input or select");
-            n->text = as(atom(), STRING);
+            n->text = as(look_expression(&n->value_reads,false), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
             space();

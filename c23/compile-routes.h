@@ -205,7 +205,7 @@ static char *nav_operation(void) {
     char *arg = "\"\"";
     if (!eq(op, "back")) {
         need(",");
-        arg = as(expression(0), STRING);
+        arg = as(look_expression(&address_reads,true), STRING);
     }
     need(")");
     return format("%snav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", load, verb, arg);

@@ -27,7 +27,32 @@ static bool scroll_target(ScrollTarget target) {
     }
     return false;
 }
+// web/src/visit_writes.rs classifies individual autocomplete tokens.
+static bool credential_field(const Node *n) {
+    const char *type=style_value(n,"type"), *autocomplete=style_value(n,"autocomplete");
+    if (type && (style_literal(type,"password") || *type!='"')) return true;
+    if (!autocomplete) return false;
+    char text[CAP];
+    if (!decoded_bytes(autocomplete,text)) return true;
+    for (char *p=text;*p;++p) *p=(char)tolower((unsigned char)*p);
+    for (char *s=text;*s;) {
+        s+=strspn(s," \t\n\r\f");
+        char *end=s+strcspn(s," \t\n\r\f");
+        if (*end) *end++=0;
+        if (!strncmp(s,"cc-",3) || eq(s,"one-time-code") ||
+            eq(s,"new-password") || eq(s,"current-password")) return true;
+        s=end;
+    }
+    return false;
+}
 static void generate(void) {
+    if (web_target && address_reads) for (int i=0;i<count;++i) {
+        const Node *n=&nodes[i];
+        if (n->kind!=EX_INPUT || !credential_field(n)) continue;
+        if ((n->bound_value && reads_name(address_reads,n->bound_value)) ||
+            field_dependency(n->value_reads,address_reads,(unsigned)i+1))
+            fail("web.credential-in-address: keep password, code and payment fields out of URLs");
+    }
     for (int i=0;i<scroll_count;++i) if (!scroll_target(scroll_targets[i])) {
         line=scroll_targets[i].line;
         fail("keyed scrollIntoView requires a list with that id and virtualized=true%s",

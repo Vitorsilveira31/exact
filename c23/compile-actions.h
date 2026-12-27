@@ -184,7 +184,7 @@ static void body(int parent) {
             need("=");
             if (router && take("go")) {
                 need("("); need(router); need(",");
-                char *url=as(expression(0),STRING);
+                char *url=as(look_expression(&address_reads,true),STRING);
                 need(")");
                 int slot=local++;
                 emit(format("Navigation preview%d_nav=model.nav;NavStack preview%d[%d];"

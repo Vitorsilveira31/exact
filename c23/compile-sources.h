@@ -14,6 +14,7 @@ typedef struct {
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     const char *url_literal;
+    bool in_address[MAX_ARGS];
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound, payload;
     char *headers[8], *values[8], *normalized[8];
@@ -158,6 +159,24 @@ static Expr record_member(Expr obj) {
     fail("unknown member %s.%s", s->name, key);
 }
 #include "compile-variant.h"
+// string() emits an octal escape for each byte. Read that value rather
+// than looking for braces in source text, which may use Unicode escapes.
+static bool decoded_bytes(const char *code,char *out) {
+    if (!code || *code++!='"') return false;
+    int left=CAP-1;
+    while (*code=='\\') {
+        if (!left--) return false;
+        unsigned value=0;
+        ++code;
+        for (int i=0;i<3;++i) {
+            if (*code<'0' || *code>'7') return false;
+            value=8*value+(*code++-'0');
+        }
+        *out++=(char)value;
+    }
+    *out=0;
+    return eq(code,"\"");
+}
 static void source_decl(void) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -213,6 +232,10 @@ static void source_decl(void) {
     if (eq(p,"\"http://127.0.0.1:11434/api/chat\"")) local_chat=true;
     s->url_literal = p;
     s->url = string();
+    char url[CAP];
+    if (!decoded_bytes(s->url,url)) fail("expected a literal source address");
+    for (int k=0;k<s->count;++k)
+        s->in_address[k]=strstr(url,format("{%s}",s->params[k]))!=NULL;
     s->pointer = "\"\"";
     next();
     bool pointer=false, accept=false;
@@ -290,17 +313,23 @@ static char *request_fields(SourceDecl *s) {
     }
     return object_call(fields,s->count);
 }
+static Expr look_expression(int *out, bool full);
+static int address_reads;
+static Expr source_argument(SourceDecl *source,int index) {
+    if (web_target && source->in_address[index]) return look_expression(&address_reads,true);
+    return expression(0);
+}
 #include "compile-providers.h"
 // read(id) for id in ids: reserve one host slot per distinct, live key.
 // The family is prepared at its last slot, after any derives read by ids.
 static void member_resource(int i, SourceDecl *s, char *item) {
     ResourceDecl *r=&resources[i];
     need(item); need("in");
-    Expr ids=expression(0);
+    Expr ids=source_argument(s,0);
     Type keys=s->types[0];
     if ((keys==STRING && ids.type!=LIST) || (keys==NUMBER && ids.type!=NUMBERS) ||
         (keys==BOOL && ids.type!=BOOLS)) fail("incorrect item resource key type");
-    if (!s->url_literal || !strstr(s->url_literal,format("{%s}",s->params[0])))
+    if (!s->in_address[0])
         fail("an item resource URL must use its key");
     need("as"); need("shape");
     Type t=type();
@@ -367,7 +396,7 @@ static void resource_decl(void) {
     char *args = s->post ? request_fields(s) : "";
     for (int k = 0; !s->post && k < s->count; ++k) {
         if (k) need(",");
-        char *value = as(expression(0), s->types[k]);
+        char *value = as(source_argument(s,k), s->types[k]);
         if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
         if (s->types[k] == BOOL) value = format("(%s?\"true\":\"false\")", value);
         args = format("%s{\"%s\",%s},", args, s->params[k], value);

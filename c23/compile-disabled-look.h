@@ -6,7 +6,7 @@ typedef enum { BINDING_READ, CALL_READ, CLOCK_READ } ReadKind;
 typedef struct {
     const char *name;
     int through, next;
-    unsigned visited;
+    unsigned visited, field_visit;
     ReadKind kind;
 } LookRead;
 static LookRead *look_reads;
@@ -24,7 +24,7 @@ static void add_read(const char *name, int through, ReadKind kind) {
         if (!look_reads) fail("out of memory tracking binding reads");
     }
     int head = ++look_count;
-    look_reads[head] = (LookRead){name, through, *record_look, 0, kind};
+    look_reads[head] = (LookRead){name, through, *record_look, 0, 0, kind};
     *record_look = head;
 }
 static void read_look(const Binding *b) {
@@ -59,10 +59,25 @@ static bool reaches_name(int head, const char *name, unsigned pass) {
     }
     return false;
 }
-static bool shares_read(int direct, int other) {
+static bool reads_name(int head,const char *name) {
     static unsigned pass;
+    return reaches_name(head,name,++pass);
+}
+static bool shares_read(int direct, int other) {
     for (int j = direct; j; j = look_reads[j].next)
-        if (reaches_name(other, look_reads[j].name, ++pass)) return true;
+        if (reads_name(other, look_reads[j].name)) return true;
+    return false;
+}
+// A credential field and an address may read different derives of the
+// same state. Unlike button styles, follow aliases on both sides.
+static bool field_dependency(int field,int address,unsigned pass) {
+    for (int j=field; j; j=look_reads[j].next) {
+        LookRead *r=&look_reads[j];
+        if (r->field_visit==pass) return false;
+        r->field_visit=pass;
+        if ((r->kind==BINDING_READ && reads_name(address,r->name)) ||
+            field_dependency(r->through,address,pass)) return true;
+    }
     return false;
 }
 static bool paints_disabled(int paint, int disabled) {

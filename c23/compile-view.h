@@ -44,6 +44,8 @@ typedef struct {
     char *class_name,*class_arg,*delete_call;
     int class_choice;
     int disabled_reads, paint_reads, class_reads;
+    int value_reads;
+    const char *bound_value;
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
@@ -1223,7 +1225,7 @@ static void view(int parent, int level, char *visible) {
             n->tag=tag;
             space();
             if (web_target && (*p != '"' || !strncmp(p,"\"/",2) || !strncmp(p,"\"app:/",6))) {
-                n->text = as(atom(), STRING);
+                n->text = as(look_expression(&address_reads,false), STRING);
             } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}

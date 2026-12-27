@@ -204,7 +204,7 @@ static char *send_stmt(void) {
                     body=format("%s%s",body,field_init(s->params[k],s->types[k]));
                     continue;
                 }
-                char *arg=as(expression(0),s->types[k]);
+                char *arg=as(source_argument(s,k),s->types[k]);
                 if(s->types[k]==NUMBER) arg=format("decimal(%s,%s)",buffer(),arg);
                 if(s->json) body=format("%s{\"%s\",%s,%d},",body,s->params[k],arg,s->types[k]==NUMBER);
                 args=format("%s{\"%s\",%s},",args,s->params[k],arg);

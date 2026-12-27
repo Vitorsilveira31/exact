@@ -30,6 +30,34 @@ class Imports(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         return result.stdout
 
+    def test_password_address(self):
+        source = (c23.parent / "web/tests/routes/visit-resource.contract").read_text()
+        alias = source.replace("  derive argument", "  derive alias = draft\n  derive argument")
+        fixed = source.replace("read(argument)", 'read("fixed")')
+        for label, text in (
+            ("derived", source),
+            ("direct", source.replace("read(argument)", "read(draft)")),
+            ("bound", source.replace("value=draft input=edit", "bind=draft")),
+            ("order", source.replace('type="password" value=draft', 'value=draft type="password"')),
+            ("escaped", source.replace("{id}", r"\u007bid\u007d")),
+            ("aliases", alias.replace("value=draft", "value=alias")),
+            ("one-time code", source.replace('type="password"', 'autocomplete="one-time-code"')),
+            ("card", source.replace('type="password"', 'autocomplete="cc-number"')),
+            ("payment", source.replace('type="password"', 'autocomplete="section-a billing CC-CSC"')),
+            ("image", fixed.replace('      input type=', '      image argument alt="Cover"\n      input type=')),
+            ("route", fixed.replace('  view:', '  action next:\n    nav = push(nav, path("item", draft))\n  view:')),
+            ("toggle", source.replace('type="password"', 'type=(draft == "" ? "password" : "text")')),
+            ("link", fixed.replace('      input type=',
+                                   '      link href=argument:\n        text "Open"\n      input type=')),
+        ):
+            with self.subTest(label=label):
+                self.generate(text, "--web", refusal="web.credential-in-address")
+        self.generate(source.replace('type="password"', 'type="text"'), "--web")
+        self.generate(source.replace('type="password"', 'autocomplete="username webauthn"'), "--web")
+        self.generate(fixed, "--web")
+        self.generate(alias.replace('derive alias = draft', 'derive alias = "hello"')
+                      .replace("read(argument)", "read(alias)"), "--web")
+
     def test_examples(self):
         for app in ("shop", "caltrain", "form-check", "duo-lab"):
             with self.subTest(app=app), tempfile.TemporaryDirectory() as directory:
