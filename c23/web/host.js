@@ -22,6 +22,12 @@ function mount(ex) {
   const [column, row, text, button, input, toggle] = [0, 1, 2, 3, 4, 5];
   const items = [];
   ex.ex_init();
+  if (EXACT_FACES) EXACT_FACES.forEach((descriptors, j) => {
+    const ptr = ex.ex_face_data(j);
+    const data = memory.subarray(ptr, ptr + ex.ex_face_size(j));
+    document.fonts.add(new FontFace(read(ex.ex_face_name(j)), data, descriptors));
+  });
+  if (EXACT_VIEWPORT) viewport(ex, refresh);
 
   function write(value) {
     const bytes = encoder.encode(value);
@@ -236,8 +242,9 @@ function mount(ex) {
     if (ex.ex_relative(i)) el.style.position = 'relative';
     if (ex.ex_absolute(i)) {
       el.style.position = 'absolute';
-      el.style.inset = '0';
+      if (ex.ex_inset(i)) el.style.inset = '0';
     }
+    if (EXACT_GESTURES && ex.ex_event_mask(i)) gestures(ex, write, refresh, el, i);
     if (ex.ex_width(i)) el.style.width = ex.ex_width(i) + 'px';
     if (ex.ex_height(i)) {
       el.style.height = ex.ex_height(i) + 'px';
@@ -351,6 +358,40 @@ function mount(ex) {
   });
 }
 
+function viewport(ex, refresh) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const fine = matchMedia('(pointer: fine)');
+  const coarse = matchMedia('(pointer: coarse)');
+  const measure = () => ex.ex_viewport(innerWidth, innerHeight, +reduced.matches,
+    fine.matches ? 0 : coarse.matches ? 1 : 2);
+  const update = () => { if (measure()) refresh(); };
+  measure();
+  for (const media of [reduced, fine, coarse]) media.addEventListener('change', update);
+  window.addEventListener('resize', update);
+}
+
+function gestures(ex, write, refresh, el, i) {
+  const mask = ex.ex_event_mask(i);
+  if (mask & 16) el.addEventListener('keydown', event => {
+    const ptr = write(event.key);
+    if (ptr && ex.ex_key(i, ptr, +event.shiftKey)) {
+      if (/^(Arrow|Home$|End$| $)/.test(event.key)) event.preventDefault();
+      refresh();
+    }
+  });
+  for (const [name, bit] of [['down', 1], ['move', 2], ['up', 4], ['cancel', 8]]) {
+    if (!(mask & bit)) continue;
+    el.addEventListener('pointer' + name, e => {
+      if (!e.isPrimary || (bit === 1 && e.button !== 0)) return;
+      if (bit === 1) el.setPointerCapture(e.pointerId);
+      // Offset from this control's padding box, including events on its children.
+      const bounds = el.getBoundingClientRect();
+      if (ex.ex_pointer(i, bit, e.clientX - bounds.left - el.clientLeft,
+        e.clientY - bounds.top - el.clientTop)) refresh();
+    });
+  }
+}
+
 // Start after the browser has a frame to paint the initial CSS state.
 function timers(ex, refresh) {
   const pending = new Map();
@@ -441,6 +482,7 @@ function design(ex, read) {
     const { el, scope } = item;
     const root = document.documentElement.style;
     let boundary = !parent;
+    let continuous = false;
     for (let j = 0; j < ex.ex_style_count(i); ++j) {
       const key = read(ex.ex_style_key(i, j));
       const value = read(ex.ex_style_value(i, j));
@@ -452,6 +494,9 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (key === 'tabindex' || key.startsWith('aria-')) el.setAttribute(key, value);
+      else if (key === 'font-variation-settings') el.style.fontVariationSettings = value;
+      else if (key === 'corner-shape' && value === '-exact-continuous') continuous = true;
       else if (EXACT_WINDOWED && key === 'virtualized') el.dataset.virtualized = value;
       else if (EXACT_WINDOWED && key === 'estimated-item-height') el.dataset.estimateditemheight = value;
       else if (scope && key === 'href') {
@@ -473,6 +518,10 @@ function design(ex, read) {
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
         el.style.setProperty(key, css(value, scope, definitions));
       }
+    }
+    if (continuous) {
+      el.style.cornerShape = 'superellipse(1.6)';
+      el.style.borderRadius = 'calc(' + el.style.borderRadius + ' * 1.52)';
     }
     if (boundary) palette(parent ? el.style : root, i);
     // A child inherits the computed color. Reapply the token when its

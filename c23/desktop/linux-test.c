@@ -1089,6 +1089,10 @@ static void check_lab(void) {
     text("ts-result", "1 → 4");
 }
 
+#ifdef EX_TYPE_HOST
+#include "gtk-type-test.h"
+#endif
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -1117,6 +1121,10 @@ static gboolean drive(gpointer data) {
         check_svg_gallery();
     } else if (!strcmp(fixture, "motion-gallery")) {
         check_motion();
+#endif
+#ifdef EX_TYPE_HOST
+    } else if (!strcmp(fixture, "variable-type")) {
+        check_type();
 #endif
     } else if (!strcmp(fixture, "update-lab")) {
         check_lab();

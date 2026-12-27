@@ -1005,6 +1005,10 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
     return w;
 }
 
+#ifdef EX_TYPE_HOST
+#include "gtk-type.h"
+#endif
+
 int main(int argc, char **argv) {
 #ifdef EX_HTTP_HOST
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
@@ -1029,6 +1033,9 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+#ifdef EX_TYPE_HOST
+    if (ex_face_count() && ex_wants_viewport()) return run_poster(window, argc == 2 ? argv[1] : "");
+#endif
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     GtkWidget *root = scroll;
     for (int i = 0; i < ex_count(); ++i) {

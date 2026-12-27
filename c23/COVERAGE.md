@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **14 of 60 entry points**. A launch means compilation
+The current result is **15 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -66,14 +66,14 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/sparkline](../apps/sparkline/app.contract) | 40 market rows, chart geometry, Freeze, Run and Tick |
 | [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 19 · `resource a = screen(first, "a") as shape Feed else empty()` |
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Ten stages and shape presses. Native effects differ by renderer |
-| [apps/textflow](../apps/textflow/app.contract) | Line 18 · `resource viewport = exactViewport() as shape Viewport` |
+| [apps/textflow](../apps/textflow/app.contract) | Line 39 · `resource parts = sceneGeometry(scene, elapsed, proseWidth) as …` |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
 | [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
 | [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |
-| [apps/variable-type](../apps/variable-type/app.contract) | Line 13 · `font "Roboto Flex" = "assets/RobotoFlex.ttf"` |
-| [apps/video-player](../apps/video-player/app.contract) | Line 9 · `resource viewport = exactViewport() as shape Viewport` |
+| [apps/variable-type](../apps/variable-type/app.contract) | Embedded Roboto Flex, responsive layout, pad, poster hold and reduced motion |
+| [apps/video-player](../apps/video-player/app.contract) | Line 17 · `state note = ""` |
 | [apps/weather-now](../apps/weather-now/app.contract) | Search, selection, forecast and retry. Tests use local responses |
 | [apps/weatherlight](../apps/weatherlight/app.contract) | Line 8 · `use … from "@exact/geolocation"` |
 | [apps/windows-desk](../apps/windows-desk/app.contract) | Edits text and switches documents. Save only clears the dirty flag. No file dialogs, font changes or window pinning |

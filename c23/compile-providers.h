@@ -4,6 +4,7 @@ static bool geo_import, geo_used, listen_used, focus_used;
 static char *provider_reads[MAX_REQUESTS];
 static int provider_count;
 static Type geo_type;
+static bool viewport_used;
 static void module_import(void) {
     bool status = false, shape = false;
     // Only the implemented projection is exposed. A request for other
@@ -57,7 +58,20 @@ static void provider_decl(char *binding, char *id) {
     int i = provider_count++;
     Type result;
     need("(");
-    if (geo_import && eq(id, "geolocationStatus")) {
+    if (eq(id,"exactViewport")) {
+        result=provider_result();
+        Shape *s=&shapes[result-RECORD];
+        for (int j=0;j<s->count;++j) {
+            char *key=s->fields[j];
+            Type t=s->types[j];
+            if ((eq(key,"width") || eq(key,"height")) && t==NUMBER) continue;
+            if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
+            if (eq(key,"pointer") && t==STRING) continue;
+            fail("unsupported viewport property '%s'",key);
+        }
+        viewport_used=true;
+        provider_reads[i]="viewport_record(&model.viewport)";
+    } else if (geo_import && eq(id, "geolocationStatus")) {
         result = provider_result();
         if (result != geo_type) fail("expected GeolocationStatus");
         geo_used = true;
@@ -121,6 +135,7 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (geo_used) puts("#define EX_GEO 1");
     if (listen_used) puts("#define EX_LISTEN 1");
     if (focus_used) puts("#define EX_FOCUS 1");

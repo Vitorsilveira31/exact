@@ -117,10 +117,6 @@ static Filter read_filter(int i) {
     return f;
 }
 
-static double mix(double a, double b, double t) {
-    return (1 - t) * a + t * b;
-}
-
 static GdkRGBA mix_color(GdkRGBA a, GdkRGBA b, double t) {
     // Premultiply before interpolating from a transparent shadow.
     double alpha = mix(a.alpha, b.alpha, t);
@@ -169,20 +165,6 @@ static void blur_mask(cairo_surface_t *mask, double sigma) {
     }
     g_free(tmp);
     cairo_surface_mark_dirty(mask);
-}
-
-static void rounded(cairo_t *cr, double width, double height, double radius) {
-    double r = MIN(radius, MIN(width, height) / 2);
-    if (r <= 0) {
-        cairo_rectangle(cr, 0, 0, width, height);
-        return;
-    }
-    cairo_new_sub_path(cr);
-    cairo_arc(cr, width - r, r, r, -G_PI_2, 0);
-    cairo_arc(cr, width - r, height - r, r, 0, G_PI_2);
-    cairo_arc(cr, r, height - r, r, G_PI_2, G_PI);
-    cairo_arc(cr, r, r, r, G_PI, 3 * G_PI_2);
-    cairo_close_path(cr);
 }
 
 static void painted_path(cairo_t *cr, int i, double width, double height) {
@@ -238,11 +220,6 @@ typedef struct {
 
 static bool motion_node(int i) {
     return !strcmp(ex_tag(i), "image") || !strcmp(ex_tag(i), "box");
-}
-
-static gint64 frame_time(GtkWidget *w) {
-    GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
-    return clock ? gdk_frame_clock_get_frame_time(clock) : g_get_monotonic_time();
 }
 
 #ifdef EX_GTK_TEST

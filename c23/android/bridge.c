@@ -30,13 +30,47 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_frameCount(JNIEnv *, jclass) {
     return ex_frame_count();
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_asset(JNIEnv *env, jclass, jint i) {
-    int length = ex_asset_size(i);
-    const unsigned char *data = ex_asset_data(i);
+static jbyteArray copy_data(JNIEnv *env, int length, const unsigned char *data) {
     if (length <= 0 || !data) return NULL;
     jbyteArray bytes = (*env)->NewByteArray(env, length);
     if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte *)data);
     return bytes;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_asset(JNIEnv *env, jclass, jint i) {
+    return copy_data(env, ex_asset_size(i), ex_asset_data(i));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_faceCount(JNIEnv *, jclass) {
+    return ex_face_count();
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_faceData(JNIEnv *env, jclass, jint i) {
+    return copy_data(env, ex_face_size(i), ex_face_data(i));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_wantsViewport(JNIEnv *, jclass) {
+    return ex_wants_viewport();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_viewport(JNIEnv *, jclass, jint width, jint height,
+                                                         jint reduced, jint pointer) {
+    return ex_viewport(width, height, reduced, pointer);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_pointer(JNIEnv *, jclass, jint i, jint kind,
+                                                        jdouble x, jdouble y) {
+    return ex_pointer(i, kind, x, y);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_key(JNIEnv *env, jclass, jint i, jstring key, jint shift) {
+    if (!key) return 0;
+    // Logical names such as ArrowRight are ASCII.
+    const char *name = (*env)->GetStringUTFChars(env, key, NULL);
+    if (!name) return 0;
+    int result = ex_key(i, name, shift);
+    (*env)->ReleaseStringUTFChars(env, key, name);
+    return result;
 }
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_timerCount(JNIEnv *, jclass) {
@@ -122,6 +156,8 @@ INT_METHOD(disabled)
 INT_METHOD(checked)
 INT_METHOD(selected)
 INT_METHOD(absolute)
+INT_METHOD(inset)
+INT_AS(eventMask, event_mask)
 INT_METHOD(radio)
 INT_METHOD(pressed)
 INT_METHOD(press)
@@ -162,6 +198,10 @@ STRING_METHOD(icon)
 STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_faceName(JNIEnv *env, jclass, jint j) {
+    return utf8(env, ex_face_name(j));
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_frameName(JNIEnv *env, jclass, jint j) {
     return utf8(env, ex_frame_name(j));

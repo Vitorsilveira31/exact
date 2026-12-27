@@ -32,6 +32,15 @@ final class Native {
     static native int timerFire(int index);
     static native int svg(int node);
     static native int pressable(int node);
+    static native int inset(int node);
+    static native int eventMask(int node);
+    static native int pointer(int node, int kind, double x, double y);
+    static native int key(int node, String key, int shift);
+    static native int wantsViewport();
+    static native int viewport(int width, int height, int reduced, int pointer);
+    static native int faceCount();
+    static native byte[] faceName(int index);
+    static native byte[] faceData(int index);
     static native int canBack();
     static native int back();
     static native int dialog();

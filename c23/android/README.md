@@ -99,6 +99,14 @@ and Rust source values. The APK performs both calculations in C and
 contains neither runtime. Rebuild after changing those files. The APK
 does not watch the project or hot reload the app.
 
+`APP=../apps/variable-type/app.contract` uses the bundled Roboto Flex
+subset. Drag on the pad or focus it and press the arrow keys. Shift
+steps farther and Home recenters. Hold the poster to change weight and
+slant. Android measures each line after setting its font axes, then
+slides it by half that width. Turning off animations in Android before
+launch suppresses the poster motion. Android clips rounded corners with
+a round rectangle.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

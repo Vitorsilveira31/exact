@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -49,12 +49,13 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
-	if grep -q '^#define EX_ASSETS ' build/app.h; then \
+	if grep -q '^#define EX_IMAGES ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
+	if grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
 
 windows: build/exact-windows.exe
@@ -110,6 +111,9 @@ test: build/contract
 	build/contract ../apps/update-lab/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/lab.c -o build/tests/lab && \
 	build/tests/lab || errors=1; \
+	build/contract ../apps/variable-type/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/type.c -o build/tests/type && \
+	build/tests/type || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

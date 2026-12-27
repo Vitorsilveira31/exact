@@ -38,6 +38,7 @@ static Animation animation(const char *rule) {
     char duration[32], delay[32];
     int n = sscanf(copy, "%63s %31s %95s %31s", a.name, duration, a.easing, delay);
     if (n >= 2) a.duration = milliseconds(duration);
+    if (n >= 3 && g_str_has_suffix(a.easing, ",")) a.easing[strlen(a.easing)-1] = 0;
     if (n == 4) a.delay = milliseconds(delay);
     a.infinite = strstr(copy, " infinite") != NULL;
     a.alternate = strstr(copy, " alternate") != NULL;
@@ -292,3 +293,33 @@ static GtkWidget *svg_widget(int i) {
     g_signal_connect_after(w, "draw", G_CALLBACK(draw_svg), svg);
     return w;
 }
+
+#if defined(EX_MOTION_HOST) || defined(EX_TYPE_HOST)
+static double mix(double a, double b, double t) {
+    return (1 - t) * a + t * b;
+}
+
+static void rounded(cairo_t *cr, double width, double height, double radius) {
+    double r = MIN(radius, MIN(width, height) / 2);
+    if (r <= 0) {
+        cairo_rectangle(cr, 0, 0, width, height);
+        return;
+    }
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, width - r, r, r, -G_PI_2, 0);
+    cairo_arc(cr, width - r, height - r, r, 0, G_PI_2);
+    cairo_arc(cr, r, height - r, r, G_PI_2, G_PI);
+    cairo_arc(cr, r, r, r, G_PI, 3 * G_PI_2);
+    cairo_close_path(cr);
+}
+
+static gint64 frame_time(GtkWidget *w) {
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
+    return clock ? gdk_frame_clock_get_frame_time(clock) : g_get_monotonic_time();
+}
+
+static char *decimal(double n) {
+    char buf[G_ASCII_DTOSTR_BUF_SIZE];
+    return g_strdup(g_ascii_dtostr(buf, sizeof buf, n));
+}
+#endif

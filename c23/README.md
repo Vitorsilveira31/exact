@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **14 of 60 application entry
+C for the selected screen and its actions. **15 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,10 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Variable Type](../apps/variable-type/app.contract) uses the original
+  Roboto Flex subset. The C runtime projects viewport changes, pointer
+  capture coordinates and keyboard steps onto the pad and the poster.
+  Font rasterization and the available axes depend on the host.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -114,7 +118,7 @@ a fallback.
   derived values, actions with parameters, local bindings, conditionals,
   templates and a subset of string operations. Numbers support fractions in the signed 32-bit
   range and formatting up to nine decimal places. Arithmetic supports
-  addition, subtraction, multiplication, remainder, rounding, min and max.
+  addition, subtraction, multiplication, division, remainder, rounding, min and max.
 * HTTPS GET sources with fixed hosts, encoded parameters, record
   projections, optional values, bounded lists and explicit refresh.
   Responses are limited to 65,535 bytes per request. A result from a
@@ -164,6 +168,8 @@ checks the embedded files against the originals, one-shot timer behavior,
 class overrides and the 36 animated bars on the second page. SVG tests
 check the stage controls, style attributes and per-component state.
 Update Lab checks both probes, pause, note input, stepping and reset.
+Variable Type checks the font, pointer cancellation, keyboard steps,
+poster press, resize and reduced motion.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
@@ -186,11 +192,14 @@ The first run stages a copy of each Contract beside a minimal manifest
 and calls the original `host/web-js/build.mjs --render none --production`.
 Set `EXACT_REFERENCE_ROOT` to use a separate checkout for that step.
 The second run reads the existing references. Specify the desired sample
-names. Two cases need special handling. Module Fixture has no standalone
+names. Some cases need special handling. Module Fixture has no standalone
 Rust data binding on Web, so only its C interaction test runs. For Sparkline,
 provide a prebuilt reference under `$EXACT_REFERENCE/sparkline` with the
 original coin data for versions 0 and 1. The comparison here used values
 from the original `coin` function via a temporary data provider.
+Update Lab uses the original TypeScript and precomputed outputs from its
+Rust probe for the reference. Variable Type has interaction tests only.
+The original motion build requires a specific nightly Rust toolchain.
 Forma Host uses the original development build because its Apple swatch
 has no Web implementation. Each test runs the same interactions
 and compares PNG bytes from Chromium. This comparison isolates the

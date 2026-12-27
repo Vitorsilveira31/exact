@@ -8,7 +8,8 @@ typedef struct {
 static AssetDecl assets[MAX_ASSETS];
 static unsigned char media[MAX_MEDIA];
 static int asset_count, media_size;
-static int asset_decl(void) {
+static bool has_images;
+static int asset_decl(bool font) {
     space();
     char *q = p;
     need("\"assets/");
@@ -32,13 +33,35 @@ static int asset_decl(void) {
     bool gif = size >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6));
     bool webp = size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
     bool png = size >= 8 && !memcmp(data,"\211PNG\r\n\032\n",8);
-    if (!gif && !webp && !png) fail("expected a GIF, WebP or PNG image");
+    bool sfnt = size >= 12 && (!memcmp(data,"\000\001\000\000",4) || !memcmp(data,"OTTO",4));
+    if (font ? !sfnt : (!gif && !webp && !png)) fail("unexpected asset format");
+    if (gif || webp || png) has_images = true;
     assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
     media_size += (int)size;
     return asset_count;
 }
+static int face_count;
+static struct { char *family; int index; } font_faces[MAX_ASSETS];
+static void font_decl(void) {
+    if (face_count==MAX_ASSETS) fail("too many font faces");
+    font_faces[face_count].family=string();
+    need("=");
+    font_faces[face_count++].index=asset_decl(true);
+    string();
+    next();
+}
+static void emit_faces(void) {
+    if (!face_count) return;
+    printf("#define EX_FACES %d\nstatic const Face faces[EX_FACES]={\n",face_count);
+    for(int j=0;j<face_count;++j) {
+        int i=font_faces[j].index;
+        printf("{%s,image%d,sizeof image%d},\n",font_faces[j].family,i,i);
+    }
+    puts("};");
+}
 static void emit_assets(void) {
     if (!asset_count) return;
+    if (has_images) puts("#define EX_IMAGES 1");
     printf("#define EX_ASSETS %d\n", asset_count);
     for (int i = 0; i < asset_count; ++i) {
         const AssetDecl *a = &assets[i];

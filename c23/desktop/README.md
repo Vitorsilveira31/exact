@@ -98,6 +98,17 @@ and Run Rust. The original labels and values remain in the UI. C handlers
 perform both calculations. To pick up source changes, rebuild and restart
 the app. This build has no live source replacement.
 
+Variable Type (`APP=../apps/variable-type/app.contract`) uses Fontconfig
+(`libfontconfig-dev` on Debian) and Pango. The embedded Roboto Flex subset
+is registered for the running app from a private temporary file, which
+is removed on exit. Drag the pad to change the font axes, use the arrows
+with or without Shift, or press Home. Hold the poster to change its
+weight and slant. Resize the window to change the number of rows.
+Turning off GTK animations disables the arrival and continuous slide.
+The GTK host uses circular arcs for rounded corners. It exposes the
+poster and pad as an image and slider. The rows and handle are painted
+inside those widgets.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -228,6 +239,24 @@ events to the interactive elements on page 6.
       $(pkg-config --cflags --libs gtk+-3.0 libwebpdemux) -lm -o "build/gtk/$name"
     G_DEBUG=fatal-warnings xvfb-run -a "build/gtk/$name" "$name"
   done
+)
+```
+
+The Variable Type test checks the selected font, bitmap changes,
+accessibility description, pointer drag and cancellation, holding,
+keyboard controls, viewport changes and reduced motion.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/variable-type/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_TYPE_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 fontconfig) -lm -o build/gtk/type
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/type variable-type
 )
 ```
 

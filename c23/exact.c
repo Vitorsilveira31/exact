@@ -22,7 +22,7 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
-    int style_count, layer, asset_size, svg, pressable;
+    int style_count, layer, asset_size, svg, pressable, mask, inset;
     const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
 } Node;
@@ -225,6 +225,8 @@ static int offset(int v, int n) {
 #include "sources.h"
 #include "providers.h"
 #include "results.h"
+#include "layout.h"
+typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
@@ -364,6 +366,7 @@ static int commit(void) {
 }
 #include "presentation.h"
 #include "provider-events.h"
+#include "device.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
 #ifdef EX_TIMERS

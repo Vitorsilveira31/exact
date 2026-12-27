@@ -13,7 +13,9 @@ typedef struct {
     char *class_name;
     struct { char *key, *value; } styles[64];
     int style_count;
-    bool is_heading, message, svg, svg_child;
+    bool is_heading, message, svg, svg_child, offsets;
+    int mask;
+    char *gesture, *dimensions[4];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -45,18 +47,23 @@ static void insets(Node *n) {
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
+#include "compile-device.h"
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "color-scheme", "-exact-mode", "background-color", "background-image", "border-style",
+        "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
-        "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path", NULL
+        "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
+        "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
+        "font-variation-settings", "tabindex", "border", "translate", "scale", NULL
     };
-    bool length_value = eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
+    bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
+    if (edge) n->offsets=true;
+    bool length_value = edge || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || eq(key,"margin-left");
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
@@ -71,7 +78,14 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (length_value) n->styles[j].value = format("\"%dpx\"",length());
+    if (length_value) {
+        Expr x=atom();
+        if (x.type==STRING) n->styles[j].value=x.code;
+        else if (x.type==NUMBER) {
+            if (digit(*x.code)) n->styles[j].value=format("\"%spx\"",x.code);
+            else n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),x.code),"\"px\"");
+        } else fail("expected a length");
+    }
     else if (eq(key,"align-items") && take("\"flex-start\"")) {
         n->start=1;
         n->styles[j].value="\"flex-start\"";
@@ -86,12 +100,22 @@ static bool style_attr(Node *n, char *key) {
     }
     return true;
 }
+static void dimension(Node *n,int k,int *target) {
+    space();
+    if (*p=='"' || digit(*p)) { *target=length(); return; }
+    static char *keys[]={"width","height","font-size","padding"};
+    if(n->style_count==64) fail("too many dimensions");
+    int j=n->style_count++;
+    n->styles[j].key=keys[k];
+    n->dimensions[k]=as(atom(),NUMBER);
+    n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),n->dimensions[k]),"\"px\"");
+}
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
                                  "placeholder", "disabled",    "checked", "value",       "type",
                                  "role",        "aria-level",  "press",   "input",       "change",
-                                 "switch",      "align-items", "width",   "buttonStyle", "box-sizing",
+                                 "switch",      "align-items", "width",   "buttonStyle",
                                  "padding-top", "name", "aria-checked", "aria-pressed",
                                  "height", "min-height", "min-width", "margin-top", "id",
                                  "font-size", "appearance", "navigationKey", "navigationBack",
@@ -101,7 +125,7 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
-        if (style_attr(n, k)) continue;
+        if (pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
@@ -159,7 +183,7 @@ static void attrs(Node *n) {
         else if (eq(k, "flex-direction"))
             need(n->kind == EX_ROW ? "\"row\"" : "\"column\"");
         else if (eq(k, "font-size"))
-            n->font_size = length();
+            dimension(n,2,&n->font_size);
         else if (eq(k, "margin-top"))
             n->margin_top = length();
         else if (eq(k, "min-width") || eq(k, "min-height")) {
@@ -169,7 +193,7 @@ static void attrs(Node *n) {
             if (take("\"100%\""))
                 n->full_height = 1;
             else
-                n->height = length();
+                dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
             if (n->kind==EX_INPUT) {
                 if (n->style_count==64) fail("too many style keys");
@@ -185,11 +209,9 @@ static void attrs(Node *n) {
             if (take("\"100%\""))
                 n->full_width = 1;
             else
-                n->width = length();
+                dimension(n,0,&n->width);
         } else if (eq(k, "padding-top"))
             n->top = length() + 1;
-        else if (eq(k, "box-sizing"))
-            need("\"border-box\"");
         else if (eq(k, "buttonStyle")) {
             if (take("\"filled\""))
                 n->button_style = "\"filled\"";
@@ -203,8 +225,11 @@ static void attrs(Node *n) {
             }
         } else if (eq(k, "gap"))
             n->gap = length();
-        else if (eq(k, "padding"))
-            insets(n);
+        else if (eq(k, "padding")) {
+            space();
+            if (*p=='"') insets(n);
+            else dimension(n,3,&n->padding);
+        }
         else if (eq(k, "flex"))
             n->flex = length();
         else if (eq(k, "aria-label"))
@@ -240,7 +265,9 @@ static void attrs(Node *n) {
             } else
                 need("\"text\"");
         } else if (eq(k, "role")) {
-            if (n->kind == EX_ROW && take("\"tablist\""))
+            if (take("\"img\"")) n->role="\"img\"";
+            else if (take("\"slider\"")) n->role="\"slider\"";
+            else if (n->kind == EX_ROW && take("\"tablist\""))
                 n->role = "\"tablist\"";
             else if (n->kind == EX_COLUMN && take("\"tabpanel\"")) {
                 n->role = "\"tabpanel\"";
@@ -322,7 +349,8 @@ static void apply_class(Node *n) {
 static void check_attrs(Node *n) {
     apply_class(n);
     bool heading = n->is_heading, toggle = n->toggle;
-    if (n->absolute != n->inset) fail("absolute position requires inset=0");
+    if ((n->inset && !n->absolute) || (n->absolute && !n->inset && !n->offsets))
+        fail("absolute position requires inset or offsets");
     if (n->heading && !heading) fail("aria-level requires a heading");
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
     if (heading && !n->heading) n->heading = 1;
@@ -559,6 +587,24 @@ static void view(int parent, int level, char *visible) {
             char *list = sequence.code;
             need("key");
             need("=");
+            if (sequence.type==RANGE) {
+                need(item);
+                if(index) fail("expected one range iterator");
+                int child=block(level), before=bound;
+                Position first=position();
+                int limit=EX_ROWS;
+                if (digit(*list) && strspn(list,"0123456789")==strlen(list)) {
+                    limit=atoi(list);
+                    if(limit<1 || limit>EX_ROWS) fail("range must fit the view capacity");
+                }
+                for(int r=0;r<limit;++r) {
+                    restore(first);
+                    bind(item,(Expr){NUMBER,format("%d",r)},false);
+                    view(parent,child,format("(%s&&%d<range_size(%s))",visible,r,list));
+                    bound=before;
+                }
+                continue;
+            }
             if (sequence.type & ARRAY) {
                 need(item);
                 need(".");
@@ -703,7 +749,7 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag,"image")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
-            n->asset=asset_decl();
+            n->asset=asset_decl(false);
             n->text=string();
         } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") ||

@@ -132,6 +132,8 @@ final class Forma {
             }
         }
         if (value.isEmpty()) return Color.TRANSPARENT;
+        if (value.startsWith("#") && value.length() == 9)
+            value = "#" + value.substring(7) + value.substring(1, 7);
         try {
             return Color.parseColor(value);
         } catch (IllegalArgumentException ignored) {
@@ -158,7 +160,7 @@ final class Forma {
         String name = decode(Native.color(node));
         if (name.isEmpty() && parent >= 0) name = foreground[parent];
         foreground[node] = name;
-        if (name != null && !name.isEmpty() && (Native.kind(node) == Native.TEXT ||
+        if (view instanceof TextView && name != null && !name.isEmpty() && (Native.kind(node) == Native.TEXT ||
                 view instanceof Material.Field && ((Material.Field) view).plain))
             ((TextView) view).setTextColor(color(node, name));
 
@@ -217,9 +219,18 @@ final class Forma {
     private void background(int node, View view) {
         String fill = prop(node, "background-color"), image = prop(node, "background-image");
         String line = prop(node, "border-color");
-        if (fill.isEmpty() && image.isEmpty() && line.isEmpty()) return;
+        String border = prop(node, "border");
+        if (fill.isEmpty() && image.isEmpty() && line.isEmpty() && border.isEmpty()) return;
         Surface surface = view.getBackground() instanceof Surface ? (Surface) view.getBackground() : new Surface();
         surface.setCornerRadius(px(prop(node, "border-radius")));
+        if (!border.isEmpty()) {
+            String[] parts = border.split("\\s+", 3);
+            if (parts.length == 3 && parts[1].equals("solid")) {
+                int width = Math.round(px(parts[0]));
+                surface.setStroke(width, color(node, parts[2]));
+                view.setPadding(width, width, width, width);
+            }
+        }
         if (!line.isEmpty()) {
             float bottom = px(prop(node, "border-bottom-width"));
             if (bottom > 0) {

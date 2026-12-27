@@ -47,6 +47,7 @@ public final class Main extends Activity {
     private Material material;
     private Forma forma;
     private Motion motion;
+    private VariableType type;
     private Orientation orientation;
     private LocationProvider location;
     private boolean refreshing;
@@ -70,6 +71,7 @@ public final class Main extends Activity {
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
         ScrollView page = new ScrollView(this);
         material = new Material(this, dark);
+        type = new VariableType(page, this::refresh);
         forma = new Forma(this, material, dark);
         orientation = new Orientation(this, material, this::up);
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
@@ -105,6 +107,7 @@ public final class Main extends Activity {
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             View view = scene.create(this, i, this::refresh);
+            if (view == null) view = type.row(i, forma);
             if (view == null) view = create(i);
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
@@ -116,6 +119,7 @@ public final class Main extends Activity {
                 }
             }
             views[i] = view;
+            type.attach(i, view, forma);
             if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
                 ((TextView) view).setFontFeatureSettings("'tnum'");
@@ -147,7 +151,7 @@ public final class Main extends Activity {
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
-                if (view instanceof Charts.Rows && grow > 0 && !row) height = 0;
+                if ((view instanceof Charts.Rows || stacked[i]) && grow > 0 && !row) height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -450,7 +454,8 @@ public final class Main extends Activity {
             else if (view instanceof Motion.Image || "box".equals(decode(Native.tag(i)))
                     && !forma.prop(i, "transition").startsWith("filter "))
                 SvgEffects.style(view, forma.prop(i, "filter"));
-            motion.update(i, view, forma);
+            if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
+            type.update(i, view, forma);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);

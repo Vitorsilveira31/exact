@@ -24,6 +24,7 @@ const samples = [
   ['motion-gallery', 'apps/motion-gallery/app.contract'],
   ['svg-gallery', 'apps/svg-gallery/app.contract'],
   ['update-lab', 'apps/update-lab/app.contract'],
+  ['variable-type', 'apps/variable-type/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -123,6 +124,7 @@ async function exercise(dir, sample, width, scheme, variant) {
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
+  if (sample === 'variable-type') await page.emulateMedia({ reducedMotion: 'reduce' });
   if (sample === 'orientation-fixture') {
     await page.addInitScript(screenAPIs);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -530,6 +532,54 @@ async function exercise(dir, sample, width, scheme, variant) {
       await expectResult('rust-result', '1 → 2');
       assert.equal(await id('note').inputValue(), 'Keep this note through a reload');
       await panel.evaluate(el => { el.scrollTop = 0; });
+    } else if (sample === 'variable-type') {
+      const pad = id('pad');
+      const row = id('row-0');
+      const style = prop => row.evaluate((el, prop) => getComputedStyle(el).getPropertyValue(prop), prop);
+      const settled = () => page.evaluate(() => Promise.all(document.getAnimations()
+        .filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
+      await page.evaluate(() => document.fonts.ready);
+      assert(await page.evaluate(() => [...document.fonts].some(face =>
+        face.status === 'loaded' && face.weight === '100 1000' && face.stretch === '25% 151%')));
+      assert.equal(await pad.getAttribute('aria-valuetext'), 'Width 100%, weight 918');
+      assert.equal(await style('font-weight'), '918');
+      assert.equal(await style('animation-name'), 'none');
+      assert((await row.textContent()).startsWith('CT EXACT'));
+      await capture();
+      const box = await pad.boundingBox();
+      assert.equal(box.width, 164);
+      assert.equal(box.height, 140);
+      await page.mouse.move(box.x + 20, box.y + 20);
+      await page.mouse.down();
+      assert.equal(await pad.getAttribute('aria-valuetext'), 'Width 50%, weight 1000');
+      assert.equal(await style('font-stretch'), '50%');
+      await page.mouse.move(box.x + 168, box.y + 145);
+      await page.mouse.up();
+      assert.equal(await pad.getAttribute('aria-valuetext'), 'Width 150%, weight 100');
+      await pad.press('Home');
+      await pad.press('Shift+ArrowLeft');
+      assert.equal(await pad.getAttribute('aria-valuetext'), 'Width 90%, weight 944');
+      await page.mouse.move(50, 60);
+      await page.mouse.down();
+      await settled();
+      assert.equal(await style('font-weight'), '1000');
+      assert.equal(await style('font-variation-settings'), '"slnt" -10');
+      await capture();
+      await page.mouse.up();
+      await settled();
+      assert.equal(await style('font-weight'), '944');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await id('row-12').waitFor();
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await id('row-12').waitFor({ state: 'hidden' });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.waitForFunction(() =>
+        getComputedStyle(document.querySelector('[data-testid="row-0"]')).animationName.includes('slide'));
+      assert.match(await id('row-1').evaluate(el => getComputedStyle(el).animationDirection), /reverse/);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 720 });
+      await page.waitForFunction(() =>
+        getComputedStyle(document.querySelector('[data-testid="row-0"]')).animationName === 'none');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -628,7 +678,8 @@ try {
     if (process.argv.length > 2 && !process.argv.slice(2).includes(sample)) continue;
     try {
       // Module Fixture's original data binding only ships on native hosts.
-      const comparable = sample !== 'module-fixture';
+      // Variable Type needs the original motion.wasm build for comparison.
+      const comparable = sample !== 'module-fixture' && sample !== 'variable-type';
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
       const external = sample === 'sparkline' || sample === 'update-lab';

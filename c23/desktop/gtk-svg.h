@@ -51,11 +51,6 @@ static void attribute(GString *s, const char *key, const char *value) {
     g_free(escaped);
 }
 
-static char *decimal(double n) {
-    char buf[G_ASCII_DTOSTR_BUF_SIZE];
-    return g_strdup(g_ascii_dtostr(buf, sizeof buf, n));
-}
-
 // The gallery pauses its animations at a negative delay. Resolve their
 // authored properties once, before handing the tree to the SVG loader.
 static bool paused_color(int i, const char *key, GdkRGBA *out) {

@@ -12,6 +12,7 @@ import android.location.LocationManager;
 import android.location.LocationRequest;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -78,7 +79,7 @@ public final class Widgets {
     }
 
     private void exercise(String contract, boolean night) throws Exception {
-        if (contract.equals("motion-gallery") || contract.equals("update-lab")) {
+        if (contract.equals("motion-gallery") || contract.equals("update-lab") || contract.equals("variable-type")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -91,6 +92,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "variable-type":
+                    variableType(root);
+                    break;
                 case "update-lab":
                     updateLab(activity, root);
                     break;
@@ -198,6 +202,79 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static void resize(View view, int width, int height) {
+        int w = dp(view, width), h = dp(view, height);
+        for (int pass = 0; pass < 2; pass++) {
+            view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+            view.layout(0, 0, w, h);
+        }
+    }
+
+    private static void touch(View view, int action, int x, int y) {
+        long time = SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(time, time, action, dp(view, x), dp(view, y), 0);
+        assertTrue(view.dispatchTouchEvent(e));
+        e.recycle();
+    }
+
+    private static void variableType(View root) {
+        View page = (View) root.getParent();
+        resize(page, 390, 844);
+        assertEquals(1, Native.faceCount());
+        assertEquals("Roboto Flex", Native.decode(Native.faceName(0)));
+        assertTrue(Native.faceData(0).length > 32000);
+        View pad = root.findViewWithTag("pad"), handle = root.findViewWithTag("handle");
+        View poster = root.findViewWithTag("poster");
+        assertEquals(dp(root, 10), root.getPaddingLeft());
+        assertEquals(0xff2002f5, ground(poster));
+        assertEquals(dp(root, 164), pad.getWidth());
+        assertEquals(dp(root, 140), pad.getHeight());
+        assertEquals(dp(root, 46), handle.getWidth());
+        assertEquals(dp(root, 16), poster.getWidth() - pad.getRight());
+        assertEquals(dp(root, 16), poster.getHeight() - pad.getBottom());
+        assertEquals(dp(root, 58), handle.getTranslationX(), 1f);
+        assertEquals(0x18cecbdf, ground(handle));
+        assertEquals("Width 100%, weight 918", pad.getStateDescription());
+        VariableType.Row row = root.findViewWithTag("row-0");
+        assertNotNull(root.findViewWithTag("row-12"));
+        assertNotSame(android.graphics.Typeface.DEFAULT, row.paint.getTypeface());
+        Bitmap frame = render(row);
+        boolean ink = false;
+        for (int y = 0; y < frame.getHeight() && !ink; y++) for (int x = 0; x < frame.getWidth(); x++)
+            if (frame.getPixel(x, y) == 0xfff2f1f3) { ink = true; break; }
+        assertTrue(ink);
+        float start = row.slide;
+        frames(22);
+        render(row);
+        assertTrue("Rows slide left", row.slide < start);
+        touch(pad, MotionEvent.ACTION_DOWN, 23, 23);
+        assertEquals("Width 50%, weight 1000", pad.getStateDescription());
+        assertEquals(0, handle.getTranslationX(), .1f);
+        render(row);
+        assertTrue(row.paint.getFontVariationSettings().contains("'wdth' 50"));
+        touch(pad, MotionEvent.ACTION_MOVE, 160, 150);
+        assertEquals("Width 150%, weight 100", pad.getStateDescription());
+        assertEquals(dp(root, 116), handle.getTranslationX(), .1f);
+        assertEquals(dp(root, 92), handle.getTranslationY(), .1f);
+        touch(pad, MotionEvent.ACTION_CANCEL, 160, 150);
+        assertTrue(pad.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MOVE_HOME)));
+        assertTrue(pad.dispatchKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0,
+                KeyEvent.META_SHIFT_ON)));
+        assertEquals("Width 90%, weight 944", pad.getStateDescription());
+        View posterText = (View) row.getParent();
+        touch(posterText, MotionEvent.ACTION_DOWN, 13, 5);
+        assertEquals("Width 90%, weight 1000", pad.getStateDescription());
+        frames(24);
+        render(row);
+        assertTrue(row.paint.getFontVariationSettings().contains("'slnt' -10"));
+        touch(posterText, MotionEvent.ACTION_UP, 13, 5);
+        assertEquals("Width 90%, weight 944", pad.getStateDescription());
+        resize(page, 1024, 768);
+        assertEquals(dp(root, 24), root.getPaddingLeft());
+        assertNull(root.findViewWithTag("row-12"));
     }
 
     private static String label(View root, String tag) {

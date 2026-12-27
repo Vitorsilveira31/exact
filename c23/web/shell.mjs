@@ -14,6 +14,28 @@ ex.ex_init();
 const nodes = Array.from({ length: ex.ex_count() }, (_, i) => i);
 const kinds = new Set(nodes.map(i => ex.ex_kind(i)));
 const memory = new Uint8Array(ex.memory.buffer);
+// Match the CSS face descriptors to the embedded OpenType axes. Without
+// these ranges Chromium treats a variable face as a single regular weight.
+function descriptors(index) {
+  const view = new DataView(memory.buffer, ex.ex_face_data(index), ex.ex_face_size(index));
+  const result = { display: 'optional' };
+  for (let i = 0; i < view.getUint16(4); ++i) {
+    const entry = 12 + i * 16;
+    if (view.getUint32(entry) !== 0x66766172) continue; // fvar
+    const start = view.getUint32(entry + 8);
+    const size = view.getUint16(start + 10);
+    for (let j = 0; j < view.getUint16(start + 8); ++j) {
+      const axis = start + view.getUint16(start + 4) + j * size;
+      const lo = view.getInt32(axis + 4) / 65536;
+      const hi = view.getInt32(axis + 12) / 65536;
+      if (view.getUint32(axis) === 0x77676874) result.weight = lo + ' ' + hi; // wght
+      if (view.getUint32(axis) === 0x77647468) result.stretch = lo + '% ' + hi + '%'; // wdth
+    }
+    break;
+  }
+  return result;
+}
+const faces = Array.from({ length: ex.ex_face_count() }, (_, j) => descriptors(j));
 const decoder = new TextDecoder();
 const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
 const names = new Set(nodes.map(i => read(ex.ex_icon(i))).filter(Boolean));
@@ -112,6 +134,9 @@ const bundle = await Bun.build({
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
     EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),
     EXACT_FONTS: JSON.stringify(fonts.size > 0),
+    EXACT_FACES: faces.length ? JSON.stringify(faces) : 'null',
+    EXACT_VIEWPORT: JSON.stringify(!!ex.ex_wants_viewport()),
+    EXACT_GESTURES: JSON.stringify(nodes.some(i => ex.ex_event_mask(i))),
     EXACT_COLORS: JSON.stringify(labels.size > 0),
     EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
     EXACT_DESIGN: JSON.stringify(design),

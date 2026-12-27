@@ -105,14 +105,15 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS,
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
                RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
     char *code;
 } Expr;
 static const char *types[] = {"double", "int", "const char *", "const List *",
-                              "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *"};
+                              "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
+                              "const DeviceEvent *","const DeviceEvent *","double"};
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
 static Type type(void) {
@@ -132,6 +133,8 @@ static Type type(void) {
         return STRING;
     }
     if (take("bool")) return BOOL;
+    if (take("PointerEvent")) return POINTER;
+    if (take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
     if (take("[")) { need("]"); t = (Type)(ARRAY | t); }
     return t;
@@ -305,6 +308,12 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {
+        char *n=as(expression(0),NUMBER);
+        need(")");
+        if (eq(id,"range")) return (Expr){RANGE,n};
+        return (Expr){NUMBER,format("integral(%s,%d)",n,eq(id,"ceil"))};
+    }
     if (eq(id, "round")) {
         char *n = as(expression(0), NUMBER);
         need(")");
@@ -407,7 +416,30 @@ static Expr atom(void) {
     Expr x = primary();
     while (take(".")) {
         if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");
-        if (x.type & ARRAY) {
+        if (x.type==POINTER || x.type==KEYBOARD) {
+            char *field=name();
+            if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
+                x=(Expr){NUMBER,format("(%s)->%s",x.code,field)};
+            else if (x.type==KEYBOARD && eq(field,"shiftKey"))
+                x=(Expr){BOOL,format("(%s)->shiftKey",x.code)};
+            else fail("unsupported input field");
+        } else if (x.type==RANGE) {
+            need("map");
+            need("(");
+            char *param=name();
+            need("=>");
+            // A constant body repeats one computed value. The iterator
+            // cannot capture an outer variable with the same name.
+            if (lookup(param)) fail("shadowed range parameter");
+            char *value=as(expression(0),STRING);
+            need(")");
+            need(".");
+            need("join");
+            need("(");
+            char *separator=as(expression(0),STRING);
+            need(")");
+            x=(Expr){STRING,format("repeat_join(%s,%s,%s,%s)",buffer(),x.code,value,separator)};
+        } else if (x.type & ARRAY) {
             need("length");
             x = (Expr){NUMBER, format("json_count(%s)", x.code)};
         } else if (x.type >= RECORD)
@@ -427,9 +459,10 @@ static Expr atom(void) {
         } else if (take("slice")) {
             need("(");
             char *a = as(expression(0), NUMBER);
-            char *b = take(",") ? as(expression(0), NUMBER) : "EX_ROWS";
+            char *b = take(",") ? as(expression(0), NUMBER) : x.type==STRING ? "CAP" : "EX_ROWS";
             need(")");
-            x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
+            if(x.type==STRING) x.code=format("text_slice(%s,%s,%s,%s)",buffer(),x.code,a,b);
+            else x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
         } else if (take("toString")) {
             if (x.type >= LIST) fail("cannot convert a collection or record to a string");
             need("(");
@@ -466,12 +499,12 @@ static Expr expression(int prec) {
         char *token;
         int rank;
     } ops[] = {{"or", 1}, {"and", 2}, {"==", 3}, {"!=", 3}, {"<=", 4}, {">=", 4}, {"<", 4},
-               {">", 4},  {"+", 5},   {"-", 5},  {"*", 6},  {"%", 6},  {NULL, 0}};
+               {">", 4},  {"+", 5},   {"-", 5},  {"*", 6},  {"%", 6}, {"/",6}, {NULL, 0}};
     enter();
     Expr x = atom();
     for (;;) {
         int i = 0;
-        while (ops[i].token && !(ops[i].rank > prec && take(ops[i].token)))
+        while (ops[i].token && !(ops[i].rank > prec && !end() && take(ops[i].token)))
             ++i;
         if (!ops[i].token) break;
         char *op = ops[i].token;
@@ -493,7 +526,7 @@ static Expr expression(int prec) {
             x.code = concat(a, b);
         } else {
             as(x, NUMBER);
-            x.code = eq(op, "%") ? format("modulo(%s,%s)", a, b)
+            x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
                                  : format("number((double)%s%s%s)", a, op, b);
         }
     }
@@ -775,7 +808,8 @@ static void parse(void) {
     while (!indent && take("use")) module_import();
     if (take("routes")) parse_routes();
     while (indent == 0) {
-        if (take("style")) style_decl();
+        if (take("font")) font_decl();
+        else if (take("style")) style_decl();
         else if (take("keyframes")) keyframes_decl();
         else if (take("shape")) shape_decl();
         else if (take("source")) source_decl();
@@ -842,6 +876,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
     emit_assets();
+    emit_faces();
     if (task_count) printf("#define EX_TIMERS %d\n",task_count);
     emit_frames();
     emit_design();
@@ -856,6 +891,7 @@ static void generate(void) {
     if (mutation_count) printf("Result replies[%d];\n",mutation_count);
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (focus_used) puts("int focus;");
+    if (viewport_used) puts("Viewport viewport;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog;");
@@ -870,6 +906,7 @@ static void generate(void) {
         printf("static %s %s;\n", ctype_name(e.type), e.code);
     }
     puts("static void initial(void) {");
+    if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)
         puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
@@ -880,6 +917,7 @@ static void generate(void) {
     puts("}");
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    emit_gestures();
     emit_timer_actions();
     puts("static void render(void) {");
     for (int i=0; i<provider_count; ++i)
@@ -901,6 +939,8 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.inset) printf("nodes[%d].inset=1;\n",i);
+        if (n.mask) printf("nodes[%d].mask=%d;\n",i,n.mask);
         if (n.svg) printf("nodes[%d].svg=1;\n",i);
         if (n.call && n.event==PRESS) printf("nodes[%d].pressable=1;\n",i);
         if (n.asset)
@@ -938,6 +978,10 @@ static void generate(void) {
         if (n.dom_id) printf("nodes[%d].dom_id=%s;\n", i, n.dom_id);
         if (n.option) printf("nodes[%d].option=%s;\n", i, n.option);
         printf("nodes[%d].top=%d;\n", i, n.top ? n.top - 1 : n.padding);
+        const char *dimension_keys[]={"width","height","font_size","padding"};
+        for(int d=0;d<4;++d)
+            if (n.dimensions[d]) printf("nodes[%d].%s=pixel_size(%s);\n",i,dimension_keys[d],n.dimensions[d]);
+        if (n.dimensions[3]) printf("nodes[%d].top=nodes[%d].padding_x=nodes[%d].padding;\n",i,i,i);
         if (n.commit) printf("nodes[%d].commit=1;\n", i);
         if (n.start) printf("nodes[%d].start=1;\n", i);
         if (n.toggle) printf("nodes[%d].toggle=1;\n", i);
