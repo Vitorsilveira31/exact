@@ -158,9 +158,12 @@ final class Orientation {
         } else surface.setCornerRadius(r);
         window.setBackgroundDrawable(surface);
         window.setDimAmount(.32f);
-        ScrollView viewport = new ScrollView(activity);
-        viewport.addView(panel, MATCH_PARENT, WRAP_CONTENT);
-        dialog.setContentView(viewport);
+        if (panel.routed) dialog.setContentView(panel);
+        else {
+            ScrollView viewport = new ScrollView(activity);
+            viewport.addView(panel, MATCH_PARENT, WRAP_CONTENT);
+            dialog.setContentView(viewport);
+        }
         dialog.show();
         int width = activity.getResources().getDisplayMetrics().widthPixels;
         window.setLayout(panel.sheet ? MATCH_PARENT : Math.min(dp(560), Math.max(1, width - dp(48))), WRAP_CONTENT);
@@ -190,7 +193,8 @@ final class Orientation {
         FrameLayout overlay;
         final boolean sheet;
         boolean alert;
-        private Dialog dialog;
+        boolean routed;
+        Dialog dialog;
 
         Panel(Context context, boolean sheet) {
             super(context);

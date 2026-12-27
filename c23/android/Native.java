@@ -120,6 +120,7 @@ final class Native {
     static native byte[] faceName(int index);
     static native byte[] faceData(int index);
     static native int canBack();
+    static native byte[] detents();
     static native int back();
     static native int dialog();
     static native int dismiss();

@@ -142,6 +142,9 @@ public final class Widgets {
                 case "apple-list":
                     PagedFixture.exercise(root, requests);
                     break;
+                case "apple-navigation":
+                    NavigationFixture.exercise(activity.get(), root);
+                    break;
                 case "apple-appearance":
                     AdditionsFixture.appearance(root);
                     break;

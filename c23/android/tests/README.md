@@ -28,6 +28,8 @@ Identity checks two refreshes without opening a connection.
 Surface Meter checks pixels, taps, two-finger zoom and the unscaled level.
 Apple List holds the first page pending during search, tests the 300 ms
 delay and cancellation, then scrolls two synthetic pages of 30 rows each.
+Apple Navigation follows internal links, button and system Back, header
+visibility, scrolling and both adjustable sheets without opening an external URL.
 
 ```sh
 make build/contract
@@ -53,7 +55,8 @@ run_widget_test() {
 }
 errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
-            apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images surface-meter apple-list; do
+            apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
+            surface-meter apple-list apple-navigation; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

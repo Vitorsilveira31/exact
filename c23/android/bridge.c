@@ -271,6 +271,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_mapConfig(JNIEnv *env, jc
     return utf8(env, ex_map_config());
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_detents(JNIEnv *env, jclass) {
+    return utf8(env, ex_detents());
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_usesStore(JNIEnv *, jclass) {
     return ex_store_buffer() != NULL;
 }

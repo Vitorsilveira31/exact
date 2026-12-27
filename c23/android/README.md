@@ -50,6 +50,11 @@ the field cancels an outstanding timer. Android mounts only the rows in
 the visible part of the list and asks C to handle the edge when the last
 row enters the visible area extended by half a viewport.
 
+Apple Navigation dispatches internal links through the Contract's navigation
+handler. System Back and the app bar use the same stack. Tapping the sheet
+header changes between the initial and large heights. A vertical swipe on
+the header expands, lowers or dismisses the sheet.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

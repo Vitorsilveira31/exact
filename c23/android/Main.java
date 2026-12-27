@@ -58,6 +58,7 @@ public final class Main extends Activity {
     private Streams streams;
     private Storm storm;
     private Orientation orientation;
+    private Navigation navigation;
     private Surfaces surfaces;
     private LocationProvider location;
     Fences.Service regions;
@@ -90,6 +91,18 @@ public final class Main extends Activity {
         if (Native.usesStore()) messages = new Store(this, sockets, this::refresh);
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
         ScrollView page = new ScrollView(this) {
+            @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
+                // A full-height navigation stack owns the viewport. The
+                // scroll view inside the active route owns document scroll.
+                if (navigation != null && child == views[0] && Native.fullHeight(0) != 0
+                        && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
+                    int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
+                    child.measure(getChildMeasureSpec(w, usedWidth + getPaddingLeft() + getPaddingRight(),
+                                    child.getLayoutParams().width),
+                            MeasureSpec.makeMeasureSpec(Math.max(0, available), MeasureSpec.EXACTLY));
+                } else super.measureChildWithMargins(child, w, usedWidth, h, usedHeight);
+            }
+
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 // Commit the new logical viewport before measuring any
                 // responsive children, including auto-height paragraphs.
@@ -138,6 +151,8 @@ public final class Main extends Activity {
         LinearLayout[] flow = new LinearLayout[views.length];
         Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++) {
+            if (modern && navigation == null && forma.has(i, "navigationBar"))
+                navigation = new Navigation(this, page, views, forma, material);
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
             if (reflow == null && tour != null && Native.wantsViewport() != 0 && forma.has(i, "wrap-flow"))
@@ -169,6 +184,8 @@ public final class Main extends Activity {
                 if (view instanceof Reflow.Deck) templateEnd = ((Reflow.Deck)view).end;
             }
             if (view == null) view = create(i);
+            if (view instanceof Orientation.Panel && forma.has(i, "detents"))
+                ((Orientation.Panel)view).routed = true;
             if (view instanceof Surfaces.Paragraph) templateEnd = ((Surfaces.Paragraph)view).end;
             if (tour != null) tour.prepare(i, view);
             if (reflow != null) reflow.attach(i, view);
@@ -224,6 +241,10 @@ public final class Main extends Activity {
                     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH_PARENT, height, gravity);
                     lp.bottomMargin = dp(Math.round(Forma.number(forma.prop(i, "bottom"))));
                     panel.overlay.addView(view, lp);
+                } else if (forma.has(i, "bottom")) {
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH_PARENT, height, Gravity.BOTTOM);
+                    lp.bottomMargin = dp(Math.round(Forma.number(forma.prop(i, "bottom"))));
+                    ((FrameLayout)views[parent]).addView(view, lp);
                 } else ((FrameLayout) views[parent]).addView(view, MATCH_PARENT, MATCH_PARENT);
             } else if (views[parent] instanceof Charts.Rows) {
                 ((Charts.Rows) views[parent]).addRow(view, height);
@@ -463,6 +484,8 @@ public final class Main extends Activity {
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) {
+                    if (navigation != null && "symbol:sf/checkmark.circle".equals(decode(Native.icon(i))))
+                        return navigation.status();
                     if (!modern) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
                     if (images == null) images = new Images(this, sockets, forma, this::refresh);
                     return images.new Photo(i);
@@ -701,6 +724,7 @@ public final class Main extends Activity {
         }
         refreshing = false;
         orientation.sync(views);
+        if (navigation != null) navigation.sync();
         motion.schedule();
         int target = Native.takeFocusTarget();
         if (target >= 0) {

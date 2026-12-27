@@ -236,7 +236,14 @@ final class Surfaces {
             });
         if (forma.has(i, "href")) {
             view.setFocusable(true);
-            view.setOnClickListener(v -> open(forma.prop(i, "href")));
+            view.setScreenReaderFocusable(true);
+            view.setOnClickListener(v -> {
+                String href = forma.prop(i, "href");
+                if (href.startsWith("/") && !href.startsWith("//")) {
+                    Native.clock();
+                    if (Native.press(i) != 0) refresh.run();
+                } else open(href);
+            });
         }
         if (view instanceof Button) {
             Button button = (Button)view;
@@ -280,7 +287,8 @@ final class Surfaces {
         int parent = Native.parent(i);
         if (view instanceof TextView && parent >= 0 && forma.has(parent, "href")) {
             TextView link = (TextView)view;
-            link.setTextColor(forma.color(i, "LinkText"));
+            String color = decode(Native.color(parent));
+            link.setTextColor(forma.color(i, color.isEmpty() ? "LinkText" : color));
             link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         }
         if (view instanceof ProgressBar && forma.has(i, "value")) {
