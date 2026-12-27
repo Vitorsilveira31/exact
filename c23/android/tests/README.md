@@ -48,6 +48,9 @@ records and PATCH requests, including HTTP 409, retry, refresh, field
 validation, discarded drafts and switching between tabs.
 Koma replaces PixelCopy with an in-memory callback. The shortcut case
 succeeds and the button case receives a simulated failure.
+Sentry uses a socket substitute for the transaction, coupon error, feedback
+and anonymous message. It validates independent event IDs, feedback linkage,
+body lengths in UTF-8, a refusal and retry, and redirect rejection.
 
 ```sh
 make build/contract
@@ -88,7 +91,7 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma; do
+            navigation-forms koma sentry; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

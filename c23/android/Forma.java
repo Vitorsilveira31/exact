@@ -331,7 +331,8 @@ final class Forma {
             if (prop(node, "text-wrap").equals("balance"))
                 text.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
             if (prop(node, "direction").equals("rtl")) text.setTextDirection(View.TEXT_DIRECTION_RTL);
-            if (prop(node, "font-family").equals("ui-monospace")) text.setTypeface(Typeface.MONOSPACE);
+            if ("ui-monospace".equals(prop(node, "font-family")) || "monospace".equals(prop(node, "font-family")))
+                text.setTypeface(Typeface.MONOSPACE);
             if (prop(node, "font-family").equals("ui-serif")) text.setTypeface(Typeface.SERIF);
             if (decoration.equals("line-through")) text.setPaintFlags(text.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             if (decoration.equals("underline")) text.setPaintFlags(text.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);

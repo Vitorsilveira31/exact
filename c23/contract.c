@@ -669,7 +669,7 @@ static Expr expression(int prec) {
         } else {
             as(x, NUMBER);
             x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
-                                 : format("%s((double)%s%s%s)", time_value?"timestamp_value":"number",a,op,b);
+                                 : format("%s((double)%s%s%s)", (time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
         }
     }
     if (!prec && take("??")) {
@@ -736,7 +736,7 @@ static char *handler(int event) {
             a=&actions[atoi(callback->value.code)];
         }
     }
-    if(!a && live_list && event==PRESS) return forward(id,take("("));
+    if(!a && (modern || live_list) && event==PRESS) return forward(id,take("("));
     if (!a) fail("unknown action '%s'", id);
     int n = 0;
     char *args = "";

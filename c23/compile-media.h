@@ -151,7 +151,7 @@ static void task_decl(int level) {
     t->once = take("after");
     if (!t->once) need("every");
     need("(");
-    t->delay = integer();
+    t->delay = take("frame") ? 16 : integer();
     if (!t->delay) fail("timer delay must be positive");
     need(",");
     t->call = handler(PRESS);
@@ -169,7 +169,7 @@ static void emit_timer_conditions(void) {
     for (int j = 0; j < task_count; ++j) {
         if(tasks[j].key)
             printf("if (%s) task_key(&model.timers[%d],%s);\n",tasks[j].when,j,tasks[j].key);
-        printf("if (%s) model.timers[%d].delay=model.timers[%d].done?-1:%d;\n", tasks[j].when, j, j,
+        printf("if (!!(%s)) model.timers[%d].delay=model.timers[%d].done?-1:%d;\n", tasks[j].when, j, j,
                tasks[j].delay);
         printf("else model.timers[%d]=(Timer){.delay=-1};\n", j);
     }

@@ -107,6 +107,8 @@ export function describe(ex, read, i) {
     else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
     else if (key === 'listStyle') attrs['data-exact-list-style'] = value;
     else if (key === 'readonly') { if (value==='true') attrs.readonly=''; }
+    else if (key === 'border' && value.endsWith(' -exact-separator'))
+      style.border=value.replace('-exact-separator','light-dark(#3c3c431f,#54545880)');
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
     else if (key === 'placeholder-color') {
       if (value && value !== 'none') style['--exact-placeholder'] = value;

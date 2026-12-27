@@ -102,7 +102,9 @@ static void body(int parent) {
         } else if (take("refresh")) {
             char *which=name();
             if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
-            else emit(format("pending.refresh[%d]=1;", resource_index(which)));
+            else if (reporter && eq(which,reporting_name)) {
+                emit(format("service_start(&pending.calls[%d],%s);",reporting_slot,services[reporting_slot].args));
+            } else emit(format("pending.refresh[%d]=1;", resource_index(which)));
         } else if (take("let")) {
             char *id = name();
             need("=");

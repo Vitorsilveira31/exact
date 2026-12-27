@@ -16,7 +16,12 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
     if (token < 1 || ex_service_token(i) != token) return 0;
     Service *s = &services[i];
     const Json *value = json_read(service_buffer, bytes, length);
-    if (value && (equal(s->name,"enable") || equal(s->name,"captureScreens"))) {
+    if (value && (equal(s->name,"startReporting") || equal(s->name,"checkoutDisplayed"))) {
+        if (value->kind!=J_BOOL || !value->number) value=NULL;
+    } else if (value && (equal(s->name,"applyCoupon") || equal(s->name,"sendFeedback") ||
+                         equal(s->name,"sendMessage"))) {
+        if (value->kind!=J_STRING || !*value->text) value=NULL;
+    } else if (value && (equal(s->name,"enable") || equal(s->name,"captureScreens"))) {
         if(value->kind!=J_STRING || !*value->text) value=NULL;
     } else if (value && (equal(s->name,"requestCamera") || equal(s->name,"copyLabel"))) {
         if (value->kind!=J_BOOL) value=NULL;
@@ -27,7 +32,7 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
 #ifdef EX_SERVICE_RESULTS
     if (s->mutation >= 0) {
         pending.replies[s->mutation] = (Result){.external = value, .failed = !value};
-        pending.completed=s->mutation+1;
+        if (value) pending.completed=s->mutation+1;
     }
 #endif
     const Json *old = s->value;

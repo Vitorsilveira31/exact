@@ -57,6 +57,7 @@ The checks cover the following interactions.
 | `frame` | Original sample landscape, grid, countdown, shutter, color picker, retake and camera state changes |
 | `navigation-forms` | Draft validation, discard dialogs, PATCH conflict and retry, checkbox, select and nested links |
 | `koma` | One-shot action and local shortcut, simulated approval and cancellation |
+| `sentry` | Display timing, coupon error, feedback association, anonymous message and transport retry |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -145,3 +146,14 @@ The GTK test build uses simulated monitor values and portal responses.
 Run both the approval and denial paths after `test-linux` with
 `c23/build/gtk/koma/check koma` and `c23/build/gtk/koma/check koma-denied`.
 Neither test calls the screenshot portal.
+
+## Sentry Local
+
+For the Sentry sample, follow the [local receiver guide](../../apps/sentry/GUIDE.md#start-the-receiver).
+The GTK host uses libcurl to send the C-generated envelopes to the
+contract's loopback receiver on port 48761. It sends a display timing
+transaction after startup. The remaining actions send a sample coupon
+error, feedback linked to the event, or an anonymous message. Use
+invented feedback without personal details. The worker uses a fixed
+endpoint and no proxy, redirect or external login. The test substitutes
+the receiver and checks identifiers, error responses and retry behavior.

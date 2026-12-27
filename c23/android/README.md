@@ -108,6 +108,11 @@ window once, releases the bitmap and reports the window size and density.
 The host never captures other displays or apps and saves no screenshot.
 Control+Shift+PrintScreen works when Android forwards the key to the app.
 
+Sentry Local posts only the checkout demo envelopes authored in C to
+`127.0.0.1:48761`. This includes the original sample's synthetic customer
+and any feedback entered explicitly. The host supplies event IDs and clock
+values. It does not collect device data or follow redirects.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

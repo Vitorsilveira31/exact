@@ -556,6 +556,7 @@ static int commit(void) {
 #include "fence-events.h"
 #include "live-events.h"
 #include "service-events.h"
+#include "report.h"
 #include "stock.h"
 #include "effects.h"
 #include "component-events.h"

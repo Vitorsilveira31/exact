@@ -198,6 +198,11 @@ EX_API(ex_service_count) int ex_service_count(void);
 EX_API(ex_service_token) int ex_service_token(int i);
 EX_API(ex_service_name) const char *ex_service_name(int i);
 EX_API(ex_service_args) const char *ex_service_args(int i);
+// Local checkout reporter. Copy the envelope before scheduling any I/O.
+// The token prevents a stale completion from being assigned to a new event.
+EX_API(ex_report_start) int ex_report_start(int i, int token, double epoch_ms);
+EX_API(ex_report_envelope) const char *ex_report_envelope(int i, int token, const char *id, double now_ms);
+EX_API(ex_report_finish) int ex_report_finish(int i, int token, int ok);
 EX_API(ex_service_reply) int ex_service_reply(int i,int token,const char *bytes,int length);
 EX_API(ex_service_refresh) int ex_service_refresh(int i);
 EX_API(ex_modern) int ex_modern(void);

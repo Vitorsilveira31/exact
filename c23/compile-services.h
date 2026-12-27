@@ -96,7 +96,12 @@ static struct {
 static int service_count;
 static Type stock_type, crop_type;
 static bool frame_module, camera_module, label_module, paste_module;
+static bool reporter;
 static Type service_type(const char *id, bool action) {
+    if (reporter && action) {
+        if (eq(id,"checkoutDisplayed")) return BOOL;
+        if (eq(id,"sendFeedback") || eq(id,"applyCoupon") || eq(id,"sendMessage")) return STRING;
+    }
     if(action && frame_module && eq(id,"enable")) return STRING;
     if(action && crop_type && eq(id,"edit")) return crop_type;
     if(action && stock_type && eq(id,"tally")) return stock_type;
@@ -124,7 +129,19 @@ static int service_call(char *id, int mutation) {
     services[slot].mutation = mutation;
     char *entries = "";
     int count = 0;
-    if (eq(id,"tally")) {
+    if (eq(id,"checkoutDisplayed")) {
+        const char *keys[]={"epochAtZero","initialAt","fullAt"};
+        for (int j=0; j<3; ++j) {
+            if (j) need(",");
+            entries=format("%s%s",entries,field_init(keys[j],NUMBER));
+        }
+        count=3;
+    } else if (eq(id,"sendFeedback")) {
+        char *event=field_init("eventId",STRING);
+        need(",");
+        entries=format("%s%s",event,field_init("message",STRING));
+        count=2;
+    } else if (eq(id,"tally")) {
         need("code");need("=");
         char *code=field_init("code",STRING);
         need(",");need("change");need("=");

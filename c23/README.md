@@ -73,3 +73,26 @@ When the Studio server serves the page, it supplies browser session
 authorization. The native hosts do not set a bearer token. Real writes
 to a server that requires one will be refused. The test harness verifies
 both structured application refusals and HTTP error handling.
+
+## Device and service coverage
+
+The [coverage list](COVERAGE.md) tracks checks against the original apps.
+Camera, clipboard, capture and network tests use controlled inputs. The
+Linux desktop, browser and Android implementations have different platform
+permission dialogs and available capture surfaces.
+
+* Frame includes the example landscape for use without a camera. On the
+  Web, use browser permissions to adjust camera access. There is no
+  standard Web API for opening the system settings panel.
+* Navigation Forms uses the original inventory API on 127.0.0.1:43189.
+  The C tests supply sample responses for edits, conflicts and retries.
+* Koma uses the active app window on Android, a user-approved surface on
+  the Web and the interactive desktop screenshot portal on Linux. Its
+  shortcut is local to the app. The Windows sample's global shortcut
+  and simultaneous all-monitor capture are outside these checks.
+* Sentry emits checkout events to the sample's local receiver on port
+  48761. Start it as described in the [sample guide](../apps/sentry/GUIDE.md).
+  The receiver must be reachable at loopback on the runtime device.
+  The C adapter covers display transactions, coupon errors, anonymous
+  messages and linked feedback. SDK profiling, replay, native symbol
+  upload, logs, metrics and offline queues are not implemented.

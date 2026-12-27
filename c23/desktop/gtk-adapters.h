@@ -14,6 +14,9 @@
 #endif
 
 static void module_actions(void) {
+#ifdef EX_SENTRY_HOST
+    report_services();
+#endif
 #ifdef EX_KOMA_HOST
     koma_services();
 #endif
@@ -30,6 +33,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_SENTRY_HOST
+    stop_reporter();
+#endif
 #ifdef EX_KOMA_HOST
     stop_koma();
 #endif
@@ -50,6 +56,8 @@ static const char *module_title(void) {
     return "Frame";
 #elif defined(EX_KOMA_HOST)
     return "Koma";
+#elif defined(EX_SENTRY_HOST)
+    return "Sentry Sample";
 #else
     return "Exact";
 #endif

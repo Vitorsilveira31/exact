@@ -4,7 +4,14 @@ static guint *delays;
 static int *timer_versions;
 #endif
 
+#ifdef EX_SENTRY_HOST
+#include "gtk-sentry.h"
+#endif
+
 static gboolean fire_timer(gpointer data) {
+#ifdef EX_SENTRY_HOST
+    report_elapsed();
+#endif
     int j = GPOINTER_TO_INT(data);
 #ifdef EX_FLOW_HOST
     page_time();

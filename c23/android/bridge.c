@@ -548,6 +548,20 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_stockCommit(JNIEnv *, jclass, j
     return ex_stock_commit(i, token, saved);
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_reportStart(JNIEnv *, jclass, jint i, jint token, jdouble ms) {
+    return ex_report_start(i, token, ms);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_reportEnvelope(JNIEnv *env, jclass, jint i, jint token,
+                                                                     jbyteArray bytes, jdouble ms) {
+    char id[128];
+    return utf8(env, short_name(env, bytes, id) ? ex_report_envelope(i, token, id, ms) : "");
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_reportFinish(JNIEnv *, jclass, jint i, jint token, jint ok) {
+    return ex_report_finish(i, token, ok);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respondStatus(JNIEnv *env, jclass, jint slot, jint token,
                                                              jint status, jbyteArray bytes) {
     int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;

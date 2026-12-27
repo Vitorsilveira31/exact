@@ -85,7 +85,7 @@ public final class Widgets {
                 || contract.equals("shared-elements") || contract.equals("completion-storm")
                 || contract.equals("messages-stress") || contract.equals("reflow")
                 || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
-                || contract.equals("frame") || contract.equals("navigation-forms")) {
+                || contract.equals("frame") || contract.equals("navigation-forms") || contract.equals("sentry")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -104,6 +104,8 @@ public final class Widgets {
         if (studio != null) activity.get().sockets = studio;
         FormsFixture forms = contract.equals("navigation-forms") ? new FormsFixture() : null;
         if (forms != null) activity.get().sockets = forms;
+        SentryFixture sentry = contract.equals("sentry") ? new SentryFixture() : null;
+        if (sentry != null) activity.get().sockets = sentry;
         PeopleFixture people = contract.equals("contacts-calendar-fixture") ? new PeopleFixture() : null;
         if (people != null) activity.get().store = people;
         MapFixture map = contract.equals("map-demo") ? new MapFixture() : null;
@@ -150,6 +152,9 @@ public final class Widgets {
                     break;
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
+                    break;
+                case "sentry":
+                    sentry.exercise(root, requests);
                     break;
                 case "koma":
                     KomaFixture.exercise(activity, root);

@@ -29,6 +29,7 @@ const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
 const capture = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('captureScreens');
+const sentry = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('startReporting');
 const dialogs = indices.some(i => tag(i) === 'dialog');
 const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
@@ -91,7 +92,7 @@ if (dynamic) {
   const defs = {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
-    STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',

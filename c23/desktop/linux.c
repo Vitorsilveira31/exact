@@ -1142,6 +1142,12 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
     }
     int parent = ex_parent(i);
     if (parent < 0 && !ex_full_height(i)) gtk_widget_set_valign(w, GTK_ALIGN_START);
+#ifdef EX_SENTRY_HOST
+    if (parent < 0 && g_str_has_suffix(property(i, "max-width"), "rem")) {
+        gtk_widget_set_halign(w, GTK_ALIGN_CENTER);
+        gtk_widget_set_size_request(w, 16 * number(property(i, "max-width"), 26), -1);
+    }
+#endif
     if (ex_width(i) || ex_height(i))
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
@@ -1205,7 +1211,10 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST)
+#ifdef EX_SENTRY_HOST
+    reporter_init();
+#endif
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST)
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         g_printerr("Could not initialize libcurl\n");
         return 1;
@@ -1460,7 +1469,7 @@ int main(int argc, char **argv) {
 #ifdef EX_STREAM_HOST
     shutdown_streams();
 #endif
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST)
     curl_global_cleanup();
 #endif
 #ifdef EX_LISTEN_HOST

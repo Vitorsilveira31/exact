@@ -454,7 +454,7 @@ static void attrs(Node *n) {
         else if (eq(k, "placeholder"))
             n->placeholder = as(atom(), STRING);
         else if (eq(k, "disabled"))
-            n->disabled = as(atom(), BOOL);
+            n->disabled = as(expression(0), BOOL);
         else if (eq(k, "checked"))
             n->checked = as(atom(), BOOL);
         else if (eq(k, "aria-checked"))

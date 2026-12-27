@@ -73,6 +73,7 @@ public final class Main extends Activity {
     Badge badge;
     Frame frame;
     Koma koma;
+    private Sentry sentry;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -132,6 +133,7 @@ public final class Main extends Activity {
         else if (Native.hasService("edit")) badge = new Badge(this, this::refresh);
         else if (Native.hasService("enable")) frame = new Frame(this, this::refresh, saved);
         else if (Native.hasService("captureScreens")) koma = new Koma(this, this::refresh);
+        else if (Native.hasService("startReporting")) sentry = new Sentry(sockets, this::refresh);
         else if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
@@ -252,7 +254,12 @@ public final class Main extends Activity {
             if (shared != null && forma.has(i, "portal")) continue;
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
-                page.addView(view, width, height);
+                if (sentry != null) {
+                    int max = dp(Math.round(Forma.number(forma.prop(i, "max-width").replace("rem", "")) * 16));
+                    int screen = getResources().getDisplayMetrics().widthPixels;
+                    page.addView(view, new FrameLayout.LayoutParams(max > 0 && screen > max ? max : width, height,
+                            Gravity.CENTER_HORIZONTAL));
+                } else page.addView(view, width, height);
             } else if (Native.absolute(i) != 0) {
                 if (views[parent] instanceof Orientation.Panel) {
                     Orientation.Panel panel = (Orientation.Panel)views[parent];
@@ -408,6 +415,7 @@ public final class Main extends Activity {
 
     @Override public void onDestroy() {
         if (koma != null) koma.destroy();
+        if (sentry != null) sentry.destroy();
         if (badge != null) badge.destroy();
         if (images != null) images.destroy();
         if (streams != null) streams.destroy();
@@ -813,6 +821,7 @@ public final class Main extends Activity {
         if (badge != null) badge.sync();
         if (frame != null) frame.sync();
         if (koma != null) koma.sync();
+        if (sentry != null) sentry.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();

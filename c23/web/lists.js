@@ -64,15 +64,18 @@ export function timers(ex,refresh) {
       const old = pending.get(i);
       if (old?.token === token && delay>=0) continue;
       if (old) {
-        clearTimeout(old.handle);
+        if (SENTRY) cancelAnimationFrame(old.handle);
+        else clearTimeout(old.handle);
         pending.delete(i);
       }
       if (delay < 0) continue;
-      const handle = setTimeout(() => {
+      const fire = () => {
         if (token !== ex.ex_timer_token(i)) return;
         pending.delete(i);
+        if (SENTRY) ex.ex_set_time(Math.floor(performance.now()));
         if (ex.ex_timer_fire(i)) refresh();
-      },delay);
+      };
+      const handle = SENTRY ? requestAnimationFrame(fire) : setTimeout(fire,delay);
       pending.set(i,{token,handle});
     }
   };

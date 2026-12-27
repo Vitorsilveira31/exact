@@ -54,6 +54,54 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void sentry(void) {
+    const char *coupon = "0123456789abcdef0123456789abcdef";
+    const char *feedback = "fedcba9876543210fedcba9876543210";
+    const double start = 1760000000123.;
+    int i = service("startReporting");
+    CHECK(ex_disabled(find("send")));
+    CHECK(ex_report_start(i, ex_service_token(i), -1));
+    press("retry");
+    CHECK(ex_report_start(i, ex_service_token(i), start));
+    CHECK(!ex_disabled(find("message")));
+    ex_set_time(16.25);
+    CHECK(ex_timer_fire(0));
+    ex_set_time(32.75);
+    CHECK(ex_timer_fire(1));
+    i = service("checkoutDisplayed");
+    int token = ex_service_token(i);
+    const char *env = ex_report_envelope(i, token, feedback, start + 33);
+    CHECK(strstr(env,"\"start_timestamp\":1760000000.123"));
+    CHECK(strstr(env,"\"time_to_full_display\":{\"unit\":\"millisecond\",\"value\":32}"));
+    CHECK(ex_report_finish(i, token, 1));
+    press("send");
+    i = service("applyCoupon");
+    token = ex_service_token(i);
+    CHECK(!*ex_report_envelope(i, token, "invalid", start + 34));
+    env = ex_report_envelope(i, token, coupon, start + 34);
+    CHECK(strstr(env,"CheckoutError") && strstr(env,"demo-customer") && strstr(env,coupon));
+    CHECK(ex_report_finish(i, token, 1) && !ex_report_finish(i, token, 1));
+    CHECK(EQ(ex_text(find("event-id")), coupon) && ex_disabled(find("feedback")));
+    CHECK(ex_input(find("note"),"  no \"coupon\"  "));
+    press("feedback");
+    i = service("sendFeedback");
+    token = ex_service_token(i);
+    env = ex_report_envelope(i, token, feedback, start + 35);
+    CHECK(strstr(env, feedback) && strstr(env, coupon) && strstr(env, "\"message\":\"no \\\"coupon\\\"\""));
+    CHECK(ex_report_finish(i, token, 0));
+    CHECK(EQ(ex_text(find("note")), "  no \"coupon\"  "));
+    press("feedback");
+    token = ex_service_token(i);
+    CHECK(*ex_report_envelope(i, token, feedback, start + 36));
+    CHECK(ex_report_finish(i, token, 1) && find("feedback-sent") >= 0);
+    press("message");
+    i = service("sendMessage");
+    token = ex_service_token(i);
+    env = ex_report_envelope(i, token, feedback, start + 37);
+    CHECK(strstr(env, "Checkout opened") && !strstr(env, "customer") && !strstr(env, coupon));
+    CHECK(ex_report_finish(i, token, 1) && EQ(ex_text(find("event-id")), feedback));
+    CHECK(EQ(ex_text(find("note")), ""));
+}
 static void koma(void) {
     CHECK(find("ready")>=0 && find("status")<0 && !ex_service_token(0));
     tap("Capture all displays");
@@ -339,7 +387,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "koma")) koma();
+    if (EQ(app, "sentry")) sentry();
+    else if (EQ(app, "koma")) koma();
     else if (EQ(app, "navigation-forms")) forms();
     else if (EQ(app, "frame")) frame();
     else if (EQ(app, "badge")) badge();

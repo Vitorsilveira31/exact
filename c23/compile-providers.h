@@ -44,6 +44,8 @@ static bool activities_used, clock_used, time_value;
 #include "compile-mutations.h"
 #include "compile-reflow.h"
 static bool capture_screens;
+static int reporting_slot = -1;
+static char *reporting_name;
 static void require_module(const char *module, const char *op) {
     const char *last=strrchr(path,'/');
     FILE *file=fopen(format("%.*sgrants.json",last ? (int)(last-path+1) : 0,path),"rb");
@@ -74,7 +76,16 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"captureScreens")) {
+    if (eq(id,"startReporting")) {
+        reporter=true;
+        int slot=reporting_slot=service_call(id,-1);
+        reporting_name=binding;
+        need(")"); need("as"); need("shape"); need("bool");
+        result=BOOL;
+        provider_reads[i]=format("service_value(&services[%d])",slot);
+        pending_reads[i]=format("model.calls[%d].token",slot);
+        failed_reads[i]=format("model.calls[%d].failed",slot);
+    } else if (eq(id,"captureScreens")) {
         require_module("screen-capture",id);
         capture_screens=true;
         int slot=service_call(id,-1);
@@ -326,6 +337,10 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (reporter) {
+        if (!clock_used) fail("reporter requires a clock");
+        puts("#define EX_SENTRY 1");
+    }
     if (capture_screens) puts("#define EX_KOMA 1");
     if(storm_used) {
         if(resource_count) fail("cannot combine loopback and HTTPS sources");
