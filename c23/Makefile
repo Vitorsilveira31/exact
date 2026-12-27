@@ -157,6 +157,10 @@ test-compiler: build/contract
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-members exact.c tests/http-members.c -o build/http-members/check -lm; \
 		build/http-members/check "$$fixture"; \
 	done
+	mkdir -p build/commands
+	build/contract ../semantics/corpus/actions/commands.contract > build/commands/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/commands exact.c tests/commands.c -lm -o build/commands/check
+	build/commands/check
 	mkdir -p build/http-post
 	set -e; for fixture in branches app resource; do \
 		build/contract --web ../apps/web-fixture/requests/$$fixture.contract > build/http-post/app.h; \
@@ -209,6 +213,7 @@ test-web:
 	$(BUN) tests/members.mjs
 	$(BUN) tests/reach.mjs
 	$(BUN) tests/long-list.mjs
+	$(BUN) tests/commands.mjs
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
 	$(BUN) tests/controls.mjs

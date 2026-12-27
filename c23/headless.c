@@ -24,6 +24,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     for (int a = 1; a < argc;) {
+        // A headless host consumes the previous batch without invoking it.
+        while (*ex_effect_kind()) ex_effect_pop();
         const char *cmd = argv[a++];
         if (!strcmp(cmd, "back")) {
             if (ex_back()) continue;

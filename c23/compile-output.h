@@ -95,6 +95,11 @@ static void generate(void) {
     emit_cldr();
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
+    // Dedicated document and media hosts have their own focus consumers.
+    // Preserve the order of controls alongside the other host commands.
+    bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) &&
+        !duo && !local_chat && !chat_history && !player && !files_app && !sheet_app && !input_shape && !caltrain);
+    if (linked) effects_used=true;
     if (effects_used) puts("#define EX_EFFECTS 1");
     if (selections) printf("static MessageSelection selected[%d];\n",selections);
     if (word_count) printf("static Words words[%d];\n",word_count);
@@ -161,6 +166,21 @@ static void generate(void) {
         puts(field[i]);
     }
     puts("} model, pending, previous;");
+    if (linked) {
+        puts("#define EX_CONTROL_COMMANDS 1");
+        puts("static void control_effect(const char *kind,const char *key,const char *value){"
+             "Json arg={.key=key,.kind=J_STRING,.text=value};"
+             "emit_effect(&pending.effects,kind,&(Json){.kind=J_OBJECT,.first=key?&arg:NULL,.count=!!key});}");
+    } else if (scheme_used) puts("#define control_effect(...) ((void)0)");
+    if (focus_used || focus_target_used) {
+        puts("static void request_focus(const char *id){");
+        if (linked) puts("control_effect(\"focus\",id?\"id\":NULL,id);");
+        else {
+            if (focus_used) puts("if (!id) pending.focus=1;");
+            if (focus_target_used) puts("if (id) pending.focus_request=id;");
+        }
+        puts("}");
+    }
     if (panel_count) {
         puts("static const TabPanel panels[EX_TAB_PANELS]={");
         for (int j=0;j<panel_count;++j) {

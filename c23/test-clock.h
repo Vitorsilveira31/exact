@@ -36,7 +36,7 @@ static void test_schedule(int i, bool start) {
         d->due = d->nominal = (start ? clock_ms : d->due) + period;
     }
 }
-static void test_sync(void) {
+static void test_deadlines(void) {
     for (int i = 0; i < EX_TIMERS; ++i) {
         TestDeadline *d = &deadlines[i];
         int token = ex_timer_token(i);
@@ -54,8 +54,17 @@ static bool test_precedes(int i, int j) {
     return deadlines[i].nominal < deadlines[j].nominal;
 }
 #else
-static void test_sync(void) {}
+static void test_deadlines(void) {}
 #endif
+
+static void test_sync(void) {
+    test_deadlines();
+    // Simulate a host that consumes each committed batch before the next
+    // action. Headless tests never invoke the external operations.
+#ifdef EX_EFFECTS
+    while (*ex_effect_kind()) ex_effect_pop();
+#endif
+}
 
 #ifdef EX_ORACLE_MUTATIONS
 static int commit(void);

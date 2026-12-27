@@ -1,4 +1,6 @@
 // State, action declarations and atomic updates.
+static bool blur_used, focus_target_used;
+static int presentation_commands;
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
@@ -88,14 +90,24 @@ static void body(int parent) {
             emit("pending.prevented=1;");
         }
         else if (duo && take("blur")) {need("(");need(")");emit("pending.duo_blur=1;");}
+        else if (take("blur")) {
+            blur_used=effects_used=true;
+            need("(");
+            if (take(")")) emit("control_effect(\"blur\",NULL,NULL);");
+            else {
+                emit(format("control_effect(\"blur\",\"id\",%s);",as(expression(0),STRING)));
+                need(")");
+            }
+        }
         else if (!caltrain && take("focus")) {
+            ++presentation_commands;
             need("(");
             if (take(")")) {
                 focus_used=true;
-                emit("pending.focus=1;");
+                emit("request_focus(NULL);");
             } else {
-                targets=true;
-                emit(format("pending.focus_request=%s;",as(expression(0),STRING)));
+                focus_target_used=targets=true;
+                emit(format("request_focus(%s);",as(expression(0),STRING)));
                 need(")");
             }
         } else if (fence_import && take("removeGeofence")) {
@@ -119,9 +131,11 @@ static void body(int parent) {
         } else if (caltrain && (take("deliveryActivate") || take("reload"))) {
             need("(");need(")");
         } else if (take("setScheme")) {
+            ++presentation_commands;
             scheme_used=true;
             need("(");
-            emit(format("copy_text(pending.scheme,%s);",as(expression(0),STRING)));
+            emit(format("copy_text(pending.scheme,%s);control_effect(\"setScheme\",\"scheme\",pending.scheme);",
+                        as(expression(0),STRING)));
             need(")");
         } else if (take("setMode")) {
             emit(set_mode());

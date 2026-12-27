@@ -181,6 +181,8 @@ if (ex.ex_build_page) {
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),
     RESPONSE_LIMIT: Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535),
+    CONTROL_COMMANDS: flags.includes('#define EX_CONTROL_COMMANDS 1'),
+    WINDOW_FOCUS: flags.includes('#define EX_FOCUS 1'),
     FOCUS_TARGET: flags.includes('#define EX_TARGETS 1'),
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
