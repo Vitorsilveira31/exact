@@ -410,6 +410,11 @@ static void emit_sources(void) {
         for (int j = 0; j < s->count; ++j) {
             Type t = s->numeric_id[j] ? NUMBER : s->types[j];
             int base = t & ~(ARRAY | OPTIONAL);
+            if (base==MATRIX || base==NUMBERS || base==BOOLS) {
+                printf("{\"%s\",%s,%d,%d,NULL},\n",s->fields[j],base==BOOLS?"J_BOOL":"J_NUMBER",
+                       !!(t&OPTIONAL),base==MATRIX ? 2 : 1);
+                continue;
+            }
             const char *kind = string_type((Type)base) || base == LIST ? "J_STRING" :
                                base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
             printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],

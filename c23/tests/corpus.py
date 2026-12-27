@@ -23,15 +23,15 @@ SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params record-param swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
-                   "deep-derive derive-fn fill-state-when fn-binders init-order nested nonfinite-prop-action "
+                   "deep-derive derive-fn derive-view-shadow fill-state-when fn-binders init-order nested nonfinite-prop-action "
                    "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
-                   "prop-sharing-refused props provide-inject state-fn value-prop-fn tab-eligibility tab-list tab-order tab-panel-in-list "
+                   "prop-sharing-refused props provide-inject provide-view-shadow slot-bindings state-fn value-prop-fn tab-eligibility tab-list tab-order tab-panel-in-list "
                    "tab-panels tab-rows tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions records-options",
-    "lists": "construct positions",
+    "lists": "construct flat literals positions",
     "format": "date-iso date-key format-day format-decimal number-compact number-styled time-date to-fixed",
     "localized": "texts",
     "localized-formats": "formats",
@@ -41,7 +41,7 @@ SHARED = {
     "options": "compare match-expr match-stmt match-view",
     "persist": "records",
     "properties": "settle",
-    "records": "build-copy equality nested-equality option-fields",
+    "records": "build-copy equality length-field nested-equality option-fields",
     "routes": "fragment tabs verbs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
@@ -83,7 +83,7 @@ ORACLE = {
     "derives": "reads-mutation",
     "edge": ("body-reads-clock-derive boot-refused-with-source key-infinity key-nan open-list-slot "
              "row-init-nonfinite timer-writes-row-slot"),
-    "lists": "at-index equality fn-over-lists index-callbacks join map-filter sort-by",
+    "lists": "at-index equality fn-over-lists index-callbacks join map-filter nested sort-by",
     "mutations": ("queue-then queue-timer-sends queue-two-sends refused-send send then "
                   "then-chain then-refused then-timer-race timer-send two-sends"),
     "options": "first-match",

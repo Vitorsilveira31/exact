@@ -63,11 +63,17 @@ static char *field_init(const char *key, Type t) {
         need("(");
         t = (Type)(t & ~OPTIONAL);
     }
-    char *v = (t&ARRAY) && take("[]") ? "NULL" : as(expression(0), t);
+    bool numbers=t==NUMBERS || t==BOOLS;
+    char *v = numbers && take("[]") ? "((Numbers){0})" :
+              (t&ARRAY) && take("[]") ? "NULL" : as(expression(0), t);
     if (optional) need(")");
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
     if (string_type(t)) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
+    if (numbers) {
+        if (builder_count==256) fail("too many number arrays");
+        return format("numbers_field(\"%s\",&objects[%d],%s,%d),",key,builder_count++,v,t==BOOLS);
+    }
     if (t == LIST) {
         if (builder_count==256) fail("too many string arrays");
         return format("strings_field(\"%s\",&objects[%d],%s),",key,builder_count++,v);

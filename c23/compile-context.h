@@ -3,15 +3,18 @@
 static struct {
     char *key, *rhs;
     Expr value;
+    int outer;
 } provided[256];
-static int provided_count, provided_start;
+static int provided_count, provided_start, active_provider=-1;
 static void provide(int level) {
     int depth=block(level);
     while (indent==depth) {
         if (provided_count==256) fail("too many provided names");
         char *key=name();
-        for (int i=provided_start;i<provided_count;++i)
+        for (int i=active_provider;i>=provided_start;i=provided[i].outer)
             if (eq(provided[i].key,key)) fail("duplicate provider %s",key);
+        provided[provided_count].outer=active_provider;
+        active_provider=provided_count;
         provided[provided_count].key=key;
         provided[provided_count++].rhs=shop_app && eq(key,"searchEmptyAtLimit")?"false":take("=") ? p : key;
         skip_line();
@@ -37,8 +40,8 @@ static void inject(int level) {
         char *key=name();
         need(":");
         Type t=type();
-        int i=provided_count-1;
-        while (i>=0 && !eq(provided[i].key,key)) --i;
+        int i=active_provider;
+        while (i>=0 && !eq(provided[i].key,key)) i=provided[i].outer;
         if (i<0) fail("missing provider %s",key);
         Expr e = typed_argument(provided[i].value, t);
         if (t==CALLBACK && take("(")) {

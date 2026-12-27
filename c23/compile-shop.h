@@ -37,7 +37,11 @@ static bool shop_handler(const char *id,int level) {
     else if(eq(id,"addSelected")) {
         Binding *add=lookup("add");
         if(!add)fail("missing add action");
-        emit(format("if(shop_selected)act%d(json_text(json_member(shop_selected,\"id\")));",atoi(add->value.code)));
+        ActionCall call=callback_call(add->value);
+        if(call.count+1!=call.action->count || call.action->types[call.count]!=STRING)
+            fail("expected an add action taking a string");
+        emit(format("if(shop_selected)act%td(%s%sjson_text(json_member(shop_selected,\"id\")));",
+                    call.action-actions,call.args,call.count?",":""));
     } else if(!eq(id,"retryHome") && !eq(id,"retryProduct") && !eq(id,"retryCollection") &&
         !eq(id,"retrySearch") && !eq(id,"applyItemCode") && !eq(id,"replaceCart") &&
         !eq(id,"afterCreate") && !eq(id,"afterAdd") && !eq(id,"afterUpdate") && !eq(id,"paged"))return false;

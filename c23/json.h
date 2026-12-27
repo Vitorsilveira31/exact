@@ -275,6 +275,12 @@ static bool json_shape(const Json *obj, const Schema *fields) {
             v = v->first;
         }
         for (; v; v = f->array ? v->next : NULL) {
+            if (f->array==2) {
+                if (v->kind!=J_ARRAY || v->count>EX_ROWS) return false;
+                for (const Json *item=v->first;item;item=item->next)
+                    if (item->kind!=f->kind) return false;
+                continue;
+            }
             if (v->kind != f->kind) return false;
             if (f->members && !json_shape(v, f->members)) return false;
             if (v->kind == J_STRING) {

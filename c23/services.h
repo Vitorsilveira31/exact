@@ -35,7 +35,11 @@ typedef struct {
     return obj;
 }
 [[maybe_unused]] static Json strings_field(const char *key, ObjectStorage *o, const List *list) {
-    int n = list->count;
+    int n = list ? list->count : 0;
+    if (n<0 || n>(int)(sizeof o->cells/sizeof o->cells[0])) {
+        overflow=1;
+        return (Json){0};
+    }
     for (int i = 0; i < n; ++i) {
         o->cells[i] =
             (Json){.kind = J_STRING, .text = list->item[i], .next = i + 1 < n ? &o->cells[i + 1] : NULL};

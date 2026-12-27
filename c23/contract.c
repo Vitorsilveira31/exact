@@ -151,7 +151,8 @@ typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
     WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, VOCAB,
     RECORD = 128, ARRAY = 256, OPTIONAL = 512,
-    OPEN_VALUE = 1024, OPEN_OPTION = OPEN_VALUE | OPTIONAL
+    OPEN_VALUE = 1024, OPEN_OPTION = OPEN_VALUE | OPTIONAL,
+    MATRIX=2048, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
 } Type;
 typedef struct {
     Type type;
@@ -201,7 +202,7 @@ static Type type(void) {
         declared_flags=false;
         if (limit>number_limit) number_limit=limit;
         need("]");
-        return NUMBERS;
+        return take("[]") ? MATRIX : NUMBERS;
     }
     if (take("string")) {
         if (take("[")) {
@@ -480,6 +481,25 @@ static char *single_lists[256];
 static int literal_lengths[256];
 static int singleton_count;
 #include "compile-disabled-look.h"
+static bool empty_literal(Expr item) {
+    return item.type==LIST && !strncmp(item.code,"literal_list(",13) && strstr(item.code,"(const char *[]){0})");
+}
+static Expr nested_literal(Expr *items,int n,Type item) {
+    Type type=item==LIST ? TEXT_ROWS : item==NUMBERS ? MATRIX :
+              item==MATRIX ? NUMBER_CUBE : NUMBER_OPTIONS;
+    char *args="";
+    for (int i=0;i<n;++i) {
+        Expr e=items[i];
+        char *entry;
+        if (type==NUMBER_OPTIONS) entry=format("nested_object(NULL,%s)",as(e,OPTIONAL|NUMBER));
+        else if (empty_literal(e)) entry="(Json){.kind=J_ARRAY}";
+        else if (e.type!=item) fail("incompatible nested list elements");
+        else entry=item==MATRIX ? format("nested_object(NULL,%s)",e.code) : row_field(e);
+        args=format("%s%s,",args,entry);
+    }
+    if (builder_count>=256) fail("too many array literals");
+    return (Expr){type,format("nested_rows(&objects[%d],(Json[]){%s},%d)",builder_count++,args,n)};
+}
 static Expr primary(void) {
     if (take("match")) return match_expression();
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
@@ -509,16 +529,20 @@ static Expr primary(void) {
         int n = 0;
         char *args = "";
         Type item=STRING;
+        Expr items[EX_ROWS];
         if (!take("]")) {
             do {
                 if (++n > EX_ROWS) fail("too many list elements");
                 Expr element=expression(0);
-                if(n==1) item=element.type;
-                if (item > STRING && (item < RECORD || item >= ARRAY)) fail("expected scalar values or records");
-                args = format("%s%s,", args, as(element,item));
+                items[n-1]=element;
+                if (n==1 || !empty_literal(element)) item=element.type;
             } while (take(",") && (space(),*p!=']'));
             need("]");
         }
+        if (nested_row(item) || item==MATRIX || item==(NUMBER|OPTIONAL))
+            return nested_literal(items,n,item);
+        if (item>STRING && (item<RECORD || item>=ARRAY)) fail("expected scalar values or records");
+        for (int i=0;i<n;++i) args=format("%s%s,",args,as(items[i],item));
         if (item == NUMBER || item == BOOL)
             return (Expr){item == BOOL ? BOOLS : NUMBERS, format("((Numbers){.count=%d,.items={%s}})",n,args)};
         if(item>=RECORD){
@@ -598,7 +622,27 @@ static Expr atom(void) {
             }
             x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
         }
-        if (x.type==POINTER || x.type==KEYBOARD) {
+        if ((matrix_type(x.type) || x.type==NUMBER_CUBE || x.type==NUMBER_OPTIONS) && take("length")) {
+            x=(Expr){NUMBER,format("json_count(%s)",x.code)};
+        } else if (matrix_type(x.type) && take("map")) {
+            x=project_items(x,false);
+        } else if (matrix_type(x.type) && take("concat")) {
+            need("("); char *rhs=as(expression(0),x.type); need(")");
+            if (array_sites>=64) fail("too many array expressions");
+            x.code=format("join_rows(&joins[%d],%s,%s)",array_sites++,x.code,rhs);
+        } else if (x.type==NUMBER_CUBE && take("flat")) {
+            need("(");need(")");
+            if (array_sites>=64) fail("too many array expressions");
+            x=(Expr){MATRIX,format("flat_rows(&joins[%d],%s)",array_sites++,x.code)};
+        } else if (x.type==TEXT_ROWS && take("flat")) {
+            need("(");need(")");
+            x=(Expr){LIST,format("flat_text(%s,%s)",list_buffer(),x.code)};
+        } else if ((x.type==LIST || x.type==NUMBERS) && take("flat")) {
+            need("(");need(")");
+        } else if (x.type==MATRIX && take("flat")) {
+            need("(");need(")");
+            x=(Expr){NUMBERS,format("flat_numbers(%s)",x.code)};
+        } else if (x.type==POINTER || x.type==KEYBOARD) {
             char *field=name();
             if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
                 x=(Expr){NUMBER,format("(%s)->%s",x.code,field)};

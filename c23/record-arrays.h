@@ -172,6 +172,62 @@ typedef struct {
     double items[2*EX_ROWS];
 #endif
 } Numbers;
+[[maybe_unused]] static Json numbers_field(const char *key,ObjectStorage *o,Numbers values,bool flags) {
+    int n=values.count;
+    if (n<0 || n>(int)(sizeof o->cells/sizeof o->cells[0]) ||
+        n>(int)(sizeof values.items/sizeof values.items[0])) {
+        overflow=1;
+        return (Json){0};
+    }
+    for(int i=0;i<n;++i)
+        o->cells[i]=(Json){.kind=flags?J_BOOL:J_NUMBER,.number=values.items[i],
+                          .next=i+1<n?&o->cells[i+1]:NULL};
+    return (Json){.kind=J_ARRAY,.key=key,.first=n?o->cells:NULL,.count=n};
+}
+[[maybe_unused]] static const Json *nested_rows(ObjectStorage *o,const Json *rows,int count) {
+    if (count>(int)(sizeof o->cells/sizeof *o->cells)) { overflow=1;return NULL; }
+    for (int i=0;i<count;++i) {
+        o->cells[i]=rows[i];
+        o->cells[i].next=i+1<count ? o->cells+i+1 : NULL;
+    }
+    o->root=(Json){.kind=J_ARRAY,.count=count,.first=count?o->cells:NULL};
+    return &o->root;
+}
+[[maybe_unused]] static const Json *flat_rows(ArrayJoin *out,const Json *xs) {
+    int n=0;
+    for (const Json *group=xs?xs->first:NULL;group;group=group->next)
+        for (const Json *child=group->first;child;child=child->next) {
+            if (n==(int)(sizeof out->rows/sizeof *out->rows)) { overflow=1;return NULL; }
+            out->rows[n]=*child;
+            out->rows[n].next=NULL;
+            if (n) out->rows[n-1].next=out->rows+n;
+            n++;
+        }
+    out->root=(Json){.kind=J_ARRAY,.count=n,.first=n?out->rows:NULL};
+    return &out->root;
+}
+[[maybe_unused]] static const List *flat_text(List *out,const Json *xs) {
+    out->count=0;
+    for (const Json *row=xs?xs->first:NULL;row;row=row->next)
+        for (const Json *v=row->first;v;v=v->next) {
+            if (out->count==(int)(sizeof out->item/sizeof *out->item)) { overflow=1;return out; }
+            append_text(out->item[out->count++],sizeof out->item[0],0,json_text(v));
+        }
+    return out;
+}
+[[maybe_unused]] static Numbers flat_numbers(const Json *rows) {
+    Numbers out={0};
+    for (const Json *xs=rows?rows->first:NULL;xs;xs=xs->next) {
+        for (const Json *v=xs->first;v;v=v->next) {
+            if (out.count==(int)(sizeof out.items/sizeof *out.items)) {
+                overflow=1;
+                return (Numbers){0};
+            }
+            out.items[out.count++]=json_num(v);
+        }
+    }
+    return out;
+}
 [[maybe_unused]] static bool numbers_equal(Numbers a, Numbers b) {
     if (a.count != b.count) return false;
     for (int i = 0; i < a.count; ++i)

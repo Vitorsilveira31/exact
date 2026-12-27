@@ -154,9 +154,21 @@ typedef struct Slot {
     struct Slot *outer;
     Position fill;
     int bound, scope;
-    int alternate,action_start;
+    int alternate,action_start,context;
 } Slot;
 static Slot *slot;
+// The fill sees the caller's providers extended by explicit slot bindings.
+// Ordinary provide blocks belong only to the component's own subtree.
+static void slot_bindings(Slot *call,int level) {
+    if (slot==call) fail("duplicate slot");
+    slot=call;
+    if (!take(":")) { next(); return; }
+    int outer=active_provider;
+    active_provider=call->context;
+    provide(level);
+    call->context=active_provider;
+    active_provider=outer;
+}
 static void view(int parent, int level, char *visible);
 static void children(int parent, int level, char *visible) {
     if (!slot) fail("children outside a slot component");
@@ -173,10 +185,13 @@ static void children(int parent, int level, char *visible) {
     int outer = bound;
     int first = owner->scope < 0 ? 0 : owner->scope;
     scope = bound;
-    for (int i = first; i < owner->bound; ++i)
-        bind(bindings[i].name, bindings[i].value, false);
-    int outer_action=first_action;
+    for (int i = first; i < owner->bound; ++i) {
+        if (bound==MAX_LINES) fail("too many names");
+        bindings[bound++]=(Binding){bindings[i].name,bindings[i].value,false};
+    }
+    int outer_action=first_action, outer_context=active_provider;
     first_action=owner->action_start;
+    active_provider=owner->context;
     slot = owner->outer;
     restore(owner->fill);
     int start=count;
@@ -185,6 +200,7 @@ static void children(int parent, int level, char *visible) {
         for(int j=start;j<count;++j)
             if(nodes[j].parent==parent)nodes[j].alternate=owner->alternate;
     first_action=outer_action;
+    active_provider=outer_context;
     bound = outer;
     scope = saved_scope;
     restore(after);
@@ -222,7 +238,10 @@ static bool action_parameter(Component *def, char *key) {
         need(")");
     }
     int member=block(0);
-    if (take("slot")) next();
+    if (take("slot")) {
+        next();
+        while (indent>member) skip_line();
+    }
     if (take("props")) {
         int row=block(member);
         while (indent==row) {
@@ -262,7 +281,8 @@ static void component(int parent, int level, char *visible, char *id) {
         need(")");
     }
     next();
-    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0,first_action};
+    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0,
+                 first_action,active_provider};
     if (indent <= level) call.fill.indent = -1;
     while (indent > level)
         skip_line();
@@ -293,8 +313,10 @@ static void component(int parent, int level, char *visible, char *id) {
         need(")");
     }
     int member = block(0);
-    bool slot_first=take("slot");
-    if (slot_first) next();
+    int outer_provided=provided_start, outer_context=active_provider;
+    provided_start=provided_count;
+    slot=NULL;
+    if (take("slot")) slot_bindings(&call,member);
     bool lane=false;
     for(int i=0;i<argc;++i)
         if(args[i].type>=RECORD && !strncmp(args[i].code,"provider",8)) lane=true;
@@ -361,6 +383,9 @@ static void component(int parent, int level, char *visible, char *id) {
             ++r->rows;
             group->end=count+=r->size;
             group->buffers=buffers+=r->buffers;
+            slot=call.outer;
+            provided_count=provided_start;
+            provided_start=outer_provided;
             bound=call.bound;
             scope=call.scope;
             restore(after);
@@ -369,13 +394,7 @@ static void component(int parent, int level, char *visible, char *id) {
         in_repeat=true;
         visible="props[row].visible";
     }
-    if (slot_first || take("slot")) {
-        slot = &call;
-        if (!slot_first) next();
-    } else {
-        slot = NULL;
-        if (call.fill.indent >= 0) fail("component '%s' has no slot", id);
-    }
+    if (take("slot")) slot_bindings(&call,member);
     int outer_action=first_action;
     first_action=action_count;
     int first_call = forward_count;
@@ -395,8 +414,6 @@ static void component(int parent, int level, char *visible, char *id) {
         else if(take("derive"))duo_derive();
         else break;
     }
-    int outer_provided=provided_start;
-    provided_start=provided_count;
     while (indent==member) {
         if (take("state")) {
             if (in_repeat) fail("large record lists require stateless rows");
@@ -410,8 +427,10 @@ static void component(int parent, int level, char *visible, char *id) {
             next();
         } else if (take("action")) action(member);
         else if (take("provide")) provide(member);
+        else if (take("slot")) slot_bindings(&call,member);
         else break;
     }
+    if (!slot && call.fill.indent>=0) fail("component '%s' has no slot",id);
     int after_states=states;
     if (indent != member) fail("expected view in '%s'", id);
     need("view");
@@ -420,6 +439,7 @@ static void component(int parent, int level, char *visible, char *id) {
     view(parent, block(member), visible);
     provided_count=provided_start;
     provided_start=outer_provided;
+    active_provider=outer_context;
     if(share) {
         for(int i=before;i<count;++i)
             if(nodes[i].call || nodes[i].mask || nodes[i].submit || repeats[i].rows || templates[i].sequence)
@@ -659,11 +679,7 @@ static void view(int parent, int level, char *visible) {
                 for (int j = 0; j < size; ++j) {
                     restore(key_at);
                     char *value = records ? format("json_item(%s,%d)", list, j) : format("(%s).items[%d]", list, j);
-                    int saved_scope = scope;
-                    scope = before;
-                    bind(item, (Expr){element, value}, false);
-                    if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
-                    scope = saved_scope;
+                    bind_iteration(item,(Expr){element,value},index,index?format("%d",j):NULL);
                     Expr key = expression(0);
                     if (!end()) fail("unexpected row key syntax");
                     char *text = key.type == NUMBER ? format("decimal(%s,slot_number(%s))", buffer(), key.code) :
@@ -880,8 +896,7 @@ static void view(int parent, int level, char *visible) {
                 for (int j = 0; j < rows; ++j) {
                     restore(first);
                     Expr row={element,format("json_item(%s,%d)", list, j)};
-                    bind(item, row, false);
-                    if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
+                    bind_iteration(item,row,index,index?format("%d",j):NULL);
                     char *shown=format("(%s&&%d<json_count(%s))",visible,j,list);
                     ++record_depth;
                     view(parent,child,shown);
@@ -972,7 +987,7 @@ static void view(int parent, int level, char *visible) {
                     dynamic_key=format("\"%d\"",key);
                 } else if (*p==96) {
                     int outer=bound;
-                    bind(item,(Expr){STRING,format("(%s)->item[0]",list)},false);
+                    bind_iteration(item,(Expr){STRING,format("(%s)->item[0]",list)},NULL,NULL);
                     dynamic_key=as(atom(),STRING);
                     bound=outer;
                 } else need(item);
@@ -993,8 +1008,8 @@ static void view(int parent, int level, char *visible) {
                 cursor = after;
                 indent = first;
                 line = saved_line;
-                bind(item, (Expr){STRING, format("(%s)->item[%d]", list, i)}, false);
-                if (index) bind(index, (Expr){NUMBER, format("%d", i)}, false);
+                bind_iteration(item,(Expr){STRING,format("(%s)->item[%d]",list,i)},
+                               index,index?format("%d",i):NULL);
                 int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
                 if (keyed && count>root) {
@@ -1286,7 +1301,7 @@ static void view(int parent, int level, char *visible) {
                 n->label_id = as(atom(), STRING);
             }
             next();
-            if (indent == child || (web_target && n->label_id)) {
+            if (indent == child || ((!target || web_target) && n->label_id)) {
                 n->text=NULL;
                 n->label_id=NULL;
                 // Keep separately identified and multi-node labels as child nodes. A plain button keeps

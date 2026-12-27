@@ -31,10 +31,28 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
 // A callback can reuse its object and text buffers on every iteration.
 // Copy the full result before invoking it again, including nested arrays.
 static bool record_maps, mapped_type[ARRAY], ordered_type[ARRAY], ordered_projection;
+static bool nested_row(Type t) { return t==NUMBERS || t==LIST; }
+static bool matrix_type(Type t) { return t==MATRIX || t==TEXT_ROWS; }
+static char *row_field(Expr x) {
+    if (builder_count>=256) fail("too many nested lists");
+    int slot=builder_count++;
+    if (x.type==LIST) return format("strings_field(NULL,&objects[%d],%s)",slot,x.code);
+    return format("numbers_field(NULL,&objects[%d],%s,0)",slot,as(x,NUMBERS));
+}
 static Expr map_records(Expr source, Expr value, NumericMap *map) {
-    record_maps=mapped_type[value.type]=true;
+    record_maps=true;
+    Type result;
+    if (nested_row(value.type)) {
+        result=value.type==LIST ? TEXT_ROWS : MATRIX;
+        char *field=row_field(value);
+        int slot=builder_count-1;
+        value.code=format("((objects[%d].root=%s),&objects[%d].root)",slot,field,slot);
+    } else {
+        mapped_type[value.type]=true;
+        result=value.type|ARRAY;
+    }
     int id=numeric_count;
-    bool range=source.type==RANGE, records=source.type&ARRAY, strings=source.type==LIST;
+    bool range=source.type==RANGE, records=(source.type&ARRAY) || matrix_type(source.type), strings=source.type==LIST;
     const char *param=range?"double":ctype_name(source.type);
     const char *size=range?"record_range(xs)":records?"json_count(xs)":strings?"xs->count":"xs.count";
     add_numeric_helper(format(
@@ -49,19 +67,19 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
         add_numeric_helper(format("static %s record_input%d;",param,id));
         const char *test=range?"record_input%d!=0":records?"json_count(record_input%d)":
                          strings?"record_input%d->count":"record_input%d.count";
-        return (Expr){value.type|ARRAY,format(
+        return (Expr){result,format(
             "((record_input%d=%s),%s?records%d(record_input%d%s):&empty_records)",
             id,source.code,format(test,id),id,id,map->args)};
     }
-    return (Expr){value.type|ARRAY,format("records%d(%s)",id,source.code)};
+    return (Expr){result,format("records%d(%s)",id,source.code)};
 }
-// An arrow's parameters may shadow outer bindings. The body can still
-// capture other values from that scope.
-static void bind_arrow(char *item, Expr input, char *index) {
+// Arrow parameters and loop variables may shadow outer bindings. The
+// body can still capture other values from that scope.
+static void bind_iteration(char *item, Expr input, char *index, char *offset) {
     int outer=scope;
     scope=bound;
     bind(item,input,false);
-    if (index) bind(index,(Expr){NUMBER,"((double)i)"},false);
+    if (index) bind(index,(Expr){NUMBER,offset},false);
     scope=outer;
 }
 static Expr map_numbers(Expr source) {
@@ -77,13 +95,13 @@ static Expr map_numbers(Expr source) {
     bool range = source.type == RANGE;
     NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
     numeric_map = &map;
-    bind_arrow(item,(Expr){NUMBER,range ? "((double)i)" : "xs.items[i]"},index);
+    bind_iteration(item,(Expr){NUMBER,range ? "((double)i)" : "xs.items[i]"},index,"((double)i)");
     Expr value = expression(0);
     numeric_map = map.outer;
     bound = map.first;
     need(")");
     int k = numeric_count;
-    if (value.type>=RECORD && value.type<ARRAY) return map_records(source,value,&map);
+    if (((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
     char *input = range ? "double count" : "Numbers xs";
     if (value.type == NUMBER) {
         char *init = range ? "Numbers xs = number_range(count);" : "";
@@ -154,7 +172,10 @@ static Expr sort_items(Expr source, Expr key, char *params, char *args, bool des
 // A scalar map produces a typed list. A later join/length/filter consumes it.
 static Expr sequence_callback(Expr source, bool filter, bool sort) {
     bool records=source.type&ARRAY, strings=source.type==LIST;
-    Type element=records ? source.type&~ARRAY : strings ? STRING : source.type==BOOLS ? BOOL : NUMBER;
+    bool matrix=matrix_type(source.type);
+    if (matrix) records=true;
+    Type element=matrix ? (source.type==MATRIX ? NUMBERS : LIST) :
+                 records ? source.type&~ARRAY : strings ? STRING : source.type==BOOLS ? BOOL : NUMBER;
     if (!sort) need("(");
     bool pair=take("(");
     char *item=name(), *index=pair && take(",") ? name() : NULL;
@@ -163,7 +184,8 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     NumericMap map={.outer=numeric_map,.first=bound,.params="",.args=""};
     numeric_map=&map;
     Expr input={element,records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
-    bind_arrow(item,input,index);
+    if (matrix) input=project(element,"row");
+    bind_iteration(item,input,index,"((double)i)");
     Expr value=expression(0);
     numeric_map=map.outer;
     bound=map.first;
@@ -184,7 +206,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     char *params=format("%s xs%s",ctype_name(source.type),map.params);
     char *args=format("%s%s",source.code,map.args);
     if (sort) return sort_items(source,value,params,args,desc);
-    if (!filter && value.type>=RECORD && value.type<ARRAY) return map_records(source,value,&map);
+    if (!filter && ((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
     if (value.type==NUMBER || value.type==BOOL) {
         add_numeric_helper(format(
             "static Numbers collect%d(%s){Numbers out={0};%s%s"
