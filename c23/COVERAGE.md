@@ -59,11 +59,12 @@ permissions, online services and physical hardware need separate testing.
 ## Language checks
 
 The [corpus selection](tests/corpus.py) runs the original assertions in
-87 programs from `semantics/corpus`. Both engines passed the same 254
-tests with 687 assertions in 71 programs. The C23 runner passed another
-34 tests with 106 assertions in 16 programs. The Rust CLI stops at a
+128 programs from `semantics/corpus`. Both engines passed the same 276
+tests with 761 assertions in 90 programs. The C23 runner passed another
+63 tests with 177 assertions in 38 programs. The Rust CLI stops at a
 refused initialization or event, and its text queries omit SVG tspan
-content. Those 16 programs are counted separately.
+content. Some timers also require host scheduling that the CLI does not
+provide. Those 38 programs are counted separately.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
@@ -79,6 +80,14 @@ Run both engines from the repository root with
 ~~~sh
 make -C c23 test-corpus RUST_EXACT=/absolute/path/to/exact
 ~~~
+
+The virtual clock checks 31 of the 33 timer programs, including gated
+and keyed tasks, frame deadlines, fractional advances and refused actions.
+Wait and tolerance options are limited to virtual time. The C23 publisher
+rejects them in real builds, as the Rust Web publisher does. The separate
+[browser checks](tests/timers.mjs) use published original contracts to
+test elapsed time at a button press, cancellation and rearming of animation
+frames, and a deadline that still fires while frames are withheld.
 
 ## Build times and output sizes
 

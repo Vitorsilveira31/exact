@@ -183,6 +183,7 @@ static Expr call(char *id) {
     }
     if (eq(id,"performanceNow")) {
         need(")");
+        performance_used = true;
         return (Expr){NUMBER,"clock_ms"};
     }
     if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {

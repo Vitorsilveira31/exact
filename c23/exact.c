@@ -19,7 +19,9 @@ enum { CAP = 4096 };
 #else
 enum { CAP = 1024 };
 #endif
-typedef struct { int delay, done;
+typedef struct {
+    unsigned delay, elapsed;
+    int done;
 #if defined(EX_LIVE_LIST) || defined(EX_MODERN)
 char key[CAP];
 int token;
@@ -67,6 +69,15 @@ char *ex_buffer(void) { return input; }
 static int overflow;
 static bool booting, boot_refused;
 static double clock_ms;
+#ifdef EX_TEST
+static double test_committed_ms;
+static void test_clock_start(void);
+static void test_advance(double);
+static void test_data_clock(void);
+static void test_settle(void);
+static void test_press(int);
+static void test_input(int, const char *);
+#endif
 [[maybe_unused]] static double number(double n) {
     if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
         overflow = 1;
@@ -103,6 +114,18 @@ static char *join(char *dst, const char *a, const char *b) {
     if (booting) boot_refused = true;
     overflow = 1;
     return 0;
+}
+[[maybe_unused]] static unsigned timer_period(double value, bool once) {
+    // An expired one-shot still takes a separate commit. A repeating
+    // timer requires a positive interval, and must never run early.
+    if (!(value >= -DBL_MAX && value <= 4294967295.0) || (!once && value < 1)) {
+        if (booting) boot_refused = true;
+        overflow = 1;
+        return 0;
+    }
+    if (value <= 1) return 1;
+    unsigned whole = (unsigned)value;
+    return whole + (value > whole);
 }
 [[maybe_unused]] static double nearest(double n) {
     // Integer conversion below is exact for all nonintegral binary64s.
@@ -346,6 +369,7 @@ static const char *meter_level(char *dst,double value) {
     if (!timer->token || !equal(key, timer->key)) {
         copy_text(timer->key, key);
         timer->done = 0;
+        timer->delay = timer->elapsed = 0;
         if (generation == 2147483647) generation = 0;
         timer->token = ++generation;
     }
@@ -365,6 +389,9 @@ static const Json *chat_transcript(const Json *, int);
 #endif
 #include <app.h>
 
+#ifdef EX_TEST
+#include "test-clock.h"
+#endif
 static const char *property(int i, const char *key);
 #include "terminal.h"
 #ifdef EX_SAMPLE_DATA
@@ -458,6 +485,9 @@ void ex_init(void) {
     for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
 #endif
     clock_ms=0;
+#ifdef EX_TEST
+    test_committed_ms=0;
+#endif
 #ifdef EX_SDUI
     demo_init();
 #endif
@@ -742,10 +772,22 @@ static int commit(void) {
     if (overflow)book=old_book;
     else if(book!=old_book)book_revision=book_revision==2147483647?1:book_revision+1;
 #endif
+#ifdef EX_TEST
+    if (!overflow) test_committed_ms = clock_ms;
+#endif
     if (!overflow) return 1;
     model = previous;
     overflow = 0;
+#ifdef EX_TEST
+    // A refused turn does not change the time visible to committed
+    // derives and nodes. The next input still arrives at the advanced time.
+    double attempted = clock_ms;
+    clock_ms = test_committed_ms;
     render();
+    clock_ms = attempted;
+#else
+    render();
+#endif
     return 0;
 }
 #include "presentation.h"
@@ -774,9 +816,25 @@ const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : N
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
 #ifdef EX_TIMERS
 int ex_timer_count(void) { return EX_TIMERS; }
-int ex_timer_delay(int j) { return !overflow && j >= 0 && j < EX_TIMERS ? model.timers[j].delay : -1; }
+int ex_timer_delay(int j) {
+    if (overflow || j < 0 || j >= EX_TIMERS) return -1;
+    const Timer *timer = &model.timers[j];
+    if (timer->done || !timer->delay) return -1;
+    unsigned remaining = timer->delay - timer->elapsed;
+    return remaining > 2147483647u ? 2147483647 : (int)remaining;
+}
 int ex_timer_fire(int j) {
     if (ex_timer_delay(j) <= 0) return 0;
+#ifndef EX_TEST
+    // The host delay is signed. Split longer unsigned Contract intervals
+    // across wakes without running the action before its deadline.
+    Timer *timer = &model.timers[j];
+    if (timer->delay - timer->elapsed > 2147483647u) {
+        timer->elapsed += 2147483647u;
+        return 1;
+    }
+    timer->elapsed = 0;
+#endif
     pending = model;
     fire_timer(j);
     return commit();

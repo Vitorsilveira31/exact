@@ -22,9 +22,9 @@ SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
-                   "deep-derive nonfinite-prop-action own-state props tail-call"),
+                   "deep-derive nonfinite-prop-action own-state prop-event-time props tail-call"),
     "derives": "chain types",
-    "edge": "tostring-shortest-tie typed-controls",
+    "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions",
     "lists": "construct positions",
@@ -33,8 +33,11 @@ SHARED = {
                 "print-stress random-draws sin-branch sin-cos-sum"),
     "options": "compare",
     "persist": "records",
+    "properties": "settle",
     "records": "build-copy equality",
     "routes": "tabs",
+    "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
+               "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase operators",
     "views": "nested-regions testid-dynamic when-else",
     "text": ("combining compare concat controls length parse-number replace-all search "
@@ -43,18 +46,22 @@ SHARED = {
 
 # The differential corpus can inspect the result of a refused boot or
 # event. The sidecar command stops there. Its text query also omits SVG
-# tspan content.
+# tspan content, and several timing cases need browser scheduling.
 # Keep these assertions in the C suite and report their count separately.
 INLINE = {
     "": "counter",
     "actions": "refused-taps",
     "actions/calls": "trap",
     "derives": "root-derive-nonfinite",
-    "edge": "input-attrs",
+    "edge": "input-attrs row-key-clock row-key-signed-zero timer-fire-limit timer-refused-midway",
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
     "persist": "settings",
     "properties": "value-refusals",
+    "routes": "binding-trap",
+    "timers": ("after-refused change-before-press change-refused frame reconnect refused-fire-keeps-time "
+               "remove-before-press rename-before-press timer-and-tap wait-frame wait-frame-every "
+               "wait-idle wait-idle-order wait-same-time wait-scrollend wait-split-seeks wait-update"),
     "views": "button-without-press press-on-child text-positional",
 }
 

@@ -13,7 +13,7 @@
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path, *target;
 static int line, indent;
-static bool modern, shop_app, duo, web_target;
+static bool modern, shop_app, duo, web_target, performance_used;
 static void view_arguments(char *,size_t);
 static char *p;
 static int buffers, lists;
@@ -1030,15 +1030,25 @@ static void test_cases(void) {
     while (indent == 0 && take("test")) {
         string();
         ++cases;
-        tests[steps++] = "ex_init(); if (overflow && !boot_refused) ++errors;";
+        tests[steps++] = "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
         int level = block(0);
         while (indent == level) {
             char *step;
-            if (take("tap")) {
-                step = format("ex_press(find(%s));", string());
+            if (take("clock")) {
+                if (take("settle")) step = "test_settle();";
+                else if (take("data")) step = "test_data_clock();";
+                else {
+                    need("+");
+                    space();
+                    if (!digit(*p)) fail("expected clock milliseconds");
+                    step = format("test_advance(%s);", number_literal());
+                }
+                if (!end()) fail("unexpected clock syntax");
+            } else if (take("tap")) {
+                step = format("test_press(find(%s));", string());
             } else if (take("type")) {
                 char *i = format("find(%s)", string());
-                step = format("ex_input(%s,%s);", i, string());
+                step = format("test_input(%s,%s);", i, string());
             } else {
                 need("expect");
                 char *check;

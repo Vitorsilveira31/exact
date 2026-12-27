@@ -29,6 +29,9 @@ const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.e
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
 const flags = readFileSync('build/wasm/app.h','utf8');
+const frameTasks = ex.ex_timer_frame
+  ? Array.from({length:ex.ex_timer_count()}, (_, i) => !!ex.ex_timer_frame(i))
+  : false;
 const chat = flags.includes('#define EX_LOCAL_CHAT 1');
 const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const player = flags.includes('#define EX_PLAYER 1');
@@ -170,6 +173,7 @@ if (dynamic) {
     PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
     PERSIST: persist, SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
+    FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
     SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),

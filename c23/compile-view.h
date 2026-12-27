@@ -494,22 +494,28 @@ static void view(int parent, int level, char *visible) {
                 if(buffers>16384)fail("too many string operations");
                 continue;
             }
-            if (sequence.type==NUMBERS) {
-                int size=number_limit;
-                if (!strncmp(list,"((Numbers){.count=",18)) size=atoi(list+18);
-                if (index || !size) fail("expected bounded numeric list");
-                int before=bound;
-                bind(item,(Expr){NUMBER,format("(%s).items[0]",list)},false);
-                Expr key=atom();
-                if (key.type!=STRING && key.type!=NUMBER) fail("expected scalar key");
-                bound=before;
-                int child=block(level);
-                Position first=position();
-                for (int j=0;j<size;++j) {
-                    restore(first);
-                    bind(item,(Expr){NUMBER,format("(%s).items[%d]",list,j)},false);
-                    view(parent,child,format("(%s&&%d<(%s).count)",visible,j,list));
-                    bound=before;
+            if (sequence.type == NUMBERS) {
+                int size = number_limit ? number_limit : EX_ROWS;
+                if (!strncmp(list, "((Numbers){.count=", 18)) size = atoi(list + 18);
+                if (size < 1 || size > EX_ROWS) fail("numeric rows must fit the view capacity");
+                int before = bound;
+                Position key_at = position();
+                for (int j = 0; j < size; ++j) {
+                    restore(key_at);
+                    char *value = format("(%s).items[%d]", list, j);
+                    bind(item, (Expr){NUMBER, value}, false);
+                    if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
+                    Expr key = expression(0);
+                    if (!end()) fail("unexpected row key syntax");
+                    char *text = key.type == NUMBER ? format("decimal(%s,slot_number(%s))", buffer(), key.code) :
+                                 key.type == BOOL ? format("((%s)?\"true\":\"false\")", key.code) : as(key, STRING);
+                    int root = count;
+                    char *shown = format("(%s&&%d<(%s).count)", visible, j, list);
+                    view(parent, block(level), shown);
+                    // Re-evaluate retained keys on each commit, including
+                    // clock-dependent keys. An absent row has no key to read.
+                    if (count > root) nodes[root].row_key = format("(%s?%s:NULL)", shown, text);
+                    bound = before;
                 }
                 continue;
             }

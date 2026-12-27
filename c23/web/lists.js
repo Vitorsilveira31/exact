@@ -139,15 +139,16 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
   return schedule;
 }
 
-export function timers(ex,refresh) {
+export function timers(ex,refresh,sampleClock) {
   const pending = new Map();
   return () => {
     for (let i=0; i<ex.ex_timer_count(); ++i) {
       const token = ex.ex_timer_token(i), delay = ex.ex_timer_delay(i);
+      const frame = FRAME_TASKS && FRAME_TASKS[i];
       const old = pending.get(i);
       if (old?.token === token && delay>=0) continue;
       if (old) {
-        if (SENTRY) cancelAnimationFrame(old.handle);
+        if (frame) cancelAnimationFrame(old.handle);
         else clearTimeout(old.handle);
         pending.delete(i);
       }
@@ -155,10 +156,10 @@ export function timers(ex,refresh) {
       const fire = () => {
         if (token !== ex.ex_timer_token(i)) return;
         pending.delete(i);
-        if (SENTRY || CALTRAIN) ex.ex_set_time(Math.floor(performance.now()));
+        sampleClock();
         if (ex.ex_timer_fire(i)) refresh();
       };
-      const handle = SENTRY ? requestAnimationFrame(fire) : setTimeout(fire,delay);
+      const handle = frame ? requestAnimationFrame(fire) : setTimeout(fire,delay);
       pending.set(i,{token,handle});
     }
   };

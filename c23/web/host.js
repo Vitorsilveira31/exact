@@ -11,13 +11,24 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
+// performanceNow() is relative to this app's boot. Leave the committed
+// values alone until an event actually reaches a handler.
+const originMs = READ_CLOCK && performance.now();
+function sampleClock() {
+  if (SENTRY || CALTRAIN) ex.ex_set_time(Math.floor(performance.now()));
+  else if (READ_CLOCK) ex.ex_set_time(performance.now() - originMs);
+}
+if (READ_CLOCK && !SENTRY && !CALTRAIN) {
+  for (const event of ['click','input','change','keydown','pointerenter','pointerleave'])
+    document.addEventListener(event, sampleClock, true);
+}
 const saveSettings = PERSIST && (await import('./persist.js')).persistence(ex,read,refresh);
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
 const store = SHOP && (await import('./shop.js')).shop(ex,read,write,refresh);
 const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh);
-const updateTimers = TIMERS && timers(ex, refresh);
+const updateTimers = TIMERS && timers(ex, refresh, sampleClock);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
 const rail = CALTRAIN && (await import('./train.js')).railway(ex,write,refresh);

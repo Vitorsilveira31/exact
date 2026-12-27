@@ -126,15 +126,48 @@ static void emit_assets(void) {
     }
 }
 
-// Hosts schedule only active timers. Conditions are reevaluated by the
-// same render that commits state and resets one-shot tasks when unmounted.
+// A task reads its delay only when its gate opens or its key changes.
 typedef struct {
-    char *name, *when, *call,*key;
-    int delay;
-    bool once;
+    char *name, *when, *call, *key, *delay;
+    bool once, change, frame, tolerant;
+    enum { NO_WAIT, WAIT_FRAME, WAIT_UPDATE, WAIT_SCROLL, WAIT_IDLE } wait;
 } Task;
 static Task tasks[64];
 static int task_count;
+
+static unsigned timer_literal(bool zero_allowed) {
+    space();
+    if (!digit(*p)) fail("expected whole milliseconds");
+    double value = strtod(number_literal(), NULL);
+    if (value < !zero_allowed || value > 4294967295.0 || value != (unsigned)value)
+        fail("timer needs whole milliseconds in range %d..4294967295", !zero_allowed);
+    return (unsigned)value;
+}
+
+static void task_options(Task *t) {
+    bool maximum = false, tolerance = false;
+    while (take(",")) {
+        if (take("wait") && !t->wait) {
+            need("=");
+            if (take("frame")) t->wait = WAIT_FRAME;
+            else if (take("update")) t->wait = WAIT_UPDATE;
+            else if (take("scrollend")) t->wait = WAIT_SCROLL;
+            else if (take("idle")) t->wait = WAIT_IDLE;
+            else fail("unknown timer wait");
+        } else if (take("max") && !maximum) {
+            need("=");
+            timer_literal(false);
+            maximum = true;
+        } else if (take("tolerance") && !tolerance) {
+            need("=");
+            t->tolerant = timer_literal(true) > 0;
+            tolerance = true;
+        } else fail("unknown or repeated timer option");
+    }
+    if ((maximum && t->wait != WAIT_SCROLL && t->wait != WAIT_IDLE) ||
+        (t->frame && t->wait) || (t->tolerant && (t->frame || t->wait)))
+        fail("invalid timer options");
+}
 static void task_decl(int level) {
     if (task_count == 64) fail("too many timers");
     Task *t = &tasks[task_count];
@@ -142,46 +175,94 @@ static void task_decl(int level) {
     for (int i = 0; i < task_count; ++i)
         if (eq(tasks[i].name, t->name)) fail("duplicate task");
     ++task_count;
-    if (take("mount"))
-        t->when = "1";
-    else {
-        need("when");
-        t->when = as(expression(0), BOOL);
-    }
-    if(take("key")){
-        if(!modern && !live_list) fail("unsupported keyed timer");
+    bool mount = take("mount"), gated = !mount && take("when");
+    t->when = gated ? as(expression(0), BOOL) : "1";
+    if (take("key")) {
+        if (!modern && !live_list) fail("unsupported keyed timer");
         need("=");
-        Expr key=expression(0);
-        t->key=key.type==NUMBER?format("decimal(%s,%s)",buffer(),key.code):as(key,STRING);
-    }
+        Expr key = expression(0);
+        if (key.type == NUMBER) t->key = format("decimal(%s,slot_number(%s))", buffer(), key.code);
+        else if (key.type == BOOL) t->key = format("((%s)?\"true\":\"false\")", key.code);
+        else t->key = as(key, STRING);
+    } else if (!mount && !gated) fail("expected task mount, when or key");
     block(level);
-    if(take("change")) {
-        t->once=true;t->delay=1;
-        need("(");t->call=handler(PRESS);need(")");next();return;
+    if (take("change")) {
+        if (!t->key) fail("change requires a key");
+        t->change = t->once = true;
+        t->delay = "1";
+        need("(");
+        t->call = handler(PRESS);
+        need(")");
+        next();
+        return;
     }
     t->once = take("after");
     if (!t->once) need("every");
     need("(");
-    t->delay = take("frame") ? 16 : integer();
-    if (!t->delay) fail("timer delay must be positive");
+    if (!t->once && take("frame")) {
+        t->frame = true;
+        t->delay = "16";
+    } else {
+        space();
+        char *start = p;
+        if (digit(*p)) {
+            number_literal();
+            space();
+            if (*p == ',') {
+                p = start;
+                t->delay = format("%uu", timer_literal(false));
+            }
+        }
+        if (!t->delay) {
+            p = start;
+            t->delay = format("timer_period(%s,%d)", as(expression(0), NUMBER), t->once);
+        }
+    }
     need(",");
     t->call = handler(PRESS);
+    task_options(t);
     need(")");
     next();
 }
 static void emit_timer_actions(void) {
     if (!task_count) return;
-    puts("static void fire_timer(int j) { switch(j) {");
+    // Let the Web host select the scheduler per task, including when
+    // a single document has both frame callbacks and ordinary delays.
+    if (web_target) {
+        bool frame = false;
+        for (int j = 0; j < task_count; ++j) {
+            if (!tasks[j].frame) continue;
+            if (!frame) puts("EX_API(ex_timer_frame) int ex_timer_frame(int i) { return 0");
+            printf(" || i == %d\n", j);
+            frame = true;
+        }
+        if (frame) puts("; }");
+    }
+    puts("#ifdef EX_TEST\nstatic const struct { bool once,change,frame,wait_frame,idle; } test_tasks[EX_TIMERS]={");
+    for (int j = 0; j < task_count; ++j) {
+        Task t = tasks[j];
+        printf("{%d,%d,%d,%d,%d},\n", t.once, t.change, t.frame, t.wait == WAIT_FRAME, t.wait == WAIT_IDLE);
+    }
+    puts("};\n#endif");
     for (int j = 0; j < task_count; ++j)
-        printf("case %d: pending.timers[%d].done=%d; %s break;\n", j, j, tasks[j].once, tasks[j].call);
+        if (tasks[j].wait || tasks[j].tolerant) {
+            puts("#ifndef EX_TEST\n#error timer wait and tolerance options require a virtual clock\n#endif");
+            break;
+        }
+    puts("static void fire_timer(int j) { switch(j) {");
+    // Consume a one-shot before the action. A refusal rolls back its writes,
+    // but the firing itself is never replayed.
+    for (int j = 0; j < task_count; ++j)
+        printf("case %d: model.timers[%d].done=pending.timers[%d].done=%d; %s break;\n",
+               j, j, j, tasks[j].once, tasks[j].call);
     puts("} }");
 }
 static void emit_timer_conditions(void) {
     for (int j = 0; j < task_count; ++j) {
-        if(tasks[j].key)
-            printf("if (%s) task_key(&model.timers[%d],%s);\n",tasks[j].when,j,tasks[j].key);
-        printf("if (!!(%s)) model.timers[%d].delay=model.timers[%d].done?-1:%d;\n", tasks[j].when, j, j,
-               tasks[j].delay);
-        printf("else model.timers[%d]=(Timer){.delay=-1};\n", j);
+        Task t = tasks[j];
+        printf("if (!!(%s)) { Timer *task=&model.timers[%d];\n", t.when, j);
+        if (t.key) printf("task_key(task,%s);\n", t.key);
+        printf("if (!task->delay) task->delay=%s;\n", t.delay);
+        printf("} else model.timers[%d]=(Timer){0};\n", j);
     }
 }
