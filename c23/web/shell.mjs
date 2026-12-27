@@ -18,7 +18,27 @@ const decoder = new TextDecoder();
 const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
 const names = new Set(nodes.map(i => read(ex.ex_icon(i))).filter(Boolean));
 const tags = new Set(nodes.map(i => read(ex.ex_tag(i))).filter(Boolean));
-const roles = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8')).symbols;
+const routed = !!read(ex.ex_location());
+const tabs = nodes.some(i => read(ex.ex_role(i)) === 'tablist');
+const { symbols: roles, metrics, textStyles, textStyleBodies } =
+  JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
+// Match contract/lower/src/headings.rs against the neutral column.
+const levels = new Set(nodes.map(i => ex.ex_heading(i)).filter(Boolean));
+let headings = '';
+for (const level of levels) {
+  const style = level >= 4 ? 'headline' : 'title' + level;
+  const row = textStyles.find(([key]) => key === style);
+  const size = row[5][textStyleBodies.indexOf(16)] / 16;
+  const metric = level === 3 ? 'heading-small-title-weight' : 'heading-title-weight';
+  const weight = level >= 4 ? row[4][3] : metrics.find(([key]) => key === metric)[5];
+  headings += '#exact-root h' + level + '{font-size:' + size + 'rem;font-weight:' + weight + ';line-height:normal}';
+}
+// Use the same trusted shadow markup for Back as the original renderer.
+// The host's full router would duplicate the C program's stack and history.
+const back = routed && tags.has('header')
+  ? readFileSync('../host/web/navigation/routes.js', 'utf8').match(/^const BACK = `([^`]*)`;/m)?.[1]
+  : '';
+if (back === undefined) throw new Error('Missing web host Back template');
 const icons = Object.fromEntries(roles.filter(([name]) => names.has('symbol:' + name))
   .map(([name, , path]) => ['symbol:' + name, path]));
 if (Object.keys(icons).length !== names.size) throw new Error('Unknown symbol');
@@ -29,18 +49,25 @@ const bundle = await Bun.build({
     EXACT_WASM_SRC: JSON.stringify(inline ? 'data:application/wasm;base64,' + wasm.toString('base64') : './app.wasm'),
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
+    EXACT_ROUTED: JSON.stringify(routed),
+    EXACT_TABS: JSON.stringify(tabs),
+    EXACT_BACK: JSON.stringify(back),
   },
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'Unable to bundle the web adapter');
 let elements = '<html data-exact-input><div id="exact-root" style role aria-level data-testid data-exact-text>';
 if (kinds.has(3)) elements += '<span data-exact-text><button data-native data-button-style type disabled data-pressed data-exact-on role aria-label aria-checked aria-pressed>';
 if (names.size) elements += '<img data-symbol-path data-symbol-source src alt>';
+if (routed) elements += '<main navigationkey navigationback data-exact-visit data-exact-policy>';
+if (tabs) elements += '<div aria-selected aria-controls data-exact-tab-bar-placed data-exact-tab-bar data-exact-above-tab-bar data-exact-sidebar data-exact-sidebar-tabs inert>';
+if (tags.has('header')) elements += '<header data-exact-bar data-exact-back-word>';
+for (const level of levels) elements += '<h' + level + ' data-fontshorthand>';
 if (nodes.some(i => ex.ex_height(i))) elements += '<div data-exact-said>';
 if (tags.has('list')) elements += '<div data-exact-list role data-exact-said data-scroll><div data-exact-list-item role>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
-const css = select(analyze(base), tokens(elements));
+const css = select(analyze(base), tokens(elements)) + headings;
 const adapter = inline
   ? 'data:text/javascript;base64,' + Buffer.from(await bundle.outputs[0].arrayBuffer()).toString('base64')
   : './host.js';

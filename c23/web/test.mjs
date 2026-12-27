@@ -24,6 +24,7 @@ const samples = [
     'outlined-button', 'radio-selected', 'radio-unselected', 'segmented-buttons',
     'text-button-icon', 'text-button', 'text-field-empty', 'text-field-filled',
     'text-field-focused', 'tonal-button-disabled', 'tonal-button',
+    'navigation-bar', 'top-app-bar', 'top-app-bar-up',
   ].map(name => [name, 'apps/material-specimens/specimens/' + name + '.contract']),
 ];
 for (const name of process.argv.slice(2))
@@ -131,6 +132,55 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await field('status').innerText(), 'Ready');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
+    } else if (sample === 'navigation-bar') {
+      const tabs = page.getByRole('tablist');
+      await tabs.waitFor();
+      assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Home', 'Starred', 'Settings']);
+      await tabs.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      const vertical = width >= 840;
+      await page.waitForSelector(vertical ? '[data-exact-sidebar-tabs]' : '[data-exact-tab-bar]');
+      const selected = async name => {
+        const tab = tabs.getByRole('tab', { name, selected: true });
+        await tab.waitFor();
+        const target = await tab.getAttribute('aria-controls');
+        assert.equal(target, 'panel-' + name.toLowerCase());
+        assert.equal(await page.getByRole('tabpanel').count(), 1);
+        assert.equal(await page.getByRole('tabpanel').getAttribute('id'), target);
+      };
+      await selected('Home');
+      await capture();
+      await tabs.getByRole('tab', { name: 'Starred' }).click();
+      await page.waitForURL('https://exact.test/starred');
+      await selected('Starred');
+      await capture();
+      await tabs.getByRole('tab', { name: 'Settings' }).click();
+      await page.waitForURL('https://exact.test/settings');
+      await selected('Settings');
+    } else if (sample === 'top-app-bar' || sample === 'top-app-bar-up') {
+      const library = page.getByRole('heading', { name: 'Library', level: 1 });
+      await library.waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Back' }).count(), 0);
+      if (sample === 'top-app-bar-up') {
+        await capture();
+        await id('push').click();
+        await page.waitForURL('https://exact.test/detail');
+        await page.getByRole('heading', { name: 'Detail', level: 1 }).waitFor();
+        const back = page.getByRole('button', { name: 'Back to Library' });
+        await back.waitFor();
+        await capture();
+        await back.click();
+        await page.waitForURL('https://exact.test/');
+        await library.waitFor();
+        assert.equal(await id('push').isVisible(), true);
+        await id('push').click();
+        await page.waitForURL('https://exact.test/detail');
+        await page.goBack();
+        await library.waitFor();
+        await page.goForward();
+        await back.waitFor();
+        await page.goBack();
+        await library.waitFor();
+      }
     } else if (sample === 'disabled') {
       assert(await id('specimen').isDisabled());
       assert.equal(await id('specimen').inputValue(), 'Moby-Dick');
