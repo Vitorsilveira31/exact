@@ -15,6 +15,53 @@ static Axis axes[AXES];
 static Paint tokens[TOKENS], overrides[OVERRIDES];
 static int axis_count, token_count, override_count;
 
+// Validate only literal outputs of a mode expression. A comparison inside
+// the condition can use ordinary strings and computed pins belong to the host.
+typedef struct { const char *result, *yes, *no; } ModeChoice;
+static ModeChoice mode_choices[MAX_LINES];
+static int mode_count;
+static bool reading_mode;
+static void check_mode(const char *code) {
+    for (int j=mode_count-1; j>=0; --j) {
+        ModeChoice *choice=&mode_choices[j];
+        if (code!=choice->result) continue;
+        check_mode(choice->yes);
+        check_mode(choice->no);
+        return;
+    }
+    char pins[CAP];
+    if (!decoded_bytes(code,pins) || !pins[strspn(pins," \n\t")]) return;
+    unsigned seen=0;
+    char *pin=pins;
+    while (*pin) {
+        pin+=strspn(pin," ,");
+        if (!*pin) break;
+        char *end=pin+strcspn(pin," ,");
+        if (*end) *end++=0;
+        char *value=strchr(pin,'=');
+        if (!value) fail("forma-mode: expected axis=value in '%s'",pin);
+        *value++=0;
+        int i=0;
+        while (i<axis_count && !eq(axes[i].name,pin)) ++i;
+        if (i==axis_count) fail("forma-mode: unknown design axis '%s'",pin);
+        if (seen & (1u<<i)) fail("forma-mode: duplicate axis '%s'",pin);
+        seen|=1u<<i;
+        int k=0;
+        while (k<axes[i].count && !eq(axes[i].value[k],value)) ++k;
+        if (k==axes[i].count) fail("forma-mode: unknown value '%s' for '%s'",value,pin);
+        pin=end;
+    }
+    if (!seen) fail("forma-mode: expected a design axis");
+}
+static Expr mode_expression(void) {
+    mode_count=0;
+    reading_mode=true;
+    Expr value=atom();
+    reading_mode=false;
+    check_mode(as(value,STRING));
+    return value;
+}
+
 static char *data_string(const char *s, int len) {
     if (len < 1 || len >= CAP) fail("empty or oversized design value");
     char str[4 * CAP + 1];

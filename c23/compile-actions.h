@@ -73,8 +73,26 @@ static void state_decl(void) {
         bindings[bound-1].number_extent=typed ? state_number_limit[states-1] : number_extent;
     next();
 }
+// Action reads use the snapshot taken before the first assignment. Track
+// scalar writes on the current block path, including enclosing blocks.
+// Sibling branches and separate actions must never inherit those writes.
+typedef struct { const Binding *state; int line; } ActionWrite;
+static ActionWrite action_writes[MAX_LINES];
+static int write_count;
+static void check_action_read(const Binding *b) {
+    if (!write_count) return;
+    int i=(int)(b-bindings);
+    int through=look_bindings[i].name==b->name ? look_bindings[i].through : 0;
+    for (int j=0;j<write_count;++j) {
+        ActionWrite w=action_writes[j];
+        if (b==w.state || (through && reads_name(through,w.state->name)))
+            fail("analyze-read-after-assign: '%s' was assigned at line %d, save its value in a let binding",
+                 w.state->name,w.line);
+    }
+}
 static void body(int parent) {
     enter();
+    int prior_writes=write_count;
     int level = block(parent), saved = bound;
     while (indent == level) {
         if (take("if")) {
@@ -280,6 +298,11 @@ static void body(int parent) {
                 else if (b->value.type == OPEN_OPTION) constrain_option(b->value, rhs.type);
             }
             as(rhs, b->value.type);
+            if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || rhs.type==STRING) &&
+                !eq(rhs.code,b->value.code)) {
+                if (write_count==MAX_LINES) fail("too many state assignments");
+                action_writes[write_count++]=(ActionWrite){b,line};
+            }
             const char *key = b->value.code + strlen("model.") + (rhs.type == LIST);
             if (patch) {
                 if (small_state[atoi(key + 1)]) fail("expected a record field");
@@ -289,6 +312,7 @@ static void body(int parent) {
         next();
     }
     bound = saved;
+    write_count=prior_writes;
     --depth;
 }
 

@@ -502,6 +502,7 @@ static Expr transform(Expr list,bool sort) {
 }
 #include "compile-languages.h"
 #include "compile-disabled-look.h"
+static void check_action_read(const Binding *b);
 #include "compile-functions.h"
 static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
@@ -643,6 +644,7 @@ static Expr primary(void) {
     }
     Binding *b = resolve(id);
     if (!b) fail("unknown name '%s'", id);
+    check_action_read(b);
     read_look(b);
     note_number_extent(b->number_extent);
     return captured_value(numeric_map, b);
@@ -1085,6 +1087,10 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
         x = (Expr){yes.type, format("(%s?%s:%s)", x.code, yes.code, as(no, yes.type))};
+        if (reading_mode && x.type==STRING) {
+            if (mode_count==MAX_LINES) fail("too many mode choices");
+            mode_choices[mode_count++]=(ModeChoice){x.code,yes.code,no.code};
+        }
     }
     --depth;
     return x;

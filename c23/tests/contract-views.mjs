@@ -339,6 +339,19 @@ try {
   });
   await check('segments',viewportSegments);
   await viewportGates(check);
+  await check('fixtures/mode-viewport/app',async (get,page)=>{
+    const gap=()=>get('boundary').evaluate(el=>getComputedStyle(el).rowGap);
+    await page.setViewportSize({width:640,height:400});
+    await page.waitForFunction(()=>document.querySelector('[data-testid="width"]')?.textContent==='640');
+    assert.equal(await gap(),'4px');
+    await get('flip').click();
+    assert.equal(await gap(),'8px');
+    await page.setViewportSize({width:390,height:810});
+    await page.waitForFunction(()=>document.querySelector('[data-testid="width"]')?.textContent==='390');
+    assert.equal(await gap(),'8px');
+    await get('flip').click();
+    assert.equal(await gap(),'4px');
+  },'web/tests');
   await viewportMotion(check);
   await check('caltrain-home/hover',async get=>{
     const state=()=>Promise.all(['count','hot','outer'].map(id=>get(id).textContent()));

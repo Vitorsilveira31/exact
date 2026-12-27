@@ -230,6 +230,7 @@ static bool style_attr(Node *n, char *key) {
         n->styles[j].value="\"flex-start\"";
     } else {
         Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
+                 web_target && eq(key,"-exact-mode") ? mode_expression() :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         if (web_target && eq(key,"transition")) n->paint_transition=paint_transition(x.code);
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");

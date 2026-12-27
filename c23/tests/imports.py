@@ -30,6 +30,38 @@ class Imports(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         return result.stdout
 
+    def test_mode_pins(self):
+        fixture = c23.parent / "web/tests/fixtures/mode-viewport"
+        app = (fixture / "app.contract").read_text()
+        self.generate(app, "--web", refusal="forma-mode")
+        (self.root / "app.forma").write_bytes((fixture / "app.forma").read_bytes())
+        self.generate(app, "--web")
+        for value in ("wrong=roomy", "density=wrong", "density=roomy, density=compact", "density:roomy"):
+            with self.subTest(value=value):
+                self.generate(app.replace("density=compact", value), "--web", refusal="forma-mode")
+        self.generate(app.replace("density=compact", ""), "--web")
+        self.generate(app.replace('on ? ', '"ok" == "ok" ? '), "--web")
+        self.generate(app.replace("density=compact", r"density=\u0063ompact"), "--web")
+
+    def test_action_snapshot(self):
+        app = (c23.parent / "web/tests/fixtures/repeated-write-snapshot.contract").read_text()
+        self.generate(app, "--web", refusal="analyze-read-after-assign")
+        def action(text):
+            return app.replace("n = 2\n    n = n + n", text)
+        for body in ("n = n + 2", "n = n\n    n = n + n", "let old = n\n    n = 2\n    n = old",
+                     "if n > 0:\n      n = 2\n    else:\n      n = n + 1"):
+            with self.subTest(body=body):
+                self.generate(action(body), "--web")
+        for body in ("n = 2\n    let old = n", "n = 1\n    if n > 0:\n      n = 2",
+                     "n = 1\n    if true:\n      n = n + 2"):
+            with self.subTest(body=body):
+                self.generate(action(body), "--web", refusal="analyze-read-after-assign")
+        derived = action("n = 1\n    seen = twice").replace(
+            "  action blow:", "  state seen = 0\n  derive twice = n + n\n  action blow:")
+        self.generate(derived, "--web", refusal="analyze-read-after-assign")
+        self.generate(derived.replace("n = 1\n    seen = twice", "seen = twice\n    n = 1"), "--web")
+        self.generate(derived.replace("n = 1\n    seen = twice", "let old = twice\n    n = 1\n    seen = old"), "--web")
+
     def test_password_address(self):
         source = (c23.parent / "web/tests/routes/visit-resource.contract").read_text()
         alias = source.replace("  derive argument", "  derive alias = draft\n  derive argument")
