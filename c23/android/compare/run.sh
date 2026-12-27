@@ -24,20 +24,25 @@ javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "
 javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
     "$here"/{SurfaceCapture,C23Render}.java
 
-# Both apps use the canvas host. Include the navigation features used by Apple Tabs.
+# Compare ground content, including Apple Tabs navigation. No open dialog or active field.
 src="$root/android/hybrid/app/src/main/java/exact/android"
 shopt -s globstar
 sources=()
 for path in "$src"/**/*.kt; do
     case ${path##*/} in
-        Tier2Shaper.kt|InputEditText.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
+        Tier2Shaper.kt|InputEditTextStub.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
         FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
+        RouteSheetsStub.kt|WindowSchemeStub.kt|LayoutPanStub.kt|\
+        ExactDialogHostStub.kt|KeyboardMotionStub.kt|NodeViewsStub.kt|\
         ImageDataStub.kt|FrameTabsStub.kt|OptionGroupsStub.kt|OptionLinesStub.kt) continue;;
     esac
     if [[ ${path%/*} == "$src" ]]; then
         sources+=("$path")
     else
         case $path in
+            */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\
+            */dialogs/ExactDialogHost.kt|*/dialogs/Alerts.kt|*/dialogs/SheetDetentState.kt|\
+            */dialogs/SheetPredictiveBackState.kt|*/keyboard/KeyboardMotion.kt|*/order/NodeViews.kt|\
             *Stub.kt|*/predictiveback/*.kt|*/ChildOrder.kt|*/VirtualHitTest.kt|*/FieldLength.kt) sources+=("$path");;
         esac
     fi
@@ -58,7 +63,7 @@ render() {
         org.junit.runner.JUnitCore "$entry"
 }
 
-for app in hello apple-tabs; do
+for app in hello apple-tabs apple-alerts; do
     dir="$out/$app"
     mkdir "$dir"
     source="$root/apps/$app/app.contract"

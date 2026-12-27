@@ -8,6 +8,7 @@ from PIL import Image
 
 PHASES = {
     "hello": ("initial",),
+    "apple-alerts": ("initial",),
     "apple-tabs": ("initial", "loaded", "detail", "search", "saved", "return", "back", "covered", "uncovered"),
 }
 

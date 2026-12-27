@@ -125,7 +125,18 @@ final class Material {
         }
     }
 
-    private Button caption(int color) {
+    // Match the command targets admitted as native controls by
+    // contract/lower/src/controls.rs. Other invokers lay out their text.
+    private static boolean nativeCaption(Forma forma, int node) {
+        if ("none".equals(forma.prop(node, "appearance")) || forma.has(node, "href")) return false;
+        if (!forma.has(node, "commandfor")) return true;
+        switch (forma.prop(node, "command")) {
+            case "close": case "show-modal": case "show-popover": case "toggle-popover": return true;
+            default: return false;
+        }
+    }
+
+    private Button caption(int color, boolean control) {
         Button button = new Button(context) {
             @Override protected void onDraw(Canvas canvas) {
                 drawCaption(canvas, this);
@@ -136,6 +147,10 @@ final class Material {
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(fade(color, .1f)), null,
                 new android.graphics.drawable.ColorDrawable(color)));
         button.setTextColor(states(color, fade(color, .38f)));
+        // kernel/schema/src/metrics.rs gives a plain button a 34 dp height.
+        int minimum = control ? dp(34) : 0;
+        button.setMinimumHeight(minimum);
+        button.setMinHeight(minimum);
         button.setAllCaps(false);
         button.setTextSize(16);
         button.setTypeface(Typeface.create(Typeface.SANS_SERIF, 400, false));
@@ -146,9 +161,9 @@ final class Material {
         return button;
     }
 
-    Button button(String style, String icon, boolean noTitle, int pressed, Forma forma) {
+    Button button(String style, String icon, boolean noTitle, int pressed, Forma forma, int node) {
         if (style.isEmpty()) {
-            if (forma.simpleColors) return caption(forma.ink);
+            if (forma.simpleColors) return caption(forma.ink, nativeCaption(forma, node));
             style = "bordered";
         }
         boolean add = icon.equals("symbol:add");

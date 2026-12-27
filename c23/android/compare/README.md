@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test uses the repository's Hello and Apple Tabs contracts, two native JNI
+The test uses the repository's Hello, Apple Tabs and Apple Alerts contracts, two native JNI
 libraries built for Linux, and the same API 35 Robolectric native graphics
 backend. The Kotlin host draws Rust scene deltas through ExactCanvasView.
 The Java host opens the C23 Activity and draws its content view.
@@ -17,15 +17,15 @@ Rust workspace dependencies cached.
 ```sh
 make -C c23 build/contract
 cargo build --offline --locked --profile host-dev -p contract --bin contract
-RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_no_scene_colours' \
+RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_no_scene_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs' \
   CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
   cargo build --offline --locked -j 1 -p exact-android --lib
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
 ```
 
 Each run saves fresh PNGs and tab-separated diagnostic files under
-`c23/build/android-comparison.*`. It checks the initial screen for Hello
-and nine states for Apple Tabs. These cover loading, the product list,
+`c23/build/android-comparison.*`. It checks the initial screens of Hello and
+Apple Alerts and nine states for Apple Tabs. These cover loading, the product list,
 details, Search, Saved, tab history, system Back, cover and uncover.
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
@@ -35,6 +35,7 @@ the text and ID counts.
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
 system insets. This checks the app content surface on a Linux JVM. A device
 can differ in fonts, graphics drivers, density, system chrome and input.
-The Kotlin source selection and JNI flags cover only the features required
-by these two contracts. Neither app's APK links test code or requires Rust
-when built with C23.
+The Kotlin source selection covers ground content only. Apple Alerts is
+captured before any dialog opens. Dialog windows, keyboard and field input
+are outside this comparison. The C23 APK for each app is independent of the test
+code and the Rust host.

@@ -23,6 +23,13 @@ class RustRender {
         val dm = activity.resources.displayMetrics
         val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
         val scene = SceneState()
+        var closedDialogs = 0
+        scene.dialogTailHook = { buf ->
+            ExactDialogHost.decodeTail(buf)?.let { (specs, order) ->
+                check(order.isEmpty() && specs.none { it.open })
+                closedDialogs = specs.size
+            }
+        }
         val measurer = TextMeasurer(dm.density)
         val vectors = ExactVectorRenderer(activity.assets)
         val theme = ExactThemeState()
@@ -53,10 +60,10 @@ class RustRender {
                 val error = Native.lastError(handle)
                 check(error.isEmpty()) { error }
                 check(count > 0) { "No scene delta for $phase" }
-                // ExactCanvasView skips a covered route and its descendants.
+                // Ground content excludes covered routes and separate dialog windows.
                 val nodes = scene.nodes.values.filter { node ->
                     generateSequence(node) { scene.nodes[it.parentId] }
-                        .none { it.isCovered || it.opacity <= 0f }
+                        .none { it.isCovered || it.isDialogRoot || it.opacity <= 0f }
                 }.sortedBy { it.id }
                 val data = nodes.joinToString("") {
                     "${it.testId}\t${it.text}\t${it.x}\t${it.y}\t${it.width}\t${it.height}\n"
@@ -73,6 +80,11 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "apple-alerts") {
+                capture("initial", "Open alert")
+                check(scene.nodes.values.single { it.testId == "state" }.text == "none|0")
+                check(scene.nodes.values.single { it.testId == "cancels" }.text == "cancels:0")
+                check(closedDialogs == 3) { "Expected three closed dialogs, found $closedDialogs" }
             } else {
                 check(APP == "apple-tabs")
                 capture("initial", "Products")

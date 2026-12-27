@@ -822,7 +822,7 @@ public final class Main extends Activity {
                             : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
                             : "radio".equals(role) ? material.new Segment()
                             : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
-                                    decode(Native.text(i)).isEmpty(), Native.pressed(i), forma);
+                                    decode(Native.text(i)).isEmpty(), Native.pressed(i), forma, i);
                 } else if (Native.radio(i) != 0) text = material.new Radio();
                 else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
                 text.setOnClickListener(v -> {

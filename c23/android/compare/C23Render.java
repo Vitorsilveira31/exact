@@ -61,6 +61,11 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("apple-alerts".equals(APP)) {
+                capture("initial","Open alert");
+                assertEquals("none|0",label(root,"state"));
+                assertEquals("cancels:0",label(root,"cancels"));
+                assertTrue(Native.dialog() < 0);
             } else {
                 assertEquals("apple-tabs",APP);
                 Reply req = next(requests,"products.example");
