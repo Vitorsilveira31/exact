@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {describe} from '../web/props.js';
 import {transitionCss} from '../web/springs.js';
 
 export async function keyframes(get) {
@@ -54,6 +55,25 @@ export async function presence(get,page) {
 // Reference samples from the upstream Web spring solver, sampled with
 // the segment spacing of web/src/height_drag.rs.
 export function springChecks() {
+  // The Web projection names the tint and its transition "color".
+  const model=(tint,color='')=>new Proxy({
+    ex_kind:()=>2, ex_parent:()=>-1, ex_pressed:()=>-1, ex_color:()=>color,
+    ex_style_count:()=>1, ex_style_key:()=>'-exact-tint-color', ex_style_value:()=>tint,
+  },{get:(obj,key)=>obj[key]??(()=>0)});
+  const describeTint=(tint,color)=>describe(model(tint,color),v=>v||'',0,{AccentColor:'blue'}).style;
+  assert.equal(describeTint('AccentColor').color,'blue');
+  assert.equal(describeTint('red')['-exact-tint-color'],undefined);
+  assert.equal(describeTint('currentColor','green').color,'green');
+  assert.equal(describeTint('unset','red').color,'red');
+  assert.equal(transitionCss('opacity 1s, -EXACT-TINT-COLOR 250ms linear'),'opacity 1s, color 250ms linear');
+  assert.equal(transitionCss('-exact-tint-color -EXACT-SPRING()'),transitionCss('color -exact-spring()'));
+  assert.equal(transitionCss('NONE -exact-spring()'),'none');
+  assert.equal(transitionCss('opacity\t-EXACT-SPRING()'),transitionCss('opacity -exact-spring()'));
+  for (const bad of ['none -exact-spring(), opacity 1s','opacity 1s, none -exact-spring()',
+    'unlisted -exact-spring()', 'stro\u212ae -exact-spring()', 'linear -exact-spring()',
+    'opacity-exact-spring()', 'opacity\u00a0-exact-spring()',
+    '-exact-spring()opacity', '-exact-spring() 0s 1.s', '-exact-spring() 0s .2.3ms'])
+    assert.throws(()=>transitionCss(bad));
   for (const [params,ticks,count,first,last] of [
     ['180,12,1',311,242,'0.002525','1.000382'],
     ['',346,206,'0.002392','0.999297'],

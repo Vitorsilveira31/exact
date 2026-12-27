@@ -110,6 +110,12 @@ export function describe(ex, read, i, roles) {
     let value=token(read(ex.ex_style_value(i,j)));
     if (roles && (key.endsWith('-color') || ['background','fill','stroke','color'].includes(key)))
       value=ink(value);
+    if (key==='-exact-tint-color') {
+      // Exact symbols follow the computed ink. Inheriting the tint must
+      // leave an explicit text color intact (web/src/styles.rs).
+      if (value.toLowerCase()!=='currentcolor' && value!=='unset') style.color=value;
+      continue;
+    }
     if (key==='href' && inline && !svg) {
       // An inline run with an href is a link even when it also carries emphasis.
       // Use the browser URL rules from web/src/sanitize.rs before activating it.
