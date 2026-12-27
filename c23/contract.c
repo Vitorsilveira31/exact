@@ -1130,6 +1130,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if(frame_module) puts("#define EX_FRAME 1");
     if(crop_type) puts("#define EX_BADGE 1");
     if(stock_type) puts("#define EX_STOCK 1");
     if(history_site>=0) puts("#define EX_HISTORY 1");

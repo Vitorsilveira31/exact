@@ -54,6 +54,7 @@ The checks cover the following interactions.
 | `studio` | Automatic refresh, responsive grid, selection, JSON edit and HTTP 409 |
 | `stocktake` | Private inventory file, QR round trip, counts, invalid input, camera states and copy |
 | `badge` | Original artwork, cancel, pan, zoom, rotate, crop, Escape and reset |
+| `frame` | Original sample landscape, grid, countdown, shutter, color picker, retake and camera state changes |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -102,3 +103,16 @@ modal editor starts with a 960 × 960 selection. Zoom with the slider,
 wheel or pinch, drag or press arrow keys to move, and use Rotate for a
 quarter turn. Done applies the round crop. Escape or Cancel preserves
 the previous preview. The selection is valid only for this session.
+
+## Frame
+
+Choose Try sample to use the original Cairo landscape without a camera.
+Toggle Grid and the three-second timer before capturing a frame. Tap a
+pixel in review to select its color. Copy writes the hexadecimal value.
+The preview and cropped shot stay in memory.
+
+Enable camera uses the same portal and GStreamer packages as Stocktake.
+An available GNOME privacy panel can be opened after a refusal. Leaving
+the active window stops the live stream. GTK tests use synthetic frames,
+permission decisions, settings and clipboard operations. They run the
+real three-second timer and check the color selected in the sample.

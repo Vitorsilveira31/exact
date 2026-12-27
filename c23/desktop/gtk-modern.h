@@ -713,6 +713,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_FRAME_HOST
+    if (!strcmp(ex_tag(i), "camera-preview")) return make_finder(i);
+#endif
 #ifdef EX_BADGE_HOST
     if (!strcmp(ex_tag(i), "badge-preview")) return badge_preview(i);
 #endif
@@ -773,6 +776,9 @@ static void next_editor(GtkEntry *entry, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     modern_route(w, i);
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+    module_layout(w, i);
+#endif
     if (GTK_IS_ENTRY(w)) g_signal_connect(w, "activate", G_CALLBACK(next_editor), GINT_TO_POINTER(i));
     if (GTK_IS_ENTRY(w)) g_signal_connect_after(w, "draw", G_CALLBACK(draw_hint), GINT_TO_POINTER(i));
     if (GTK_IS_BUTTON(w)) {
@@ -835,7 +841,13 @@ static void modern_update(GtkWidget *w, int i) {
         atk_object_set_description(gtk_widget_get_accessible(w), percent);
         gtk_widget_queue_draw(w);
     }
-    if (GTK_IS_LABEL(w)) modern_label(w, i);
+    if (GTK_IS_LABEL(w)) {
+        modern_label(w, i);
+        if (!strcmp(property(i, "text-align"), "center")) {
+            gtk_label_set_xalign(GTK_LABEL(w), .5);
+            gtk_label_set_justify(GTK_LABEL(w), GTK_JUSTIFY_CENTER);
+        }
+    }
     if (GTK_IS_ENTRY(w)) modern_input(w, i);
     if (GTK_IS_PROGRESS_BAR(w)) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w), CLAMP(number(property(i, "value"), 0),0,1));
     ModernScroll *s = g_object_get_data(G_OBJECT(w), "scroller");

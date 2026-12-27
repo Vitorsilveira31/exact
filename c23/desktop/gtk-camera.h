@@ -18,6 +18,9 @@ static struct {
 #endif
 } scanner = {.node = -1};
 
+static void stop_scanner(void);
+
+#ifdef EX_STOCK_HOST
 static gboolean draw_camera(GtkWidget *w, cairo_t *cr, gpointer data) {
     (void)data;
     cairo_set_source_rgb(cr, 0, 0, 0);
@@ -31,8 +34,6 @@ static gboolean draw_camera(GtkWidget *w, cairo_t *cr, gpointer data) {
     cairo_paint(cr);
     return TRUE;
 }
-
-static void stop_scanner(void);
 
 static void camera_outcome(const char *code) {
     int i = scanner.node;
@@ -58,9 +59,15 @@ static void camera_frame(GdkPixbuf *image) {
     g_free(code);
 }
 
+#else
+static void camera_frame(GdkPixbuf *image);
+static void camera_outcome(const char *code);
+static void reply_flag(int i, int token, bool ok);
+#endif
+
 #ifdef EX_GTK_TEST
-void stock_allow(bool allowed) { scanner.allowed = allowed; }
-void stock_video(GdkPixbuf *image) {
+void test_camera_allow(bool allowed) { scanner.allowed = allowed; }
+void test_camera_video(GdkPixbuf *image) {
     if (!ex_visible(scanner.node)) return;
     if (image) camera_frame(image);
     else camera_outcome(NULL);
@@ -253,7 +260,10 @@ static void request_camera(int i, int token) {
     if (token == scanner.token) return;
     stop_scanner();
     char *tool = g_find_program_in_path("gst-launch-1.0");
-    bool supported = tool && labels.scanner;
+    bool supported = tool != NULL;
+#ifdef EX_STOCK_HOST
+    supported = supported && labels.scanner;
+#endif
     g_free(tool);
     if (!supported) { reply_flag(i, token, false); return; }
     scanner.cancel = g_cancellable_new();
@@ -266,6 +276,7 @@ static void request_camera(int i, int token) {
 }
 #endif
 
+#ifdef EX_STOCK_HOST
 static void sync_scanner(void) {
     if (scanner.node < 0 || ex_visible(scanner.node)) return;
 #ifndef EX_GTK_TEST
@@ -274,3 +285,4 @@ static void sync_scanner(void) {
     stop_scanner();
 #endif
 }
+#endif

@@ -51,6 +51,7 @@ build/exact-linux: desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/
 	elif grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
 	elif grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
 	if grep -q '^#define EX_STOCK ' build/app.h; then http="$$http -DEX_STOCK_HOST $$(pkg-config --cflags --libs gmodule-2.0 gio-unix-2.0)"; fi; \
+	if grep -q '^#define EX_FRAME ' build/app.h; then http="$$http -DEX_FRAME_HOST $$(pkg-config --cflags --libs gmodule-2.0 gio-unix-2.0)"; fi; \
 	if grep -q '^#define EX_BADGE ' build/app.h; then http="$$http -DEX_BADGE_HOST"; fi; \
 	if grep -q '^#define EX_MODERN ' build/app.h; then http="$$http -DEX_MODERN_HOST"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
@@ -59,7 +60,7 @@ build/exact-linux: desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/
 	if grep -q '^#define EX_LIVE_LIST ' build/app.h; then http="$$http -DEX_LIVE_LIST_HOST -DEX_HISTORY_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_HISTORY ' build/app.h; then http="$$http -DEX_HISTORY_HOST"; fi; \
 	if grep -q '^#define EX_SHARED ' build/app.h; then http="$$http -DEX_SHARED_HOST"; \
-	elif grep -q '^#define EX_EFFECTS ' build/app.h && ! grep -q '^#define EX_LIVE_LIST ' build/app.h; then http="$$http -DEX_SURFACES_HOST"; fi; \
+	elif grep -q '^#define EX_EFFECTS ' build/app.h && ! grep -Eq '^#define (EX_LIVE_LIST|EX_FRAME) ' build/app.h; then http="$$http -DEX_SURFACES_HOST"; fi; \
 	if grep -q '^#define EX_LISTS ' build/app.h; then http="$$http -DEX_LIST_HOST"; fi; \
 	if grep -q '^#define EX_VIDEO ' build/app.h; then http="$$http -DEX_VIDEO_HOST"; fi; \
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
@@ -75,7 +76,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web
@@ -99,6 +100,7 @@ test-linux: build/contract
 			extra="$$extra -DEX_HTTP_HOST"; deps="$$deps libcurl"; fi; \
 		if grep -q '^#define EX_LISTS ' "$$dir/app.h"; then extra="$$extra -DEX_LIST_HOST"; fi; \
 		if grep -q '^#define EX_STOCK ' "$$dir/app.h"; then extra="$$extra -DEX_STOCK_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \
+		if grep -q '^#define EX_FRAME ' "$$dir/app.h"; then extra="$$extra -DEX_FRAME_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \
 		if grep -q '^#define EX_BADGE ' "$$dir/app.h"; then extra="$$extra -DEX_BADGE_HOST"; fi; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST $$extra \
 			desktop/linux.c desktop/linux-test.c exact.c -o "$$dir/check" \

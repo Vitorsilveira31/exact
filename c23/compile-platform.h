@@ -29,6 +29,21 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (frame_module && take("camera-preview")) {
+        need(".");
+        char *command=name();
+        bool shutter=eq(command,"shutter");
+        if (!shutter && !eq(command,"retake") && !eq(command,"settings")) fail("unknown camera command");
+        effects_used=true;
+        need("(");need("target");need("=");
+        char *fields=field_init("target",STRING);
+        if(shutter){
+            need(",");need("delay");need("=");
+            fields=format("%s%s",fields,field_init("delay",BOOL));
+        }
+        need(")");
+        return format("emit_effect(&pending.effects,\"%s\",%s);",command,object_call(fields,1+shutter));
+    }
     if (take("haptic"))
         kind = "haptic";
     else if (take("copyText"))

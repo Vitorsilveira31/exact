@@ -534,6 +534,7 @@ final class Surfaces {
             Native.effectPop();
             try {
                 JSONObject args = new JSONObject(json);
+                if (main.frame != null && main.frame.effect(kind, args)) continue;
                 switch (kind) {
                     case "scrollIntoView":
                         main.scrollIntoView(args.getString("id"), args.getString("key"),

@@ -191,6 +191,9 @@ static void apply_theme(GtkWidget *w, int i) {
     if (paint_color(i, property(i, "border-color"), &color)) add_color(css, "border-color", &color);
     int width = pixels(property(i, "border-width")), radius = pixels(property(i, "border-radius"));
 #ifdef EX_MODERN_HOST
+#ifdef EX_FRAME_HOST
+    if (ex_kind(i) == EX_BUTTON) g_string_append(css, "padding:0;");
+#endif
     if ((GTK_IS_ENTRY(w) || GTK_IS_BUTTON(w)) && ex_font_size(i))
         g_string_append_printf(css, "font-size:%dpx;", ex_font_size(i));
     if (GTK_IS_ENTRY(w) && g_str_has_prefix(property(i, "border"), "1px solid ") &&

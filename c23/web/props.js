@@ -101,6 +101,7 @@ export function describe(ex, read, i) {
     else if (key === 'gesture') attrs['data-exact-gesture'] = value;
     else if (key === 'code' && tag==='item-label') attrs.code = value;
     else if (key === 'token' && tag==='badge-preview') attrs.token = value;
+    else if ((key==='feed'||key==='grid') && tag==='camera-preview') attrs[key] = value;
     else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
     else if (key === 'listStyle') attrs['data-exact-list-style'] = value;
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';

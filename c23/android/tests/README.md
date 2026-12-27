@@ -40,6 +40,9 @@ Camera permission, preview and clipboard are simulated. Set `ZXING` to the
 verified JAR path for this case.
 Badge checks the illustration's colors and the crop dialog, including pan,
 zoom, rotation, cancellation and reset.
+Frame checks the sample landscape, grid, countdown, retake and color
+sampling. Injected camera, settings and clipboard handlers exercise
+their callbacks without touching hardware or system data.
 
 ```sh
 make build/contract
@@ -62,7 +65,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -75,7 +78,7 @@ run_widget_test() {
 errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
-            surface-meter apple-list apple-navigation studio apple-gestures stocktake badge; do
+            surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

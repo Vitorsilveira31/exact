@@ -16,7 +16,9 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
     if (token < 1 || ex_service_token(i) != token) return 0;
     Service *s = &services[i];
     const Json *value = json_read(service_buffer, bytes, length);
-    if (value && (equal(s->name,"requestCamera") || equal(s->name,"copyLabel"))) {
+    if (value && equal(s->name,"enable")) {
+        if(value->kind!=J_STRING || !*value->text) value=NULL;
+    } else if (value && (equal(s->name,"requestCamera") || equal(s->name,"copyLabel"))) {
         if (value->kind!=J_BOOL) value=NULL;
     } else if (value && (value->kind != J_OBJECT || json_member(value, "error"))) value = NULL;
     pending = model;

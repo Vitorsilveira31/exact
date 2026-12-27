@@ -1,0 +1,111 @@
+// Optional native modules requested by Contract imports.
+#ifdef EX_STOCK_HOST
+#include "gtk-stock.h"
+#endif
+#ifdef EX_BADGE_HOST
+#include "gtk-badge.h"
+#endif
+#ifdef EX_FRAME_HOST
+#include "gtk-frame.h"
+#endif
+
+static void module_actions(void) {
+#ifdef EX_STOCK_HOST
+    stock_services();
+    sync_scanner();
+#endif
+#ifdef EX_BADGE_HOST
+    badge_services();
+#endif
+#ifdef EX_FRAME_HOST
+    frame_services();
+#endif
+}
+
+static void module_close(void) {
+#ifdef EX_STOCK_HOST
+    stop_stock();
+#endif
+#ifdef EX_FRAME_HOST
+    stop_finder();
+#endif
+}
+
+static const char *module_title(void) {
+#ifdef EX_BADGE_HOST
+    return "Badge";
+#elif defined(EX_STOCK_HOST)
+    return "Stocktake";
+#elif defined(EX_FRAME_HOST)
+    return "Frame";
+#else
+    return "Exact";
+#endif
+}
+
+static const char *module_label(GtkWidget *w, int i, const char *name) {
+    (void)w;
+    (void)i;
+#ifdef EX_STOCK_HOST
+    if (!strcmp(ex_tag(i), "camera-box")) return "Product scanner";
+    if (!strcmp(ex_tag(i), "item-label")) gtk_widget_queue_draw(w);
+#endif
+#ifdef EX_FRAME_HOST
+    if (w == finder.view) return preview_label();
+#endif
+    return name;
+}
+
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+// GtkBox expands by equal increments. Respect the Contract's relative
+// widths instead, including non-integral weights on competing buttons.
+static void button_layout(GtkWidget *box, GtkAllocation *allocation, gpointer data) {
+    (void)box;
+    int parent = GPOINTER_TO_INT(data);
+    bool horizontal = ex_kind(parent) == EX_ROW;
+    bool space = !strcmp(property(parent, "justify-content"), "space-around");
+    double weight = 0;
+    int fixed = 0, count = 0;
+    for (int i = parent + 1; i < ex_count() && ex_parent(i) >= parent; ++i) {
+        if (ex_parent(i) != parent || !ex_visible(i) || !widgets[i]) continue;
+        count++;
+        if (horizontal) {
+            weight += number(property(i, "flex"), ex_flex(i));
+            fixed += ex_width(i);
+        } else fixed += gtk_widget_get_allocated_height(widgets[i]);
+    }
+    if (!count || (horizontal && !space && weight <= 0)) return;
+    int gap = ex_gap(parent);
+    int extra = (horizontal ? allocation->width : allocation->height) - fixed - (count - 1) * gap;
+    if (extra < 0) return;
+    double at = horizontal ? allocation->x : allocation->y + extra * .5;
+    for (int i = parent + 1; i < ex_count() && ex_parent(i) >= parent; ++i) {
+        if (ex_parent(i) != parent || !ex_visible(i) || !widgets[i]) continue;
+        GtkAllocation a;
+        gtk_widget_get_allocation(widgets[i], &a);
+        if (!horizontal) {
+            a.y = lround(at);
+            at += a.height;
+        } else if (space) {
+            double between = (double)extra / count;
+            a.x = lround(at + between * .5);
+            a.width = ex_width(i);
+            at += between + a.width;
+        } else {
+            double fraction = number(property(i, "flex"), ex_flex(i)) / weight;
+            a.x = lround(at);
+            at += extra * fraction + ex_width(i);
+            a.width = MAX(1, lround(at) - a.x);
+        }
+        gtk_widget_size_allocate(widgets[i], &a);
+        at += gap;
+    }
+}
+
+static void module_layout(GtkWidget *w, int i) {
+    if (!GTK_IS_BOX(w)) return;
+    if ((ex_kind(i) == EX_ROW && ex_kind(i + 1) == EX_BUTTON) ||
+        (ex_kind(i) == EX_COLUMN && ex_height(i) && !strcmp(property(i, "justify-content"), "center")))
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(button_layout), GINT_TO_POINTER(i));
+}
+#endif

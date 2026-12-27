@@ -18,6 +18,7 @@ const routes = ROUTED && navigation(ex, items, read, write, refresh);
 const motion = GESTURES && gestures(ex, read, write, refresh);
 const stock = STOCK && (await import('./stock.js')).stock(ex,read,write,refresh);
 const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh);
+const camera = FRAME && (await import('./frame.js')).frame(ex,read,write,refresh);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -75,7 +76,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
   const list = end && attachList(ex, i, el, read, write, refresh);
-  const preview = BADGE && tag==='badge-preview' && badge.preview(el);
+  const preview = FRAME && tag==='camera-preview' ? camera.attach(el,i) :
+    BADGE && tag==='badge-preview' && badge.preview(el);
   items[i] = { el, glyph, draw, list, preview };
   if (end) i = end-1;
 }
@@ -133,7 +135,7 @@ function refresh() {
     } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
     item.old = node;
     if (STOCK) stock.render(el,i,attrs);
-    if (BADGE && item.preview) item.preview(attrs);
+    if ((BADGE || FRAME) && item.preview) item.preview(attrs);
     if (METER && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
@@ -150,6 +152,7 @@ function refresh() {
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();
   if (BADGE) badge.services();
+  if (FRAME) camera.services();
 }
 refresh();
 if (GROUPED) {

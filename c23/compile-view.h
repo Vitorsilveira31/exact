@@ -10,7 +10,7 @@ typedef struct {
     bool rich, tabular, list_rows;
     char *font, *color;
     int padding_x, asset, state_first, state_end;
-    char *class_name;
+    char *class_name,*class_arg;
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
@@ -162,7 +162,9 @@ static void attrs(Node *n) {
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
         if (eq(k,"style")) {
-            need("=");need("[");n->class_name=name();need("]");continue;
+            need("=");need("[");n->class_name=name();
+            if (take("(")) {n->class_arg=as(expression(0),BOOL);need(")");}
+            need("]");continue;
         }
         if (n->tag && ((eq(n->tag,"item-label") && eq(k,"code")) ||
                        (eq(n->tag,"badge-preview") && eq(k,"token")))) {
@@ -171,6 +173,26 @@ static void attrs(Node *n) {
             int j=n->style_count++;
             n->styles[j].key=k;n->styles[j].value=as(atom(),STRING);
             continue;
+        }
+        if(n->tag && eq(n->tag,"camera-preview")) {
+            if(eq(k,"feed") || eq(k,"grid")) {
+                need("=");
+                if(n->style_count>=64)fail("too many camera props");
+                int j=n->style_count++;
+                n->styles[j].key=k;
+                n->styles[j].value=eq(k,"grid") ?
+                    format("(%s?\"true\":\"false\")",as(atom(),BOOL)) : as(atom(),STRING);
+                continue;
+            }
+            if(eq(k,"phase") || eq(k,"picked")) {
+                need("=");
+                int j=eq(k,"phase")?10:11;
+                Action *a=find_action(name());
+                if (!a || a->count!=1 || a->types[0]!=STRING || n->custom[j]) fail("expected a preview handler");
+                n->custom[j]=format("act%td(data);",a-actions);
+                n->mask|=EX_CHANGE<<j;
+                continue;
+            }
         }
         if (n->tag && eq(n->tag,"camera-box") &&
             (eq(k,"scanned") || eq(k,"unavailable") || eq(k,"presentationFailed"))) {
@@ -402,8 +424,15 @@ static void attrs(Node *n) {
             if (*p=='"') insets(n);
             else dimension(n,3,&n->padding);
         }
-        else if (eq(k, "flex"))
-            n->flex = length();
+        else if (eq(k, "flex")) {
+            if(digit(*p) && p[strspn(p,"0123456789")]=='.'){
+                if (n->style_count>=64)fail("too many styles");
+                int j=n->style_count++;
+                n->styles[j].key="flex";
+                n->styles[j].value=format("decimal(%s,%s)",buffer(),as(atom(),NUMBER));
+                n->flex=1;
+            } else n->flex = length();
+        }
         else if (eq(k, "aria-label"))
             n->label = as(atom(), STRING);
         else if (eq(k, "placeholder"))
@@ -508,7 +537,7 @@ static void attrs(Node *n) {
     n->is_heading = heading;
     n->toggle = toggle;
 }
-typedef struct { char *key; Node defaults; } StyleClass;
+typedef struct { char *key; bool flag; Node defaults; } StyleClass;
 static StyleClass classes[128];
 static int class_count;
 static void style_decl(void) {
@@ -519,6 +548,20 @@ static void style_decl(void) {
     StyleClass *entry=&classes[class_count++];
     entry->key=id;
     Node *d=&entry->defaults;
+    int saved=bound;
+    if (take("=")) {
+        char *parent=name();
+        int j=0;
+        while(j<class_count-1 && !eq(parent,classes[j].key))++j;
+        if(j==class_count-1 || classes[j].flag) fail("expected a base style");
+        *d=classes[j].defaults;
+        need("with");
+    } else if (take("(")) {
+        char *param=name();
+        need(":");need("bool");need(")");
+        bind(param,(Expr){BOOL,"class_flag"},false);
+        entry->flag=true;
+    }
     int level=block(0);
     while (indent==level) {
         if(take("::")){
@@ -555,15 +598,28 @@ static void style_decl(void) {
         } else if (!style_attr(d,key)) fail("unsupported class property '%s'",key);
         next();
     }
+    bound=saved;
+}
+static char *specialize_style(char *value,char *flag) {
+    if(!flag || !value) return value;
+    char *out="", *from=value, *at;
+    while((at=strstr(from,"class_flag"))!=NULL) {
+        out=format("%s%.*s(%s)",out,(int)(at-from),from,flag);
+        from=at+10;
+    }
+    return format("%s%s",out,from);
 }
 static void apply_class(Node *n) {
     if (!n->class_name) return;
     const Node *base=NULL;
     for (int j=0;j<class_count;++j)
-        if (eq(classes[j].key,n->class_name)) base=&classes[j].defaults;
+        if (eq(classes[j].key,n->class_name)) {
+            if(classes[j].flag!=(n->class_arg!=NULL))fail("wrong style argument count");
+            base=&classes[j].defaults;
+        }
     if (!base) fail("unknown style class '%s'",n->class_name);
     if(!n->top)n->top=base->top;
-    if(!n->color)n->color=base->color;
+    if(!n->color)n->color=specialize_style(base->color,n->class_arg);
     if(!n->gap && !n->dimensions[4]) n->gap=base->gap;
     if(!n->padding && !n->dimensions[3])n->padding=base->padding;
     if(!n->font_size)n->font_size=base->font_size;
@@ -575,7 +631,9 @@ static void apply_class(Node *n) {
             if (eq(base->styles[j].key,n->styles[k].key)) overridden=true;
         if (!overridden) {
             if (n->style_count==64) fail("too many class properties");
-            n->styles[n->style_count++]=base->styles[j];
+            int k=n->style_count++;
+            n->styles[k].key=base->styles[j].key;
+            n->styles[k].value=specialize_style(base->styles[j].value,n->class_arg);
         }
     }
 }
@@ -1167,7 +1225,7 @@ static void view(int parent, int level, char *visible) {
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
             else if((album_used || canvas_used) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
-        } else if ((crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
+        } else if ((frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
         } else if (eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
@@ -1263,7 +1321,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || (album_used && !strncmp(p,"image ",6))) {
+            if (!strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

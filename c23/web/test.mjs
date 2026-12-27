@@ -10,10 +10,11 @@ import { board, studio, studioOrigin } from './test-studio.mjs';
 import { tryGestures } from './test-gestures.mjs';
 import { tryStock, mockDevices } from './test-stock.mjs';
 import { tryBadge } from './test-badge.mjs';
+import { tryFrame, mockCamera } from './test-frame.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -26,6 +27,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   const origin = sample === 'studio' ? studioOrigin : 'https://exact.test';
   const control = sample === 'studio' && await board(page);
   if (sample === 'stocktake') await mockDevices(page);
+  if (sample === 'frame') await mockCamera(page);
   const requests = [];
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
@@ -112,6 +114,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryStock(page,id,capture);
     } else if (sample === 'badge') {
       await tryBadge(page,id,capture);
+    } else if (sample === 'frame') {
+      await tryFrame(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

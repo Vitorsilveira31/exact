@@ -84,7 +84,8 @@ public final class Widgets {
                 || contract.equals("stream-fixture") || contract.equals("textflow")
                 || contract.equals("shared-elements") || contract.equals("completion-storm")
                 || contract.equals("messages-stress") || contract.equals("reflow")
-                || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")) {
+                || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
+                || contract.equals("frame")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -147,6 +148,9 @@ public final class Widgets {
                     break;
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
+                    break;
+                case "frame":
+                    FrameFixture.exercise(activity, root);
                     break;
                 case "badge":
                     BadgeFixture.exercise(activity.get(), root);

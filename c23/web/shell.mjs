@@ -27,6 +27,7 @@ const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.e
   .includes('local:processIdentity');
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
+const frame = indices.some(i => tag(i)==='camera-preview');
 const dialogs = indices.some(i => tag(i) === 'dialog');
 const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
@@ -88,7 +89,8 @@ let markup = '';
 if (dynamic) {
   const defs = {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
-    METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures, STOCK: stock, BADGE: badge, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
+    STOCK: stock, BADGE: badge, FRAME: frame, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -117,6 +119,6 @@ if (dynamic) {
   markup = render(parts[0]);
 }
 process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + escape(title)
-  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge ? ',viewport-fit=cover' : '')
+  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

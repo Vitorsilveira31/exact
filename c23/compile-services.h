@@ -95,8 +95,9 @@ static struct {
 } services[32];
 static int service_count;
 static Type stock_type, crop_type;
-static bool camera_module, label_module, paste_module;
+static bool frame_module, camera_module, label_module, paste_module;
 static Type service_type(const char *id, bool action) {
+    if(action && frame_module && eq(id,"enable")) return STRING;
     if(action && crop_type && eq(id,"edit")) return crop_type;
     if(action && stock_type && eq(id,"tally")) return stock_type;
     if(action && camera_module && eq(id,"requestCamera")) return BOOL;

@@ -89,6 +89,13 @@ Midnight drawing, 960-pixel square, quarter turns and 1–4× zoom range.
 The editor accepts touch, pinch, keyboard arrows and a mouse wheel.
 The preview decodes only tokens from this process.
 
+Frame uses the original 900 × 1200 sample landscape without camera access.
+The Camera2 path uses the rear camera, a cropped TextureView and optional
+autofocus regions. A still stays in memory until retake or Activity
+destruction. Pausing hides the preview and closes any camera session.
+The color sampler averages the nearest 5 × 5 pixels before adding overlays.
+No image file is written.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

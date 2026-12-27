@@ -84,7 +84,7 @@ static void mutation_decl(void) {
     char *key = name();
     need("as");
     need("shape");
-    Type t = take("bool")?BOOL:record_type();
+    Type t = take("bool")?BOOL:take("string")?STRING:record_type();
     int index = mutation_count++;
     mutations[index] = (Mutation){key, t};
     if (live_list || modern) {

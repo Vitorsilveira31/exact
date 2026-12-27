@@ -1,4 +1,3 @@
-.DEFAULT_GOAL := apk
 # Build only the selected ABI. A Contract edit relinks libexact.so and the APK.
 .DEFAULT_GOAL := apk
 ABI ?= arm64-v8a

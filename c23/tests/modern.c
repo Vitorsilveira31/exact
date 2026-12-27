@@ -49,6 +49,38 @@ static int service(const char *name) {
     CHECK(0);
     return -1;
 }
+static void frame(void) {
+    int i=find("finder");
+    CHECK(i>0 && EQ(ex_tag(i),"camera-preview") && EQ(style(i,"feed"),"auto"));
+    tap("Enable camera");
+    int slot=service("enable");
+    CHECK(ex_service_reply(slot,ex_service_token(slot),"\"denied\"",8));
+    CHECK(EQ(style(i,"feed"),"denied") && ex_event(i,65536,"denied"));
+    tap("Open Settings");
+    CHECK(EQ(ex_effect_kind(),"settings") && EQ(ex_effect_args(),"{\"target\":\"finder\"}"));
+    ex_effect_pop();
+    tap("Try sample");
+    CHECK(EQ(style(i,"feed"),"sample") && ex_event(i,65536,"sample"));
+    CHECK(EQ(style(i,"grid"),"false") && text("SAMPLE")>=0);
+    int dial=find("grid")+1;
+    CHECK(EQ(style(dial,"background-color"),"light-dark(#EAE9E0, #303335)"));
+    press("grid");
+    CHECK(EQ(style(i,"grid"),"true") && EQ(style(dial,"background-color"),"light-dark(#222420, #F7F6EF)"));
+    press("timer");
+    press("shutter");
+    CHECK(EQ(ex_effect_kind(),"shutter") && EQ(ex_effect_args(),"{\"target\":\"finder\",\"delay\":true}"));
+    ex_effect_pop();
+    CHECK(ex_event(i,65536,"review") && ex_event(i,131072,"#10AFCC"));
+    CHECK(text("Copy #10AFCC")>=0);
+    press("copy");
+    CHECK(text("Copied #10AFCC")>=0 && EQ(ex_effect_kind(),"copyText") &&
+          EQ(ex_effect_args(),"{\"text\":\"#10AFCC\"}"));
+    ex_effect_pop();
+    press("retake");
+    CHECK(EQ(ex_effect_kind(),"retake"));
+    ex_effect_pop();
+    CHECK(!*ex_effect_kind());
+}
 static void crop(const char *data) {
     press("edit");
     int slot=service("edit");
@@ -225,7 +257,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "badge")) badge();
+    if (EQ(app, "frame")) frame();
+    else if (EQ(app, "badge")) badge();
     else if (EQ(app, "stocktake")) stocktake();
     else if (EQ(app, "apple-gestures")) gestures();
     else if (EQ(app, "studio")) studio();

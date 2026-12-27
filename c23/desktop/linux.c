@@ -247,12 +247,7 @@ static char *button_name(int i) {
 }
 
 #ifdef EX_MODERN_HOST
-#ifdef EX_STOCK_HOST
-#include "gtk-stock.h"
-#endif
-#ifdef EX_BADGE_HOST
-#include "gtk-badge.h"
-#endif
+#include "gtk-adapters.h"
 #include "gtk-modern.h"
 #endif
 
@@ -395,15 +390,9 @@ static void local_services(void) {
 static void refresh(void) {
     rendering = TRUE;
     local_services();
-#ifdef EX_STOCK_HOST
-    stock_services();
-    sync_scanner();
-#endif
 #ifdef EX_MODERN_HOST
     modern_identity();
-#ifdef EX_BADGE_HOST
-    badge_services();
-#endif
+    module_actions();
 #endif
 #ifdef EX_STREAM_HOST
     update_streams();
@@ -522,10 +511,7 @@ static void refresh(void) {
 #endif
         const char *name = *label ? label : fallback;
 #ifdef EX_MODERN_HOST
-#ifdef EX_STOCK_HOST
-        if (!strcmp(ex_tag(i), "camera-box")) name = "Product scanner";
-        if (!strcmp(ex_tag(i), "item-label")) gtk_widget_queue_draw(w);
-#endif
+        name = module_label(w, i, name);
         if (modern_hidden(i)) name = "";
 #endif
         const char *previous = atk_object_get_name(accessible);
@@ -1009,7 +995,8 @@ static GtkWidget *make_widget(int i) {
         else
             w = gtk_button_new();
         if (ex_rich_button(i)) {
-            GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(i));
+            bool vertical = !strcmp(property(i, "flex-direction"), "column");
+            GtkWidget *content = gtk_box_new(vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, ex_gap(i));
             if ((ex_padding(i) || !strcmp(property(i, "justify-content"), "center")) && !ex_explicit_style(i)) {
                 gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
                 gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
@@ -1259,10 +1246,8 @@ int main(int argc, char **argv) {
 #endif
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     neutral_look(window);
-#ifdef EX_BADGE_HOST
-    gtk_window_set_title(GTK_WINDOW(window), "Badge");
-#elif defined(EX_STOCK_HOST)
-    gtk_window_set_title(GTK_WINDOW(window), "Stocktake");
+#ifdef EX_MODERN_HOST
+    gtk_window_set_title(GTK_WINDOW(window), module_title());
 #else
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
 #endif
@@ -1276,7 +1261,7 @@ int main(int argc, char **argv) {
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
-#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST)
+#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST)
     gtk_window_set_default_size(GTK_WINDOW(window), 480, 760);
 #endif
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
@@ -1398,7 +1383,7 @@ int main(int argc, char **argv) {
 #endif
             if (!strcmp(property(parent, "justify-content"), "center") &&
 #ifdef EX_MODERN_HOST
-#ifdef EX_STOCK_HOST
+#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST)
                 ex_kind(parent) == EX_ROW &&
 #endif
                 parent != 0 && !ex_rich_button(parent) &&
@@ -1431,8 +1416,8 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
-#ifdef EX_STOCK_HOST
-    stop_stock();
+#ifdef EX_MODERN_HOST
+    module_close();
 #endif
 #ifdef EX_CANVAS_HOST
     stop_canvas();

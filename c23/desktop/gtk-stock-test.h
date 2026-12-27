@@ -1,7 +1,7 @@
 #include <sys/stat.h>
 
-extern void stock_allow(bool allowed);
-extern void stock_video(GdkPixbuf *image);
+extern void test_camera_allow(bool allowed);
+extern void test_camera_video(GdkPixbuf *image);
 extern const char *stock_clip(void);
 extern char *stock_file(void);
 extern char *stock_decode(const unsigned char *gray, int width, int height);
@@ -70,16 +70,16 @@ static void check_stock(void) {
     tap("scan");
     CHECK(!find(window, "stop"));
     text("notice", "Camera unavailable. Enter a code instead.");
-    stock_allow(true);
+    test_camera_allow(true);
     tap("scan");
     text("notice", "Point at a product code");
     tap("stop");
     text("notice", "Scanner closed");
     tap("scan");
-    stock_video(NULL);
+    test_camera_video(NULL);
     text("notice", "Camera unavailable");
     tap("scan");
-    stock_video(sample);
+    test_camera_video(sample);
     g_clear_object(&sample);
     CHECK(!find(window, "stop"));
     text("selected", "LIME-42");

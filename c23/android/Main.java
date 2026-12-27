@@ -70,6 +70,7 @@ public final class Main extends Activity {
     private People people;
     Stock stock;
     Badge badge;
+    Frame frame;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -97,7 +98,8 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((navigation != null || badge != null) && child == views[0] && Native.fullHeight(0) != 0
+                if ((navigation != null || badge != null || frame != null)
+                        && child == views[0] && Native.fullHeight(0) != 0
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
                     child.measure(getChildMeasureSpec(w, usedWidth + getPaddingLeft() + getPaddingRight(),
@@ -126,6 +128,7 @@ public final class Main extends Activity {
         if (Native.activityToken() >= 0) activities = new Activities(this, this::refresh, saved);
         if (Native.hasService("tally")) stock = new Stock(this, forma, this::refresh, saved);
         else if (Native.hasService("edit")) badge = new Badge(this, this::refresh);
+        else if (Native.hasService("enable")) frame = new Frame(this, this::refresh, saved);
         else if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
@@ -259,7 +262,8 @@ public final class Main extends Activity {
             } else {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
-                int grow = Native.flex(i);
+                float grow = Native.flex(i);
+                if (frame != null && forma.has(i, "flex")) grow = Forma.number(forma.prop(i, "flex"));
                 if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
                 if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
@@ -274,7 +278,8 @@ public final class Main extends Activity {
                 }
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
-                        || view instanceof MapView || view instanceof Orientation.Scroller || view instanceof Badge.Preview
+                        || view instanceof MapView || view instanceof Orientation.Scroller
+                        || view instanceof Badge.Preview || view instanceof Frame
                         || view instanceof History || view instanceof Shared.Photo || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
@@ -341,6 +346,7 @@ public final class Main extends Activity {
         if (activities != null) activities.resume();
         if (people != null) people.resume();
         if (stock != null) stock.active(true);
+        if (frame != null) frame.active(true);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -357,6 +363,7 @@ public final class Main extends Activity {
         if (activities != null) activities.pause();
         if (people != null) people.pause();
         if (stock != null) stock.active(false);
+        if (frame != null) frame.active(false);
         super.onPause();
     }
 
@@ -367,6 +374,7 @@ public final class Main extends Activity {
         for (View view : views) if (view instanceof MapView) ((MapView) view).save(state);
         if (people != null) people.save(state);
         if (stock != null) stock.save(state);
+        if (frame != null) frame.save(state);
         super.onSaveInstanceState(state);
     }
 
@@ -377,6 +385,7 @@ public final class Main extends Activity {
         if (activities != null && requestCode == Activities.REQUEST) activities.answered();
         if (people != null && requestCode == People.REQUEST) people.answered(names);
         if (stock != null && requestCode == Stock.REQUEST) stock.answered();
+        if (frame != null && requestCode == Frame.REQUEST) frame.answered();
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
@@ -499,6 +508,9 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (frame != null && "camera-preview".equals(decode(Native.tag(i)))) return frame;
+        if (frame != null && "space-around".equals(forma.prop(i, "justify-content")))
+            return new Frame.Tools(this);
         if (badge != null && "badge-preview".equals(decode(Native.tag(i)))) return badge.preview;
         View special = tour == null ? null : tour.create(i);
         if (special == null) special = surfaces.create(i);
@@ -725,6 +737,7 @@ public final class Main extends Activity {
             if (gestures == null || !forma.has(i, "gesture")) type.update(i, view, forma);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
+            if (view instanceof Frame) ((Frame)view).update(i, forma);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
@@ -779,6 +792,7 @@ public final class Main extends Activity {
         if (people != null) people.sync();
         if (stock != null) stock.sync();
         if (badge != null) badge.sync();
+        if (frame != null) frame.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();

@@ -39,7 +39,7 @@ static void module_import(void) {
         "EventEditorResult",NULL};
     const char *const maps[]={"MapBadge","MapBadgeColors","MapCamera","MapMarker","MapMarkerImage","MapMarkerAnchor",NULL};
     const char *const *exports;
-    static const char *const stock[]={"Count","tally",NULL}, *const scanner[]={"requestCamera","camera-box",NULL};
+    static const char *const stock[]={"Count","tally",NULL}, *const scanner[]={"requestCamera","camera-box","enable","camera-preview",NULL};
     static const char *const labels[]={"item-label",NULL}, *const paste[]={"copyLabel",NULL};
     static const char *const cropper[]={"Crop","edit","badge-preview",NULL};
     if(take("\"local/cropper\"")) {
@@ -53,6 +53,8 @@ static void module_import(void) {
     } else if(take("\"local/camera\"")) {
         exports=scanner;
         camera_module=true;
+        for(int i=0;i<n;++i)
+            if (eq(names[i],"camera-preview") || eq(names[i],"enable")) frame_module=true;
     } else if(take("\"local/labels\"")) {
         exports=labels;
         label_module=true;
