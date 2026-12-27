@@ -1,3 +1,42 @@
+// A keyed page may have a guard around its root. Do not turn an ordinary
+// history with additional siblings into a single current visit.
+static bool keyed_visit(void) {
+    if (strstr(p,"navigationKey=")) return true;
+    Position start=position();
+    bool keyed=false;
+    if (web_target && take("if")) {
+        skip_line();
+        if (indent>start.indent && strstr(p,"navigationKey=")) {
+            int child=indent;
+            do skip_line(); while (indent>child);
+            keyed=indent<start.indent;
+        }
+    }
+    restore(start);
+    return keyed;
+}
+
+// Screen visibility and row membership differ for a covered tab. Evaluate
+// the page's own guards when matching row keys, even while a different
+// tab owns the visible nodes. Keep visibility unchanged for event delivery.
+static char *membership[MAX_NODES];
+static char *member_parent(int parent) {
+    if (parent<0) return "1";
+    return membership[parent] ? membership[parent] : format("nodes[%d].visible",parent);
+}
+static void tab_page(int parent,int level,char *visible,char *list) {
+    int start=count, before=row_sets_used;
+    view(parent,level,visible);
+    for (int i=start;i<count;++i) {
+        Node *n=&nodes[i];
+        if (row_sets_used!=before && n->visible &&
+            (n->parent==parent || (n->parent>=0 && membership[n->parent])))
+            membership[i]=format("(%s&&(%s))",member_parent(n->parent),n->visible);
+        if (n->parent==parent && n->visible)
+            n->visible=format("(%s==%s&&(%s))",list,active_stack,n->visible);
+    }
+}
+
 // Ordinary range and index rows share a render loop without adding
 // a list wrapper. Rows still participate in normal layout and scrolling.
 static void repeated_indices(int parent,int child,char *item,char *visible,int rows) {

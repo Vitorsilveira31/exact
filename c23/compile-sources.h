@@ -41,6 +41,7 @@ static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
+static bool numeric_response;
 static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
 static Type input_event_type,composition_event_type,toggle_event_type;
 static bool read_frame, read_measure;
@@ -267,7 +268,8 @@ static void source_decl(void) {
     s->result = type();
     if (take("?")) s->result |= OPTIONAL;
     Type base=s->result & ~(ARRAY | OPTIONAL);
-    if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING)
+    bool numeric_list=web_target && s->result==NUMBERS && open_number_list;
+    if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !numeric_list)
         fail("expected a scalar or record result");
     int level = block(0);
     need("url");
@@ -460,6 +462,7 @@ static void resource_decl(void) {
     Type result = type();
     if (take("?")) result |= OPTIONAL;
     if (result != s->result) fail("incorrect response type for '%s'", id);
+    if (result==NUMBERS && !open_number_list) fail("expected number[] response");
     if (take("else")) { need("empty"); need("("); need(")"); }
     take("keep");
     if (s->post)
@@ -468,6 +471,10 @@ static void resource_decl(void) {
     else r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
                         i, active, s->url, args, i);
     bind(r->name,project(s->result,format("source_value(&resources[%d])",i)),false);
+    if (s->result==NUMBERS) {
+        numeric_response=true;
+        bindings[bound-1].number_extent=EX_KEYED_ROWS;
+    }
     next();
 }
 
@@ -592,9 +599,9 @@ static void emit_sources(void) {
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;
         Type base=s->result & ~(ARRAY|OPTIONAL);
-        char *kind=base==STRING ? "J_STRING" : base==NUMBER ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
+        char *kind=base==STRING ? "J_STRING" : base==NUMBER || base==NUMBERS ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
         char *shape=base>=RECORD ? format("shape%d",base-RECORD) : "NULL";
-        printf("{%s,%s,%d,%s,%d},\n",s->pointer,shape,!!(s->result&ARRAY),kind,!!(s->result&OPTIONAL));
+        printf("{%s,%s,%d,%s,%d},\n",s->pointer,shape,base==NUMBERS || (s->result&ARRAY),kind,!!(s->result&OPTIONAL));
     }
     puts("};");
     for (int i=0;i<resource_count;++i) if (resources[i].family) {

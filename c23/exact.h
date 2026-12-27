@@ -12,7 +12,7 @@ EX_API(ex_response_buffer) char *ex_response_buffer(void);
 // The generated app.h is included by exact.c. One document per process.
 // Node indices are stable and in preorder. All strings are UTF-8 and
 // valid until the next event. No query returns a null string.
-enum { EX_ROWS = 16, EX_ECHO_ROWS = 20, EX_COINS = 40 };
+enum { EX_ROWS = 16, EX_KEYED_ROWS = 64, EX_ECHO_ROWS = 20, EX_COINS = 40 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 // Localized apps select the first matching language before initialization.
 int ex_language(const char *tag);

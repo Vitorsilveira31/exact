@@ -9,7 +9,7 @@ static void emit_row_match(RowSet *r) {
     }
     printf("}; match_rows(model.keys%d,(const char *const[]){\n",r->id);
     for (int j=0;j<r->count;++j) {
-        if (r->parent>=0) printf("nodes[%d].visible ?",r->parent);
+        if (r->parent>=0) printf("%s ?",member_parent(r->parent));
         printf("%s%s,\n",r->keys[j],r->parent>=0 ? ":NULL" : "");
     }
     printf("},%d,fields,sizeof fields/sizeof *fields/%d); }\n",r->count,r->count);
@@ -101,6 +101,7 @@ static void generate(void) {
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
     if (projected_extent>number_capacity) number_capacity=projected_extent;
+    if (numeric_response && number_capacity<EX_KEYED_ROWS) number_capacity=EX_KEYED_ROWS;
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
@@ -484,7 +485,7 @@ static void generate(void) {
         // same screen. Zero is the unmounted sentinel. Keep the key in Model
         // so a refused commit rolls it back along with the local state.
         for (Mount *m=n.mount; m; m=m->next) {
-            char *parent=m->parent<0 ? "1" : format("nodes[%d].visible",m->parent);
+            char *parent=member_parent(m->parent);
             char *key=m->visit ? m->visit : "true";
             printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,m->first,key);
             for (int state=m->first;state<m->end;++state) puts(init[state]);

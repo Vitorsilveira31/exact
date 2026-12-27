@@ -128,8 +128,8 @@ typedef struct { bool present; char text[CAP]; } RowIdentity;
 typedef struct { void *field; size_t bytes; } RowField;
 [[maybe_unused]] static void match_rows(RowIdentity *old, const char *const *keys, int count,
                                         const RowField *fields, int width) {
-    int source[EX_ROWS];
-    bool taken[EX_ROWS]={0}, keep[EX_ROWS]={0};
+    int source[EX_KEYED_ROWS];
+    bool taken[EX_KEYED_ROWS]={0}, keep[EX_KEYED_ROWS]={0};
     for (int i=0;i<count;++i) {
         source[i]=-1;
         if (!keys[i]) continue;

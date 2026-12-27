@@ -181,6 +181,7 @@ static Type inline_vocabulary(void);
 static bool accepts_literal(Type, Expr);
 static Type record_type(void);
 static int number_limit, declared_limit;
+static bool open_number_list;
 static bool declared_flags;
 static bool terminal_surface, entry_shape, sheet_app, caltrain;
 static char *string(void);
@@ -209,7 +210,8 @@ static Type type(void) {
     if(!entry_shape && take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
         if (!take("[")) return NUMBER;
-        int limit=*p==']' ? EX_ROWS : integer();
+        open_number_list=*p==']';
+        int limit=open_number_list ? EX_ROWS : integer();
         if (limit<1 || limit>1024) fail("unsupported number list capacity");
         declared_limit=limit;
         declared_flags=false;
@@ -1069,6 +1071,8 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         Expr yes = expression(0);
         need(":");
         Expr no = expression(0);
+        if (yes.type==RANGE && no.type==NUMBERS) yes=typed_argument(yes,NUMBERS);
+        if (no.type==RANGE && yes.type==NUMBERS) no=typed_argument(no,NUMBERS);
         yes = typed_empty(yes, no.type);
         no = typed_empty(no, yes.type);
         if (yes.type==LIST && no.type==WORDS)

@@ -206,11 +206,14 @@ static Document *source_document(Resource *r) {
     }
     if (!v || *p) return NULL;
     if (v->kind==J_NULL && source.optional) return v;
-    if (!source.shape) return v->kind==source.kind ? v : NULL;
-    if (!source.array) return json_shape(v, source.shape) ? v : NULL;
+    if (!source.array) {
+        bool matches=source.shape ? json_shape(v,source.shape) : v->kind==source.kind;
+        return matches ? v : NULL;
+    }
     if (v->kind != J_ARRAY) return NULL;
+    if (!source.shape && v->count>EX_KEYED_ROWS) return NULL;
     for (const Json *item=v->first;item;item=item->next)
-        if (!json_shape(item,source.shape)) return NULL;
+        if (source.shape ? !json_shape(item,source.shape) : item->kind!=source.kind) return NULL;
     return v;
 }
 

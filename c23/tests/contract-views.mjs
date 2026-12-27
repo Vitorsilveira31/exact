@@ -16,6 +16,7 @@ import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
+import {coveredRows} from './covered-rows.mjs';
 import {visitInputs} from './visit-inputs.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
 import {dialogClosure} from './dialog-closure.mjs';
@@ -143,6 +144,7 @@ try {
   await fieldsets(check);
   await selects(check);
   await queryWindow(check);
+  await coveredRows(check);
   await visitInputs(check);
   await boundDialogs(check);
   await dialogClosure(check);

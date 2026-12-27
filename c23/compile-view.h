@@ -11,14 +11,14 @@ static Mount mounts[MAX_LINES];
 // A keyed group owns consecutive, equally shaped blocks of row state.
 typedef struct RowSet {
     int parent, first, stride, count, id;
-    char *keys[EX_ROWS];
+    char *keys[EX_KEYED_ROWS];
     struct RowSet *next;
 } RowSet;
 static RowSet row_sets[MAX_LINES], *row_start[MAX_NODES];
 static int row_sets_used;
 static void retain_rows(int parent, int root, int first, int count, char **keys) {
     if (first==states) return;
-    if (count<=0 || count>EX_ROWS || (states-first)%count || row_sets_used==MAX_LINES)
+    if (count<=0 || count>EX_KEYED_ROWS || (states-first)%count || row_sets_used==MAX_LINES)
         fail("unsupported keyed row layout");
     RowSet *set=&row_sets[row_sets_used];
     *set=(RowSet){parent,first,(states-first)/count,count,row_sets_used,{0},row_start[root]};
@@ -730,14 +730,15 @@ static void view(int parent, int level, char *visible) {
                     length = format("json_count(%s)", list);
                 } else {
                     if (number_limit) size = number_limit;
+                    if (numeric_response && extent==EX_KEYED_ROWS) size=extent;
                     if (!strncmp(list, "((Numbers){.count=", 18)) size = atoi(list + 18);
                     length = format("(%s).count", list);
                 }
-                if (size < 1 || size > EX_ROWS) fail("computed keys must fit the view capacity");
+                if (size < 1 || size > (numeric_response && !records ? EX_KEYED_ROWS : EX_ROWS)) fail("computed keys must fit the view capacity");
                 int before = bound;
                 Position key_at = position();
                 int row_root=count, row_state=states;
-                char *keys[EX_ROWS];
+                char *keys[EX_KEYED_ROWS];
                 for (int j = 0; j < size; ++j) {
                     restore(key_at);
                     char *value = records ? format("json_item(%s,%d)", list, j) : format("(%s).items[%d]", list, j);
@@ -1023,7 +1024,7 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
-                bool page = !filtered && !tabs && (duo || caltrain || strstr(p, "navigationKey=") != NULL);
+                bool page = !filtered && !tabs && (duo || caltrain || keyed_visit());
                 // A keyed page inside an unkeyed outlet paints the stack in
                 // order. Share one template across visits, including its rows.
                 if (web_target && page && parent>=0 && nodes[parent].nav_back &&
@@ -1066,7 +1067,9 @@ static void view(int parent, int level, char *visible) {
                             format("(&(%s)->entries[%s])", list, at)}, false);
                     }
                     if (index) bind(index, (Expr){NUMBER, at}, false);
-                    view(parent, first.indent, show);
+                    if (web_target && page && tab_context>=0 && !eq(list,active_stack))
+                        tab_page(parent,first.indent,visible,list);
+                    else view(parent, first.indent, show);
                     bound = saved;
                     tab_context = previous_tab;
                 }
