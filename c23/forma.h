@@ -65,15 +65,21 @@ static const char *token_raw(int i, int j, int dark) {
 #endif
     return dark ? tokens[j].dark : tokens[j].light;
 }
-const char *ex_token_value(int i, int j, int dark) {
+static const char *resolve_token(int i, int j, int dark, int *leaf) {
     for (int depth=0; depth<EX_TOKENS; ++depth) {
         const char *value=token_raw(i,j,dark);
         int ref=0;
         while (ref<EX_TOKENS && !equal(tokens[ref].name,value)) ++ref;
-        if (ref==EX_TOKENS) return value;
+        if (ref==EX_TOKENS) {
+            if (leaf) *leaf = j;
+            return value;
+        }
         j=ref;
     }
     return ""; // cycle
+}
+const char *ex_token_value(int i, int j, int dark) {
+    return resolve_token(i, j, dark, NULL);
 }
 #else
 int ex_token_count(void) { return 0; }
@@ -88,3 +94,21 @@ const char *ex_token_value(int i, int j, int dark) {
     return "";
 }
 #endif
+// A dial set to inherit is distinct from an authored token whose value
+// happens to be the platform fallback (e.g. 0px).
+int ex_inherited_dial(int i, const char *name, int dark) {
+#ifdef EX_DIALS
+    if (!valid(i) || !name || !*name) return 0;
+    for (int j = 0; j < EX_TOKENS; ++j) {
+        if (!equal(name, tokens[j].name)) continue;
+        int leaf = -1;
+        resolve_token(i, j, dark, &leaf);
+        return leaf >= 0 && inherited_dial[leaf];
+    }
+#else
+    (void)i;
+    (void)name;
+    (void)dark;
+#endif
+    return 0;
+}

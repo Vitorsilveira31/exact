@@ -115,8 +115,9 @@ python3 c23/desktop/compare-linux.py "$out"/app-*/app c23/build/exact-linux --ou
 
 The test compares every RGB pixel of the client area at the initial
 window size and after resizing to 390×810 in light mode or 1024×810 in
-dark mode. It fails on any size or pixel difference. Omit `--out` on
-the last command to skip saving the eight PNGs.
+dark mode. It fails on any size or pixel difference. Use `--scale 2`
+to double the pixel dimensions while keeping the logical sizes. Omit
+`--out` on the last command to skip saving the eight PNGs.
 
 ## Stocktake
 

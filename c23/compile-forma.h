@@ -9,6 +9,7 @@ typedef struct {
     char *key, *light, *dark;
     int token, axis;
     char *variant;
+    bool dial;
 } Paint;
 static Axis axes[AXES];
 static Paint tokens[TOKENS], overrides[OVERRIDES];
@@ -168,6 +169,7 @@ static void read_design(void) {
                 if(!color)need("length");
                 need("=");
                 need("inherit");
+                v->dial=true;
                 v->light=v->dark=color?"\"AccentColor\"":"\"0px\"";
                 next();
             }
@@ -210,6 +212,14 @@ static void emit_design(void) {
             printf("{\"%s\",%s,%s},\n", tokens[i].key, tokens[i].light, tokens[i].dark);
         puts("};");
     }
+    bool dial = false;
+    for (int i = 0; i < token_count; ++i) {
+        if (!tokens[i].dial) continue;
+        if (!dial) puts("#define EX_DIALS 1\nstatic const bool inherited_dial[EX_TOKENS]={");
+        dial = true;
+        printf("[%d]=true,\n", i);
+    }
+    if (dial) puts("};");
     if (override_count) {
         printf("#define EX_OVERRIDES %d\nstatic const Override overrides[EX_OVERRIDES]={\n",
                override_count);

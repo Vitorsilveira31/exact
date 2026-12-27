@@ -220,6 +220,9 @@ static void apply_theme(GtkWidget *w, int i) {
     int source = i;
     if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme") || *ex_color(0))
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
+#ifdef EX_MODERN_HOST
+    if (source == i && ex_kind(i) == EX_BUTTON && ex_inherited_dial(i, ex_color(i), system_dark)) source = -1;
+#endif
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);
 #ifdef EX_CALTRAIN_HOST
     else if (paint_color(i, "CanvasText", &color)) add_color(css, "color", &color);
@@ -249,6 +252,9 @@ static void apply_theme(GtkWidget *w, int i) {
         g_string_append(css, "background:transparent; border:none;");
     if (!strcmp(property(i, "appearance"), "none"))
         g_string_append(css, "border:none; background-image:none; box-shadow:none; min-width:0; min-height:0;");
+    if (ex_kind(i) == EX_BUTTON && !strcmp(property(i, "appearance"), "none") &&
+        !ex_padding_x(i) && !ex_padding(i) && !ex_padding_top(i))
+        g_string_append(css, "min-height:24px; padding:0; font-weight:normal;");
     if (!strcmp(property(i, "appearance"), "none") && !*property(i, "background-color"))
         g_string_append(css, "background-color:transparent;");
     if (!strcmp(property(i, "destructive"), "true")) g_string_append(css,"color:#cc2020;");

@@ -25,7 +25,18 @@ static void mount_widgets(GtkWidget *scroll) {
         if (ex_svg(i) && !ex_height(i) && drawing_height(i))
             gtk_widget_set_size_request(item, ex_width(i), drawing_height(i));
 #endif
-        if (parent < 0) gtk_container_add(GTK_CONTAINER(scroll), item);
+        if (parent < 0) {
+#ifdef EX_MODERN_HOST
+            // Paint the whole viewport even when the root has a fixed width.
+            if (ex_width(i) > 0 && !ex_full_width(i)) {
+                GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+                gtk_style_context_add_class(gtk_widget_get_style_context(page), "page");
+                gtk_box_pack_start(GTK_BOX(page), item, ex_full_height(i), TRUE, 0);
+                item = page;
+            }
+#endif
+            gtk_container_add(GTK_CONTAINER(scroll), item);
+        }
         else if (is_layer(i)) add_layer(item, i);
 #if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
         else if (*property(i, "popover")) mount_popover(item, i);

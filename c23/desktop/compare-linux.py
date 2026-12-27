@@ -41,11 +41,11 @@ def stable_frame(window, expected, output):
     raise RuntimeError(f"Window {window} did not settle at {expected or 'its opening size'}")
 
 
-def capture(binary, variant, scheme, size, output):
+def capture(binary, variant, scheme, size, output, scale=1):
     with TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, XDG_RUNTIME_DIR=home,
                    XDG_DATA_HOME=home, XDG_CACHE_HOME=home, GSETTINGS_BACKEND="memory",
-                   GDK_BACKEND="x11", GDK_SCALE="1", GDK_DPI_SCALE="1", GSK_RENDERER="cairo",
+                   GDK_BACKEND="x11", GDK_SCALE=str(scale), GDK_DPI_SCALE="1", GSK_RENDERER="cairo",
                    GTK_A11Y="none", NO_AT_BRIDGE="1", EXACT_WAYLAND="gtk")
         env.pop("GTK_THEME", None)
         # Exact reads the GTK setting when deciding which palette to paint.
@@ -95,21 +95,24 @@ def main():
     parser.add_argument("rust", type=Path, help="trusted published Rust app with app.exact beside it")
     parser.add_argument("c23", type=Path, help="trusted C23 executable for the same app")
     parser.add_argument("--out", type=Path, help="create this directory to retain full PNG captures")
+    parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--in-xvfb", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.in_xvfb:
         for path in (args.rust, args.c23):
             if not path.is_file() or not os.access(path, os.X_OK):
                 parser.error(f"Expected a local executable at {path}")
-        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1100x24 -dpi 96",
+        screen = f"-screen 0 {1600 * args.scale}x{1100 * args.scale}x24 -dpi 96"
+        command = ["xvfb-run", "-a", "-s", screen,
                    sys.executable, __file__, "--in-xvfb", *sys.argv[1:]]
         return subprocess.call(command, env=dict(os.environ, MAGICK_THREAD_LIMIT="1"))
     if args.out:
         args.out.mkdir(parents=True)
     passed = True
     for scheme, size in [("light", (390, 810)), ("dark", (1024, 810))]:
-        rust = capture(args.rust.resolve(), "rust", scheme, size, args.out)
-        c23 = capture(args.c23.resolve(), "c23", scheme, size, args.out)
+        pixels = tuple(value * args.scale for value in size)
+        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale)
+        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale)
         for index, state in enumerate(("opening", "resized")):
             passed &= compare(f"{scheme} {state}", rust[index], c23[index])
     return 0 if passed else 1

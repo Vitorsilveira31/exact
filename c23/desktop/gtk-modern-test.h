@@ -157,11 +157,25 @@ static void check_apple_text(void) {
     CHECK(pango_layout_is_ellipsized(gtk_label_get_layout(title)));
     CHECK(gtk_widget_get_allocated_height(find(window, "no-definition")) ==
           gtk_widget_get_allocated_height(find(window, "long-definition")));
+    // Two inherited line heights reserve space even on an empty label.
+    CHECK(gtk_widget_get_allocated_height(find(window, "no-definition")) >= 48);
+    CHECK(gtk_widget_get_allocated_height(find(window, "caption")) >= 24);
+    CHECK(gtk_widget_get_allocated_width(find(window, "first")) +
+          gtk_widget_get_allocated_width(find(window, "second")) + 8 == 280);
     text("normal", "Natural spacing");
     text("pre-wrap", "  Preserved   spacing  ");
     CHECK(!gtk_label_get_line_wrap(GTK_LABEL(find(window, "nowrap"))));
     CHECK(gtk_widget_get_opacity(find(window, "opacity")) < .51);
     CHECK(!gtk_widget_get_sensitive(find(window, "disabled")));
+    // A selectable label keeps native selection painting and offsets.
+    GtkWidget *underlined = find(window, "underline");
+    GtkLabel *label = GTK_LABEL(underlined);
+    gtk_label_set_selectable(label, TRUE);
+    gtk_label_select_region(label, 1, 5);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    (void)pixel(underlined, 10, 10);
+    int start, end;
+    CHECK(gtk_label_get_selection_bounds(label, &start, &end) && start == 1 && end == 5);
 }
 
 static void check_apple_vectors(void) {

@@ -45,6 +45,7 @@ EX_API(ex_style_value) const char *ex_style_value(int i, int j);
 EX_API(ex_token_count) int ex_token_count(void);
 EX_API(ex_token_name) const char *ex_token_name(int j);
 EX_API(ex_token_value) const char *ex_token_value(int i, int j, int dark);
+int ex_inherited_dial(int i, const char *name, int dark);
 EX_API(ex_dark) int ex_dark(int i, int dark);
 EX_API(ex_meter_fraction) double ex_meter_fraction(int i);
 EX_API(ex_meter_pinch) int ex_meter_pinch(int i, double scale);

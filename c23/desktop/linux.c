@@ -154,17 +154,19 @@ static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
     return TRUE;
 }
 
-static void add_icon(GtkWidget *button, int i, bool tab) {
+static void add_icon(GtkWidget *button, int i, bool tab, GtkWidget *icon) {
     GtkWidget *face = gtk_box_new(tab ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, tab ? 2 : 8);
-    gtk_widget_set_halign(face, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(face, icon ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
     gtk_widget_set_valign(face, GTK_ALIGN_CENTER);
-    GtkWidget *icon = gtk_drawing_area_new();
-    int size = tab ? 22 : 24;
-    gtk_widget_set_size_request(icon, size, size);
+    if (!icon) {
+        icon = gtk_drawing_area_new();
+        int size = tab ? 22 : 24;
+        gtk_widget_set_size_request(icon, size, size);
+        g_signal_connect(icon, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
+    }
     gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
     atk_object_set_role(gtk_widget_get_accessible(icon), ATK_ROLE_REDUNDANT_OBJECT);
-    g_signal_connect(icon, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
     gtk_container_add(GTK_CONTAINER(face), icon);
     GtkWidget *caption = gtk_label_new(NULL);
     gtk_container_add(GTK_CONTAINER(face), caption);
@@ -765,6 +767,15 @@ static void neutral_look(GtkWidget *window) {
         "  box-shadow: none; text-shadow: none; color: @ink; font-size: 16px; }"
         ".exact button { font-weight: 500; }"
 #ifdef EX_MODERN_HOST
+#ifdef EX_HEADER_BAR
+        ".exact headerbar { font-size:10pt; color:@theme_fg_color; }"
+        // GTK 4 rounds an odd title width to the right on centering.
+        // GTK 3 rounds left, so add a logical pixel to the leading inset.
+        ".exact headerbar .title { margin:0 7px 0 8px; }"
+        ".exact headerbar button.titlebutton { border:none; padding:0; min-width:34px; min-height:30px;"
+        " margin:0; border-radius:100px; -gtk-icon-shadow:none; color:inherit; }"
+        ".exact headerbar button.titlebutton:hover { background: @tertiary; }"
+#endif
         ".exact viewport > box.page { background-color: @page; }"
         ".exact button.content { border:none; padding:0; min-height:0; min-width:0; color:inherit; font-weight:normal; }"
         ".exact button.content image { -gtk-icon-shadow:none; }"
@@ -777,7 +788,7 @@ static void neutral_look(GtkWidget *window) {
         ".exact button.record { color: @ink; font-weight: normal; padding: 0; border: none; }"
         ".exact button.record:hover { background: @tertiary; }"
         ".exact button.grip { background:transparent; padding:0; min-height:0; min-width:0; border:none; }"
-        ".exact button.icon-only { padding: 0 5px; }"
+        ".exact button.icon-only:not(.content) { padding: 0 5px; }"
         ".exact button.toggle:checked { background: alpha(@accent,.12); color: @accent; }"
         ".exact button.bordered:hover { background: alpha(@ink,.04); }"
         ".exact button.bordered:active { background: @tertiary; }"
@@ -1033,6 +1044,11 @@ static GtkWidget *make_widget(int i) {
             w = gtk_toggle_button_new();
         else
             w = gtk_button_new();
+        GtkWidget *symbol = NULL;
+#ifdef EX_MODERN_HOST
+        bool native = native_appearance(i);
+        if (native && !ex_rich_button(i) && *ex_icon(i)) symbol = themed_symbol(i);
+#endif
         if (ex_rich_button(i)) {
             bool vertical = !strcmp(property(i, "flex-direction"), "column");
             GtkWidget *content = gtk_box_new(vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, ex_gap(i));
@@ -1042,16 +1058,17 @@ static GtkWidget *make_widget(int i) {
             }
             gtk_container_add(GTK_CONTAINER(w), content);
         } else if (*ex_icon(i))
-            add_icon(w, i, tab);
+            add_icon(w, i, tab, symbol);
         if (ex_list_rows(ex_parent(i)) && !ex_explicit_style(i))
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "cell");
         const char *style = ex_button_style(i);
 #ifdef EX_MODERN_HOST
-        if (!ex_explicit_style(i) && !*ex_role(i) && !*ex_icon(i) && !ex_list_rows(ex_parent(i)) &&
-            !ex_padding(i) && !ex_padding_x(i) && !ex_padding_top(i) && !ex_width(i) && !ex_height(i) &&
-            !ex_font_size(i) && !*ex_color(i) && ex_pressed(i) < 0 && !ex_style_count(i)) {
-            style = ex_rich_button(i) ? "content" : "native";
-            if (!ex_rich_button(i)) g_signal_connect(w, "draw", G_CALLBACK(native_button_face), GINT_TO_POINTER(i));
+        if (native && (!*ex_icon(i) || symbol)) {
+            bool custom = custom_command(i);
+            if (custom && !ex_rich_button(i)) gtk_widget_set_size_request(w, -1, 24);
+            bool content = ex_rich_button(i) || custom || symbol;
+            style = content ? "content" : "native";
+            if (!content) g_signal_connect(w, "draw", G_CALLBACK(native_button_face), GINT_TO_POINTER(i));
         }
 #endif
         gtk_style_context_add_class(gtk_widget_get_style_context(w), style);
@@ -1202,10 +1219,6 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
     // An opaque page keeps alpha blending stable inside a scrolling viewport.
     if (parent < 0 && GTK_IS_BOX(w) && !*property(i, "background-color"))
         gtk_style_context_add_class(gtk_widget_get_style_context(w), "page");
-    // The default 16px text occupies a 24px line in the neutral layout.
-    if (ex_kind(i) == EX_TEXT && !ex_height(i) && !ex_font_size(i) && !ex_style_count(i) &&
-        !ex_width(i) && !*ex_font(i) && !ex_heading(i))
-        gtk_widget_set_size_request(w, -1, 24);
 #endif
     if (GTK_IS_FLOW_BOX(w) && ex_padding(i)) {
         gtk_widget_set_margin_start(w, ex_padding_x(i));

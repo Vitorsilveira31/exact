@@ -43,7 +43,7 @@ static void run_style(PangoAttrList *attrs, int i, guint start, guint end) {
     if (!size && ex_heading(i)) size = ex_heading(i) == 1 ? 27 : 21;
     if (size) run_attr(attrs, pango_attr_size_new_absolute(size * PANGO_SCALE), start, end);
     int weight = pixels(property(i, "font-weight"));
-    if (!strcmp(ex_tag(i), "strong")) weight = 700;
+    if (!strcmp(ex_tag(i), "strong") || (ex_heading(i) && !*property(i, "font-weight"))) weight = 700;
     if (weight) run_attr(attrs, pango_attr_weight_new(weight), start, end);
     if (ex_tabular(i)) run_attr(attrs, pango_attr_font_features_new("tnum"), start, end);
     const char *family = property(i, "font-family");
@@ -90,24 +90,125 @@ static char *normal_whitespace(const char *s) {
     return g_string_free(out, FALSE);
 }
 
-// Relative line heights depend on the inherited font. The first refresh
-// may precede GTK's style resolution and measure the default theme font.
+// The neutral layout reserves a 1.5em line for single-line body text.
+static int body_minimum(int i) {
+    if (*property(i, "line-height") || *property(i, "font-size") ||
+        ex_heading(i) || ex_height(i) || ex_font_size(i)) return 0;
+    return !*ex_font(i) || !strcmp(ex_font(i), "-exact-body") ? 24 : 0;
+}
+
+// Measure clamped text with hinted line metrics. Drawing still uses
+// fractional advances. Resolve the font again after the first style pass.
+static int clamp_height(GtkWidget *w, int width) {
+    GtkLabel *label = GTK_LABEL(w);
+    PangoContext *context = gtk_widget_create_pango_context(w);
+    cairo_font_options_t *opts = cairo_font_options_create();
+    cairo_font_options_set_hint_metrics(opts, CAIRO_HINT_METRICS_ON);
+    pango_cairo_context_set_font_options(context, opts);
+    cairo_font_options_destroy(opts);
+    pango_context_set_round_glyph_positions(context, FALSE);
+    PangoLayout *layout = pango_layout_new(context);
+    pango_layout_set_text(layout, gtk_label_get_text(label), -1);
+    pango_layout_set_attributes(layout, gtk_label_get_attributes(label));
+    pango_layout_set_width(layout, width * PANGO_SCALE);
+    pango_layout_set_height(layout, -gtk_label_get_lines(label));
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    pango_layout_set_wrap(layout, gtk_label_get_line_wrap_mode(label));
+    int height;
+    pango_layout_get_pixel_size(layout, NULL, &height);
+    g_object_unref(layout);
+    g_object_unref(context);
+    return height;
+}
+
 static void line_minimum(GtkWidget *w, gpointer data) {
     int i = GPOINTER_TO_INT(data);
     const char *minimum = property(i, "min-height");
-    if (!g_str_has_suffix(minimum, "lh")) return;
-    PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
-    pango_layout_set_attributes(line, gtk_label_get_attributes(GTK_LABEL(w)));
-    int line_height, width, old;
-    pango_layout_get_pixel_size(line, NULL, &line_height);
-    g_object_unref(line);
+    int width, old;
     gtk_widget_get_size_request(w, &width, &old);
-    int height = MAX(ex_height(i), (int)ceil(number(minimum, 1) * line_height));
-    if (height != old) gtk_widget_set_size_request(w, width, height ? height : -1);
+    int base = body_minimum(i);
+    int height = MAX(ex_height(i), base);
+    if (g_str_has_suffix(minimum, "lh")) {
+        PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
+        pango_layout_set_attributes(line, gtk_label_get_attributes(GTK_LABEL(w)));
+        int line_height;
+        pango_layout_get_pixel_size(line, NULL, &line_height);
+        g_object_unref(line);
+        int reserved = (int)ceil(number(minimum, 1) * MAX(base, line_height));
+        height = MAX(height, reserved);
+    } else if (width > 0 && width <= G_MAXINT / PANGO_SCALE && gtk_label_get_lines(GTK_LABEL(w)) > 0) {
+        int clamped = clamp_height(w, width);
+        height = MAX(height, clamped);
+    }
+    if (height > 0 && height != old) gtk_widget_set_size_request(w, width, height);
+}
+
+// A fixed-width horizontal scroller offers the row its content width.
+// Default flex shrink divides the available space by the text widths.
+static int scroll_text_width(int row, int width) {
+    if (width <= 0 || row < 0 || ex_kind(row) != EX_ROW || ex_width(row)) return width;
+    int scroll = ex_parent(row);
+    if (scroll < 0 || strcmp(ex_tag(scroll), "scroll") || !ex_width(scroll)) return width;
+    int count = 0;
+    gint64 total = 0;
+    for (int j = row + 1; j < ex_count() && ex_parent(j) == row; ++j) {
+        if (!ex_visible(j)) continue;
+        if (ex_kind(j) != EX_TEXT || ex_width(j) <= 0 || *property(j, "flex-shrink")) return width;
+        ++count;
+        total += ex_width(j);
+    }
+    gint64 available = ex_width(scroll) - 2LL * ex_padding_x(scroll) - 2LL * ex_padding_x(row)
+                       - (count - 1LL) * ex_gap(row);
+    if (count < 2 || available <= 0 || available >= total) return width;
+    return (int)MAX(1, (available * width + total / 2) / total);
+}
+
+// Use the same Cairo image compositing for glyphs and fractional decoration
+// rectangles. Painting the two on a transparent layer and adding the
+// background later rounds twice where a line crosses a glyph.
+static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
+    (void)data;
+    GtkLabel *label = GTK_LABEL(w);
+    if (gtk_label_get_selectable(label) || gtk_label_get_use_markup(label)) return FALSE;
+    cairo_matrix_t matrix;
+    cairo_get_matrix(dest, &matrix);
+    if (matrix.xx != 1 || matrix.yy != 1 || matrix.xy || matrix.yx) return FALSE;
+    cairo_surface_t *target = cairo_get_group_target(dest);
+    cairo_surface_type_t type = cairo_surface_get_type(target);
+    if (type != CAIRO_SURFACE_TYPE_IMAGE && type != CAIRO_SURFACE_TYPE_XLIB &&
+        type != CAIRO_SURFACE_TYPE_XCB) return FALSE;
+    GtkAllocation box;
+    gtk_widget_get_allocation(w, &box);
+    cairo_surface_t *layer = paint_layer(box.width, box.height, gtk_widget_get_scale_factor(w));
+    if (!layer) return FALSE;
+    cairo_t *cr = cairo_create(layer);
+    cairo_set_source_surface(cr, target, -matrix.x0, -matrix.y0);
+    cairo_paint(cr);
+    int x, y;
+    gtk_label_get_layout_offsets(label, &x, &y);
+    gtk_render_layout(gtk_widget_get_style_context(w), cr, x - box.x, y - box.y, gtk_label_get_layout(label));
+    bool painted = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+    if (painted) {
+        cairo_save(dest);
+        cairo_rectangle(dest, 0, 0, box.width, box.height);
+        cairo_clip(dest);
+        cairo_set_operator(dest, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_surface(dest, layer, 0, 0);
+        cairo_paint(dest);
+        cairo_restore(dest);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(layer);
+    return painted;
 }
 
 static void modern_label(GtkWidget *w, int i) {
     GtkLabel *label = GTK_LABEL(w);
+    if ((*property(i, "text-decoration-line") || *property(i, "text-decoration") ||
+         *property(i, "line-height")) && !g_object_get_data(G_OBJECT(w), "layout-layer")) {
+        g_signal_connect(w, "draw", G_CALLBACK(paint_text_layout), NULL);
+        g_object_set_data(G_OBJECT(w), "layout-layer", GINT_TO_POINTER(1));
+    }
     PangoAttrList *attrs = pango_attr_list_new();
     run_style(attrs, i, 0, G_MAXUINT);
     bool inline_text = !strcmp(ex_tag(i), "paragraph");
@@ -147,7 +248,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_justify(label, GTK_JUSTIFY_RIGHT);
     }
     int parent = ex_parent(i);
-    int width = ex_width(i);
+    int width = scroll_text_width(parent, ex_width(i));
     if (!width && parent >= 0 && ex_kind(parent) == EX_COLUMN && ex_width(parent))
         width = ex_width(parent) - 2 * ex_padding_x(parent);
     if (parent >= 0 && !strcmp(property(parent, "width"), "fit-content")) {
@@ -188,16 +289,18 @@ static void modern_label(GtkWidget *w, int i) {
             g_object_unref(layout);
             gtk_widget_set_halign(w, GTK_ALIGN_START);
         }
-        int height = ex_height(i);
-        gtk_widget_set_size_request(w, used, height ? height : -1);
+        int previous, height;
+        gtk_widget_get_size_request(w, &previous, &height);
+        if (previous != used) gtk_widget_set_size_request(w, used, height);
     }
-    if (g_str_has_suffix(property(i, "min-height"), "lh")) {
+    if (body_minimum(i)) gtk_label_set_yalign(label, .5);
+    if (clamp || g_str_has_suffix(property(i, "min-height"), "lh")) {
         if (!g_object_get_data(G_OBJECT(w), "line-minimum")) {
             g_signal_connect(w, "style-updated", G_CALLBACK(line_minimum), GINT_TO_POINTER(i));
             g_object_set_data(G_OBJECT(w), "line-minimum", GINT_TO_POINTER(1));
         }
         line_minimum(w, GINT_TO_POINTER(i));
-    }
+    } else if (body_minimum(i)) line_minimum(w, GINT_TO_POINTER(i));
     if (parent >= 0 && ex_kind(parent) != EX_BUTTON && !clamp && !strcmp(ex_tag(0), "scroll")) {
         gtk_label_set_selectable(label, TRUE);
         gtk_widget_set_can_focus(w, FALSE);

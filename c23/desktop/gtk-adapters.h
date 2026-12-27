@@ -191,6 +191,21 @@ static void module_close(void) {
 // later route or dialog can request Back. See host/linux/src/desktop/entry.rs.
 static GtkWidget *window_back;
 #ifdef EX_HEADER_BAR
+// GTK 4 includes client-side decorations in the requested opening size.
+// GTK 3's window size excludes them, so use the actual theme's insets.
+static void size_frame(GtkWindow *window, gpointer data) {
+    (void)data;
+    g_signal_handlers_disconnect_by_func(window, G_CALLBACK(size_frame), NULL);
+    int width, height, inner_width, inner_height;
+    gtk_window_get_default_size(window, &width, &height);
+    gtk_window_get_size(window, &inner_width, &inner_height);
+    GdkWindow *frame = gtk_widget_get_window(GTK_WIDGET(window));
+    int dx = gdk_window_get_width(frame) - inner_width;
+    int dy = gdk_window_get_height(frame) - inner_height;
+    if (dx >= 0 && dy >= 0 && width > dx && height > dy && (dx || dy))
+        gtk_window_resize(window, width - dx, height - dy);
+}
+
 static gboolean go_back(void);
 static void window_back_clicked(GtkButton *button, gpointer data) {
     (void)button;
@@ -203,6 +218,15 @@ static void configure_window(GtkWindow *window) {
 #ifdef EX_HEADER_BAR
     GtkWidget *bar = gtk_header_bar_new();
     gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(bar), FALSE);
+    GtkWidget *title = gtk_label_new(NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(title), "title");
+    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(title), 5);
+    label_metrics(title);
+    g_object_bind_property(window, "title", title, "label", G_BINDING_SYNC_CREATE);
+    gtk_header_bar_set_custom_title(GTK_HEADER_BAR(bar), title);
+    gtk_widget_show(title);
+    g_signal_connect(window, "map", G_CALLBACK(size_frame), NULL);
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), TRUE);
     window_back = gtk_button_new_with_label("Back");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), window_back);

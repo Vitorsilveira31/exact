@@ -246,13 +246,28 @@ Offline and connected runs have different sandbox addresses.
 ## Native comparisons
 
 The [Linux window check](desktop/README.md#compare-the-native-windows)
-matched four pairs for Hello and four more for Apple Vectors with GTK 3
-and GTK 4 in Xvfb. It compares
-the opening window at 540 × 480 in both themes and the resized window at
-390 × 810 in light mode and 1024 × 810 in dark mode. Initial comparisons
-for Apple Text, Apple Alerts, Apple Fields and Forma Starter
-showed layout and control differences. Product Tabs has an animated progress
-indicator and did not settle for the static-window test.
+compares the GTK 3 and GTK 4 clients in Xvfb. It checks the opening
+window at 540 × 480 in both themes and the resized window at 390 × 810
+in light mode and 1024 × 810 in dark mode. The default scale is 1.
+
+| Linux app | Identical RGB pairs |
+| --- | ---: |
+| hello | 4/4 |
+| apple-alerts | 4/4 |
+| apple-text | 4/4 |
+| apple-vectors | 4/4 |
+| forma-starter | 2/4 |
+
+Forma Starter matched at both resized widths. The opening windows
+differed in 32 light pixels and 31 dark pixels along the shadow above
+the icon. The initial Apple Fields comparison showed differences in
+input controls. Product Tabs has an animated progress indicator and did
+not settle for the static-window test.
+
+Additional Apple Text comparisons with `--scale 2` matched in both light
+captures. In each dark capture a single pixel at the rounded button
+corner differed by one level per channel. These runs are separate from
+the default scale table.
 
 Android's [Robolectric tests](android/tests/README.md) exercise the C23
 widgets and JNI with controlled inputs. The Rust APK uses an ARM64 JNI

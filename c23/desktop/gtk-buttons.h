@@ -2,12 +2,62 @@
 static void label_metrics(GtkWidget *w) {
     cairo_font_options_t *options = cairo_font_options_create();
     cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_SLIGHT);
+#ifdef EX_MODERN_HOST
+    cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+#endif
     gtk_widget_set_font_options(w, options);
     cairo_font_options_destroy(options);
     pango_context_set_round_glyph_positions(gtk_widget_get_pango_context(w), FALSE);
 }
 
 #ifdef EX_MODERN_HOST
+// Commands accepted by contract/lower/src/controls.rs::check_native_button.
+// Others, e.g. request-close, use a pressable with a plain caption.
+static bool custom_command(int i) {
+    const char *cmd = property(i, "command");
+    return *property(i, "commandfor") && strcmp(cmd, "close") && strcmp(cmd, "show-modal") &&
+           strcmp(cmd, "show-popover") && strcmp(cmd, "toggle-popover");
+}
+
+static bool native_appearance(int i) {
+    if (ex_explicit_style(i) || *ex_role(i) || (*ex_icon(i) && *ex_text(i)) || ex_list_rows(ex_parent(i)) ||
+        ex_padding(i) || ex_padding_x(i) || ex_padding_top(i) || ex_width(i) || ex_height(i) ||
+        ex_font_size(i) || ex_pressed(i) >= 0 ||
+        (*ex_color(i) && !ex_inherited_dial(i, ex_color(i), system_dark))) return false;
+    for (int n = 0; n < ex_style_count(i); ++n) {
+        const char *key = ex_style_key(i, n);
+        if (!strcmp(key, "commandfor") || !strcmp(key, "command")) continue;
+        if (!strcmp(key, "border-radius") && ex_inherited_dial(i, ex_style_value(i, n), system_dark)) continue;
+        return false;
+    }
+    return true;
+}
+
+// Match host/linux/api/src/lib.rs::symbol for controls whose only
+// content is a themed image. Keep the portable path as a fallback.
+static GtkWidget *themed_symbol(int i) {
+    const char *source = ex_icon(i);
+    if (!g_str_has_prefix(source, "symbol:")) return NULL;
+    static const struct { const char *source, *name; } symbols[] = {
+        {"star-fill", "starred"}, {"alert", "dialog-warning"}, {"add", "list-add"},
+        {"remove", "list-remove"}, {"search", "edit-find"}, {"close", "window-close"},
+        {"back", "go-previous"}, {"forward", "go-next"}, {"delete", "user-trash"},
+        {"edit", "document-edit"}, {"save", "document-save"}, {"settings", "emblem-system"},
+        {"refresh", "view-refresh"}, {"home", "go-home"}, {"sf/arrowtriangle.forward.fill", "pan-end"},
+        {"sf/arrowtriangle.down.fill", "pan-down"}
+    };
+    for (size_t j = 0; j < G_N_ELEMENTS(symbols); ++j) {
+        if (strcmp(source + 7, symbols[j].source)) continue;
+        char symbol[64];
+        g_snprintf(symbol, sizeof symbol, "%s-symbolic", symbols[j].name);
+        if (!gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), symbol)) return NULL;
+        GtkWidget *icon = gtk_image_new_from_icon_name(symbol, GTK_ICON_SIZE_BUTTON);
+        gtk_image_set_pixel_size(GTK_IMAGE(icon), 34);
+        return icon;
+    }
+    return NULL;
+}
+
 static void button_outline(cairo_t *cr, double width, double height) {
     double r = MIN(5., MIN(width, height) * .5);
     cairo_new_sub_path(cr);
@@ -16,6 +66,20 @@ static void button_outline(cairo_t *cr, double width, double height) {
     cairo_arc(cr, r, height - r, r, G_PI_2, G_PI);
     cairo_arc(cr, r, r, r, G_PI, 3 * G_PI_2);
     cairo_close_path(cr);
+}
+
+// Bound temporary ARGB layers to 16 MiB, including the device scale.
+static cairo_surface_t *paint_layer(int width, int height, int scale) {
+    if (width <= 0 || height <= 0 || scale <= 0 ||
+        width > 8192 / scale || height > 8192 / scale ||
+        width * scale * height * scale > 4194304) return NULL;
+    cairo_surface_t *layer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * scale, height * scale);
+    if (cairo_surface_status(layer) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(layer);
+        return NULL;
+    }
+    cairo_surface_set_device_scale(layer, scale, scale);
+    return layer;
 }
 
 // GTK 4 paints the button shadow only outside the rounded face. GTK 3
@@ -27,15 +91,8 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     // Rasterize each layer once at device scale, independently of the display
     // backend. Avoid temporary buffers for unusually large custom allocations.
     if (width <= 0 || height <= 0) return FALSE;
-    cairo_t *cr = dest;
-    cairo_surface_t *layer = NULL;
-    if (width <= 8192 / scale && height < 8192 / scale && width * scale * (height + 1) * scale <= 4194304) {
-        layer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * scale, (height + 1) * scale);
-        if (cairo_surface_status(layer) == CAIRO_STATUS_SUCCESS) {
-            cairo_surface_set_device_scale(layer, scale, scale);
-            cr = cairo_create(layer);
-        }
-    }
+    cairo_surface_t *layer = height < 8192 ? paint_layer(width, height + 1, scale) : NULL;
+    cairo_t *cr = layer ? cairo_create(layer) : dest;
     cairo_save(cr);
     button_outline(cr, width, height);
     cairo_rectangle(cr, 0, 0, width, height + 1);
@@ -88,7 +145,14 @@ static void update_button(GtkWidget *w, int i, const char *text) {
         caption = gtk_bin_get_child(GTK_BIN(w));
     }
 #ifdef EX_MODERN_HOST
-    if (GTK_IS_LABEL(caption) && gtk_style_context_has_class(gtk_widget_get_style_context(w), "native") &&
+    if (GTK_IS_LABEL(caption) && !strcmp(property(i, "appearance"), "none") &&
+        !g_object_get_data(G_OBJECT(caption), "content-font")) {
+        label_metrics(caption);
+        g_object_set_data(G_OBJECT(caption), "content-font", GINT_TO_POINTER(1));
+    }
+    GtkStyleContext *button = gtk_widget_get_style_context(w);
+    if (GTK_IS_LABEL(caption) && (gtk_style_context_has_class(button, "native") ||
+        gtk_style_context_has_class(button, "content")) &&
         gtk_label_get_ellipsize(GTK_LABEL(caption)) != PANGO_ELLIPSIZE_END) {
         label_metrics(caption);
         gtk_label_set_ellipsize(GTK_LABEL(caption), PANGO_ELLIPSIZE_END);
