@@ -216,6 +216,36 @@ try {
   await check('motion-feel',motionFeel);
   await check('presence',presence);
   await check('focus-bubble',focusBubble);
+  await check('fixtures/one-checkbox',async (_,page)=>{
+    const box=page.getByLabel('Check');
+    await box.click();
+    assert.ok(await box.isChecked());
+    await box.press('Space');
+    assert.ok(!await box.isChecked());
+    await box.evaluate(el=>{
+      el.checked=true;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await box.press('Space');
+    assert.ok(!await box.isChecked());
+  },'web/tests');
+  await check('fixtures/native-checkbox',async get=>{
+    await get('check').click();
+    assert.ok(!await get('check').isChecked());
+    assert.equal(await get('accepted').textContent(),'false');
+    await get('disable').click();
+    assert.ok(await get('check').isDisabled());
+    await get('disable').click();
+    assert.ok(await get('check').isEnabled());
+  },'web/tests');
+  await check('fixtures/control-mixed-bytes',async (get,page)=>{
+    const box=page.getByLabel('ballast');
+    await box.click();
+    await get('t').fill('B');
+    assert.equal(await get('slot-t').textContent(),'B');
+    assert.equal(await get('ran-t_input_n').textContent(),'1');
+    assert.ok(await box.isChecked());
+  },'web/tests');
   await check('inline-image',async get=>{
     assert.equal(await css(get('dot'),'vertical-align'),'middle');
     assert.equal(await css(get('emoji-b'),'vertical-align'),'-0.2em');
