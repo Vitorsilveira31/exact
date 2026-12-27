@@ -163,7 +163,10 @@ static void generate(void) {
     for(int i=0; i<states; ++i)
         if(!strncmp(field[i],"const Json *",12))
             printf("[[maybe_unused]] static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
+    if (property_callbacks())
+        puts("#define EX_PROPERTY_CLOCK 1\ntypedef struct { double *prior; int *checked; int at; } TestProbe;");
     puts("static struct Model { unsigned char reserved;");
+    if (property_callbacks()) puts("TestProbe probe;");
     if (property_path) puts("int property_action;");
     for (int i=0;i<row_sets_used;++i)
         printf("RowIdentity keys%d[%d];\n",i,row_sets[i].count);

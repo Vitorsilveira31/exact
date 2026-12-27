@@ -147,6 +147,12 @@ static int test_continue(int i) {
         s->sending = true;
     }
     int ok = commit();
+#ifdef EX_TEST_REFUSALS
+    if (armed) property_ran(pending.property_action,ok,"then");
+#endif
+#ifdef EX_PROPERTY_CLOCK
+    if (ok) observe_clock_commit();
+#endif
     if (!ok && !armed) model.sends[i].stalled = true;
     test_sync();
     return ok;
@@ -189,6 +195,9 @@ static void test_run_until(double target, bool held) {
         if (deadlines[next].due > clock_ms) clock_ms = deadlines[next].due;
         if (!test_tasks[next].once) test_schedule(next, false);
         int ok = ex_timer_fire(next);
+#ifdef EX_PROPERTY_CLOCK
+        if (ok) observe_clock_commit();
+#endif
         test_sync();
         // A plain clock step yields after a change. A held input resumes
         // after all the work that was due when the input arrived.

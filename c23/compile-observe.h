@@ -135,27 +135,32 @@ static void test_cases(void) {
         }
         ++cases;
         if (steps==MAX_LINES) fail("too many test steps");
-        tests[steps++] = property_path
-            ? "ex_init(); test_clock_start(); if (!ex_ready()) ++errors; else errors+=observe_properties(prior,checked,0);"
-            : "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
         int level = block(0);
+        bool wait = false;
+        char *boot = property_path ? property_boot(level)
+                                   : "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
+        tests[steps++] = boot;
         while (indent == level) {
             char *step;
-            if (take("clock")) {
-                if (property_path) fail("expected synchronous property input");
+            if (property_path && take("reload")) {
+                step = boot;
+            } else if (take("clock")) {
                 if (take("until")) {
                     need("state");
                     char *check=test_state_check(true);
                     need("within");
                     integer();
-                    step=format("test_land(); if (!(%s)) { fprintf(stderr,\"unmet wait at line %d\\n\"); ++errors; }",check,line);
-                } else if (take("settle")) step = "test_settle();";
-                else if (take("data")) step = "test_data_clock();";
+                    // Like settle.rs, an unmet wait stops this script's prefix.
+                    wait = property_path != NULL;
+                    step=format("%s if (!(%s)) { fprintf(stderr,\"unmet wait at line %d\\n\"); ++errors; %s }",
+                                property_clock("test_land();"),check,line,wait ? format("goto end%d;",cases) : "");
+                } else if (take("settle")) step = property_clock("test_settle();");
+                else if (take("data")) step = property_clock("test_data_clock();");
                 else {
                     need("+");
                     space();
                     if (!digit(*p)) fail("expected clock milliseconds");
-                    step = format("test_advance(%s);", number_literal());
+                    step = property_clock(format("test_advance(%s);", number_literal()));
                 }
                 if (!end()) fail("unexpected clock syntax");
             } else if (take("tap")) {
@@ -192,6 +197,10 @@ static void test_cases(void) {
             if (steps==MAX_LINES) fail("too many test steps");
             tests[steps++] = step;
             next();
+        }
+        if (wait) {
+            if (steps==MAX_LINES) fail("too many test steps");
+            tests[steps++] = format("end%d: ;", cases);
         }
     }
 }

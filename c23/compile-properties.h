@@ -1,8 +1,9 @@
-// Synchronous input properties from the Contract sidecar. The evaluator
-// sees a committed model at boot and after every delivered tap or edit.
-// The test oracle can provide unrelated reads but no asynchronous input.
+// Check boot, inputs and every committed timer or continuation in the
+// test oracle. A wait lands data without advancing virtual time.
 static char *property_script, *property_rows[MAX_LINES];
 static int property_count;
+static int refusal_action[MAX_LINES];
+static bool has_refusals;
 static const char *property_source;
 
 static char *property_number(void) {
@@ -61,6 +62,9 @@ static void property_line(int action, char *title) {
         char *match = property_literal(value);
         holds = format("!at || !prior[%d] || (%s)", i, match);
         save = format("prior[%d]=%s;", i, match);
+    } else if (take("in")) {
+        holds = property_literal(value);
+        while (!end()) holds = format("%s || %s", holds, property_literal(value));
     } else if (take("==")) {
         if (take("old")) {
             if (!action || value.type != NUMBER) fail("old requires a numeric after property");
@@ -88,8 +92,10 @@ static void property_line(int action, char *title) {
 
 static void property_sidecar(void) {
     if (indent >= 0) fail("property mode needs tests in a separate sidecar");
-    if (task_count || mutation_count || resource_count || service_count || clock_used)
-        fail("properties require synchronous state and derives");
+    if (resource_count || service_count || clock_used)
+        fail("properties require the test oracle");
+    for (int i = 0; i < mutation_count; ++i)
+        if (mutations[i].oracle_slot < 0) fail("properties require test mutation providers");
     for (int i = 0; i < provider_count; ++i)
         if (oracle_index(provider_names[i]) < 0) fail("properties require test resource providers");
     property_source = path;
@@ -105,11 +111,21 @@ static void property_sidecar(void) {
     next();
     while (indent == 0) {
         int action = 0;
-        if (take("after")) {
+        bool never=take("never");
+        if (never || take("after")) {
+            if (never) need("refuses");
+            else if (task_count || mutation_count) fail("after requires synchronous input");
             char *key = string();
             for (int i = first_action; i < action_count; ++i)
                 if (eq(key, data_string(actions[i].name, (int)strlen(actions[i].name)))) action = i + 1;
-            if (!action) fail("unknown action in after property");
+            if (!action) fail(never ? "unknown action in never property" : "unknown action in after property");
+            if (never) {
+                if (!end()) fail("unexpected never property syntax");
+                refusal_action[property_count++]=action;
+                has_refusals=true;
+                next();
+                continue;
+            }
         } else if (!take("always")) break;
         char *title = string();
         int level = block(0);
@@ -119,19 +135,70 @@ static void property_sidecar(void) {
     tests[steps++] = format("double prior[%d]={0}; int checked[%d]={0};", property_count, property_count);
 }
 
+static bool property_callbacks(void) {
+    return property_count && (task_count || mutation_count);
+}
+
+static char *property_boot(int level) {
+    char *size = "";
+    if (indent == level && take("size")) {
+        int width = integer();
+        if (*p++ != 'x') fail("expected width x height");
+        int height = integer();
+        if (!width || !height || width > 32768 || height > 32768) fail("invalid viewport size");
+        size = format("if (ex_wants_viewport() && !ex_viewport(%d,%d,0,0)) ++errors;", width, height);
+        next();
+    }
+    return format("ex_init(); %s test_clock_start(); "
+                  "if (!ex_ready()) ++errors; else errors+=observe_properties(prior,checked,0);", size);
+}
+
+// Keep the counters in the test runner. A callback can only borrow them
+// while the clock is delivering a synchronous batch.
+static char *property_clock(char *step) {
+    if (!property_callbacks()) return step;
+    return format("model.probe=(TestProbe){prior,checked,%d}; %s "
+                  "model.probe=pending.probe=previous.probe=(TestProbe){0};", line, step);
+}
+
 static char *property_input(char *event) {
-    return format("if (!(%s)) { fprintf(stderr,\"refused property input at line %d\\n\"); ++errors; }\n"
-                  "else errors+=observe_properties(prior,checked,%d);", event, line, line);
+    char *land = mutation_count ? property_clock("test_data_clock();") : "";
+    return format("{int before=test_clock_failures; if (%s) { errors+=observe_properties(prior,checked,%d); %s }\n"
+                  "else if (before==test_clock_failures) { fprintf(stderr,\"refused property input at line %d\\n\"); ++errors; }}",
+                  event, line, land, line);
 }
 
 static void emit_properties(void) {
+    if (has_refusals) {
+        // A refused transaction rolls back its model. Count the action
+        // attempted in the pending state independently of the rollback.
+        puts("#define EX_TEST_REFUSALS 1");
+        printf("static int refusal_checks[%d];\n",property_count);
+        puts("static void property_ran(int action, int ok, const char *kind) {");
+        for (int i=0; i<property_count; ++i) {
+            int a=refusal_action[i];
+            if (!a) continue;
+            const char *key=actions[a-1].name;
+            printf("if(action==%d) { ++refusal_checks[%d]; if(!ok) { ++test_clock_failures; "
+                   "fprintf(stderr,\"ran %%s %%s refused\\n\",kind,%s); }}\n",a,i,data_string(key,(int)strlen(key)));
+        }
+        puts("}");
+    }
     puts("#include <math.h>\nstatic int observe_properties(double *prior, int *checked, int at) {"
-         "\n(void)prior; int errors=0;");
-    for (int i = 0; i < property_count; ++i) puts(property_rows[i]);
+         "\n(void)prior; (void)checked; (void)at; int errors=0;");
+    for (int i = 0; i < property_count; ++i) if (property_rows[i]) puts(property_rows[i]);
     puts("return errors;\n}");
+    if (property_callbacks()) {
+        puts("static void observe_clock_commit(void) {\n"
+             "TestProbe probe=model.probe;\n"
+             "if (probe.checked) test_clock_failures+=observe_properties(probe.prior,probe.checked,probe.at);\n"
+             "}");
+    }
 }
 
 static void property_totals(void) {
+    for (int i=0;i<property_count;++i)
+        if (refusal_action[i]) printf("checked[%d]=refusal_checks[%d];\n",i,i);
     printf("int total=0;\nfor(int i=0;i<%d;++i) {\n", property_count);
     puts("if(!checked[i]) { fprintf(stderr,\"property check %d never ran\\n\",i+1); ++errors; }\n"
          "total+=checked[i]; }\nprintf(\"%d property checks\\n\",total);");

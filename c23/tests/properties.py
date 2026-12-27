@@ -1,4 +1,4 @@
-"""Replay authored properties at boot and after synchronous input."""
+"""Replay authored properties at boot and after test inputs and clock commits."""
 
 import argparse
 import os
@@ -14,14 +14,14 @@ from corpus import C23, CORPUS, run
 FIXTURES = CORPUS / "properties"
 
 
-def check(folder, compiler, cc, app, sidecar, checks, failures=()):
+def check(folder, compiler, cc, app, sidecar, checks, failures=(), tests=1):
     header = run([compiler, "--test-properties", sidecar, app], folder, app)
     (folder / "app.h").write_text(header, encoding="utf-8")
     exe = folder / "check"
     run([*cc, "-DEX_TEST", "-I", folder, C23 / "exact.c", C23 / "headless.c",
          "-o", exe, "-lm"], folder, app)
     report = subprocess.run([exe], cwd=folder, capture_output=True, text=True)
-    expected = f"{checks} property checks\n1 tests, {len(failures)} failures\n"
+    expected = f"{checks} property checks\n{tests} tests, {len(failures)} failures\n"
     if (report.returncode != int(bool(failures)) or report.stdout != expected
             or report.stderr.splitlines() != list(failures)):
         raise SystemExit(f"Unexpected property results for {app}\n{report.stdout}{report.stderr}")
@@ -47,6 +47,18 @@ def main():
                 result = run([args.rust.resolve(), "test", sidecar.name], folder, app)
                 if "1 tests, 0 failed" not in result:
                     raise SystemExit(f"Unexpected Rust test result for {name}\n{result}")
+
+        # The continuation refuses after a successful input. Only the action
+        # that actually failed should be counted as a counterexample.
+        bad = (FIXTURES / "never-then.contract").read_text(encoding="utf-8")
+        app.write_text(bad, encoding="utf-8")
+        shutil.copyfile(FIXTURES / "never-then.test.contract", sidecar)
+        check(folder, compiler, cc, app, sidecar, 2, ("ran then bad refused",))
+        app.write_text(bad.replace("d - 1", "d + 1"), encoding="utf-8")
+        check(folder, compiler, cc, app, sidecar, 2)
+        app.write_text(bad.replace("press=poke", "press=bad"), encoding="utf-8")
+        sidecar.write_text('never refuses "bad"\ntest "direct":\n  tap "poke"\n', encoding="utf-8")
+        check(folder, compiler, cc, app, sidecar, 1, ("ran handler bad refused",))
 
         # Upstream's generated walks provide these inputs. Use a fixed witness
         # for the same counterexample without counting it as an authored test.
@@ -108,7 +120,55 @@ component App:
         report = subprocess.run([compiler, "--test-properties", sidecar, app], capture_output=True, text=True)
         if not report.returncode or "fn `sample` -> fn `tick` -> `performanceNow(…)`" not in report.stderr:
             raise SystemExit(f"Missing dependency through a reused function\n{report.stderr}")
-    print("Six property sidecars: two authored tests, two counterexamples and two dependency refusals.")
+        # Like settle.rs, a wait lands data but cannot advance a timer.
+        # The second script stops at its unmet wait before the reload.
+        original = FIXTURES / "clock-until.contract"
+        script = FIXTURES / "clock-until.test.contract"
+        check(folder, compiler, cc, original, script, 5, ["unmet wait at line 12"], tests=3)
+
+        # A bad value written by the continuation is visible before any
+        # further input. The invariant reports the tap that delivered it.
+        sidecar.write_text("""always "screen":
+  expect state screen in "lock" "other"
+test "check continuation":
+  tap "start"
+  expect state screen == "home"
+""", encoding="utf-8")
+        check(folder, compiler, cc, original, sidecar, 3, ["property line 2 failed at step line 4: screen"])
+
+        # Reach the suffix separately and verify both sides of the reload.
+        sidecar.write_text("""always "screen":
+  expect state screen in "lock" "home"
+test "timer and reload":
+  clock +100
+  expect state ticks == 1
+  expect state screen == "home"
+  reload
+  expect state ticks == 0
+  expect state screen == "lock"
+  clock +100
+  expect state ticks == 1
+""", encoding="utf-8")
+        check(folder, compiler, cc, original, sidecar, 4)
+
+        # A second timer repairs the state before the end of one step.
+        app.write_text("""component App:
+  state n = 0
+  action inc:
+    n = n + 1
+  task twice mount:
+    every(10, inc)
+  view:
+    text "timer"
+""", encoding="utf-8")
+        sidecar.write_text("""always "values":
+  expect state n in 0 2
+test "both commits":
+  clock +20
+  expect state n == 2
+""", encoding="utf-8")
+        check(folder, compiler, cc, app, sidecar, 3, ["property line 2 failed at step line 4: values"])
+    print("Eight property sidecars: four passing scripts, one unmet wait, three counterexamples and two dependency refusals.")
 
 
 if __name__ == "__main__":

@@ -1061,7 +1061,14 @@ static int dispatch_event(int i, const char *value, bool check_disabled) {
     if (overflow || !ex_visible(i) || (check_disabled && ex_disabled(i))) return 0;
     pending = model;
     if (!dispatch(i, value)) return 0;
+#ifdef EX_TEST_REFUSALS
+    int action = pending.property_action;
+    int ok = commit();
+    property_ran(action,ok,"handler");
+    return ok;
+#else
     return commit();
+#endif
 }
 static int event(int i, const char *value) {
     return dispatch_event(i, value, true);

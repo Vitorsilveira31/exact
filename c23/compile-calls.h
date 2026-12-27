@@ -83,7 +83,9 @@ static void emit_calls(void) {
         if (then_action[j]) {
             Action *a = find_action(then_action[j]);
             if (!a || a->count) fail("expected mutation completion handler");
-            printf("case %d:act%td();break;\n", j + 1, a - actions);
+            printf("case %d:", j + 1);
+            if (property_path) printf("pending.property_action=%td;",a-actions+1);
+            printf("act%td();break;\n",a-actions);
         }
     puts("}}");
 }
