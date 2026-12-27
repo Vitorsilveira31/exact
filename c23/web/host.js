@@ -156,7 +156,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     e.stopPropagation();
     if (ex.ex_press(i)) refresh();
   });
-  if (kind===5) el.addEventListener('change',()=>{
+  if (kind===5) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input',()=>{
     if (ex.ex_press(i)) refresh();
     else el.checked=!!ex.ex_checked(i);
   });

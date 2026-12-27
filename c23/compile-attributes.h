@@ -372,6 +372,7 @@ static void attrs(Node *n) {
             } else if (n->kind==EX_TOGGLE) {
                 n->checked=as(value,BOOL);
                 n->event=CHANGE;
+                n->commit=web_target;
                 n->call=format("pending.%s=!%s;", value.code+6, value.code);
             } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
                 n->text=as(value,STRING);
@@ -870,6 +871,12 @@ static void attrs(Node *n) {
             }
             if (n->call) fail("only one event per node");
             n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
+            if (n->kind==EX_TOGGLE && n->event!=PRESS) {
+                // Both checkbox events deliver a boolean. Keep their DOM
+                // timing distinct so a click dispatches the action once.
+                n->commit=web_target && n->event==CHANGE;
+                n->event=CHANGE;
+            }
             if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;
             if (n->radio && n->event == CHANGE) {
                 n->call = handler(INPUT);
