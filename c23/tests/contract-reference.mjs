@@ -6,6 +6,17 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 
+// Motion and route runtimes load generated siblings of index.html.
+export function publishedWeb(output) {
+  const assets=new Map();
+  for (const file of readdirSync(output,{recursive:true})) {
+    if (!/^(?:[\w.-]+\/)*[\w.-]+\.(?:m?js|wasm)$/.test(file)) continue;
+    const contentType=file.endsWith('.wasm')?'application/wasm':'text/javascript';
+    assets.set('/'+file,{contentType,body:readFileSync(join(output,file))});
+  }
+  return {accepted:true,html:readFileSync(join(output,'index.html')),assets};
+}
+
 export function checkWeb(executable,app,publish=false,compiler=null,verify=null) {
   const dir=mkdtempSync(join(tmpdir(),'exact-contract-'));
   try {
@@ -39,15 +50,7 @@ export function checkWeb(executable,app,publish=false,compiler=null,verify=null)
       const build=spawnSync(cli,['--static-web','build',dir,'--out',output],{cwd:dir,encoding:'utf8'});
       if (build.error) throw build.error;
       if (build.status!==0) throw Error(app+' Rust publish failed: '+(build.stderr+build.stdout).slice(0,320));
-      // The Rust motion and route runtimes load generated siblings of
-      // index.html. Keep only the modules from this isolated publication.
-      const assets=new Map();
-      for (const file of readdirSync(output,{recursive:true})) {
-        if (!/^(?:[\w.-]+\/)*[\w.-]+\.(?:m?js|wasm)$/.test(file)) continue;
-        const contentType=file.endsWith('.wasm')?'application/wasm':'text/javascript';
-        assets.set('/'+file,{contentType,body:readFileSync(join(output,file))});
-      }
-      return {accepted:true,html:readFileSync(join(output,'index.html')),assets};
+      return publishedWeb(output);
     }
     const diagnostic=result.stderr+result.stdout;
     if (result.status===1 && /error\[web\.|\[analyze-root-props\]/.test(diagnostic)) return {accepted:false};

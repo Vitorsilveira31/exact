@@ -259,7 +259,7 @@ test: test-compiler
 		"$$dir/check" "$$name"; \
 	done
 
-.PHONY: audit-web audit-contract-web compare-contract-web compare-web-controls compare-web-frames survey-web audit-web-fixtures
+.PHONY: audit-web audit-contract-web compare-contract-web compare-web-controls compare-web-frames compare-nested-web survey-web audit-web-fixtures
 audit-web-fixtures: build/contract
 	$(BUN) tests/audit-web.mjs --fixtures --boot
 
@@ -271,6 +271,9 @@ compare-web-controls:
 
 compare-web-frames:
 	$(BUN) tests/first-frames.mjs
+
+compare-nested-web:
+	$(BUN) tests/nested-frames.mjs
 
 compare-contract-web:
 	$(BUN) tests/audit-web.mjs --corpus --pixels

@@ -278,6 +278,8 @@ export function describe(ex, read, i, roles) {
       ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   if (markup==='markdown') style.position ||= 'relative';
+  // Markdown editors always opt out of platform chrome (lower/src/fields.rs).
+  if (name==='textarea' && markup==='markdown') style.appearance='none';
   if ('data-route-pane' in attrs)
     Object.assign(style,{visibility:'hidden',position:'fixed','inset-inline':'0','clip-path':'polygon(0 0)'});
   const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };

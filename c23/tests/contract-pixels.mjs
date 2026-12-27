@@ -52,11 +52,11 @@ export async function contractPixels() {
   }
   return {
     browser,
-    async compare(name,rust,c23,assets,settle,sequence,beforeCapture) {
+    async compare(name,rust,c23,assets,settle,sequence,beforeCapture,cAssets) {
       const dir=join('build/contract-screens',name);
       mkdirSync(dir,{recursive:true});
       const expected=await capture(rust,join(dir,'rust.png'),assets,settle,sequence,beforeCapture);
-      const actual=await capture(c23,join(dir,'c23.png'),null,settle,sequence,beforeCapture);
+      const actual=await capture(c23,join(dir,'c23.png'),cAssets,settle,sequence,beforeCapture);
       if (actual.size!==expected.size) throw Error('Frame count mismatch in '+dir);
       for (const [label,png] of expected) {
         if (!actual.get(label)?.equals(png)) throw Error('PNG mismatch in '+dir+' at '+(label || 'startup'));
