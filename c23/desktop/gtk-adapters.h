@@ -17,7 +17,18 @@
 #include "gtk-panes.h"
 #endif
 
+#ifdef EX_VIEWER_HOST
+#include "gtk-viewer.h"
+#endif
+
 static void module_actions(void) {
+#ifdef EX_VIEWER_HOST
+    if (viewer.area && !strcmp(property(viewer.node, "paused"), "true")) {
+        viewer_reset();
+        viewer.retry = 0;
+        viewer.stalled = false;
+    }
+#endif
 #ifdef EX_WEBVIEW_HOST
     pane_actions();
 #endif
@@ -40,6 +51,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_VIEWER_HOST
+    stop_viewer();
+#endif
 #ifdef EX_WEBVIEW_HOST
     stop_panes();
 #endif
@@ -58,7 +72,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
-#ifdef EX_WEBVIEW_HOST
+#ifdef EX_VIEWER_HOST
+    return "Live Video";
+#elif defined(EX_WEBVIEW_HOST)
     return *ex_page_html("/") ? "Form Check" : "Reading Room";
 #elif defined(EX_BADGE_HOST)
     return "Badge";
@@ -78,6 +94,9 @@ static const char *module_title(void) {
 static const char *module_label(GtkWidget *w, int i, const char *name) {
     (void)w;
     (void)i;
+#ifdef EX_VIEWER_HOST
+    if (w == viewer.area) return property(i, "description");
+#endif
 #ifdef EX_STOCK_HOST
     if (!strcmp(ex_tag(i), "camera-box")) return "Product scanner";
     if (!strcmp(ex_tag(i), "item-label")) gtk_widget_queue_draw(w);

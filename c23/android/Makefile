@@ -58,7 +58,7 @@ $(out)/debug.keystore:
 # Keep offline apps free of network permissions.
 $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 	mkdir -p $(@D)
-	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET|EX_SENTRY) ' ../build/app.h; then \
+	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET|EX_SENTRY|EX_VIEWER) ' ../build/app.h; then \
 		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
 	else cp $< $@; fi
 	@if grep -Eq '^#define (EX_STOCK|EX_FRAME) ' ../build/app.h; then \

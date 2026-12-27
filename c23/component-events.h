@@ -12,6 +12,18 @@ int ex_event(int i, int kind, const char *data) {
     if (len == CAP || !utf8_valid(data, len)) return 0;
     if (kind==EX_HOVER && !equal(data,"true") && !equal(data,"false")) return 0;
     const Json *camera = NULL;
+#ifdef EX_VIEWER
+    if ((kind == 65536 || kind == 131072) && equal(ex_tag(i),"live-video")) {
+        static Document input;
+        camera=json_read(&input,data,len);
+        if (!camera || camera->kind!=J_OBJECT) return 0;
+        if (kind == 65536) {
+            double width=json_num(json_member(camera,"width")), height=json_num(json_member(camera,"height"));
+            if (!(width>0 && height>0 && width<=16384 && height<=16384 &&
+                  width==(int)width && height==(int)height)) return 0;
+        } else if (!*json_text(json_member(camera,"kind"))) return 0;
+    }
+#endif
     if (kind == EX_MOVEEND) {
         static Document doc;
         camera = json_read(&doc, data, len);

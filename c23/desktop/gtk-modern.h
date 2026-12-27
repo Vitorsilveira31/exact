@@ -723,6 +723,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_VIEWER_HOST
+    if (!strcmp(ex_tag(i), "live-video")) return viewer_widget(i);
+#endif
 #ifdef EX_WEBVIEW_HOST
     GtkWidget *pane = pane_widget(i);
     if (pane) return pane;

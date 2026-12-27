@@ -22,6 +22,7 @@ const camera = FRAME && (await import('./frame.js')).frame(ex,read,write,refresh
 const capture = CAPTURE && (await import('./koma.js')).koma(ex,read,write,refresh);
 const report = SENTRY && (await import('./sentry.js')).sentry(ex,read,write,refresh);
 const panes = PANES && (await import('./panes.js')).panes(ex,read,write,refresh);
+const viewer = VIEWER && (await import('./viewer.js')).attachVideo;
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -90,7 +91,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
   const list = end && attachList(ex, i, el, read, write, refresh);
-  const preview = FRAME && tag==='camera-preview' ? camera.attach(el,i) :
+  const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
+    FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
   items[i] = { el, glyph, draw, list, preview };
   if (end) i = end-1;
@@ -150,7 +152,7 @@ function refresh() {
     } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
     item.old = node;
     if (STOCK) stock.render(el,i,attrs);
-    if ((BADGE || FRAME) && item.preview) item.preview(attrs);
+    if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
     if (METER && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }

@@ -75,6 +75,7 @@ public final class Main extends Activity {
     Koma koma;
     private Sentry sentry;
     Panes panes;
+    private Viewer viewer;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -375,6 +376,7 @@ public final class Main extends Activity {
         if (people != null) people.resume();
         if (stock != null) stock.active(true);
         if (frame != null) frame.active(true);
+        if (viewer != null) viewer.active(true);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -392,6 +394,7 @@ public final class Main extends Activity {
         if (people != null) people.pause();
         if (stock != null) stock.active(false);
         if (frame != null) frame.active(false);
+        if (viewer != null) viewer.active(false);
         super.onPause();
     }
 
@@ -539,6 +542,8 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if ("live-video".equals(decode(Native.tag(i))))
+            return viewer = new Viewer(this, i, sockets, this::refresh);
         if (panes != null) {
             View pane = panes.create(i);
             if (pane != null) return pane;
@@ -777,6 +782,7 @@ public final class Main extends Activity {
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Frame) ((Frame)view).update(i, forma);
+            if (view instanceof Viewer) ((Viewer)view).update(forma);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);

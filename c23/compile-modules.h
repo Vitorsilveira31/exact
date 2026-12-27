@@ -14,6 +14,7 @@ static Type imported_shape(Shape s) {
 #include "compile-map.h"
 #include "compile-pages.h"
 static void import_local(char **names,int n);
+static Type input_shape, size_shape;
 static void module_import(void) {
     bool grouped=take("{");
     char *names[MAX_FIELDS];
@@ -52,7 +53,15 @@ static void module_import(void) {
     static const char *const labels[]={"item-label",NULL}, *const paste[]={"copyLabel",NULL};
     static const char *const cropper[]={"Crop","edit","badge-preview",NULL};
     static const char *const form[]={"check-page",NULL}, *const reading[]={"article-pane",NULL};
-    if(take("\"local/webview-automation\"")) {
+    static const char *const monitor[]={"live-video","VideoInput","VideoSize",NULL};
+    if (take("\"local/live-video\"")) {
+        exports=monitor;
+        input_shape=imported_shape((Shape){.name="VideoInput",.count=9,
+            .fields={"kind","x","y","dx","dy","code","text","modifiers","repeated"},
+            .types={STRING,NUMBER,NUMBER,NUMBER,NUMBER,NUMBER,STRING,NUMBER,BOOL}});
+        size_shape=imported_shape((Shape){.name="VideoSize",.count=2,.fields={"width","height"},
+            .types={NUMBER,NUMBER}});
+    } else if(take("\"local/webview-automation\"")) {
         check_page=true;
         exports=form;
     } else if(take("\"local/reading-desk\"")) {

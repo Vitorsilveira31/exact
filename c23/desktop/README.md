@@ -60,6 +60,7 @@ The checks cover the following interactions.
 | `sentry` | Display timing, coupon error, feedback association, anonymous message and transport retry |
 | `form-check` | Independent form and reference, typing, click, page notice and result |
 | `reading-room` | Embedded CSS and links, tabs and history, search, zoom, visibility, snapshot and docking |
+| `live-video` | Chunked MJPEG, letterboxing, pointer events, pause, timeout and reconnect |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -177,3 +178,16 @@ Control+F focuses search. Control+=, Control+- and Control+0 adjust
 zoom. The article can float in a separate window. Compare snapshot
 keeps an image of the visible article in memory until you switch back.
 Toggle inspection enables the WebKit inspector in the active tab.
+
+## Live Video
+
+The GTK player uses libcurl to receive MJPEG from the contract's
+`http://127.0.0.1:8090/frames` endpoint. It accepts HTTP 200 only, with
+no proxy or redirects. The GdkPixbuf JPEG loader decodes one picture at
+a time and the UI displays the latest picture at its original aspect
+ratio. Pause disconnects and Resume connects again.
+
+Focus, mouse gestures and scroll update the local label. Linux reports
+the original unavailable message on an attempted input relay. It does
+not read a token, record keyboard input or send events to a receiver.
+Tests supply generated JPEGs through a mock and use no network.

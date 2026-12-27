@@ -54,6 +54,24 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void viewer(void) {
+    int i=0;
+    while (i<ex_count() && !EQ(ex_tag(i),"live-video")) ++i;
+    CHECK(i<ex_count() && EQ(style(i,"source"),"http://127.0.0.1:8090/frames"));
+    CHECK(EQ(style(i,"paused"),"false") && EQ(style(i,"relay"),"false"));
+    CHECK(!ex_event(i,65536,"{}"));
+    CHECK(ex_event(i,65536,"{\"width\":640,\"height\":480}") && text("Live")>=0);
+    CHECK(ex_event(i,131072,"{\"kind\":\"focus\"}") && text("focus")>=0);
+    tap("Pause");
+    CHECK(text("Paused")>=0 && EQ(style(i,"paused"),"true"));
+    tap("Resume");
+    CHECK(text("Connecting")>=0 && EQ(style(i,"paused"),"false"));
+    tap("Send input to loopback");
+    CHECK(EQ(style(i,"relay"),"true"));
+    CHECK(ex_event(i,32768,"Unavailable") && text("Unavailable")>=0);
+    CHECK(EQ(style(i,"relay"),"false"));
+    CHECK(ex_event(i,262144,"Disconnected") && text("Disconnected")>=0);
+}
 static void pages(int form) {
     int i = find(form ? "form" : "article");
     CHECK(i >= 0 && EQ(ex_tag(find("reference")), "reference-page"));
@@ -424,7 +442,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));
+    if (EQ(app, "live-video")) viewer();
+    else if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));
     else if (EQ(app, "sentry")) sentry();
     else if (EQ(app, "koma")) koma();
     else if (EQ(app, "navigation-forms")) forms();

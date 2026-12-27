@@ -105,3 +105,7 @@ suite runs WebKitGTK under Xvfb. The Web suite runs Chromium with isolated
 frames. Android tests cover the WebView callbacks through Robolectric.
 They do not run an actual Android browser engine. On Web, floating uses
 an in-page panel. The inspector on Web and Android is local to the app.
+
+Live Video accepts an MJPEG feed from the original loopback address,
+http://127.0.0.1:8090/frames. Input stays local to the viewer. The
+relay control follows the unavailable path from the macOS provider.

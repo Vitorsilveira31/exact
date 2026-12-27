@@ -86,7 +86,7 @@ public final class Widgets {
                 || contract.equals("messages-stress") || contract.equals("reflow")
                 || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
                 || contract.equals("frame") || contract.equals("navigation-forms") || contract.equals("sentry")
-                || contract.equals("form-check") || contract.equals("reading-room")) {
+                || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -107,6 +107,8 @@ public final class Widgets {
         if (forms != null) activity.get().sockets = forms;
         SentryFixture sentry = contract.equals("sentry") ? new SentryFixture() : null;
         if (sentry != null) activity.get().sockets = sentry;
+        ViewerFixture viewer = contract.equals("live-video") ? new ViewerFixture() : null;
+        if (viewer != null) activity.get().sockets = viewer;
         PeopleFixture people = contract.equals("contacts-calendar-fixture") ? new PeopleFixture() : null;
         if (people != null) activity.get().store = people;
         MapFixture map = contract.equals("map-demo") ? new MapFixture() : null;
@@ -153,6 +155,9 @@ public final class Widgets {
                     break;
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
+                    break;
+                case "live-video":
+                    viewer.exercise(root, requests);
                     break;
                 case "form-check":
                 case "reading-room":

@@ -120,6 +120,12 @@ tabs, local navigation, find, focus, visibility, an in-memory comparison
 image and a detachable Android dialog. Its inspector shows the current
 document source in the pane. Remote WebView debugging stays disabled.
 
+Live Video reads MJPEG only from `http://127.0.0.1:8090/frames`.
+JPEG frames are capped at 8 MiB, 8192 pixels per side and 16 megapixels.
+Pause and backgrounding close the socket. Pointer actions update the
+local Contract. Relay reports the original unavailable state. Android
+does not look up input tokens or forward keyboard or pointer data.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

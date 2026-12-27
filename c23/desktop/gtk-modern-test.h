@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_VIEWER_HOST
+#include "gtk-viewer-test.h"
+#endif
 #ifdef EX_WEBVIEW_HOST
 #include "gtk-panes-test.h"
 #endif
@@ -551,6 +554,9 @@ static void check_modern(const char *fixture) {
 #ifdef EX_WEBVIEW_HOST
     else if (!strcmp(fixture, "form-check")) check_local_form();
     else if (!strcmp(fixture, "reading-room")) check_reading_room();
+#endif
+#ifdef EX_VIEWER_HOST
+    else if (!strcmp(fixture, "live-video")) check_viewer();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

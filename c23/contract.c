@@ -951,6 +951,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if (input_shape) puts("#define EX_VIEWER 1");
     if (browser_module) puts("#define EX_WEBVIEW 1");
     if (check_page) puts("#define EX_CHECK_PAGE 1");
     if (article_pane) puts("#define EX_ARTICLE 1");

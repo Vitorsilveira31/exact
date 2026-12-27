@@ -12,7 +12,7 @@ build:
 	mkdir -p $@
 
 RUNTIME = releases.h report.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
-build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
+build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -55,6 +55,7 @@ build/exact-linux: desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/
 	if grep -q '^#define EX_KOMA ' build/app.h; then http="$$http -DEX_KOMA_HOST"; fi; \
 	if grep -q '^#define EX_SENTRY ' build/app.h; then http="$$http -DEX_SENTRY_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_WEBVIEW ' build/app.h; then http="$$http -DEX_WEBVIEW_HOST $$(pkg-config --cflags --libs webkit2gtk-4.1)"; fi; \
+	if grep -q '^#define EX_VIEWER ' build/app.h; then http="$$http -DEX_VIEWER_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_BADGE ' build/app.h; then http="$$http -DEX_BADGE_HOST"; fi; \
 	if grep -q '^#define EX_MODERN ' build/app.h; then http="$$http -DEX_MODERN_HOST"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
@@ -79,7 +80,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web
@@ -107,6 +108,7 @@ test-linux: build/contract
 		if grep -q '^#define EX_KOMA ' "$$dir/app.h"; then extra="$$extra -DEX_KOMA_HOST"; fi; \
 		if grep -q '^#define EX_SENTRY ' "$$dir/app.h"; then extra="$$extra -DEX_SENTRY_HOST"; deps="$$deps libcurl"; fi; \
 		if grep -q '^#define EX_WEBVIEW ' "$$dir/app.h"; then extra="$$extra -DEX_WEBVIEW_HOST"; deps="$$deps webkit2gtk-4.1"; fi; \
+		if grep -q '^#define EX_VIEWER ' "$$dir/app.h"; then extra="$$extra -DEX_VIEWER_HOST"; deps="$$deps libcurl"; fi; \
 		if grep -q '^#define EX_BADGE ' "$$dir/app.h"; then extra="$$extra -DEX_BADGE_HOST"; fi; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST $$extra \
 			desktop/linux.c desktop/linux-test.c exact.c -o "$$dir/check" \

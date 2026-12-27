@@ -55,6 +55,9 @@ Form Check and Reading Room exercise the embedded documents, pane sizing,
 tab and dialog behavior and the WebView command bridge. Robolectric's
 WebView shadow simulates navigation, DOM replies and message callbacks.
 It does not render a live Chromium page or execute the page's JavaScript.
+Live Video decodes a synthetic JPEG from a simulated chunked MJPEG stream,
+checks aspect fit, pause, resume, local pointer events and relay refusal.
+No socket connects to a real receiver.
 
 ```sh
 make build/contract
@@ -77,7 +80,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -95,7 +98,7 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma sentry form-check reading-room; do
+            navigation-forms koma sentry form-check reading-room live-video; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

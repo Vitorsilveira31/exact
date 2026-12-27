@@ -15,11 +15,12 @@ import { tryForms, mockInventory } from './test-forms.mjs';
 import { tryCapture, mockDisplay } from './test-koma.mjs';
 import { tryReports, mockReports } from './test-sentry.mjs';
 import { tryCheck, tryReading } from './test-panes.mjs';
+import { tryViewer, mockVideo } from './test-viewer.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
-  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room'];
+  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -36,6 +37,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   if (sample === 'stocktake') await mockDevices(page);
   if (sample === 'frame') await mockCamera(page);
   if (sample === 'koma') await mockDisplay(page);
+  if (sample === 'live-video') await mockVideo(page);
   const reports=sample==='sentry' && mockReports();
   const requests = [];
   let answer;
@@ -140,6 +142,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryCheck(page,capture);
     } else if (sample === 'reading-room') {
       await tryReading(page,capture);
+    } else if (sample === 'live-video') {
+      await tryViewer(page,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');
