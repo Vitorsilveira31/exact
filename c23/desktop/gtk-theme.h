@@ -13,7 +13,39 @@ static const char *property(int i, const char *key) {
 
 static bool parse_color(int i, const char *name, GdkRGBA *color) {
     bool dark = ex_dark(i, system_dark);
+#ifdef EX_SURFACES_HOST
+    if (!strcmp(name, "AccentColorText") || !strcmp(name, "AccentColor")) {
+        int node = i;
+        while (node >= 0 && (!*property(node, "accent-color") || !strcmp(property(node, "accent-color"), "AccentColor")))
+            node = ex_parent(node);
+        const char *accent = node < 0 ? "auto" : property(node, "accent-color");
+        if (!strcmp(accent, "auto") || !strcmp(accent, "AccentColorText"))
+            accent = dark ? "#68a5fe" : "#0b66d6";
+        if (!parse_color(i, accent, color)) return false;
+        if (!strcmp(name, "AccentColorText")) {
+            double y = .2126 * color->red + .7152 * color->green + .0722 * color->blue;
+            return gdk_rgba_parse(color, y >= .5 ? "#000000" : "#ffffff");
+        }
+        return true;
+    }
+    if (!strcmp(name, "-exact-secondary-background") || !strcmp(name, "-exact-grouped-background"))
+        name = dark ? "#1e1e1e" : "#f5f5f5";
+    if (!strcmp(name, "-exact-tertiary-background") || !strcmp(name, "-exact-tertiary-grouped-background"))
+        name = dark ? "#292929" : "#ededed";
+    if (!strcmp(name, "-exact-secondary-grouped-background")) name = dark ? "#232323" : "#fff";
+    if (!strcmp(name, "-exact-tertiary-label") || !strcmp(name, "GrayText"))
+        name = dark ? "#929292" : "#707070";
+    if (!strcmp(name, "-exact-quaternary-label")) name = dark ? "#666" : "#aaa";
+    if (!strcmp(name, "-exact-placeholder")) name = dark ? "#999" : "#777";
+    if (!strcmp(name, "-exact-system-blue") || !strcmp(name, "LinkText")) name = dark ? "#68a5fe" : "#0b66d6";
+    if (!strcmp(name, "-exact-system-green")) name = dark ? "#30d158" : "#34c759";
+    if (!strcmp(name, "ButtonFace")) name = dark ? "#303030" : "#e5e5e5";
+    if (!strcmp(name, "ButtonText")) name = dark ? "#fff" : "#000";
+    if (!strcmp(name, "Highlight")) name = dark ? "#68a5fe" : "#0b66d6";
+    if (!strcmp(name, "HighlightText")) name = dark ? "#000" : "#fff";
+#else
     if (!strcmp(name, "AccentColor")) name = property(0, "accent-color");
+#endif
     if (!strcmp(name, "Field")) name = dark ? "#1e1e1e" : "#fff";
     if (!strcmp(name, "FieldText")) name = dark ? "#fff" : "#000";
     if (!strcmp(name, "-exact-system-red")) name = dark ? "#ff453a" : "#ff3b30";
@@ -184,7 +216,23 @@ static void apply_theme(GtkWidget *w, int i) {
         g_string_append_printf(css, "transition: background-color %dms;", ms);
     add_gradient(css, i);
     add_shadow(css, i);
+#ifdef EX_SURFACES_HOST
+    if (!strcmp(property(i, "destructive"), "true"))
+        g_string_append(css, "color: #df372e;");
+    if (GTK_IS_LINK_BUTTON(w))
+        g_string_append(css, "color: @accent; padding: 0; border: none; text-decoration-line: underline;");
+#endif
     g_string_append_c(css, '}');
+#ifdef EX_SURFACES_HOST
+    if ((ex_kind(i) == EX_TOGGLE || GTK_IS_RANGE(w) || GTK_IS_PROGRESS_BAR(w)) &&
+        parse_color(i, "AccentColor", &color)) {
+        if (GTK_IS_PROGRESS_BAR(w)) g_string_append(css, "trough {min-width: 0;}");
+        char *value = gdk_rgba_to_string(&color);
+        g_string_append_printf(css, "check:checked, radio:checked, switch:checked, highlight, progress"
+                               "{background-image:none; background-color:%s; border-color:%s;}", value, value);
+        g_free(value);
+    }
+#endif
     const char *previous = g_object_get_data(G_OBJECT(w), "theme-css");
     if ((!previous && !strcmp(css->str, "* {}")) || !g_strcmp0(previous, css->str)) {
         g_string_free(css, TRUE);

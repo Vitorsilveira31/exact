@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **24 of 60 application entry
+C for the selected screen and its actions. **25 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -62,6 +62,11 @@ source files.
   and Android use those same OpenStreetMap tiles. Android therefore has
   a different base map from builds using the Google Maps SDK. Normal use
   downloads tiles from the configured service. Tests supply local tiles.
+* [Unsaid](../apps/unsaid/app.contract) runs the original six routes,
+  including a virtualized 240-row list with nested scroll areas. Its
+  actions emit clipboard, haptic, share and URL requests to the host.
+  The input rewrite supports ASCII and Latin-1 case conversion. Linux
+  offers copy and email options for sharing and has no haptic output.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -241,6 +246,9 @@ contact names, a page of 150 events, revoked or missing access, stale
 responses, save and editor results. Tests use synthetic records only.
 Map Demo covers the four pins, nested price badges, marker and button
 selection, zoom limits and movement callbacks using synthetic map tiles.
+Unsaid covers all six routes, dialog confirmation and cancellation, menus,
+context actions, input rewriting, submit and row jumps. The test replaces
+external actions with local checks.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

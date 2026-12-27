@@ -160,6 +160,58 @@ final class Lists extends FrameLayout {
             label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
     }
 
+    private void pressable(View view, int i, int row) {
+        if (Native.pressable(i) == 0 || Native.disabled(i) != 0) return;
+        view.setFocusable(true);
+        view.setOnClickListener(v -> {
+            if (!activate() || Native.listBind(node, row) == 0) return;
+            Native.clock();
+            int fired = Native.press(i);
+            deactivate();
+            if (fired != 0) ((Main)getContext()).refreshRows();
+        });
+    }
+
+    private void children(LinearLayout box, int parent, int end) {
+        boolean across = box.getOrientation() == LinearLayout.HORIZONTAL;
+        for (int i = parent + 1; i < end; i++) {
+            if (Native.parent(i) != parent || Native.visible(i) == 0) continue;
+            View child;
+            if (Native.kind(i) == Native.TEXT) {
+                TextView text = new TextView(getContext());
+                text(i, text);
+                child = text;
+            } else {
+                LinearLayout group = new LinearLayout(getContext());
+                group.setOrientation(Native.kind(i) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                children(group, i, end);
+                child = group;
+            }
+            decorate(i, child);
+            int w = Native.width(i) > 0 ? dp(Native.width(i)) : across ? WRAP_CONTENT : MATCH_PARENT;
+            int h = Native.height(i) > 0 ? dp(Native.height(i)) : Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+            if (box.getChildCount() != 0) {
+                if (across) lp.setMarginStart(dp(Native.gap(parent)));
+                else lp.topMargin = dp(Native.gap(parent));
+            }
+            box.addView(child, lp);
+        }
+    }
+
+    private View scroll(int i, int end, int row) {
+        boolean across = "scroll".equals(forma.prop(i, "overflow-x"));
+        FrameLayout scroller = across ? new HorizontalScrollView(getContext()) : new Vertical(getContext());
+        LinearLayout body = new LinearLayout(getContext());
+        body.setOrientation(LinearLayout.VERTICAL);
+        children(body, i, end);
+        scroller.addView(body, across ? WRAP_CONTENT : MATCH_PARENT, across ? MATCH_PARENT : WRAP_CONTENT);
+        int position = nested.get(row, 0);
+        if (position != 0) scroller.post(() -> scroller.scrollTo(across ? position : 0, across ? 0 : position));
+        scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> nested.put(row, across ? x : y));
+        return scroller;
+    }
+
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
@@ -173,11 +225,13 @@ final class Lists extends FrameLayout {
             int gravity = forma.prop(root, "justify-content").equals("flex-end")
                     ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
             label.setGravity(Gravity.START | gravity);
+            pressable(label, root, row);
             return label;
         }
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(Native.kind(root) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         decorate(root, box);
+        pressable(box, root, row);
         for (int i = root + 1; i < end; i++) {
             if (Native.parent(i) != root || Native.visible(i) == 0) continue;
             View child;
@@ -185,9 +239,12 @@ final class Lists extends FrameLayout {
                 Lists list = new Lists(getContext(), forma, i, this, row);
                 list.mount();
                 child = list;
+            } else if ("scroll".equals(decode(Native.tag(i)))) {
+                child = scroll(i, end, row);
             } else {
                 TextView label = new TextView(getContext());
                 text(i, label);
+                if ("center".equals(forma.prop(i, "align-items"))) label.setGravity(Gravity.CENTER_VERTICAL);
                 child = label;
             }
             decorate(i, child);

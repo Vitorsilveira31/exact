@@ -39,11 +39,66 @@ static void style_record(GtkWidget *w, int i) {
     }
 }
 
+#ifdef EX_SURFACES_HOST
+// A bound row belongs to a recycled template. Restore the row's index
+// immediately before delivering its action, then release the template.
+static void press_record(GtkButton *button, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    int row = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "row"));
+    if (!ex_list_bind(i, row)) return;
+    bool changed = ex_press(i + 1);
+    ex_list_bind(i, -1);
+    if (changed) refresh();
+}
+
+static GtkWidget *row_controls(int i, int row) {
+    int root = i + 1;
+    if (!ex_disabled(root)) {
+        GtkWidget *button = gtk_button_new();
+        set_id(button, ex_id(root));
+        gtk_style_context_add_class(gtk_widget_get_style_context(button), "record");
+        for (int j = root + 1; j < ex_list_end(i); ++j) {
+            if (ex_parent(j) != root || !ex_visible(j) || ex_kind(j) != EX_TEXT) continue;
+            GtkWidget *label = gtk_label_new(ex_text(j));
+            gtk_label_set_xalign(GTK_LABEL(label), 0);
+            gtk_container_add(GTK_CONTAINER(button), label);
+            atk_object_set_name(gtk_widget_get_accessible(button), ex_text(j));
+            break;
+        }
+        g_object_set_data(G_OBJECT(button), "row", GINT_TO_POINTER(row));
+        g_signal_connect(button, "clicked", G_CALLBACK(press_record), GINT_TO_POINTER(i));
+        return button;
+    }
+    // Groups contain an ordinary scroller and its own nested hierarchy.
+    GtkWidget **elements = g_new0(GtkWidget *, ex_list_end(i) - root);
+    for (int j = root; j < ex_list_end(i); ++j) {
+        if (!ex_visible(j)) continue;
+        GtkWidget *w = elements[j - root] = make_widget(j);
+        style_record(w, j);
+        if (j == root) continue;
+        GtkWidget *item = layout_widget(j, w);
+        GtkWidget *parent = elements[ex_parent(j) - root];
+        gtk_box_pack_start(GTK_BOX(parent), item, ex_flex(j) > 0, TRUE, 0);
+    }
+    GtkWidget *item = elements[0];
+    g_free(elements);
+    return item;
+}
+#endif
+
 // The host copies every value it needs before binding a different row.
 // An inner list keeps the index of its owning post to rebind on scroll.
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
+#ifdef EX_SURFACES_HOST
+    if (ex_pressable(root)) {
+        GtkWidget *item = row_controls(i, row);
+        g_object_ref_sink(item);
+        g_hash_table_insert(list->items, GINT_TO_POINTER(row), item);
+        return item;
+    }
+#endif
     GtkWidget *item = make_widget(root);
     style_record(item, root);
     atk_object_set_role(gtk_widget_get_accessible(item), ATK_ROLE_LIST_ITEM);

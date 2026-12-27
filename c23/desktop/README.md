@@ -109,6 +109,19 @@ The GTK host uses circular arcs for rounded corners. It exposes the
 poster and pad as an image and slider. The rows and handle are painted
 inside those widgets.
 
+Unsaid (`APP=../apps/unsaid/app.contract`) uses GTK entries, text
+views, sliders and popovers. Use Alt+Left or the Back key to leave a
+page. On the surfaces page right-click or hold the row for its menu.
+The list mounts visible rows on demand. Its strip and nested scroller
+use GTK's native adjustments. The colours page follows the current
+scheme and the authored accent.
+
+GTK can copy to the clipboard or ask the desktop to open a web, email
+or telephone link. Share offers Copy and Email in a dialog. Email only
+opens a composition window. Linux has no standard vibration effect.
+The tests replace the clipboard, URI handler and share dialog with
+in-memory receivers.
+
 Map Demo (`APP=../apps/map-demo/app.contract`) needs libcurl. The
 Linux host draws the web module's Web Mercator map with Cairo, following
 the app's OpenStreetMap tile URL and attribution. While connected it
@@ -355,6 +368,13 @@ without starting a network request.
   cd c23
   make build/contract
   mkdir -p build/gtk
+  build/contract ../apps/unsaid/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_LIST_HOST -DEX_SURFACES_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/unsaid
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/unsaid unsaid
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/unsaid unsaid-dark
+
   # Synthetic tiles only. Neither test reads the cache or accesses the network.
   build/contract ../apps/map-demo/app.contract > build/gtk/app.h
   cc -std=c23 -DEX_GTK_TEST -DEX_MAP_HOST -I. -Ibuild/gtk \

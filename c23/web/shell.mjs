@@ -64,6 +64,11 @@ const flow = nodes.some(i => {
     if (read(ex.ex_style_key(i, j)) === 'wrap-flow') return true;
   return false;
 });
+const surfaces = nodes.some(i => {
+  for (let j = 0; j < ex.ex_style_count(i); ++j)
+    if (read(ex.ex_style_key(i, j)) === 'popover') return true;
+  return false;
+});
 // The compiler preserves source order. Multiple properties at the same
 // stop share a block so that easing applies to the whole interval.
 const frames = new Map();
@@ -139,6 +144,11 @@ const bundle = await Bun.build({
     EXACT_STREAMS: JSON.stringify(ex.ex_stream_count() > 0),
     EXACT_SERVICES: JSON.stringify(ex.ex_service_count() > 0),
     EXACT_MAPS: JSON.stringify(tags.has('exact-map')),
+    EXACT_SURFACES: JSON.stringify(surfaces),
+    // A route's dynamic tokens may be absent while the route is unmounted.
+    EXACT_COLOR_DEFAULTS: surfaces ? JSON.stringify(Object.fromEntries(
+      colors.filter(row => wasm.includes('-exact-' + row[0])).map(row =>
+        ['-exact-' + row[0], 'light-dark(' + row[6] + ',' + row[7] + ')']))) : 'null',
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
     EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),
@@ -187,11 +197,20 @@ if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulena
 if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';
 if (tags.has('progress')) elements += '<div data-exact-progress aria-busy aria-label>';
 if (tags.has('exact-map')) elements += '<exact-map data-nativeviewmodulename><button><img><svg><span><a>';
+if (surfaces) elements += '<dialog role closedby data-exact-no-ring><div data-alertpart>' +
+  '<div role popover data-defaultsurface data-exact-quiet data-exact-context-point data-exact-popover-lower>' +
+  '<button data-exact-on data-exact-open data-destructive data-exact-menuitem popovertarget popovertargetaction>' +
+  '<a href rel target data-view><hr><input min max value data-exact-switch><progress value max>';
 if (fonts.size) elements += '<div data-fontshorthand>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
-const css = select(analyze(base), tokens(elements)) + headings + typography + animations;
+const used = tokens(elements);
+if (surfaces) for (const [name] of colors) {
+  const variable = '-exact-' + name;
+  if (wasm.includes(variable)) used.add('v:-' + variable);
+}
+const css = select(analyze(base), used) + headings + typography + animations;
 const adapter = inline
   ? 'data:text/javascript;base64,' + Buffer.from(await bundle.outputs[0].arrayBuffer()).toString('base64')
   : './host.js';

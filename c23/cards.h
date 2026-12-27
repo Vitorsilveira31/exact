@@ -2,7 +2,7 @@
 // template, including for the two large, independent top-level strips.
 typedef struct {
     int node, period, row, measured;
-    int prefix[36];
+    int prefix[WORD_LIMIT+1];
     const Json *list, *item;
     Json record, cells[5];
     char id[16], label[24];
@@ -29,6 +29,11 @@ typedef struct {
     w->row = n;
     if (n < 0) {
         w->item = NULL;
+        return;
+    }
+    if(equal(w->list->key,"indices")) {
+        w->record=(Json){.kind=J_NUMBER,.number=n};
+        w->item=&w->record;
         return;
     }
     static const char *colors[] = {"#b45309", "#4338ca", "#047857", "#b91c1c", "#0369a1", "#7e22ce"};

@@ -34,6 +34,7 @@ const samples = [
   ['completion-storm', 'apps/completion-storm/app.contract'],
   ['contacts-calendar-fixture', 'apps/contacts-calendar-fixture/app.contract'],
   ['map-demo', 'apps/map-demo/app.contract'],
+  ['unsaid', 'apps/unsaid/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -224,6 +225,18 @@ async function exercise(dir, sample, width, scheme, variant) {
     }));
   }
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
+  if (sample === 'unsaid') {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      window.emitted = [];
+      navigator.vibrate = ms => { window.emitted.push(['vibrate', ms]); return true; };
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async text => window.emitted.push(['copy', text]),
+      } });
+      navigator.share = async data => window.emitted.push(['share', data]);
+      window.open = (...args) => window.emitted.push(['open', ...args]);
+    });
+  }
   if (sample === 'contacts-calendar-fixture') await page.addInitScript(available => {
     // Exercise both browser capabilities without opening a real picker.
     Object.defineProperty(navigator, 'contacts', { value: available ? {
@@ -991,6 +1004,101 @@ async function exercise(dir, sample, width, scheme, variant) {
       await marker('ferry').click();
       assert.equal(await id('selected').innerText(), 'Selected: ferry');
       assert.equal(await id('picks').innerText(), 'Pins selected on the map: 2');
+    } else if (sample === 'unsaid') {
+      const open = async name => {
+        await id(name === 'next' ? 'button' : 'open-' + name).click();
+        await page.waitForURL(origin + '/' + name);
+        await id(name === 'rows' ? name : name + '-heading').waitFor();
+      };
+      const back = async () => {
+        await page.goBack();
+        await page.waitForURL(origin + '/');
+        await id('heading').waitFor();
+        assert.equal(await id('field').inputValue(), 'Keep this');
+      };
+      await capture();
+      await id('field').fill('Keep this');
+      await open('next');
+      await capture();
+      await back();
+      await open('rows');
+      await id('row-2').waitFor();
+      assert(!await id('row-239').count());
+      await capture();
+      const scroll = (name, prop) => id(name).evaluate((el, key) => {
+        el[key] = 75;
+        return el[key];
+      }, prop);
+      assert.equal(await scroll('strip', 'scrollLeft'), 75);
+      assert.equal(await scroll('nested', 'scrollTop'), 75);
+      for (const n of [150, 60]) {
+        await id('jump').click();
+        const row = id('row-' + n);
+        await row.waitFor();
+        assert.equal((await row.boundingBox()).y, (await id('rows').boundingBox()).y);
+        await row.click();
+        assert.equal(await id('picked').innerText(), 'Pressed row ' + n);
+      }
+      await capture();
+      await back();
+      await open('form');
+      await capture();
+      for (const type of ['email', 'password', 'number', 'search'])
+        assert.equal(await id('f-' + type).getAttribute('type'), type);
+      await id('f-notes').fill('First line\nSecond line');
+      await id('f-plain').fill('Hi');
+      await id('f-lower').fill('ABC');
+      await id('f-max').fill('1234567');
+      assert.equal(await id('echo').innerText(), 'plain "Hi", lower "abc", five "12345"');
+      for (const name of ['first', 'second', 'last']) await id('f-' + name).fill(name);
+      await id('f-last').press('Enter');
+      assert.equal(await id('sent').innerText(), 'Submitted: first / second / last');
+      await back();
+      await open('surfaces');
+      await id('more').locator('img').evaluate(el => el.decode());
+      await capture();
+      await id('held').click();
+      assert.equal(await id('chose').innerText(), 'Chose: the row');
+      await id('more').click();
+      await id('menu-rename').waitFor();
+      await capture();
+      await id('menu-rename').click();
+      assert.equal(await id('chose').innerText(), 'Chose: Rename');
+      await id('held').click({ button: 'right' });
+      await id('menu-share').waitFor();
+      assert.equal(await id('chose').innerText(), 'Held: the row');
+      await id('menu-share').click();
+      await id('ask').click();
+      await id('confirm-cancel').click();
+      await id('ask-field').fill('ask');
+      await id('confirm-delete').click();
+      assert.equal(await id('chose').innerText(), 'Chose: Delete');
+      await id('ask-three').click();
+      await id('three-save').waitFor();
+      await capture();
+      await id('three-save').click();
+      await id('about-open').click();
+      await id('about-done').waitFor();
+      await capture();
+      await id('about-done').click();
+      await back();
+      await open('colours');
+      await capture();
+      await id('author').click();
+      assert.equal(await id('author').innerText(), "The platform's accent");
+      await capture();
+      for (const name of ['check', 'radio', 'switch']) assert(await id(name).isChecked());
+      assert.equal(await id('range').inputValue(), '60');
+      assert.equal(await id('progress').getAttribute('value'), '60');
+      assert.equal(await id('link-mail').getAttribute('href'), 'mailto:someone@example.com');
+      assert.equal(await id('link-phone').getAttribute('href'), 'tel:+15550100');
+      for (const name of ['haptic', 'press-haptic', 'copy', 'share', 'open-url']) await id(name).click();
+      assert.deepEqual(await page.evaluate(() => window.emitted), [
+        ['vibrate', 12], ['vibrate', 12], ['copy', 'Copied from Unsaid'],
+        ['share', { title: 'Unsaid', text: 'Shared from Unsaid', url: 'https://example.com/unsaid' }],
+        ['open', 'https://example.com/', '_blank', 'noopener,noreferrer'],
+      ]);
+      await back();
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {

@@ -13,7 +13,10 @@ final class Native {
 
     private static native void init();
     static native int count();
-    static final int CHANGE = 64, MOVEEND = 128;
+    static final int CHANGE = 64, MOVEEND = 128, CONTEXTMENU = 256;
+    static native byte[] effectKind();
+    static native byte[] effectArgs();
+    static native void effectPop();
     static native byte[] mapConfig();
     static native int event(int i, int kind, byte[] data);
     static native int serviceCount();

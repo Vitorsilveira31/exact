@@ -1,5 +1,9 @@
 #ifdef EX_MAP
 const char *ex_map_config(void) { return map_config; }
+#else
+const char *ex_map_config(void) {return "";}
+#endif
+#ifdef EX_COMPONENT_EVENTS
 int ex_event(int i, int kind, const char *data) {
     if (!data || !ex_visible(i) || ex_disabled(i) || !(ex_event_mask(i) & kind)) return 0;
     int len = 0;
@@ -18,7 +22,6 @@ int ex_event(int i, int kind, const char *data) {
     return commit();
 }
 #else
-const char *ex_map_config(void) { return ""; }
 int ex_event(int i, int kind, const char *data) {
     (void)i;
     (void)kind;

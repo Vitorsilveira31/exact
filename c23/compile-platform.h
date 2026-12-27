@@ -1,0 +1,65 @@
+static int word_count;
+static bool effects_used, show_modal;
+static char *word_buffer(void) {
+    if (word_count >= 128) fail("too many split or concat expressions");
+    return format("&words[%d]", word_count++);
+}
+// Mapping each item to its index produces an arithmetic sequence and
+// requires no intermediate array, even for virtualized lists.
+static Expr word_method(Expr x) {
+    if (take("concat")) {
+        need("(");
+        char *rhs = as(expression(0), WORDS);
+        need(")");
+        return (Expr){WORDS, format("concat_words(%s,%s,%s)", word_buffer(), x.code, rhs)};
+    }
+    if (take("length")) return (Expr){NUMBER, format("(%s)->count", x.code)};
+    need("map");
+    need("(");
+    need("(");
+    char *item = name();
+    need(",");
+    char *index = name();
+    if (eq(item, index)) fail("duplicate index binding");
+    need(")");
+    need("=>");
+    need(index);
+    need(")");
+    return (Expr){INDICES, format("&(%s)->indices", x.code)};
+}
+static char *platform_action(void) {
+    const char *kind;
+    if (take("haptic"))
+        kind = "haptic";
+    else if (take("copyText"))
+        kind = "copyText";
+    else if (take("openURL"))
+        kind = "openURL";
+    else if (take("share"))
+        kind = "share";
+    else if (take("showModal")) {
+        show_modal = true;
+        need("(");
+        char *id = as(expression(0), STRING);
+        need(")");
+        return format("pending.dialog=dialog_target(%s);", id);
+    } else
+        return NULL;
+    effects_used = true;
+    need("(");
+    char *fields = "";
+    int count = 1;
+    if (eq(kind, "share")) {
+        const char *keys[] = {"title", "text", "url"};
+        count = 3;
+        for (int j = 0; j < count; ++j) {
+            if (j) need(",");
+            need(keys[j]);
+            need("=");
+            fields = format("%s%s", fields, field_init(keys[j], STRING));
+        }
+    } else
+        fields = field_init(eq(kind, "haptic") ? "kind" : eq(kind, "copyText") ? "text" : "url", STRING);
+    need(")");
+    return format("emit_effect(&pending.effects,\"%s\",%s);", kind, object_call(fields, count));
+}

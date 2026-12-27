@@ -31,16 +31,19 @@ static bool map_property(Node *n, char *key) {
     return true;
 }
 static void emit_component_events(void) {
-    if (!map_import) return;
+    bool any=map_import;
+    for(int j=0;j<count;++j) if(nodes[j].custom[2]) any=true;
+    if (!any) return;
+    puts("#define EX_COMPONENT_EVENTS 1");
     for (int i = 0; i < count; ++i)
         if (nodes[i].tag && eq(nodes[i].tag, "exact-map"))
             printf("[[maybe_unused]] static char map_props%d[16384];\n", i);
     puts("static int component_event(int i,int kind,const char *data,const Json *camera){"
          "(void)camera;(void)data;(void)i;(void)kind;");
     for (int i = 0; i < count; ++i)
-        for (int j = 0; j < 2; ++j)
+        for (int j = 0; j < 3; ++j)
             if (nodes[i].custom[j])
-                printf("if(i==%d && kind==%d){%s return 1;}\n", i, j ? EX_MOVEEND : EX_CHANGE,
+                printf("if(i==%d && kind==%d){%s return 1;}\n", i, j==2?EX_CONTEXTMENU:j ? EX_MOVEEND : EX_CHANGE,
                        nodes[i].custom[j]);
     puts("return 0;}");
 }

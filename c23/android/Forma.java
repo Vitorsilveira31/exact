@@ -105,7 +105,7 @@ final class Forma {
         if (value.equals("AccentColor")) {
             for (int p = node; p >= 0; p = Native.parent(p)) {
                 String accent = prop(p, "accent-color");
-                if (!accent.isEmpty()) {
+                if (!accent.isEmpty() && !"auto".equals(accent)) {
                     value = accent;
                     break;
                 }
@@ -133,13 +133,29 @@ final class Forma {
     }
 
     private int solid(int node, String value) {
-        if (value.startsWith("-exact-") || value.equals("Field") || value.equals("FieldText")
-                || value.equals("AccentColor")) {
+        if (value.startsWith("-exact-") || !value.isEmpty() && Character.isUpperCase(value.charAt(0))) {
             int dark = Native.dark(node, night);
             if (palettes[dark] == null) palettes[dark] = new Material(context, dark != 0);
             Material palette = palettes[dark];
             switch (value) {
-                case "AccentColor": return palette.primary;
+                case "AccentColor": case "LinkText": return palette.primary;
+                case "GrayText": case "-exact-placeholder": return palette.variant;
+                case "-exact-tertiary-label": return (palette.ink & 0xffffff) | 0x99000000;
+                case "-exact-quaternary-label": return (palette.ink & 0xffffff) | 0x61000000;
+                case "ButtonText": return palette.ink;
+                case "ButtonFace": case "-exact-secondary-background":
+                case "-exact-secondary-grouped-background": return palette.field;
+                case "-exact-grouped-background": return palette.surface;
+                case "-exact-tertiary-background": case "-exact-tertiary-grouped-background":
+                    return Color.rgb((Color.red(palette.surface) + Color.red(palette.field)) / 2,
+                            (Color.green(palette.surface) + Color.green(palette.field)) / 2,
+                            (Color.blue(palette.surface) + Color.blue(palette.field)) / 2);
+                case "Highlight": return palette.primary;
+                case "HighlightText": return Color.luminance(palette.primary) > .179f ? Color.BLACK : Color.WHITE;
+                case "AccentColorText": return Color.luminance(color(node, "AccentColor")) > .179f
+                        ? Color.BLACK : Color.WHITE;
+                case "-exact-system-blue": return dark == 1 ? 0xffa8c8ff : 0xff005ac1;
+                case "-exact-system-green": return dark == 1 ? 0xff7fdb82 : 0xff006e1c;
                 case "FieldText":
                 case "-exact-label": return palette.ink;
                 case "-exact-secondary-label": return palette.variant;
@@ -191,7 +207,8 @@ final class Forma {
                 ((Material.RichButton) view).inline.setTextColor(color(node, name));
         }
 
-        if (view instanceof Button && tokens.containsKey("AccentColor")
+        if (view instanceof Button && (tokens.containsKey("AccentColor")
+                || hasAncestorProperty(node, "accent-color"))
                 && decode(Native.buttonStyle(node)).equals("filled")
                 && view.getBackground() instanceof RippleDrawable) {
             var background = ((RippleDrawable) view.getBackground()).getDrawable(0);
@@ -210,6 +227,11 @@ final class Forma {
             layout(node, view);
             background(node, view);
         }
+    }
+
+    boolean hasAncestorProperty(int node, String key) {
+        for (int p = node; p >= 0; p = Native.parent(p)) if (has(p, key)) return true;
+        return false;
     }
 
     private void layout(int node, View view) {

@@ -105,7 +105,7 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES,
                RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
@@ -113,7 +113,7 @@ typedef struct {
 } Expr;
 static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
-                              "const DeviceEvent *","const DeviceEvent *","double"};
+                              "const DeviceEvent *","const DeviceEvent *","double","const Words *","const Json *"};
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
 static Type type(void) {
@@ -271,6 +271,7 @@ static Function functions[256];
 static int function_count;
 
 #include "compile-sources.h"
+#include "compile-platform.h"
 #include "compile-forma.h"
 #include "compile-animation.h"
 static void function(void) {
@@ -479,6 +480,16 @@ static Expr atom(void) {
             char *separator=as(expression(0),STRING);
             need(")");
             x=(Expr){STRING,format("repeat_join(%s,%s,%s,%s)",buffer(),x.code,value,separator)};
+        } else if (x.type==STRING && take("split")) {
+            need("(");
+            char *sep=as(expression(0),STRING);
+            need(")");
+            x=(Expr){WORDS,format("split_words(%s,%s,%s)",word_buffer(),x.code,sep)};
+        } else if (x.type==STRING && take("toLowerCase")) {
+            need("(");need(")");
+            x.code=format("lower_text(%s,%s)",buffer(),x.code);
+        } else if (x.type==WORDS) {
+            x=word_method(x);
         } else if ((x.type & ARRAY) && take("map")) {
             x=map_join(x);
         } else if (x.type==LIST && take("join")) {
@@ -659,7 +670,9 @@ static void body(int parent) {
             emit("}");
             continue;
         }
-        if (take("focus")) {
+        char *platform=platform_action();
+        if(platform) emit(platform);
+        else if (take("focus")) {
             need("(");
             if (take(")")) {
                 focus_used=true;
@@ -995,7 +1008,10 @@ static void parse(void) {
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
+    if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
+    if (effects_used) puts("#define EX_EFFECTS 1");
+    if (word_count) printf("static Words words[%d];\n",word_count);
     emit_assets();
     emit_faces();
     if (task_count) printf("#define EX_TIMERS %d\n",task_count);
@@ -1033,6 +1049,7 @@ static void generate(void) {
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog;");
+    if (effects_used) puts("EffectQueue effects;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
@@ -1084,14 +1101,15 @@ static void generate(void) {
     }
     emit_timer_conditions();
     if(template_count) {
-        if (presentation || resource_count) fail("unsupported mixed projection with list templates");
+        if (resource_count) fail("unsupported mixed projection with list templates");
         printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
     }
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
-        if (template_count) printf("if (first<=%d && %d<last) {\n",i,i);
+        if (template_count && !loop.rows) printf("if (first<=%d && %d<last) {\n",i,i);
         if (repeats[i].rows) {
             loop=repeats[i];
+            if(nodes[i].limit_check) printf("if(json_count(%s)>%d) overflow=1;\n",nodes[i].limit_check,loop.rows);
             puts("{ Node *tree=nodes;");
             if(groups[i]) {
                 RowGroup *g=groups[i];
@@ -1190,7 +1208,7 @@ static void generate(void) {
             i+=(loop.rows-1)*loop.size;
             loop=(Repeat){0};
         }
-        if(template_count) puts("}");
+        if(template_count && !loop.rows) puts("}");
     }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count)

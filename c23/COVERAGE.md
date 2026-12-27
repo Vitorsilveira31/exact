@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **24 of 60 entry points**. A launch means compilation
+The current result is **25 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -70,7 +70,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | text-styles.contract Line 1 · `style TextHeading` |
-| [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
+| [apps/unsaid](../apps/unsaid/app.contract) | All six routes, editable forms, dialogs, popovers, effects and the 240-row list |
 | [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |
 | [apps/variable-type](../apps/variable-type/app.contract) | Embedded Roboto Flex, responsive layout, pad, poster hold and reduced motion |
 | [apps/video-player](../apps/video-player/app.contract) | Local MP4, responsive layout, pause, seek and fullscreen actions. Remote samples untested |

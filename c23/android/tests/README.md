@@ -17,7 +17,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 52 Contracts come directly from this checkout, including the 24 Material
+All 53 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -76,6 +76,10 @@ action and revoking access. No device records are read or written.
 Map Demo uses local synthetic bitmaps to check tile placement, projection,
 marker selection and clearing, badges, pan, keyboard zoom, and retaining
 the camera while applying changes from the buttons.
+Unsaid checks navigation and Back, themed controls and swatches, field
+types and submission, detached popovers, long press, confirmation dialogs
+and switching between rows 150, 60 and 239. Clipboard and outgoing
+intents are inspected in Robolectric without invoking external apps.
 
 ```sh
 make build/contract
@@ -87,7 +91,7 @@ javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/andro
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player|carousel|stream-fixture|textflow|geofence-fixture|activity-fixture|completion-storm|contacts-calendar-fixture|map-demo)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player|carousel|stream-fixture|textflow|geofence-fixture|activity-fixture|completion-storm|contacts-calendar-fixture|map-demo|unsaid)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -96,7 +100,7 @@ run_widget_test() {
     esac
     dir="$out/$1"
     graphics=LEGACY
-    case "$1" in motion-gallery|svg-gallery|variable-type|textflow|map-demo) graphics=NATIVE ;; esac
+    case "$1" in motion-gallery|svg-gallery|variable-type|textflow|map-demo|unsaid) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -109,7 +113,7 @@ run_widget_test() {
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
             weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery svg-gallery \
-            update-lab variable-type video-player carousel stream-fixture textflow geofence-fixture activity-fixture completion-storm contacts-calendar-fixture map-demo \
+            update-lab variable-type video-player carousel stream-fixture textflow geofence-fixture activity-fixture completion-storm contacts-calendar-fixture map-demo unsaid \
             material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \

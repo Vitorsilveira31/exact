@@ -65,10 +65,14 @@ EX_API(ex_timer_fire) int ex_timer_fire(int j);
 // SVG viewports and their descendants are EX_COLUMN nodes.
 EX_API(ex_svg) int ex_svg(int i);
 EX_API(ex_pressable) int ex_pressable(int i);
-enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128 };
+enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);
+// Each effect carries a name and JSON arguments. Consume once, in order.
+EX_API(ex_effect_kind) const char *ex_effect_kind(void);
+EX_API(ex_effect_args) const char *ex_effect_args(void);
+EX_API(ex_effect_pop) void ex_effect_pop(void);
 EX_API(ex_event_mask) int ex_event_mask(int i);
 // EX_PAN passes displacement since the previous sample in logical pixels.
 EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);

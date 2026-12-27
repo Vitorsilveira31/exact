@@ -246,6 +246,18 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_mapConfig(JNIEnv *env, jc
     return utf8(env, ex_map_config());
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_effectKind(JNIEnv *env, jclass) {
+    return utf8(env, ex_effect_kind());
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_effectArgs(JNIEnv *env, jclass) {
+    return utf8(env, ex_effect_args());
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_effectPop(JNIEnv *, jclass) {
+    ex_effect_pop();
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_event(JNIEnv *env, jclass, jint i, jint kind,
                                                        jbyteArray bytes) {
     char data[4096];

@@ -15,7 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[2];
+    char *custom[3],*limit_check;
     char *gesture, *dimensions[6], *submit, *media[6];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
@@ -57,6 +57,9 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
+        "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
+        "enterkeyhint","rows","min","max",
         "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
@@ -72,7 +75,7 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = edge || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
+    bool length_value = edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
@@ -146,6 +149,13 @@ static void attrs(Node *n) {
             *slot=format("act%td(event);",a-actions);
             continue;
         }
+        if(eq(k,"contextmenu")){
+            need("=");
+            if(n->custom[2]) fail("duplicate contextmenu listener");
+            n->custom[2]=handler(PRESS);
+            n->mask|=EX_CONTEXTMENU;
+            continue;
+        }
         if (map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
@@ -197,8 +207,13 @@ static void attrs(Node *n) {
         } else if (eq(k, "inset")) {
             if (length()) fail("only inset=0 is supported");
             n->inset = true;
-        } else if (eq(k, "display"))
-            need("\"flex\"");
+        } else if (eq(k, "display")) {
+            if(take("\"grid\"")) {
+                if(n->style_count==64) fail("too many styles");
+                int j=n->style_count++;
+                n->styles[j].key=k;n->styles[j].value="\"grid\"";
+            } else need("\"flex\"");
+        }
         else if (eq(k, "font-size"))
             dimension(n,2,&n->font_size);
         else if (eq(k, "margin-top"))
@@ -218,6 +233,7 @@ static void attrs(Node *n) {
             else
                 dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
+            if(n->kind==EX_BUTTON && take("\"auto\"")) continue;
             if (n->kind==EX_INPUT) {
                 if (n->style_count==64) fail("too many style keys");
                 int j=n->style_count++;
@@ -272,6 +288,13 @@ static void attrs(Node *n) {
         else if (eq(k, "name"))
             n->name = string();
         else if (eq(k, "value")) {
+            if(n->tag && (eq(n->tag,"progress") || eq(n->tag,"range"))) {
+                if(n->style_count==64) fail("too many attributes");
+                int j=n->style_count++;
+                n->styles[j].key=k;
+                n->styles[j].value=format("decimal(%s,%s)",buffer(),as(atom(),NUMBER));
+                continue;
+            }
             if (n->tag && eq(n->tag, "option")) {
                 space();
                 collect_video_literal();
@@ -283,17 +306,21 @@ static void attrs(Node *n) {
             n->text = as(atom(), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
-            if (take("\"search\""))
-                n->tag = "search";
-            else if (take("\"checkbox\""))
-                n->kind = EX_TOGGLE;
-            else if (take("\"radio\"")) {
-                n->kind = EX_TOGGLE;
-                n->radio = true;
-            } else
-                need("\"text\"");
+            static const char *types[]={"text","search","checkbox","radio","range","email","number","password",NULL};
+            int t=0;
+            while(types[t] && !take(format("\"%s\"",types[t]))) ++t;
+            if(!types[t]) fail("unsupported input type");
+            if(n->style_count==64) fail("too many attributes");
+            int j=n->style_count++;
+            n->styles[j].key=k;
+            n->styles[j].value=format("\"%s\"",types[t]);
+            if(t==1) n->tag="search";
+            else if(t==2 || t==3) {n->kind=EX_TOGGLE;n->radio=t==3;}
+            else if(t==4) n->tag="range";
         } else if (eq(k, "role")) {
-            if (take("\"img\"")) n->role="\"img\"";
+            if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
+            else if(n->kind==EX_COLUMN && (*p=='(' || !strncmp(p,"\"menu\"",6) || !strncmp(p,"\"alertdialog\"",13))) n->role=as(atom(),STRING);
+            else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";
             else if (n->kind == EX_ROW && take("\"tablist\""))
                 n->role = "\"tablist\"";
@@ -394,7 +421,7 @@ static void check_attrs(Node *n) {
     }
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !(n->svg && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
@@ -619,6 +646,7 @@ static void component(int parent, int level, char *visible, char *id) {
     scope = call.scope;
     restore(after);
 }
+#include "compile-indices.h"
 // A stack with one conditional template per route only needs one view
 // subtree for each route kind. Resolve it against its latest visit. Modal
 // presentation keeps the previous page visible behind the active sheets.
@@ -681,6 +709,24 @@ static void view(int parent, int level, char *visible) {
             char *list = sequence.code;
             need("key");
             need("=");
+            if(sequence.type==INDICES) {
+                if(index) fail("expected index sequence");
+                index_rows(parent,level,item,sequence,visible);
+                continue;
+            }
+            if(sequence.type==WORDS) {
+                need(item);
+                if(index) fail("expected a string key");
+                int child=block(level),before=bound;
+                Position first=position();
+                for(int j=0;j<EX_ROWS;++j) {
+                    restore(first);
+                    bind(item,(Expr){STRING,format("(%d<(%s)->count?(%s)->word[%d]:\"\")",j,list,list,j)},false);
+                    view(parent,child,format("(%s&&%d<(%s)->count)",visible,j,list));
+                    bound=before;
+                }
+                continue;
+            }
             if (sequence.type==RANGE) {
                 need(item);
                 if(index) fail("expected one range iterator");
@@ -788,7 +834,7 @@ static void view(int parent, int level, char *visible) {
                     } else {
                         if (page) {
                             at = format("((%s)->count-1)", list);
-                            show = format("(%s&&%s==%s)", visible, list, active_stack);
+                            if(!eq(list,active_stack)) show = format("(%s&&%s==%s)", visible, list, active_stack);
                         } else show = format("(%s&&%d<(%s)->count)", visible, j, list);
                         bind(item, (Expr){ENTRY, format("(&(%s)->entries[%s])", list, at)}, false);
                     }
@@ -871,7 +917,7 @@ static void view(int parent, int level, char *visible) {
             n->tag=tag;
             n->asset=asset_decl(false);
             n->text=string();
-        } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
+        } else if (eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
             n->kind = EX_COLUMN;

@@ -187,6 +187,12 @@ It loads visible tiles over HTTPS, honors HTTP cache headers, and keeps
 the controls usable if a tile fails. The background, labels and gestures
 can differ from the Google Maps renderer.
 
+`APP=../apps/unsaid/app.contract` exercises the host defaults for
+headings and text, nested scrolling, accent colours, inputs, dialogs,
+anchored popovers and menus. The app's explicit actions can request
+haptic feedback, copy text, show a share sheet or open a URL. Phone
+links open the dialer and email links open the mail composer.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

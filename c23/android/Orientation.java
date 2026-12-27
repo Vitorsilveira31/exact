@@ -125,7 +125,10 @@ final class Orientation {
     private void show(Panel panel) {
         Dialog dialog = new Dialog(activity);
         panel.dialog = dialog;
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (panel.getContentDescription() != null && panel.alert) {
+            dialog.setTitle(panel.getContentDescription());
+            panel.setPadding(dp(24), dp(16), dp(24), dp(20));
+        } else dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setOwnerActivity(activity);
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOnCancelListener(window -> {
@@ -171,6 +174,7 @@ final class Orientation {
 
     static final class Panel extends LinearLayout {
         final boolean sheet;
+        boolean alert;
         private Dialog dialog;
 
         Panel(Context context, boolean sheet) {
@@ -196,12 +200,16 @@ final class Orientation {
     // A row of controls wraps at the available width. The gap belongs
     // between items and lines, so a new line starts without a leading gap.
     static final class Wrap extends LinearLayout {
-        private final int gap;
+        private final int gap, rowGap;
 
         Wrap(Context context, int gap) {
+            this(context, gap, gap);
+        }
+        Wrap(Context context, int gap, int rowGap) {
             super(context);
             setOrientation(HORIZONTAL);
             this.gap = gap;
+            this.rowGap = rowGap;
         }
 
         private int lines(int width, boolean layout) {
@@ -221,7 +229,7 @@ final class Orientation {
                 }
                 int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
                 if (x > 0 && x + gap + w > limit) {
-                    y += height + gap;
+                    y += height + rowGap;
                     x = height = 0;
                 }
                 if (x > 0) x += gap;

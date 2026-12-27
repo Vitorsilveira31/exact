@@ -9,6 +9,7 @@ const recordList = EXACT_RECORDS && (await import('./lists.js')).recordList;
 const streams = EXACT_STREAMS && (await import('./streams.js')).streams;
 const services = EXACT_SERVICES && (await import('./services.js')).services;
 const maps = EXACT_MAPS && await import('../../packages/maps/web/index.js');
+const overlay = EXACT_SURFACES && await import('./surfaces.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
@@ -56,6 +57,7 @@ function mount(ex) {
   const updateStreams = EXACT_STREAMS && streams(ex, memory, read, refresh);
   const updateServices = EXACT_SERVICES && services(ex, memory, read, refresh);
   const mapModule = EXACT_MAPS && maps.implementation({ config: JSON.parse(read(ex.ex_map_config())) });
+  const layers = EXACT_SURFACES && overlay.surfaces(ex, read, write, refresh);
   const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
@@ -65,7 +67,7 @@ function mount(ex) {
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
-  function create(i, ancestor, before = null) {
+  function create(i, ancestor, before = null, bind) {
     const kind = ex.ex_kind(i);
     const parent = ex.ex_parent(i);
     const owner = ancestor ? ancestor.el : app;
@@ -76,9 +78,12 @@ function mount(ex) {
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
     const svg = EXACT_SVG && ex.ex_svg(i);
     const scope = svg && (ancestor?.scope || new Map());
+    const meter = EXACT_SURFACES && tag === 'progress';
     const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
       : EXACT_IMAGES && tag === 'image' ? new Image()
-      : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view', 'box'].includes(tag) ? base : tag);
+      : meter ? document.createElement('progress')
+      : EXACT_SURFACES && tag === 'link' ? document.createElement('a')
+      : document.createElement(!tag || ['list', 'search', 'range', 'progress', 'scroll', 'view', 'box'].includes(tag) ? base : tag);
     const role = read(ex.ex_role(i));
     if (role) el.setAttribute('role', role);
     let content = el;
@@ -150,6 +155,16 @@ function mount(ex) {
         const ptr = write(detail.value);
         if (ptr && ex.ex_message(i, ptr)) refresh();
       });
+    } else if (EXACT_SURFACES && tag === 'link') {
+      el.dataset.view = '';
+      el.style.display = 'block';
+      el.style.color = 'var(--exact-linktext, var(--exact-accent, AccentColor))';
+    } else if (EXACT_SURFACES && tag === 'hr') {
+      el.style.overflow = 'hidden';
+      el.style.borderTop = 'var(--exact-hairline,1px) solid';
+      el.style.color = 'var(--exact-separator, light-dark(#0000001f,#ffffff29))';
+    } else if (meter) {
+      // The browser renders a determinate progress bar.
     } else if (EXACT_PROGRESS && tag === 'progress') {
       el.dataset.exactProgress = '';
       el.setAttribute('role', 'progressbar');
@@ -163,7 +178,7 @@ function mount(ex) {
     } else if (tag === 'list') {
       el.dataset.exactList = '';
       if (ex.ex_list_rows(i)) {
-        if (!EXACT_RECORDS || !ex.ex_list_end(i)) el.dataset.listrows = 'true';
+        if (!EXACT_RECORDS || !ex.ex_list_end(i) || EXACT_SURFACES) el.dataset.listrows = 'true';
       }
       else {
         el.dataset.exactSaid = 'appearance';
@@ -182,6 +197,17 @@ function mount(ex) {
       if (kind === column) el.style.flexDirection = 'column';
       if (ex.ex_start(i)) el.style.alignItems = 'flex-start';
       if (ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
+      if (EXACT_SURFACES && ex.ex_pressable(i)) {
+        const press = () => {
+          bind?.();
+          if (ex.ex_press(i)) refresh();
+        };
+        el.dataset.exactOn = 'press';
+        el.addEventListener('click', press);
+        el.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); press(); }
+        });
+      }
     } else if (kind === text) {
       el.dataset.exactText = '';
       if (inline) el.style.display = 'block';
@@ -234,7 +260,13 @@ function mount(ex) {
         el.type = ex.ex_radio(i) ? 'radio' : 'checkbox';
         const name = read(ex.ex_name(i));
         if (name) el.name = name;
-        if (ex.ex_switch(i)) el.setAttribute('switch', '');
+        if (ex.ex_switch(i)) {
+          el.setAttribute('switch', '');
+          if (EXACT_SURFACES) {
+            delete el.dataset.exactControl;
+            el.dataset.exactSwitch = '';
+          }
+        }
       } else {
         if (tag === 'search') el.type = 'search';
         if (tag === 'textarea') {
@@ -242,9 +274,9 @@ function mount(ex) {
           el.style.overflowWrap = 'break-word';
         }
         if (ex.ex_width(i)) el.style.boxSizing = 'border-box';
-        if (EXACT_VIDEO) el.addEventListener('keydown', event => {
+        if (EXACT_VIDEO || EXACT_SURFACES) el.addEventListener('keydown', event => {
           if (event.key !== 'Enter' || event.isComposing) return;
-          ex.ex_set_time(performance.now());
+          if (EXACT_VIDEO) ex.ex_set_time(performance.now());
           if (ex.ex_submit(i)) { event.preventDefault(); refresh(); }
         });
         if (ex.ex_commit_only(i)) {
@@ -386,7 +418,7 @@ function mount(ex) {
     else if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
       if (content && content.textContent !== value) content.textContent = value;
     } else if (kind === input) {
-      if (el.value !== value) el.value = value;
+      if (el.value !== value && el.type !== 'range') el.value = value;
       el.placeholder = read(ex.ex_placeholder(i));
     } else if (kind === toggle) {
       el.checked = !!ex.ex_checked(i);
@@ -399,6 +431,7 @@ function mount(ex) {
     if (EXACT_RECORDS && ex.ex_list_end(i)) i = ex.ex_list_end(i) - 1;
   }
   const layout = EXACT_FLOW && flow.textflow(ex, read, items);
+  if (EXACT_SURFACES) layers.prepare(items);
   function refresh(returning = false) {
     header = null;
     items.forEach((item, i) => {
@@ -416,6 +449,8 @@ function mount(ex) {
     if (EXACT_FLOW) layout();
     if (EXACT_ROUTED) router(header, returning);
     if (EXACT_SCREENS) screens();
+    if (EXACT_ROUTED && EXACT_ICONS && app.querySelector('img[data-symbol-path]:not([src])')) icons();
+    if (EXACT_SURFACES) layers.effects();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_STREAMS) updateStreams();
@@ -537,12 +572,19 @@ function windowLists() {
 // Resolve both schemes in C at each mode boundary. The browser chooses the
 // current scheme and keeps gradients, SVG paint and transitions in CSS.
 function design(ex, read) {
+  const defaults = EXACT_COLOR_DEFAULTS;
   const tokens = new Map();
   for (let j = 0; j < ex.ex_token_count(); ++j) {
     const name = read(ex.ex_token_name(j));
     tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
   }
   function css(value, scope, definitions) {
+    if (EXACT_SURFACES) {
+      if (value === 'LinkText') return 'var(--exact-linktext, var(--exact-accent, AccentColor))';
+      if (value === 'AccentColorText') return 'var(--exact-accent-text, AccentColorText)';
+      if (value === 'AccentColor') return 'var(--exact-accent, AccentColor)';
+      if (Object.hasOwn(defaults, value)) return 'var(-' + value + ',' + defaults[value] + ')';
+    }
     // Textflow's polygons contain only local path commands and coordinates.
     if (EXACT_FLOW && /^path\('[MLZ .0-9+-]+'\)$/.test(value)) return value;
     // These paint expressions take local values only. A dynamic value
@@ -583,6 +625,7 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_SURFACES && overlay.property(item, key, value)) continue;
       else if (EXACT_MAPS && el.localName === 'exact-map' &&
           ['latitude', 'longitude', 'zoomLevel', 'markers', 'selected'].includes(key))
         (item.mapProps ??= {})[key] = value;
@@ -614,6 +657,7 @@ function design(ex, read) {
           if (value === 'none') delete el.dataset.native;
         }
         if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
+        if (key === 'align-items' && el.hasAttribute('data-exact-text')) item.display = 'flex';
         if (key === 'flex-direction' && read(ex.ex_tag(i)) === 'view') item.display = 'flex';
         if (EXACT_RECORDS && key === 'overflow-x' && value === 'scroll' && ex.ex_list_end(i))
           item.display = 'flex';
@@ -634,8 +678,16 @@ function design(ex, read) {
           (ex.ex_dark(i, +matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
         if (key === 'accent-color') {
           const style = parent ? el.style : root;
-          style.setProperty('--exact-accent', css(value));
-          style.setProperty('--exact-accent-said', css(value));
+          if (EXACT_SURFACES) {
+            const accent = css(value);
+            style.setProperty('accent-color', accent);
+            style.setProperty('--exact-accent', value === 'auto' ? 'AccentColor' : value === 'AccentColor' ? '' : accent);
+            style.setProperty('--exact-accent-said', value === 'auto' ? 'var(--exact-accent-design)' : '');
+            continue;
+          } else {
+            style.setProperty('--exact-accent', css(value));
+            style.setProperty('--exact-accent-said', css(value));
+          }
         }
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
         el.style.setProperty(key, value === 'AccentColor' ? 'var(--exact-accent, AccentColor)' : css(value, scope, definitions));

@@ -25,7 +25,7 @@ export function recordList(ex, create, update, item, i, bindParent, saved = new 
       const nested = ex.ex_list_end(j);
       if (ex.ex_visible(j)) {
         const parent = subtree[ex.ex_parent(j)];
-        const node = subtree[j] = create(j, parent, j === i + 1 ? before : null);
+        const node = subtree[j] = create(j, parent, j === i + 1 ? before : null, bind);
         update(node, j, parent);
         if (nested) children.push(recordList(ex, create, update, node, j, bind, saved));
       }

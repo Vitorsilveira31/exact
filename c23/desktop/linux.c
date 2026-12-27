@@ -28,221 +28,7 @@ static void refresh(void);
 #endif
 
 #ifdef EX_HTTP_HOST
-#include <curl/curl.h>
-
-// The UI owns one task per resource. The worker reads a copy of the URL
-// and never touches a widget or the runtime's event-scoped strings.
-typedef enum { REMOTE, HELD, CONTROL, REJECT } Transport;
-typedef struct {
-    int source, token;
-    Transport transport;
-    bool post, oversized;
-    size_t length;
-    char json[65536];
-    char url[];
-} Request;
-static GTask **requests;
-static guint redraw_requests;
-static int held_workers, control_workers;
-
-// Completion Storm uses only decimal query values on two loopback origins.
-static bool local_query(const char *url, const char *prefix, const char *second) {
-    if (!g_str_has_prefix(url, prefix)) return false;
-    const char *arg = url + strlen(prefix);
-    size_t n = strspn(arg, "0123456789");
-    if (!n || n > 16) return false;
-    arg += n;
-    if (!second) return !*arg;
-    if (!g_str_has_prefix(arg, second)) return false;
-    arg += strlen(second);
-    n = strspn(arg, "0123456789");
-    return n > 0 && n <= 3 && !arg[n];
-}
-
-static Transport request_type(int source, const char *url, const char *method) {
-    bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
-    if (ex_request_count() != 130)
-        return get && g_str_has_prefix(url, "https://") ? REMOTE : REJECT;
-    if (source < 128 && get && local_query(url, "http://127.0.0.1:4319/api/hold?wave=", "&lane="))
-        return HELD;
-    if (source == 128 && post && local_query(url, "http://127.0.0.1:4320/api/open?count=", "&errors="))
-        return CONTROL;
-    if (source == 129 && ((get && !strcmp(url, "http://127.0.0.1:4320/api/stats")) ||
-        (post && local_query(url, "http://127.0.0.1:4320/api/release?wave=", NULL))))
-        return CONTROL;
-    return REJECT;
-}
-
-static bool closing;
-static void start_requests(void);
-
-static size_t receive(char *data, size_t size, size_t count, void *output) {
-    Request *request = output;
-    size_t limit = request->transport == REMOTE ? sizeof request->json - 1 : 4096;
-    if (!size || count > (limit - request->length) / size) {
-        request->oversized = true;
-        return 0;
-    }
-    memcpy(request->json + request->length, data, size * count);
-    request->length += size * count;
-    return size * count;
-}
-
-#ifndef EX_GTK_TEST
-static int cancelled(void *cancel, curl_off_t total, curl_off_t done, curl_off_t up, curl_off_t sent) {
-    (void)total;
-    (void)done;
-    (void)up;
-    (void)sent;
-    return g_cancellable_is_cancelled(cancel);
-}
-
-static long fetch(Request *request, GCancellable *cancel) {
-    CURL *curl = curl_easy_init();
-    if (!curl) return 0;
-    struct curl_slist *headers = curl_slist_append(NULL, "Accept: application/json");
-    bool local = request->transport != REMOTE;
-    if (headers && local) {
-        struct curl_slist *more = curl_slist_append(headers, "Cache-Control: no-store");
-        if (!more) {
-            curl_easy_cleanup(curl);
-            curl_slist_free_all(headers);
-            return 0;
-        }
-        headers = more;
-    }
-    const char *url = request->url;
-    long code = 0;
-    if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
-        (!local || curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK) &&
-        (!request->post || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "") == CURLE_OK) &&
-#if LIBCURL_VERSION_NUM >= 0x075500
-        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, local ? "http" : "https") == CURLE_OK &&
-#else
-        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, local ? CURLPROTO_HTTP : CURLPROTO_HTTPS) == CURLE_OK &&
-#endif
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, request->transport == HELD ? 35L : 10L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, request) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelled) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L) == CURLE_OK &&
-        (curl_easy_perform(curl) == CURLE_OK || (request->oversized && local)))
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-    curl_easy_cleanup(curl);
-    curl_slist_free_all(headers);
-    return code;
-}
-#endif
-
-static void download(GTask *task, gpointer object, gpointer data, GCancellable *cancel) {
-    (void)object;
-    Request *request = data;
-    long code = 0;
-    if (request->transport != REJECT && !g_cancellable_is_cancelled(cancel)) {
-#ifdef EX_GTK_TEST
-        extern long test_fetch(const char *, curl_write_callback, void *);
-        extern long test_local(const char *, bool, curl_write_callback, void *, GCancellable *);
-        if (request->transport == REMOTE) code = test_fetch(request->url, receive, request);
-        else code = test_local(request->url, request->post, receive, request, cancel);
-#else
-        code = fetch(request, cancel);
-#endif
-    }
-    if (!request->oversized && !g_utf8_validate(request->json, request->length, NULL)) code = 0;
-    g_task_return_int(task, code);
-}
-
-// Keep handing responses to the runtime as they arrive. Repaint the
-// potentially hundreds of lane widgets at most once per frame.
-static gboolean show_replies(gpointer data) {
-    (void)data;
-    redraw_requests = 0;
-    if (!closing) refresh();
-    return G_SOURCE_REMOVE;
-}
-
-static void completed(GObject *object, GAsyncResult *result, gpointer data) {
-    (void)object;
-    (void)data;
-    GTask *task = G_TASK(result);
-    Request *request = g_task_get_task_data(task);
-    requests[request->source] = NULL;
-    if (closing) return;
-    int code = g_task_propagate_int(task, NULL);
-    if (request->transport == REMOTE) {
-        bool ok = code >= 200 && code < 300 && !request->oversized;
-        if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0)) {
-            refresh();
-            return;
-        }
-    } else {
-        if (request->transport == HELD) --held_workers;
-        if (request->transport == CONTROL) --control_workers;
-        if (ex_respond_status(request->source, request->token, MAX(0, code), request->json,
-                              request->oversized ? 4097 : (int)request->length)) {
-            if (request->transport == CONTROL) {
-                refresh();
-                return;
-            }
-            if (!redraw_requests) redraw_requests = g_timeout_add(16, show_replies, NULL);
-        }
-    }
-    start_requests();
-}
-
-static void start_requests(void) {
-    if (closing) return;
-    for (int i = 0; i < ex_request_count(); ++i) {
-        int token = ex_request_token(i);
-        if (requests[i]) {
-            // Typing can change the URL faster than DNS can resolve it.
-            // Launch only the latest replacement when this worker stops.
-            Request *active = g_task_get_task_data(requests[i]);
-            if (active->token != token)
-                g_cancellable_cancel(g_task_get_cancellable(requests[i]));
-            continue;
-        }
-        if (token <= 0) continue;
-        const char *url = ex_request_url(i);
-        const char *method = ex_request_method(i);
-        Transport transport = request_type(i, url, method);
-        // A held wave must not exhaust the worker pool. Control calls are
-        // serialized separately so Release can reach the fixture.
-        if (transport == HELD && held_workers >= 2) continue;
-        if (transport == CONTROL && control_workers) continue;
-        if (transport == HELD) ++held_workers;
-        if (transport == CONTROL) ++control_workers;
-        size_t size = strlen(url) + 1;
-        Request *request = g_malloc0(sizeof *request + size);
-        request->source = i;
-        request->transport = transport;
-        request->post = !strcmp(method, "POST");
-        request->token = token;
-        memcpy(request->url, url, size);
-        GCancellable *cancel = g_cancellable_new();
-        GTask *task = g_task_new(NULL, cancel, completed, NULL);
-        g_object_unref(cancel);
-        g_task_set_task_data(task, request, g_free);
-        requests[i] = task;
-        g_task_run_in_thread(task, download);
-        g_object_unref(task);
-    }
-}
-
-// The callback runs on the GTK thread after the worker releases libcurl.
-// Drain cancelled tasks before global cleanup.
-void drain_requests(void) {
-    for (;;) {
-        bool active = redraw_requests != 0;
-        for (int i = 0; !active && i < ex_request_count(); ++i) active = requests[i] != NULL;
-        if (!active) break;
-        g_main_context_iteration(NULL, TRUE);
-    }
-}
+#include "gtk-http.h"
 #endif
 
 static void set_id(GtkWidget *w, const char *id);
@@ -361,6 +147,20 @@ static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
         cairo_line_to(cr, 12, 19);
         cairo_move_to(cr, 5, 12);
         cairo_line_to(cr, 19, 12);
+    } else if (!strcmp(source, "symbol:more")) {
+        for (int x = 5; x <= 19; x += 7) {
+            cairo_arc(cr, x, 12, 1.8, 0, 2 * G_PI);
+            cairo_fill(cr);
+        }
+    } else if (!strcmp(source, "symbol:pencil")) {
+        cairo_move_to(cr, 4, 20);
+        cairo_line_to(cr, 5, 15);
+        cairo_line_to(cr, 16, 4);
+        cairo_line_to(cr, 20, 8);
+        cairo_line_to(cr, 9, 19);
+        cairo_close_path(cr);
+        cairo_move_to(cr, 14, 6);
+        cairo_line_to(cr, 18, 10);
     } else if (!strcmp(source, "symbol:home")) {
         cairo_move_to(cr, 3, 10);
         cairo_line_to(cr, 12, 3);
@@ -572,6 +372,9 @@ static void update_layers(void) {
     presented = top;
 }
 
+#ifdef EX_SURFACES_HOST
+#include "gtk-surfaces.h"
+#endif
 #ifdef EX_LIST_HOST
 #include "gtk-lists.h"
 #endif
@@ -628,6 +431,14 @@ static void refresh(void) {
         }
         switch (ex_kind(i)) {
         case EX_COLUMN:
+#ifdef EX_SURFACES_HOST
+            if (GTK_IS_LINK_BUTTON(w) && ex_visible(i)) {
+                gtk_button_set_label(GTK_BUTTON(w), ex_text(i + 1));
+                gtk_link_button_set_uri(GTK_LINK_BUTTON(w), property(i, "href"));
+            }
+            GtkWidget *title = g_object_get_data(G_OBJECT(w), "dialog-title");
+            if (title && ex_visible(i)) gtk_label_set_text(GTK_LABEL(title), ex_label(i));
+#endif
 #ifdef EX_MAP_HOST
             if (!strcmp(ex_tag(i), "exact-map")) update_map(i);
 #endif
@@ -645,6 +456,7 @@ static void refresh(void) {
             }
             break;
         case EX_INPUT: {
+            if (GTK_IS_RANGE(w)) break;
             // Writing even unchanged text resets the caret and composition.
             if (!ex_visible(i) || ex_disabled(i))
                 g_object_set_data(G_OBJECT(w), "editing", NULL);
@@ -683,6 +495,7 @@ static void refresh(void) {
         const char *fallback = ex_kind(i) == EX_INPUT ? ex_placeholder(i) : text;
         char *caption = !*label && ex_visible(i) && ex_rich_button(i) ? button_name(i) : NULL;
         if (caption) fallback = caption;
+        if (GTK_IS_LINK_BUTTON(w)) fallback = ex_text(i + 1);
         const char *name = *label ? label : fallback;
         const char *previous = atk_object_get_name(accessible);
         if (strcmp(previous ? previous : "", name))
@@ -709,6 +522,9 @@ static void refresh(void) {
 #endif
     update_layers();
     rendering = FALSE;
+#ifdef EX_SURFACES_HOST
+    perform_effects();
+#endif
     if (ex_take_focus()) gtk_window_present(GTK_WINDOW(gtk_widget_get_toplevel(widgets[0])));
 #ifdef EX_HTTP_HOST
     start_requests();
@@ -725,13 +541,22 @@ static void activated(GtkWidget *w, gpointer data) {
 #endif
     if (GTK_IS_RADIO_BUTTON(w) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) return;
     int i = GPOINTER_TO_INT(data);
+#ifdef EX_SURFACES_HOST
+    if (GTK_IS_BUTTON(w)) surface_command(w, i);
+#endif
     if (GTK_IS_TEXT_VIEW(w)) {
         char *value = buffer_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w)));
         ex_input(i, value);
         g_free(value);
-    } else if (ex_kind(i) == EX_INPUT)
-        ex_input(i, gtk_entry_get_text(GTK_ENTRY(w)));
-    else
+    } else if (ex_kind(i) == EX_INPUT) {
+        bool accepted = ex_input(i, gtk_entry_get_text(GTK_ENTRY(w)));
+#ifdef EX_SURFACES_HOST
+        // An unbound field keeps its native edit until its page disappears.
+        if (!accepted && !*ex_text(i)) g_object_set_data(G_OBJECT(w), "editing", GINT_TO_POINTER(1));
+#else
+        (void)accepted;
+#endif
+    } else
         ex_press(i);
     // Also restore the last value if the runtime rejected the edit.
     refresh();
@@ -785,6 +610,13 @@ static gboolean go_back(void) {
 // held through a pop must not consume a second route on autorepeat.
 static gboolean navigation_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
     (void)data;
+#ifdef EX_SURFACES_HOST
+    if (open_popover && event->type == GDK_KEY_PRESS &&
+        (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_Back)) {
+        hide_popover();
+        return TRUE;
+    }
+#endif
     if (event->keyval != GDK_KEY_Left && event->keyval != GDK_KEY_Back &&
         event->keyval != GDK_KEY_Escape) return FALSE;
     if (event->type == GDK_KEY_RELEASE) {
@@ -864,6 +696,8 @@ static void neutral_look(GtkWidget *window) {
         "  border: 1px solid alpha(@ink,.45); border-radius: 8px; background: transparent;"
         "  box-shadow: none; text-shadow: none; color: @ink; font-size: 16px; }"
         ".exact button { font-weight: 500; }"
+        ".exact button.record { color: @ink; font-weight: normal; padding: 0; border: none; }"
+        ".exact button.record:hover { background: @tertiary; }"
         ".exact button.icon-only { padding: 0 5px; }"
         ".exact button.toggle:checked { background: alpha(@accent,.12); color: @accent; }"
         ".exact button.bordered:hover { background: alpha(@ink,.04); }"
@@ -961,6 +795,9 @@ static void align_controls(GtkWidget *w, GtkAllocation *area, gpointer data) {
 static GtkWidget *make_widget(int i) {
     GtkWidget *w;
     const char *signal = NULL;
+#ifdef EX_SURFACES_HOST
+    if ((w = surface_widget(i))) return w;
+#endif
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
@@ -1173,6 +1010,9 @@ static GtkWidget *make_widget(int i) {
     default:
         g_error("Unknown node kind %d", ex_kind(i));
     }
+#ifdef EX_SURFACES_HOST
+    configure_surface(w, i);
+#endif
     if (signal)
         g_signal_connect(w, signal, G_CALLBACK(activated), GINT_TO_POINTER(i));
     return w;
@@ -1181,7 +1021,9 @@ static GtkWidget *make_widget(int i) {
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
     if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w) && (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        bool horizontal = !strcmp(property(i, "overflow-x"), "scroll");
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
+            horizontal ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER, horizontal ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC);
         gtk_container_add(GTK_CONTAINER(scroll), w);
         g_object_set_data(G_OBJECT(w), "frame", scroll);
         w = scroll;
@@ -1323,6 +1165,9 @@ int main(int argc, char **argv) {
     for (int i = 0; i < ex_count(); ++i) {
         if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
         int parent = ex_parent(i);
+#ifdef EX_SURFACES_HOST
+        if (parent >= 0 && GTK_IS_LINK_BUTTON(widgets[parent])) continue;
+#endif
 #ifdef EX_FLOW_HOST
         if (parent >= 0 && (!widgets[parent] || GTK_IS_LAYOUT(widgets[parent]))) continue;
 #endif
@@ -1339,6 +1184,12 @@ int main(int argc, char **argv) {
             gtk_container_add(GTK_CONTAINER(scroll), item);
         else if (is_layer(i))
             add_layer(item, i);
+#ifdef EX_SURFACES_HOST
+        else if (*property(i, "popover"))
+            mount_popover(item, i);
+        else if (GTK_IS_GRID(widgets[parent]))
+            mount_grid(widgets[parent], item, i);
+#endif
         else if (GTK_IS_FLOW_BOX(widgets[parent])) {
             gtk_widget_set_halign(item, GTK_ALIGN_START);
             gtk_flow_box_insert(GTK_FLOW_BOX(widgets[parent]), item, -1);
@@ -1350,7 +1201,7 @@ int main(int argc, char **argv) {
             if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
             if (!strcmp(property(parent, "justify-content"), "center") && !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
-#ifdef EX_FLOW_HOST
+#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST)
             else if (!strcmp(property(parent, "justify-content"), "space-between") && i == parent + 1)
                 gtk_box_pack_start(GTK_BOX(box), item, TRUE, TRUE, 0);
 #endif
@@ -1373,6 +1224,7 @@ int main(int argc, char **argv) {
 #else
     gtk_main();
 #endif
+    stop_timers();
 #ifdef EX_HTTP_HOST
     closing = true;
     if (redraw_requests) g_source_remove(redraw_requests);
@@ -1397,7 +1249,6 @@ int main(int argc, char **argv) {
 #ifdef EX_FLOW_HOST
     if (page.resize) g_source_remove(page.resize);
 #endif
-    stop_timers();
 #ifdef EX_VIDEO_HOST
     stop_player();
 #endif

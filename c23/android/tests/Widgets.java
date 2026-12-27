@@ -107,6 +107,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "unsaid":
+                    Unsaid.exercise(activity.get(), root);
+                    break;
                 case "map-demo":
                     map.exercise(root);
                     break;

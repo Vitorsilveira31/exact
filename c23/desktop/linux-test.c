@@ -24,6 +24,10 @@ static GtkWidget *find(GtkWidget *w, const char *id) {
     for (GList *p = children; p && !found; p = p->next)
         found = find(p->data, id);
     g_list_free(children);
+#ifdef EX_SURFACES_HOST
+    extern GtkWidget *current_popover(void);
+    if (!found && w == window && current_popover()) return find(current_popover(), id);
+#endif
     return found;
 }
 
@@ -1104,6 +1108,9 @@ static void check_lab(void) {
 #ifdef EX_LIST_HOST
 #include "gtk-lists-test.h"
 #endif
+#ifdef EX_SURFACES_HOST
+#include "gtk-surfaces-test.h"
+#endif
 #ifdef EX_VIDEO_HOST
 #include "gtk-video-test.h"
 #endif
@@ -1175,6 +1182,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_LIST_HOST
     } else if (!strcmp(fixture, "carousel") || !strcmp(fixture, "carousel-dark")) {
         check_carousel(g_str_has_suffix(fixture, "-dark"));
+#endif
+#ifdef EX_SURFACES_HOST
+    } else if (!strcmp(fixture, "unsaid") || !strcmp(fixture, "unsaid-dark")) {
+        check_unsaid(g_str_has_suffix(fixture, "-dark"));
 #endif
 #ifdef EX_VIDEO_HOST
     } else if (!strcmp(fixture, "video-player")) {
@@ -1305,7 +1316,7 @@ static gboolean drive(gpointer data) {
 
 int test_window(GtkWidget *w, const char *fixture) {
     window = w;
-    if (g_str_has_prefix(fixture, "theme-fixture") || !strcmp(fixture, "svg-gallery"))
+    if (g_str_has_prefix(fixture, "theme-fixture") || !strcmp(fixture, "svg-gallery") || g_str_has_prefix(fixture, "unsaid"))
         g_object_set(gtk_settings_get_default(), "gtk-enable-animations", FALSE, NULL);
 #ifdef EX_MOTION_HOST
     if (!strcmp(fixture, "motion-gallery")) motion_clock(0);

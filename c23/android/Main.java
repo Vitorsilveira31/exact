@@ -54,6 +54,7 @@ public final class Main extends Activity {
     private Streams streams;
     private Storm storm;
     private Orientation orientation;
+    private Surfaces surfaces;
     private LocationProvider location;
     Fences.Service regions;
     private Fences.Controller fences;
@@ -94,6 +95,7 @@ public final class Main extends Activity {
         type = new VariableType(page, this::refresh);
         forma = new Forma(this, material, dark);
         orientation = new Orientation(this, material, this::up);
+        surfaces = new Surfaces(this, forma, material, this::refresh);
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
         if (Native.fenceToken() >= 0) fences = new Fences.Controller(this, this::refresh, regions, saved);
         if (Native.activityToken() >= 0) activities = new Activities(this, this::refresh, saved);
@@ -153,6 +155,7 @@ public final class Main extends Activity {
             }
             views[i] = view;
             type.attach(i, view, forma);
+            surfaces.attach(i, view);
             if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
                 ((TextView) view).setFontFeatureSettings("'tnum'");
@@ -168,7 +171,7 @@ public final class Main extends Activity {
             if (view instanceof Charts.Shape) height = MATCH_PARENT;
             if (Native.height(i) > 0) height = dp(Native.height(i));
             // Dialogs and sheets attach to their own window when active.
-            if (view instanceof Orientation.Panel) continue;
+            if (view instanceof Orientation.Panel || view instanceof Surfaces.Popover) continue;
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
                 page.addView(view, width, height);
@@ -187,7 +190,7 @@ public final class Main extends Activity {
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
-                        || view instanceof MapView || stacked[i])
+                        || view instanceof MapView || view instanceof Orientation.Scroller || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
@@ -216,6 +219,7 @@ public final class Main extends Activity {
     }
 
     private void up() {
+        if (surfaces.dismiss()) return;
         if ((Native.dialog() >= 0 ? Native.dismiss() : Native.back()) != 0) refresh();
     }
 
@@ -302,6 +306,7 @@ public final class Main extends Activity {
         }
         syncBack(false);
         orientation.destroy();
+        surfaces.dismiss();
         motion.destroy();
         super.onDestroy();
     }
@@ -370,11 +375,17 @@ public final class Main extends Activity {
     private void commit(int i, Material.Field field) {
         if (refreshing || !field.edited) return;
         field.edited = false;
-        Native.input(i, field.getText().toString().getBytes(StandardCharsets.UTF_8));
+        byte[] value = field.getText().toString().getBytes(StandardCharsets.UTF_8);
+        if (Native.input(i, value) == 0 && value.length < 1024) {
+            field.edited = true; // An unbound field keeps the user's edit across refreshes.
+            return;
+        }
         refresh();
     }
 
     private View create(int i) {
+        View special = surfaces.create(i);
+        if (special != null) return special;
         TextView text;
         switch (Native.kind(i)) {
             case Native.COLUMN:
@@ -402,6 +413,7 @@ public final class Main extends Activity {
                 return box;
             case Native.INPUT:
                 Material.Field field = material.new Field("none".equals(forma.prop(i, "appearance")));
+                surfaces.field(i, field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 if ("textarea".equals(decode(Native.tag(i)))) {
                     field.setSingleLine(false);
@@ -537,6 +549,7 @@ public final class Main extends Activity {
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
+                    && !(view instanceof Surfaces.Popover)
                     && !(views[parent] instanceof Charts.Rows)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
@@ -570,6 +583,7 @@ public final class Main extends Activity {
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
             if (view instanceof MapView) ((MapView) view).update(forma);
+            surfaces.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
             if (view instanceof TextView) {
@@ -609,5 +623,8 @@ public final class Main extends Activity {
         if (fences != null) fences.sync();
         if (activities != null) activities.sync();
         if (people != null) people.sync();
+        surfaces.sync();
     }
+
+    void refreshRows() { refresh(); }
 }

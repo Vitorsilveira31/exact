@@ -44,7 +44,13 @@ static int dialog_command(int i) {
     if (!ex_visible(i) || ex_disabled(i) || !active_node(i)) return 0;
     const char *key = property(i, "commandfor");
     const char *cmd = property(i, "command");
-    if (equal(cmd, "close")) return equal(key, ex_dom_id(ex_dialog())) && ex_dismiss();
+    if (equal(cmd, "close")) {
+        if(ex_dialog()<0 || !equal(key,ex_dom_id(ex_dialog()))) return 0;
+        pending=model;
+        if(ex_pressable(i) && !dispatch(i,"")) return 0;
+        pending.dialog=0;
+        return commit();
+    }
     if (!equal(cmd, "show-modal") || ex_dialog() >= 0) return 0;
     for (int j = 0; j < ex_count(); ++j) {
         if (!equal(ex_tag(j), "dialog") || !equal(key, ex_dom_id(j)) || !ex_visible(ex_parent(j)))

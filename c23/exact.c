@@ -239,6 +239,7 @@ static int offset(int v, int n) {
 #include "activities.h"
 #include "storm.h"
 #include "services.h"
+#include "platform.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
@@ -246,6 +247,11 @@ typedef struct { const char *family; const unsigned char *data; int size; } Face
 #include "feed.h"
 #include "geometry.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
+[[maybe_unused]] static int dialog_target(const char *id) {
+    for(int i=0;i<ex_count();++i)
+        if(equal(ex_tag(i),"dialog") && equal(ex_dom_id(i),id) && ex_visible(ex_parent(i))) return i+1;
+    return 0;
+}
 #include <app.h>
 
 void ex_init(void) {
@@ -403,6 +409,7 @@ static int commit(void) {
 #include "fence-events.h"
 #include "live-events.h"
 #include "service-events.h"
+#include "effects.h"
 #include "component-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }

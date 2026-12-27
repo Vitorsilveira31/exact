@@ -404,6 +404,7 @@ final class Material {
     }
 
     final class Radio extends RadioButton {
+        int accent = primary;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         Radio() {
@@ -417,7 +418,7 @@ final class Material {
 
         @Override protected void onDraw(Canvas canvas) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            paint.setColor(!isEnabled() ? fade(ink, .38f) : isChecked() ? primary : variant);
+            paint.setColor(!isEnabled() ? fade(ink, .38f) : isChecked() ? accent : variant);
             paint.setStyle(Paint.Style.STROKE);
             canvas.drawCircle(cx, cy, dp(20) / 2f - paint.getStrokeWidth() / 2, paint);
             if (isChecked()) {
@@ -463,6 +464,7 @@ final class Material {
     // Match host/painted/src/paint/material.rs while retaining Android's
     // checkable state, keyboard operation and accessibility semantics.
     final class Mark extends CheckBox {
+        int accent = primary;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path tick = new Path();
 
@@ -480,7 +482,7 @@ final class Material {
             float w = dp(20), r = dp(2);
             float x = Math.round((getWidth() - w) / 2), y = Math.round((getHeight() - w) / 2);
             float inset = isChecked() ? 0 : paint.getStrokeWidth() / 2;
-            paint.setColor(!isEnabled() ? fade(ink, .38f) : isChecked() ? primary : variant);
+            paint.setColor(!isEnabled() ? fade(ink, .38f) : isChecked() ? accent : variant);
             paint.setStyle(isChecked() ? Paint.Style.FILL : Paint.Style.STROKE);
             canvas.drawRoundRect(x + inset, y + inset, x + w - inset, y + w - inset, r - inset, r - inset, paint);
             if (!isChecked()) return;
