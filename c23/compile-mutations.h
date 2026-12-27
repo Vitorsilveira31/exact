@@ -111,8 +111,7 @@ static void mutation_decl(void) {
     char *key = name();
     need("as");
     need("shape");
-    Type t = test_oracle ? type() :
-             take("number") ? NUMBER : take("bool") ? BOOL : take("string") ? STRING : record_type();
+    Type t = type();
     int index = mutation_count++;
     Mutation *m = &mutations[index];
     *m = (Mutation){.name=key, .type=t, .oracle_slot=-1, .oracle_refresh=""};

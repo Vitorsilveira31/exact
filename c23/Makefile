@@ -191,6 +191,10 @@ test-compiler: build/contract
 	build/contract --test-oracle ../contract/corpus/records.contract > build/records/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/records exact.c tests/records.c -lm -o build/records/check
 	build/records/check
+	mkdir -p build/empty-list
+	build/contract --test-oracle ../contract/corpus/empty-list.contract > build/empty-list/app.h
+	$(HOSTCC) $(CFLAGS) -DEX_TEST -DEX_TEST_REPLY -Ibuild/empty-list exact.c tests/empty_list.c -lm -o build/empty-list/check
+	build/empty-list/check
 	mkdir -p build/surface-names
 	build/contract --test-oracle ../semantics/corpus/components/view-surface-names.contract > build/surface-names/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/surface-names exact.c tests/surface-names.c -o build/surface-names/check -lm

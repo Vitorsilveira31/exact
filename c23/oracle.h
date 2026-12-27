@@ -36,7 +36,7 @@ static uint64_t oracle_bytes(uint64_t h, const char *s) {
     while (*s) h=oracle_byte(h,*s++);
     return h;
 }
-static void oracle_begin(const char *name) {
+[[maybe_unused]] static void oracle_begin(const char *name) {
     oracle_seed=oracle_bytes(ORACLE_OFFSET,name);
     for (int i=0;i<EX_ORACLE_SOURCES;++i) oracle[i].current=false;
 }
@@ -149,7 +149,27 @@ static Json *oracle_generate(Oracle *o, const OracleType *t, uint64_t *rng, int 
     }
     return v;
 }
+#ifdef EX_TEST_REPLY
+// Native runner tests may provide a fixed, nullary source before boot.
+// It uses the normal key and must still match the declared result shape.
+static uint64_t reply_key;
+static const Json *test_reply;
+int ex_test_reply(const char *source, const char *body) {
+    static Document doc;
+    int length=0;
+    while (length<JSON_BYTES && body[length]) ++length;
+    test_reply=json_read(&doc,body,length);
+    reply_key=oracle_key(source,(const Json[]){{0}});
+    return test_reply!=NULL;
+}
+#endif
 static const Json *oracle_answer(int slot, uint64_t key, const OracleType *type) {
+#ifdef EX_TEST_REPLY
+    if (test_reply && key==reply_key) {
+        oracle_typed_arg(ORACLE_OFFSET,test_reply,type);
+        return overflow ? NULL : test_reply;
+    }
+#endif
     Oracle *o=&oracle[slot];
     if (o->dirty || !o->current || o->key!=key) {
         o->key=key;

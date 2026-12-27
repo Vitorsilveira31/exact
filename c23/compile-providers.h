@@ -24,12 +24,14 @@ static bool flow_used, scheme_used, reflow_used;
 static int after_derive[MAX_PROVIDERS];
 #include "compile-modules.h"
 static void provider_field(Type t, const char *key, Type expected) {
+    if (t<RECORD || t>=ARRAY) fail("provider requires a record result");
     Shape *s = &shapes[t - RECORD];
     for (int i = 0; i < s->count; ++i)
         if (eq(key, s->fields[i]) && s->types[i] == expected) return;
     fail("provider requires field %s.%s", s->name, key);
 }
 static void provider_shape(Type t, const char *key, int count) {
+    if (t<RECORD || t>=ARRAY) fail("expected %s shape",key);
     Shape *s = &shapes[t - RECORD];
     if (!eq(s->name, key) || s->count != count) fail("expected %s shape with %d fields", key, count);
 }
