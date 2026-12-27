@@ -13,6 +13,8 @@ typedef struct {
     int height, full_height, font_size, margin_top, min_zero;
     const char *tag, *dom_id, *option;
     int absolute, relative, selected;
+    int rich, list_rows, tabular, padding_x;
+    const char *font, *color;
     const char *controls, *nav_key, *nav_back;
 } Node;
 
@@ -32,12 +34,12 @@ char *ex_buffer(void) { return input; }
 #endif
 
 static int overflow;
-[[maybe_unused]] static int number(long long n) {
-    if (n > 2147483647 || n < -2147483647LL - 1) {
+[[maybe_unused]] static double number(double n) {
+    if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
         overflow = 1;
         return 0;
     }
-    return (int)n;
+    return n;
 }
 [[maybe_unused]] static int equal(const char *a, const char *b) {
     while (*a && *a == *b) {
@@ -57,7 +59,7 @@ static char *join(char *dst, const char *a, const char *b) {
     return dst;
 }
 [[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }
-[[maybe_unused]] static char *decimal(char *dst, int n) {
+static char *integer_text(char *dst, int n) {
     char digits[10];
     unsigned u = n < 0 ? 0u - (unsigned)n : (unsigned)n;
     int i = 0, j = 0;
@@ -72,12 +74,37 @@ static char *join(char *dst, const char *a, const char *b) {
     return dst;
 }
 
-[[maybe_unused]] static int modulo(int a, int b) {
-    if (!b) {
+[[maybe_unused]] static char *decimal(char *dst, double value) {
+    double v = number(value);
+    int integer = (int)v;
+    if (integer == v) return integer_text(dst, integer);
+    double fraction = v - integer;
+    if (fraction < 0) fraction = -fraction;
+    int tail = (int)(fraction * 1000000000.0 + 0.5);
+    if (tail == 1000000000) return integer_text(dst, (int)number(integer + (v < 0 ? -1.0 : 1.0)));
+    if (!tail) return integer_text(dst, integer);
+    int n = 0;
+    if (!integer && v < 0) dst[n++] = '-';
+    integer_text(dst + n, integer);
+    while (dst[n]) ++n;
+    dst[n++] = '.';
+    for (int place = 100000000; place; place /= 10)
+        dst[n++] = (char)('0' + (tail / place) % 10);
+    while (dst[n-1] == '0') --n;
+    dst[n] = 0;
+    return dst;
+}
+[[maybe_unused]] static double nearest(double n) {
+    n = number(n);
+    int whole = (int)n;
+    return whole + (n - whole >= .5 ? 1.0 : n - whole < -.5 ? -1.0 : 0.0);
+}
+[[maybe_unused]] static double modulo(double a, double b) {
+    if (!b || a / b > 9.0e18 || a / b < -9.0e18) {
         overflow = 1;
         return 0;
     }
-    return b == -1 ? 0 : a % b;
+    return a - (long long)(a / b) * b;
 }
 
 // Like Exact's web host, count UTF-16 code units, including surrogate pairs.
@@ -135,7 +162,7 @@ static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byt
     }
     return order(*a) - order(*b);
 }
-[[maybe_unused]] static int choose(int a, int b, int minimum) { return (a < b) == minimum ? a : b; }
+[[maybe_unused]] static double choose(double a, double b, int minimum) { return (a < b) == minimum ? a : b; }
 // Lists have a fixed upper bound so an edit never has to create a widget.
 // Store values inline. A later edit to the input that supplied a row cannot
 // change an item that was already added.
@@ -186,6 +213,7 @@ static int offset(int v, int n) {
     return dst;
 }
 #include "navigation.h"
+#include "sources.h"
 #include <app.h>
 
 void ex_init(void) {
@@ -211,6 +239,12 @@ int ex_width(int i) { return valid(i) ? nodes[i].width : 0; }
 int ex_height(int i) { return valid(i) ? nodes[i].height : 0; }
 int ex_full_height(int i) { return valid(i) && nodes[i].full_height; }
 int ex_font_size(int i) { return valid(i) ? nodes[i].font_size : 0; }
+const char *ex_font(int i) { return valid(i) && nodes[i].font ? nodes[i].font : ""; }
+const char *ex_color(int i) { return valid(i) && nodes[i].color ? nodes[i].color : ""; }
+int ex_tabular(int i) { return valid(i) && nodes[i].tabular; }
+int ex_rich_button(int i) { return valid(i) && nodes[i].rich; }
+int ex_list_rows(int i) { return valid(i) && nodes[i].list_rows; }
+int ex_padding_x(int i) { return valid(i) ? nodes[i].padding_x : 0; }
 int ex_margin_top(int i) { return valid(i) ? nodes[i].margin_top : 0; }
 int ex_min_zero(int i) { return valid(i) ? nodes[i].min_zero : 0; }
 const char *ex_tag(int i) { return valid(i) && nodes[i].tag ? nodes[i].tag : ""; }
@@ -249,6 +283,45 @@ const char *ex_placeholder(int i) {
 }
 const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
+
+#ifdef EX_SOURCES
+int ex_request_count(void) { return EX_SOURCES; }
+int ex_request_token(int i) {
+    return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
+}
+const char *ex_request_url(int i) { return ex_request_token(i) ? resources[i].url : ""; }
+int ex_respond(int i, int token, const char *bytes, int length) {
+    if (token <= 0 || token != ex_request_token(i)) return 0;
+    Resource *r = &resources[i];
+    r->token = 0;
+    r->value = source_read(r, sources[i], bytes, length);
+    r->failed = !r->value;
+    render();
+    if (overflow) {
+        // A bad response must leave the retry UI usable.
+        r->value = NULL;
+        r->failed = true;
+        overflow = 0;
+        render();
+    }
+    return 1;
+}
+#ifdef __wasm__
+static char response[JSON_BYTES];
+char *ex_response_buffer(void) { return response; }
+#endif
+#else
+int ex_request_count(void) { return 0; }
+int ex_request_token(int i) { (void)i; return 0; }
+const char *ex_request_url(int i) { (void)i; return ""; }
+int ex_respond(int i, int token, const char *bytes, int length) {
+    (void)i; (void)token; (void)bytes; (void)length;
+    return 0;
+}
+#ifdef __wasm__
+char *ex_response_buffer(void) { return NULL; }
+#endif
+#endif
 
 static int commit(void) {
     previous = model;

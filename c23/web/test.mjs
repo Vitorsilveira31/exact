@@ -14,6 +14,7 @@ const samples = [
   ['testid-dynamic', 'semantics/corpus/views/testid-dynamic.contract'],
   ['slots', 'apps/select-walk-fixture/app.contract'],
   ['windows-desk', 'apps/windows-desk/app.contract'],
+  ['weather-now', 'apps/weather-now/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -36,6 +37,35 @@ const browser = await chromium.launch({
 });
 let failures = 0;
 
+// Keep both programs offline and exercise the declared sources through fetch.
+async function weatherFixture(page) {
+  const forecasts = [], queries = [];
+  const loading = Promise.withResolvers();
+  const headers = { 'access-control-allow-origin': '*' };
+  await page.route('https://api.open-meteo.com/v1/forecast?*', async route => {
+    const url = new URL(route.request().url());
+    forecasts.push(url.search);
+    if (forecasts.length === 1) await loading.promise;
+    if (forecasts.length <= 2) return route.fulfill({ status: 503, headers });
+    return route.fulfill({ headers, json: { current: {
+      temperature_2m: forecasts.length === 3 ? -2.3 : 22.7,
+      apparent_temperature: 16.8, wind_speed_10m: 5.7, relative_humidity_2m: 83,
+    } } });
+  });
+  await page.route('https://geocoding-api.open-meteo.com/v1/search?*', route => {
+    const url = new URL(route.request().url());
+    queries.push(url.search);
+    const results = [
+      { id: 3448439, name: 'São Paulo', admin1: 'São Paulo', country: 'Brazil', latitude: -23.55, longitude: -46.63 },
+      { id: 2, name: 'São João', country: 'Portugal', latitude: 38, longitude: -27 },
+      { id: 3, name: 'São Pedro', admin1: 'Bahia', latitude: 0, longitude: 0 },
+      { id: 4, name: 'São Luís', latitude: 0, longitude: 0 },
+    ];
+    return route.fulfill({ headers, json: url.searchParams.get('name') === 'São' ? { results } : {} });
+  });
+  return { forecasts, queries, loading };
+}
+
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
   page.setDefaultTimeout(20000);
@@ -47,6 +77,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep)) return route.abort();
     return route.fulfill({ path });
   });
+  const weather = sample === 'weather-now' && await weatherFixture(page);
   const id = name => page.getByTestId(name);
   const frames = [];
   async function capture() {
@@ -130,6 +161,45 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await field('body').inputValue(), '');
       assert.equal(await field('title').inputValue(), 'Untitled');
       assert.equal(await field('status').innerText(), 'Ready');
+    } else if (sample === 'weather-now') {
+      const query = page.getByRole('searchbox', { name: 'Find a city' });
+      await page.getByRole('progressbar', { name: 'Loading' }).waitFor();
+      assert.equal(await id('city').innerText(), 'Berlin');
+      await capture();
+      weather.loading.resolve();
+      assert.equal(await id('error').innerText(), "The weather couldn't be reached.");
+      await capture();
+      const retry = page.waitForResponse('https://api.open-meteo.com/v1/forecast?*');
+      await id('retry').click();
+      await retry;
+      await id('error').waitFor();
+      await id('retry').click();
+      assert.equal(await id('temp').innerText(), '-2°');
+      assert.equal(await id('feels').innerText(), 'Feels like 17°');
+      assert.equal(await id('wind').innerText(), 'Wind 6 km/h · Humidity 83%');
+      await capture();
+      // Chromium may asynchronously underline city names, depending on its dictionary.
+      await query.evaluate(el => { el.spellcheck = false; });
+      await query.fill('  S ');
+      assert(await id('city').isVisible());
+      await query.fill('  nowhere  ');
+      assert.equal(await id('none').innerText(), 'No places found.');
+      await capture();
+      await query.fill('  São  ');
+      await id('place-3448439').waitFor();
+      assert.deepEqual(await id('places').getByRole('button').allTextContents(),
+        ['São PauloSão Paulo, Brazil', 'São JoãoPortugal', 'São PedroBahia', 'São Luís']);
+      await capture();
+      await id('place-3448439').click();
+      assert.equal(await id('city').innerText(), 'São Paulo');
+      assert.equal(await query.inputValue(), '');
+      assert.equal(await id('temp').innerText(), '23°');
+      assert.deepEqual(weather.queries, ['nowhere', 'S%C3%A3o'].map(
+        name => '?name=' + name + '&count=6&language=en&format=json'));
+      const forecast = (lat, lon) => '?latitude=' + lat + '&longitude=' + lon +
+        '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m';
+      const berlin = forecast(52.52, 13.41);
+      assert.deepEqual(weather.forecasts, [berlin, berlin, berlin, forecast(-23.55, -46.63)]);
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {

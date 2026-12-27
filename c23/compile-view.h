@@ -1,0 +1,569 @@
+// View tree expansion and control attributes for contract.c.
+typedef struct {
+    int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
+    char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
+    bool radio;
+    int height, full_height, font_size, margin_top, min_zero;
+    char *tag, *dom_id, *option;
+    char *nav_key, *nav_back, *controls, *selected;
+    bool absolute, relative, inset;
+    bool rich, tabular, list_rows;
+    char *font, *color;
+    int padding_x;
+    char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
+} Node;
+static Node nodes[MAX_NODES];
+static int count;
+static int length(void) {
+    bool quoted = take("\"");
+    int n = integer();
+    if (quoted) need("px\"");
+    if (n > 4096) fail("layout value exceeds 4096");
+    return n;
+}
+static void insets(Node *n) {
+    if (!take("\"")) { n->padding = length(); return; }
+    n->padding = integer();
+    if (n->padding) need("px"); else take("px");
+    if (!take("\"")) {
+        n->padding_x = integer();
+        if (n->padding_x > 4096) fail("oversized padding");
+        if (n->padding_x) need("px"); else take("px");
+        ++n->padding_x;
+        need("\"");
+    }
+    if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
+}
+static void attrs(Node *n) {
+    bool heading = false, toggle = false;
+    unsigned long long seen = 0;
+    static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
+                                 "placeholder", "disabled",    "checked", "value",       "type",
+                                 "role",        "aria-level",  "press",   "input",       "change",
+                                 "switch",      "align-items", "width",   "buttonStyle", "box-sizing",
+                                 "padding-top", "name", "aria-checked", "aria-pressed",
+                                 "height", "min-height", "min-width", "margin-top", "id",
+                                 "font-size", "appearance", "navigationKey", "navigationBack",
+                                 "position", "inset", "display", "flex-direction", "aria-selected",
+                                 "aria-controls", "navigate", "font", "font-variant-numeric",
+                                 "color", "text-align", NULL};
+    static_assert(sizeof keys / sizeof keys[0] <= 65);
+    while (!end()) {
+        char *k = name();
+        int key = 0;
+        while (keys[key] && !eq(keys[key], k))
+            ++key;
+        if (!keys[key]) fail("unsupported attribute '%s'", k);
+        if (seen & (1ull << key)) fail("duplicate attribute '%s'", k);
+        seen |= 1ull << key;
+        if (eq(k, "switch")) {
+            toggle = true;
+            continue;
+        }
+        need("=");
+        if (eq(k, "testId"))
+            n->id = as(atom(), STRING);
+        else if (eq(k, "font"))
+            n->font = as(atom(), STRING);
+        else if (eq(k, "color"))
+            n->color = as(atom(), STRING);
+        else if (eq(k, "font-variant-numeric")) {
+            need("\"tabular-nums\"");
+            n->tabular = true;
+        } else if (eq(k, "text-align"))
+            need("\"start\"");
+        else if (eq(k, "id"))
+            n->dom_id = as(atom(), STRING);
+        else if (eq(k, "aria-controls"))
+            n->controls = as(atom(), STRING);
+        else if (eq(k, "aria-selected"))
+            n->selected = as(atom(), BOOL);
+        else if (eq(k, "navigationKey"))
+            n->nav_key = as(atom(), STRING);
+        else if (eq(k, "navigationBack")) {
+            need("\"");
+            char *id = name();
+            need("\"");
+            n->nav_back = format("\"%s\"", id);
+            Action *a = find_action(id);
+            if (a && !a->count) back_call = format("act%td();", a - actions);
+        } else if (eq(k, "navigate")) {
+            if (!router || navigate_call) fail("expected a single root navigation action");
+            navigate_call = handler(INPUT);
+        } else if (eq(k, "position")) {
+            if (take("\"relative\"")) n->relative = true;
+            else { need("\"absolute\""); n->absolute = true; }
+        } else if (eq(k, "inset")) {
+            if (length()) fail("only inset=0 is supported");
+            n->inset = true;
+        } else if (eq(k, "display"))
+            need("\"flex\"");
+        else if (eq(k, "flex-direction"))
+            need(n->kind == EX_ROW ? "\"row\"" : "\"column\"");
+        else if (eq(k, "font-size"))
+            n->font_size = length();
+        else if (eq(k, "margin-top"))
+            n->margin_top = length();
+        else if (eq(k, "min-width") || eq(k, "min-height")) {
+            if (length()) fail("only zero minimums supported");
+            n->min_zero |= eq(k, "min-width") ? 1 : 2;
+        } else if (eq(k, "height")) {
+            if (take("\"100%\""))
+                n->full_height = 1;
+            else
+                n->height = length();
+        } else if (eq(k, "appearance")) {
+            if (!n->tag || !eq(n->tag, "list")) fail("appearance only supported on lists");
+            n->list_rows = false;
+            need("\"none\"");
+        } else if (eq(k, "align-items")) {
+            need("\"flex-start\"");
+            n->start = 1;
+        } else if (eq(k, "width")) {
+            if (take("\"100%\""))
+                n->full_width = 1;
+            else
+                n->width = length();
+        } else if (eq(k, "padding-top"))
+            n->top = length() + 1;
+        else if (eq(k, "box-sizing"))
+            need("\"border-box\"");
+        else if (eq(k, "buttonStyle")) {
+            if (take("\"filled\""))
+                n->button_style = "\"filled\"";
+            else if (take("\"tinted\""))
+                n->button_style = "\"tinted\"";
+            else if (take("\"plain\""))
+                n->button_style = "\"plain\"";
+            else {
+                need("\"bordered\"");
+                n->button_style = "\"bordered\"";
+            }
+        } else if (eq(k, "gap"))
+            n->gap = length();
+        else if (eq(k, "padding"))
+            insets(n);
+        else if (eq(k, "flex"))
+            n->flex = length();
+        else if (eq(k, "aria-label"))
+            n->label = as(atom(), STRING);
+        else if (eq(k, "placeholder"))
+            n->placeholder = as(atom(), STRING);
+        else if (eq(k, "disabled"))
+            n->disabled = as(atom(), BOOL);
+        else if (eq(k, "checked"))
+            n->checked = as(atom(), BOOL);
+        else if (eq(k, "aria-checked"))
+            n->aria_checked = as(atom(), BOOL);
+        else if (eq(k, "aria-pressed"))
+            n->pressed = as(atom(), BOOL);
+        else if (eq(k, "name"))
+            n->name = string();
+        else if (eq(k, "value")) {
+            if (n->tag && eq(n->tag, "option")) {
+                n->option = as(atom(), STRING);
+                continue;
+            }
+            if (n->kind != EX_INPUT) fail("value requires a text input");
+            n->text = as(atom(), STRING);
+        } else if (eq(k, "type")) {
+            if (n->kind != EX_INPUT) fail("type requires input");
+            if (take("\"search\""))
+                n->tag = "search";
+            else if (take("\"checkbox\""))
+                n->kind = EX_TOGGLE;
+            else if (take("\"radio\"")) {
+                n->kind = EX_TOGGLE;
+                n->radio = true;
+            } else
+                need("\"text\"");
+        } else if (eq(k, "role")) {
+            if (n->kind == EX_ROW && take("\"tablist\""))
+                n->role = "\"tablist\"";
+            else if (n->kind == EX_COLUMN && take("\"tabpanel\"")) {
+                n->role = "\"tabpanel\"";
+                if (tab_context >= 0)
+                    n->visible = format("(%s&&model.nav.selected==%d)", n->visible, tab_context);
+            } else if (n->kind == EX_BUTTON && take("\"tab\""))
+                n->role = "\"tab\"";
+            else if (n->kind == EX_ROW && take("\"radiogroup\""))
+                n->role = "\"radiogroup\"";
+            else if (n->kind == EX_BUTTON && take("\"radio\""))
+                n->role = "\"radio\"";
+            else {
+                need("\"heading\"");
+                heading = true;
+            }
+        } else if (eq(k, "aria-level")) {
+            n->heading = integer();
+            if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");
+        } else {
+            if (n->call) fail("only one event per node");
+            n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
+            if (n->event == CHANGE && n->kind == EX_INPUT) {
+                // A text change supplies a string. A checkbox supplies a bool.
+                char *save = p;
+                Action *a = find_action(name());
+                p = save;
+                if (a && a->count && a->types[a->count - 1] == STRING) {
+                    n->commit = 1;
+                    n->event = INPUT;
+                }
+            }
+            n->call = handler(n->event);
+        }
+    }
+    if (n->absolute != n->inset) fail("absolute position requires inset=0");
+    if (n->heading && !heading) fail("aria-level requires a heading");
+    if (heading && n->kind != EX_TEXT) fail("expected text heading");
+    if (heading && !n->heading) n->heading = 1;
+    if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");
+    if (toggle && n->radio) fail("radio cannot be a switch");
+    if (n->name && !n->radio) fail("name requires a radio input");
+    if (n->pressed && n->kind != EX_BUTTON) fail("aria-pressed requires a button");
+    if (n->aria_checked) {
+        if (n->kind != EX_BUTTON || !n->role) fail("aria-checked requires a radio button");
+        n->checked = n->aria_checked;
+    }
+    if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
+        fail("expected text input");
+    if (n->call && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+        fail("event does not match control");
+    n->toggle = toggle;
+    if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
+    if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN) fail("align-items requires a stack");
+    if (n->kind == EX_TOGGLE && !n->checked && !n->radio) fail("expected checked");
+    if ((n->padding || n->gap) && n->kind != EX_ROW && n->kind != EX_COLUMN)
+        fail("padding and gap require a container");
+}
+typedef struct {
+    char *p, *cursor;
+    int line, indent;
+} Position;
+static Position position(void) { return (Position){p, cursor, line, indent}; }
+static void restore(Position at) {
+    p = at.p;
+    cursor = at.cursor;
+    line = at.line;
+    indent = at.indent;
+}
+typedef struct {
+    char *id;
+    Position at;
+} Component;
+static Component components[256];
+static int component_count;
+static void skip_line(void) {
+    p += strlen(p);
+    next();
+}
+static void index_components(void) {
+    Position start = position();
+    while (indent >= 0) {
+        if (!indent && take("component")) {
+            if (component_count == 256) fail("too many components");
+            char *id = name();
+            for (int i = 0; i < component_count; ++i)
+                if (eq(id, components[i].id)) fail("duplicate component '%s'", id);
+            components[component_count++] = (Component){id, position()};
+        }
+        skip_line();
+    }
+    restore(start);
+}
+
+typedef struct Slot {
+    struct Slot *outer;
+    Position fill;
+    int bound, scope;
+} Slot;
+static Slot *slot;
+static void view(int parent, int level, char *visible);
+static void children(int parent, int level, char *visible) {
+    if (!slot) fail("children outside a slot component");
+    Slot *owner = slot;
+    next();
+    if (owner->fill.indent < 0) return;
+    Position after = position();
+    int saved_scope = scope;
+    // A forwarded fill sees only the caller's bindings. Preserve the
+    // callee's local names while compiling a slot inside another slot.
+    int outer = bound;
+    int first = owner->scope < 0 ? 0 : owner->scope;
+    scope = bound;
+    for (int i = first; i < owner->bound; ++i)
+        bind(bindings[i].name, bindings[i].value, false);
+    slot = owner->outer;
+    restore(owner->fill);
+    view(parent, indent, visible);
+    bound = outer;
+    scope = saved_scope;
+    restore(after);
+    slot = owner;
+    if (indent > level) fail("children cannot have a body");
+}
+
+static void component(int parent, int level, char *visible, char *id) {
+    Component *def = NULL;
+    for (int i = 0; i < component_count; ++i)
+        if (eq(id, components[i].id)) def = &components[i];
+    if (!def) fail("unknown component '%s'", id);
+    char *keys[MAX_ARGS];
+    Expr args[MAX_ARGS];
+    int argc = 0;
+    if (!take(")")) {
+        do {
+            if (argc == MAX_ARGS) fail("too many component arguments");
+            keys[argc] = name();
+            need("=");
+            args[argc++] = expression(0);
+        } while (take(","));
+        need(")");
+    }
+    next();
+    Slot call = {slot, position(), bound, scope};
+    if (indent <= level) call.fill.indent = -1;
+    while (indent > level)
+        skip_line();
+    Position after = position();
+    restore(def->at);
+    int member = block(0);
+    scope = bound;
+    if (take("props")) {
+        int prop = block(member);
+        while (indent == prop) {
+            char *key = name();
+            need(":");
+            Type t = type();
+            int i = 0;
+            while (i < argc && !eq(keys[i], key))
+                ++i;
+            if (i == argc) fail("missing prop '%s'", key);
+            as(args[i], t);
+            bind(key, args[i], false);
+            --argc;
+            keys[i] = keys[argc];
+            args[i] = args[argc];
+            next();
+        }
+    }
+    if (argc) fail("unknown prop '%s'", keys[0]);
+    if (take("slot")) {
+        slot = &call;
+        next();
+    } else {
+        slot = NULL;
+        if (call.fill.indent >= 0) fail("component '%s' has no slot", id);
+    }
+    while (indent == member && take("derive")) {
+        char *key = name();
+        need("=");
+        Expr value = expression(0);
+        bind(key, value, false);
+        next();
+    }
+    if (indent != member) fail("expected view in '%s'", id);
+    need("view");
+    view(parent, block(member), visible);
+    if (indent > 0) fail("unexpected content after component view");
+    slot = call.outer;
+    bound = call.bound;
+    scope = call.scope;
+    restore(after);
+}
+static void view(int parent, int level, char *visible) {
+    enter();
+    while (indent == level) {
+        if (take("for")) {
+            char *item = name();
+            char *index = take(",") ? name() : NULL;
+            need("in");
+            Expr sequence = atom();
+            char *list = sequence.code;
+            need("key");
+            need("=");
+            if (sequence.type & ARRAY) {
+                need(item);
+                need(".");
+                char *key = name();
+                Type element = (Type)(sequence.type & ~ARRAY);
+                if (element < RECORD || (element & OPTIONAL)) fail("expected a list of records");
+                Shape *s = &shapes[element-RECORD];
+                int k = 0;
+                while (k < s->count && !eq(key, s->fields[k])) ++k;
+                if (k == s->count || (s->types[k] != STRING && s->types[k] != NUMBER))
+                    fail("key must name a scalar field");
+                int child = block(level);
+                Position first = position();
+                int before = bound;
+                for (int j = 0; j < EX_ROWS; ++j) {
+                    restore(first);
+                    bind(item, (Expr){element, format("json_item(%s,%d)", list, j)}, false);
+                    if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
+                    view(parent, child, format("(%s&&%d<json_count(%s))", visible, j, list));
+                    bound = before;
+                }
+                continue;
+            }
+            if (sequence.type == TABS || sequence.type == STACK) {
+                bool tabs = sequence.type == TABS;
+                need(item);
+                need(".");
+                need(tabs ? "name" : "id");
+                next();
+                if (indent <= level) fail("expected a view after for");
+                Position first = position();
+                int saved = bound, previous_tab = tab_context;
+                // A keyed navigation page projects only the current visit. A
+                // history list without a navigation key displays all visits.
+                bool page = !tabs && strstr(p, "navigationKey=") != NULL;
+                int limit = tabs ? tab_count : page ? 1 : EX_ROWS;
+                for (int j = 0; j < limit; ++j) {
+                    restore(first);
+                    char *show = visible;
+                    char *at = format("%d", j);
+                    if (tabs) {
+                        tab_context = j;
+                        bind(item, (Expr){TAB, format("(&model.tabs[%d])", j)}, false);
+                    } else {
+                        if (page) {
+                            at = format("((%s)->count-1)", list);
+                            show = format("(%s&&%s==%s)", visible, list, active_stack);
+                        } else show = format("(%s&&%d<(%s)->count)", visible, j, list);
+                        bind(item, (Expr){ENTRY, format("(&(%s)->entries[%s])", list, at)}, false);
+                    }
+                    if (index) bind(index, (Expr){NUMBER, at}, false);
+                    view(parent, first.indent, show);
+                    bound = saved;
+                    tab_context = previous_tab;
+                }
+                continue;
+            }
+            as(sequence, LIST);
+            if (!index) fail("expected list index");
+            need(index);
+            int first = block(level);
+            char *start = p, *after = cursor;
+            int saved_line = line, saved = bound;
+            // The index is the key. Each host can retain controls and focus
+            // across appends without a platform-specific reconciliation loop.
+            for (int i = 0; i < EX_ROWS; ++i) {
+                p = start;
+                cursor = after;
+                indent = first;
+                line = saved_line;
+                bind(item, (Expr){STRING, format("(%s)->item[%d]", list, i)}, false);
+                bind(index, (Expr){NUMBER, format("%d", i)}, false);
+                view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
+                bound = saved;
+            }
+            continue;
+        }
+        if (take("if")) {
+            char *remaining = visible;
+            for (;;) {
+                char *cond = as(expression(0), BOOL);
+                view(parent, block(level), format("(%s&&%s)", remaining, cond));
+                if (indent != level || !take("else")) break;
+                remaining = format("(%s&&!%s)", remaining, cond);
+                if (!take("if")) {
+                    view(parent, block(level), remaining);
+                    break;
+                }
+            }
+            continue;
+        }
+        char *tag = name();
+        if (eq(tag, "children")) {
+            children(parent, level, visible);
+            continue;
+        }
+        if (isupper((unsigned char)*tag) && take("(")) {
+            component(parent, level, visible, tag);
+            continue;
+        }
+        if (count == MAX_NODES) fail("too many nodes");
+        if (parent == -1 && count) fail("expected a single view root");
+        int index = count++;
+        Node *n = &nodes[index];
+        n->parent = parent;
+        n->visible = visible;
+        if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
+            fail("expected an option");
+        if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
+            (router && eq(tag, "main"))) {
+            n->kind = EX_COLUMN;
+            n->tag = tag;
+            n->list_rows = eq(tag,"list");
+        } else if (eq(tag, "option")) {
+            if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag, "select"))
+                fail("option outside select");
+            n->kind = EX_TEXT;
+            n->tag = tag;
+            n->text = as(atom(), STRING);
+        } else if (eq(tag, "textarea")) {
+            n->kind = EX_INPUT;
+            n->tag = tag;
+        } else if (eq(tag, "column") || eq(tag, "main") || eq(tag, "view"))
+            n->kind = EX_COLUMN;
+        else if (eq(tag, "row"))
+            n->kind = EX_ROW;
+        else if (eq(tag, "input"))
+            n->kind = EX_INPUT;
+        else if (eq(tag, "text")) {
+            n->kind = EX_TEXT;
+            n->text = as(atom(), STRING);
+        } else if (eq(tag, "button")) {
+            n->kind = EX_BUTTON;
+            space();
+            if (*p == '"' || *p == '`' || *p == '(' ||
+                (alpha(*p) && p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] == '.'))
+                n->text = as(atom(), STRING);
+        } else
+            fail("unsupported tag '%s'", tag);
+        attrs(n);
+        if (n->tag && eq(n->tag, "option") && !n->option) n->option = n->text;
+        next();
+        // An indented attribute line continues the opening tag. Leave actual
+        // child lines for recursive view parsing.
+        while (indent > level && alpha(*p)) {
+            char *save = p;
+            name();
+            bool continuation = take("=");
+            p = save;
+            if (!continuation) break;
+            attrs(n);
+            next();
+        }
+        if (n->kind == EX_BUTTON && !n->text) {
+            if (indent <= level) fail("missing button title");
+            int child = indent;
+            if (!strncmp(p, "column", 6) || !strncmp(p, "row", 3)) {
+                n->rich = true;
+                view(index, child, "1");
+                continue;
+            }
+            if (take("image")) {
+                need("\"symbol:");
+                char *symbol = name();
+                need("\"");
+                n->icon = format("\"symbol:%s\"", symbol);
+                next();
+                if (indent <= level) continue;
+                if (indent != child) fail("expected a title beside the image");
+            }
+            need("text");
+            n->text = as(atom(), STRING);
+            if (take("testId")) {
+                need("=");
+                n->label_id = string();
+            }
+            next();
+        }
+        if (indent > level) {
+            if (n->kind != EX_ROW && n->kind != EX_COLUMN) fail("unexpected children under '%s'", tag);
+            view(index, indent, "1");
+        }
+    }
+    --depth;
+}

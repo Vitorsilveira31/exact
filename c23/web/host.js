@@ -38,26 +38,44 @@ function mount(ex) {
 
   const wide = EXACT_TABS && matchMedia('(min-width: 840px)');
   const router = EXACT_ROUTED && navigation(ex, read, write, refresh);
+  const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
   for (let i = 0; i < ex.ex_count(); ++i) {
     const kind = ex.ex_kind(i);
+    const parent = ex.ex_parent(i);
+    const owner = parent < 0 ? app : items[parent].el;
+    const inline = EXACT_RICH && items[parent]?.inline;
+    const rich = EXACT_RICH && kind === button && ex.ex_rich_button(i);
     const tag = read(ex.ex_tag(i));
-    const base = ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
+    const base = inline ? 'span' : ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
-    const el = document.createElement(tag && tag !== 'list' ? tag : base);
+    const el = document.createElement(!tag || ['list', 'search', 'progress'].includes(tag) ? base : tag);
     const role = read(ex.ex_role(i));
     if (role) el.setAttribute('role', role);
     let content = el;
     if (tag === 'header') {
       el.dataset.exactBar = '';
+    } else if (EXACT_PROGRESS && tag === 'progress') {
+      el.dataset.exactProgress = '';
+      el.setAttribute('role', 'progressbar');
+      el.setAttribute('aria-busy', 'true');
+      el.style.containerType = 'size';
+      el.style.containIntrinsicSize = '20px 20px';
+      el.style.display = 'grid';
+      el.style.justifySelf = 'var(--exact-progress-aligned,var(--exact-progress-justify,start))';
+      owner.style.setProperty('--exact-progress-justify', 'auto');
+      owner.style.setProperty('--exact-progress-aligned', 'initial');
     } else if (tag === 'list') {
       el.dataset.exactList = '';
-      el.dataset.exactSaid = 'appearance';
+      if (ex.ex_list_rows(i)) el.dataset.listrows = 'true';
+      else {
+        el.dataset.exactSaid = 'appearance';
+        el.style.appearance = 'none';
+      }
       el.dataset.scroll = 'true';
       el.setAttribute('role', 'list');
-      el.style.appearance = 'none';
       el.style.position = 'relative';
     } else if (tag === 'select') {
       el.style.maxWidth = '100%';
@@ -68,9 +86,17 @@ function mount(ex) {
       if (kind === column) el.style.flexDirection = 'column';
       if (ex.ex_start(i)) el.style.alignItems = 'flex-start';
       if (ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
-      if (ex.ex_padding(i)) el.style.padding = ex.ex_padding(i) + 'px';
+      if (ex.ex_padding(i) || ex.ex_padding_x(i))
+        el.style.padding = ex.ex_padding(i) + 'px ' + ex.ex_padding_x(i) + 'px';
     } else if (kind === text) {
       el.dataset.exactText = '';
+      if (inline) el.style.display = 'block';
+      if (EXACT_FONTS && read(ex.ex_font(i))) {
+        el.dataset.fontshorthand = 'true';
+        el.dataset.exactFont = read(ex.ex_font(i));
+      }
+      if (EXACT_COLORS && read(ex.ex_color(i))) el.dataset.exactColor = read(ex.ex_color(i));
+      if (EXACT_TABULAR && ex.ex_tabular(i)) el.style.fontVariantNumeric = 'tabular-nums';
       if (ex.ex_heading(i)) {
         el.dataset.fontshorthand = 'true';
         el.setAttribute('role', 'heading');
@@ -78,8 +104,15 @@ function mount(ex) {
       }
     } else {
       if (kind === toggle) el.dataset.exactControl = '';
-      else el.dataset.native = '';
-      if (kind === button) {
+      else if (!rich) el.dataset.native = '';
+      if (rich) {
+        el.type = 'button';
+        el.style.display = 'flex';
+        el.style.textAlign = 'start';
+        el.style.appearance = 'none';
+        el.dataset.exactOn = 'press';
+        content = null;
+      } else if (kind === button) {
         el.type = 'button';
         el.dataset.buttonStyle = ex.ex_explicit_style(i) ? read(ex.ex_button_style(i)) : 'bordered';
         el.style.display = 'grid';
@@ -99,15 +132,13 @@ function mount(ex) {
         const labelId = read(ex.ex_label_id(i));
         if (labelId) content.dataset.testid = labelId;
         if (!icon || read(ex.ex_text(i))) el.append(content);
-        el.addEventListener('pointerdown', () => el.dataset.pressed = '');
-        for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur'])
-          el.addEventListener(event, () => delete el.dataset.pressed);
       } else if (kind === toggle) {
         el.type = ex.ex_radio(i) ? 'radio' : 'checkbox';
         const name = read(ex.ex_name(i));
         if (name) el.name = name;
         if (ex.ex_switch(i)) el.setAttribute('switch', '');
       } else {
+        if (tag === 'search') el.type = 'search';
         if (tag === 'textarea') {
           el.style.whiteSpace = 'pre-wrap';
           el.style.overflowWrap = 'break-word';
@@ -119,6 +150,11 @@ function mount(ex) {
           el.addEventListener('input', e => { if (!e.isComposing) edit(i, el.value); });
           el.addEventListener('compositionend', () => edit(i, el.value));
         }
+      }
+      if (kind === button) {
+        el.addEventListener('pointerdown', () => el.dataset.pressed = '');
+        for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur'])
+          el.addEventListener(event, () => delete el.dataset.pressed);
       }
       if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', () => {
         ex.ex_press(i);
@@ -147,7 +183,6 @@ function mount(ex) {
     if (ex.ex_padding_top(i) !== ex.ex_padding(i)) el.style.paddingTop = ex.ex_padding_top(i) + 'px';
     const weight = ex.ex_flex(i);
     if (weight) el.style.flex = String(weight);
-    const parent = ex.ex_parent(i);
     if (parent < 0) {
       if (!el.style.position) el.style.position = 'relative';
       if (kind === text) el.style.display = 'flow-root';
@@ -156,14 +191,14 @@ function mount(ex) {
         el.setAttribute('navigationBack', read(ex.ex_nav_back(i)));
       }
     }
-    const owner = parent < 0 ? app : items[parent].el;
-    owner.append(EXACT_LIST && owner.hasAttribute('data-exact-list') ? listItem(el, owner) : el);
-    items.push({ el, content, kind, role, display: el.style.display });
+    const branch = EXACT_LIST && owner.hasAttribute('data-exact-list') ? listItem(el, owner) : el;
+    owner.append(branch);
+    items.push({ el, branch, content, kind, role, inline: rich || inline, display: el.style.display });
   }
 
   function refresh(returning = false) {
     let header;
-    items.forEach(({ el, content, kind, role, display }, i) => {
+    items.forEach(({ el, branch, content, kind, role, display }, i) => {
       const visible = !!ex.ex_visible(i);
       if (EXACT_TABS && role === 'tabpanel') {
         el.inert = !visible;
@@ -175,19 +210,19 @@ function mount(ex) {
         el.setAttribute('aria-controls', read(ex.ex_controls(i)));
         el.setAttribute('aria-selected', String(!!ex.ex_selected(i)));
       }
-      if (EXACT_ROUTED) {
-        // Inactive conditional branches do not count for :first-child.
-        // Keep the mounted control and its events when the branch returns.
-        if (role !== 'tabpanel') {
-          const item = items[i];
-          if (!visible && !item.anchor) {
-            item.anchor = document.createComment('');
-            el.replaceWith(item.anchor);
-          } else if (visible && item.anchor) {
-            item.anchor.replaceWith(el);
-            item.anchor = null;
-          }
+      // Inactive branches and list wrappers do not count for :first-child
+      // or :last-child. Preserve the controls and listeners across updates.
+      if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel') || (EXACT_LIST && branch !== el)) {
+        const item = items[i];
+        if (!visible && !item.anchor) {
+          item.anchor = document.createComment('');
+          branch.replaceWith(item.anchor);
+        } else if (visible && item.anchor) {
+          item.anchor.replaceWith(branch);
+          item.anchor = null;
         }
+      }
+      if (EXACT_ROUTED) {
         if (visible && el.localName === 'header' && el.parentElement?.hasAttribute('navigationkey')) header = el;
         const key = read(ex.ex_nav_key(i));
         if (key) {
@@ -212,7 +247,7 @@ function mount(ex) {
       if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
       const value = read(ex.ex_text(i));
       if (kind === text || kind === button) {
-        if (content.textContent !== value) content.textContent = value;
+        if (content && content.textContent !== value) content.textContent = value;
       } else if (kind === input) {
         if (el.value !== value) el.value = value;
         el.placeholder = read(ex.ex_placeholder(i));
@@ -223,6 +258,7 @@ function mount(ex) {
     });
     if (EXACT_ROUTED) router(header, returning);
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
+    if (EXACT_SOURCES) updateRequests();
   }
   refresh();
   if (EXACT_ICONS) icons();
@@ -230,6 +266,62 @@ function mount(ex) {
     refresh();
     if (EXACT_ICONS) icons();
   });
+}
+
+// The C program expands the declared URLs and owns the resource state and
+// JSON decoding. Only copy a complete, current reply into the shared buffer.
+function sources(ex, read, refresh) {
+  const pending = new Map();
+  async function run(i, request) {
+    const { token, controller } = request;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const bytes = new Uint8Array(65535);
+    let length = 0;
+    try {
+      const url = new URL(read(ex.ex_request_url(i)));
+      if (url.protocol !== 'https:' || url.username || url.password) throw Error('Invalid source URL');
+      const response = await fetch(url, {
+        signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
+        referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' },
+      });
+      if (!response.ok || !response.body) throw Error('Source unavailable');
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength > bytes.length - length) throw Error('Source reply too large');
+        bytes.set(value, length);
+        length += value.byteLength;
+      }
+    } catch {
+      length = 0;
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+    }
+    if (pending.get(i) !== request) return;
+    pending.delete(i);
+    const ptr = length ? ex.ex_response_buffer() : 0;
+    if (length) {
+      const buffer = new Uint8Array(ex.memory.buffer, ptr, length + 1);
+      buffer.set(bytes.subarray(0, length));
+      buffer[length] = 0;
+    }
+    if (ex.ex_respond(i, token, ptr, length)) refresh();
+  }
+  return () => {
+    for (let i = 0; i < ex.ex_request_count(); ++i) {
+      const token = ex.ex_request_token(i);
+      const previous = pending.get(i);
+      if (previous?.token === token) continue;
+      previous?.controller.abort();
+      pending.delete(i);
+      if (token <= 0) continue;
+      const request = { token, controller: new AbortController() };
+      pending.set(i, request);
+      run(i, request);
+    }
+  };
 }
 
 function icons() {

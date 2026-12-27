@@ -11,7 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-build/contract: contract.c exact.h compile-routes.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -24,7 +25,7 @@ build/app.h: generate
 	@test -f $@
 
 headless: build/exact
-build/exact: exact.c exact.h navigation.h headless.c build/app.h
+build/exact: $(RUNTIME) headless.c build/app.h
 	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@
 
 web: build/web/index.html build/web/host.js
@@ -42,16 +43,18 @@ build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/she
                       ../host/web-js/page-style.mjs ../scripts/scheme-colours.mjs
 	$(BUN) web/shell.mjs > build/web/index.new
 	mv build/web/index.new build/web/index.html
-build/web/app.wasm: exact.c exact.h navigation.h build/app.h
+build/web/app.wasm: $(RUNTIME) build/app.h
 	mkdir -p build/web
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c exact.c exact.h navigation.h build/app.h
-	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0)
+build/exact-linux: desktop/linux.c $(RUNTIME) build/app.h
+	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
+		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http
 
 windows: build/exact-windows.exe
-build/exact-windows.exe: desktop/windows.c exact.c exact.h navigation.h build/app.h
+build/exact-windows.exe: desktop/windows.c $(RUNTIME) build/app.h
 	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32
 
 macos ios ios-device: generate
@@ -74,7 +77,11 @@ test: build/contract
 		build/contract "$$f.contract" > build/tests/app.h && \
 		$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/tests exact.c headless.c -o build/tests/test && \
 		build/tests/test || errors=1; \
-	done; exit $$errors
+	done; \
+	build/contract ../apps/weather-now/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/weather.c -o build/tests/weather && \
+	build/tests/weather || errors=1; \
+	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a
 # feature is missing. Exit with a failure if any source cannot run.

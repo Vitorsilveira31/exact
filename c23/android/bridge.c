@@ -14,6 +14,21 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_count(JNIEnv *, jclass) {
     return ex_count();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_requestCount(JNIEnv *, jclass) {
+    return ex_request_count();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respond(JNIEnv *env, jclass, jint slot, jint token,
+                                                       jbyteArray bytes) {
+    jsize n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (!n || n > dev_exact_c23_Native_MAX_RESPONSE) return ex_respond(slot, token, NULL, 0);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int accepted = ex_respond(slot, token, (const char *)data, n);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return accepted;
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_canBack(JNIEnv *, jclass) {
     return ex_can_back();
 }
@@ -54,6 +69,11 @@ INT_METHOD(press)
 INT_AS(isSwitch, switch)
 INT_AS(commitOnly, commit_only)
 INT_AS(paddingTop, padding_top)
+INT_AS(paddingX, padding_x)
+INT_AS(richButton, rich_button)
+INT_METHOD(tabular)
+INT_AS(listRows, list_rows)
+INT_AS(requestToken, request_token)
 
 static jbyteArray utf8(JNIEnv *env, const char *s) {
     jsize size = (jsize)strlen(s);
@@ -74,6 +94,12 @@ STRING_METHOD(id)
 STRING_METHOD(role)
 STRING_METHOD(icon)
 STRING_METHOD(tag)
+STRING_METHOD(font)
+STRING_METHOD(color)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestUrl(JNIEnv *env, jclass, jint slot) {
+    return utf8(env, ex_request_url(slot));
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_domId(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_dom_id(i));

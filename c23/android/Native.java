@@ -9,9 +9,14 @@ final class Native {
     }
 
     static final int COLUMN = 0, ROW = 1, TEXT = 2, BUTTON = 3, INPUT = 4, TOGGLE = 5;
+    static final int MAX_RESPONSE = 65535;
 
     private static native void init();
     static native int count();
+    static native int requestCount();
+    static native int requestToken(int slot);
+    static native byte[] requestUrl(int slot);
+    static native int respond(int slot, int token, byte[] json);
     static native int canBack();
     static native int back();
     static native int kind(int node);
@@ -28,6 +33,7 @@ final class Native {
     static native int commitOnly(int node);
     static native int gap(int node);
     static native int padding(int node);
+    static native int paddingX(int node);
     static native int paddingTop(int node);
     static native int flex(int node);
     static native int heading(int node);
@@ -36,11 +42,16 @@ final class Native {
     static native int checked(int node);
     static native int selected(int node);
     static native int absolute(int node);
+    static native int richButton(int node);
+    static native int tabular(int node);
+    static native int listRows(int node);
     static native int radio(int node);
     static native int pressed(int node);
     static native byte[] role(int node);
     static native byte[] icon(int node);
     static native byte[] tag(int node);
+    static native byte[] font(int node);
+    static native byte[] color(int node);
     static native byte[] domId(int node);
     static native byte[] text(int node);
     static native byte[] label(int node);

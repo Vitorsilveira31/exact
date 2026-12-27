@@ -15,6 +15,7 @@ import android.graphics.drawable.shapes.PathShape;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
@@ -22,6 +23,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
@@ -331,6 +333,57 @@ final class Material {
 
         @Override public CharSequence getAccessibilityClassName() {
             return "android.app.ActionBar$Tab";
+        }
+    }
+
+    ProgressBar progress() {
+        ProgressBar spinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(primary));
+        spinner.setMinimumHeight(dp(20));
+        spinner.setMaxHeight(dp(20));
+        spinner.setMaxWidth(dp(20));
+        return spinner;
+    }
+
+    // Material textStyles in kernel/tables/schema.json. Keep the line box
+    // even for single-line labels, which Android's line spacing can skip.
+    void style(TextView text, String font, String color) {
+        if ("-exact-secondary-label".equals(color)) text.setTextColor(variant);
+        if ("-exact-large-title".equals(font) || "-exact-footnote".equals(font)) {
+            boolean large = font.equals("-exact-large-title");
+            int height = sp(large ? 44 : 16);
+            text.setTextSize(large ? 36 : 12);
+            text.setTypeface(Typeface.DEFAULT);
+            text.setIncludeFontPadding(false);
+            text.setLineHeight(height);
+            text.setMinHeight(height);
+            text.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        }
+    }
+
+    void listRow(View view) {
+        view.setMinimumHeight(dp(56));
+        view.setPaddingRelative(dp(16), 0, dp(16), 0);
+        if (view instanceof TextView) ((TextView) view).setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    }
+
+    // A row's children supply its visible and accessible title. Keep them
+    // inside a single clickable target and retain each authored text style.
+    final class RichButton extends LinearLayout {
+        RichButton() {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            setFocusable(true);
+            setScreenReaderFocusable(true);
+            setMinimumHeight(dp(48));
+            setBackground(new RippleDrawable(ColorStateList.valueOf(fade(ink, .1f)), null,
+                    new android.graphics.drawable.ColorDrawable(ink)));
+        }
+
+        @Override public CharSequence getAccessibilityClassName() {
+            return Button.class.getName();
         }
     }
 

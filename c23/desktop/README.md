@@ -25,6 +25,21 @@ Tab, type Lovelace and press Tab again. The labels should read
 Enter or loss of focus. A field with `input=` sends each edit. For nested
 components and slots use `APP=../apps/select-walk-fixture/app.contract`.
 
+Weather Now also needs libcurl development files (`libcurl4-openssl-dev`
+on Debian). Make links libcurl only for apps with declared sources.
+
+```sh
+make -C c23 linux APP=../apps/weather-now/app.contract
+c23/build/exact-linux
+```
+
+Launching Weather Now sends the Berlin forecast request to Open-Meteo.
+Entering at least two characters sends a city search. Click a result
+to load its forecast. The GTK host runs HTTPS GET requests in workers,
+rejects redirects and non-2xx responses, and limits each transfer to
+10 seconds and 65,535 bytes. Editing a search cancels its previous
+request. The Contract controls loading, errors and retry.
+
 For tab navigation, build with
 `APP=../apps/material-specimens/specimens/navigation-bar.contract`.
 Click a destination or move focus with Left and Right and press Space.
@@ -95,6 +110,26 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
     G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name" || errors=1
   done
   exit "$errors"
+)
+```
+
+The Weather Now test replaces the network transfer with local replies.
+It covers the original failure and retry scenario in
+[`app.test.contract`](../../apps/weather-now/app.test.contract), the
+response size limit, search, replacing an unfinished query and choosing
+a city. It uses the same GTK event loop and worker threads as the app.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/weather-now/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_HTTP_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -o build/gtk/weather-now
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/weather-now weather-now
 )
 ```
 

@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **4 of 60 application entry
+C for the selected screen and its actions. **5 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,10 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Weather Now](../apps/weather-now/app.contract) searches cities and loads
+  forecasts from the two HTTPS sources declared in the app. The Web, GTK
+  and Android hosts send the requests. The automated tests supply local
+  responses, including errors, retries and out-of-order completions.
 * [Windows Desk](../apps/windows-desk/app.contract) edits the title and body
   and switches between samples. **Save As only clears the dirty indicator.
   It writes no file.** File dialogs, changing the editor font and pinning
@@ -56,8 +60,8 @@ uses the appearance markers in [element.rs](../host/web/src/element.rs).
 
 | Target | Requirements and limitations |
 | --- | --- |
-| [Linux](desktop/README.md#linux) | GTK 3 and pkg-config. GTK draws the widgets using a subset of Exact's neutral metrics. |
-| [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. |
+| [Linux](desktop/README.md#linux) | GTK 3, pkg-config and libcurl for HTTPS sources. GTK draws the widgets using a subset of Exact's neutral metrics. |
+| [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. HTTPS sources enable the Internet permission. |
 | [Web](web/host.js) | The DOM and the original stylesheet. This path has its own event adapter. |
 | [iOS and macOS](apple/README.md) | Xcode, UIKit and AppKit. Pending testing with Apple SDKs. |
 | [Windows](desktop/README.md#windows-x64) | MinGW-w64 and Win32. Pending testing on Windows. |
@@ -73,9 +77,13 @@ a fallback.
 * A root component and stateless local components with props and slots,
   typed scalar state, small string lists, pure functions,
   derived values, actions with parameters, local bindings, conditionals,
-  templates and a subset of string operations. Numeric values are signed
-  32-bit integers. Arithmetic supports addition, subtraction, multiplication,
-  remainder, minimum and maximum.
+  templates and a subset of string operations. Numbers support fractions in the signed 32-bit
+  range and formatting up to nine decimal places. Arithmetic supports
+  addition, subtraction, multiplication, remainder, rounding, min and max.
+* HTTPS GET sources with fixed hosts, encoded parameters, record
+  projections, optional values, bounded lists and explicit refresh.
+  Responses are limited to 65,535 bytes per request. A result from a
+  superseded request cannot overwrite the active selection.
 * One root, rows, columns, text, headings, buttons with text or the add
   symbol, text inputs, checkboxes, radio controls, lists, selectors and
   multiline fields. These controls have been exercised on the web, Linux
@@ -90,8 +98,8 @@ a fallback.
   State precedes derives, then actions and the view.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
-  plans, `app.json`, external components, modules, resources, persistence,
-  networking, TypeScript logic, full CSS, SVG or motion. Larger
+  plans, `app.json`, external components, modules, persistence,
+  general networking, TypeScript logic, full CSS, SVG or motion. Larger
   examples including Calendar and Shelf cannot run yet. The Material
   launcher displays its original prompt. Build an individual specimen
   directly to exercise a control.
@@ -106,7 +114,8 @@ CHROMIUM_PATH=/path/to/chromium bun web/test.mjs
 ```
 
 The first command compiles the inline tests of selected
-[semantics fixtures](../semantics/corpus) and two boundary tests.
+[semantics fixtures](../semantics/corpus) and two boundary tests. It also runs
+the original Weather Now app against deterministic JSON responses.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

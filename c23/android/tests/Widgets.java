@@ -3,12 +3,14 @@ package dev.exact.c23;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -20,14 +22,28 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = 35)
 public final class Widgets {
-    @Test public void originalContract() {
-        var activity = Robolectric.buildActivity(Main.class).setup();
+    @Test public void originalContract() throws Exception {
+        var activity = Robolectric.buildActivity(Main.class);
+        BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
+        activity.get().connections = url -> new Reply(url, requests);
+        activity.setup();
         try {
             ViewGroup content = activity.get().findViewById(android.R.id.content);
             ScrollView scroll = (ScrollView) content.getChildAt(0);
@@ -54,6 +70,9 @@ public final class Widgets {
                     break;
                 case "windows-desk":
                     windowsDesk(root);
+                    break;
+                case "weather-now":
+                    weather(activity.get(), root, requests);
                     break;
                 case "material-specimens":
                     TextView intro = (TextView) ((ViewGroup) root).getChildAt(0);
@@ -110,6 +129,131 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    // Never open a socket. Observe the worker's connection options and let
+    // the test release each response after checking the current UI.
+    private static final class Reply extends HttpURLConnection {
+        final BlockingQueue<Reply> requests;
+        final CountDownLatch ready = new CountDownLatch(1);
+        byte[] bytes;
+
+        Reply(URL url, BlockingQueue<Reply> requests) {
+            super(url);
+            this.requests = requests;
+        }
+
+        @Override public void connect() {}
+        @Override public void disconnect() {}
+        @Override public boolean usingProxy() { return false; }
+        @Override public int getResponseCode() throws IOException {
+            requests.add(this);
+            try {
+                if (!ready.await(10, TimeUnit.SECONDS)) throw new IOException("No test response");
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            return responseCode;
+        }
+        @Override public long getContentLengthLong() { return -1; }
+        @Override public ByteArrayInputStream getInputStream() { return new ByteArrayInputStream(bytes); }
+
+        void reply(int code, String body) {
+            responseCode = code;
+            bytes = body.getBytes(StandardCharsets.UTF_8);
+            ready.countDown();
+        }
+
+        String parameter(String key) { return Uri.parse(url.toString()).getQueryParameter(key); }
+    }
+
+    private static Reply next(BlockingQueue<Reply> requests, String host) throws Exception {
+        Reply request = requests.poll(10, TimeUnit.SECONDS);
+        assertNotNull("Expected a request to " + host, request);
+        assertEquals("https", request.getURL().getProtocol());
+        assertEquals(host, request.getURL().getHost());
+        assertFalse(request.getInstanceFollowRedirects());
+        assertFalse(request.getUseCaches());
+        assertTrue(request.getConnectTimeout() > 0);
+        assertTrue(request.getReadTimeout() > 0);
+        assertEquals("application/json", request.getRequestProperty("Accept"));
+        return request;
+    }
+
+    private static View awaitTag(View root, String tag) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        do {
+            ShadowLooper.idleMainLooper();
+            View view = root.findViewWithTag(tag);
+            if (view != null) return view;
+            Thread.sleep(5);
+        } while (System.nanoTime() < end);
+        throw new AssertionError("Missing visible " + tag);
+    }
+
+    private static void weather(Main main, View root, BlockingQueue<Reply> requests) throws Exception {
+        String forecast = "api.open-meteo.com", places = "geocoding-api.open-meteo.com";
+        String current = "{\"current\":{\"temperature_2m\":18.6,\"apparent_temperature\":16.2,"
+                + "\"wind_speed_10m\":4.9,\"relative_humidity_2m\":62}}";
+        assertNull(main.download("http://example.invalid/"));
+        TextView city = root.findViewWithTag("city");
+        assertEquals("Berlin", city.getText());
+        ProgressBar loading = root.findViewWithTag("loading");
+        assertTrue(loading.isIndeterminate());
+        assertEquals("Loading", loading.getContentDescription());
+        Reply berlin = next(requests, forecast);
+        assertEquals("52.52", berlin.parameter("latitude"));
+        assertEquals("13.41", berlin.parameter("longitude"));
+        berlin.reply(503, "");
+        String error = "The weather couldn't be reached.";
+        assertEquals(error, ((TextView) awaitTag(root, "error")).getText());
+        for (int status : new int[]{302, 200}) {
+            root.findViewWithTag("retry").performClick();
+            assertNotNull(root.findViewWithTag("loading"));
+            next(requests, forecast).reply(status, status == 302 ? current : current + " ".repeat(65536));
+            assertEquals(error, ((TextView) awaitTag(root, "error")).getText());
+        }
+        root.findViewWithTag("retry").performClick();
+        next(requests, forecast).reply(200, current);
+        TextView temp = (TextView) awaitTag(root, "temp");
+        assertEquals("19°", temp.getText());
+        assertEquals("'tnum'", temp.getFontFeatureSettings());
+        assertEquals("Feels like 16°", ((TextView) root.findViewWithTag("feels")).getText());
+        assertEquals("Wind 5 km/h · Humidity 62%", ((TextView) root.findViewWithTag("wind")).getText());
+        EditText query = root.findViewWithTag("query");
+        assertEquals(EditorInfo.IME_ACTION_SEARCH, query.getImeOptions() & EditorInfo.IME_MASK_ACTION);
+        query.setText("S");
+        for (int i = 0; i < Native.requestCount(); i++) assertEquals(0, Native.requestToken(i));
+        query.setText("São");
+        assertEquals("São", next(requests, places).parameter("name"));
+        int slot = 0;
+        while (slot < Native.requestCount() && Native.requestToken(slot) == 0) slot++;
+        assertTrue(slot < Native.requestCount());
+        int old = Native.requestToken(slot);
+        query.setText(" São José ");
+        assertEquals(0, Native.respond(slot, old, null));
+        Reply empty = next(requests, places);
+        assertEquals("São José", empty.parameter("name"));
+        empty.reply(200, "{\"results\":[]}");
+        assertEquals("No places found.", ((TextView) awaitTag(root, "none")).getText());
+        query.setText("Paris");
+        next(requests, places).reply(200, "{\"results\":[{\"id\":42,\"name\":\"Paris\","
+                + "\"country\":\"France\",\"admin1\":\"Île-de-France\",\"latitude\":48.86,\"longitude\":2.35}]}");
+        Material.RichButton row = (Material.RichButton) awaitTag(root, "place-42");
+        ViewGroup labels = (ViewGroup) row.getChildAt(0);
+        assertEquals(dp(root, 8), labels.getPaddingTop());
+        assertEquals(0, labels.getPaddingLeft());
+        assertEquals("Paris", ((TextView) labels.getChildAt(0)).getText());
+        assertEquals("Île-de-France, France", ((TextView) labels.getChildAt(1)).getText());
+        row.performClick();
+        assertEquals("Paris", city.getText());
+        assertEquals("", query.getText().toString());
+        assertNull(root.findViewWithTag("places"));
+        Reply paris = next(requests, forecast);
+        assertEquals("48.86", paris.parameter("latitude"));
+        assertEquals("2.35", paris.parameter("longitude"));
+        paris.reply(200, current);
+        assertEquals("19°", ((TextView) awaitTag(root, "temp")).getText());
     }
 
     private static void counter(View root) {

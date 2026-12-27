@@ -26,7 +26,7 @@ $(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Makefile
 $(out)/classes.dex: $(out)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class
 
-$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../build/app.h $(out)/dev_exact_c23_Native.h
+$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../build/app.h $(out)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(out) bridge.c ../exact.c -o $@
@@ -36,9 +36,16 @@ $(out)/debug.keystore:
 	keytool -genkeypair -keystore $@ -keyalg RSA -keysize 2048 -validity 3650 \
 		-alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug"
 
-$(out)/$(ABI)/exact.apk: $(lib) $(out)/classes.dex $(out)/debug.keystore AndroidManifest.xml
+# Keep offline apps free of network permissions.
+$(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 	mkdir -p $(@D)
-	"$(tools)/aapt2" link -I "$(platform)" --manifest AndroidManifest.xml -o $(@D)/base.apk
+	@if grep -q '^#define EX_SOURCES ' ../build/app.h; then \
+		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
+	else cp $< $@; fi
+
+$(out)/$(ABI)/exact.apk: $(lib) $(out)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml
+	mkdir -p $(@D)
+	"$(tools)/aapt2" link -I "$(platform)" --manifest $(out)/AndroidManifest.xml -o $(@D)/base.apk
 	cd $(out) && zip -q -0 $(ABI)/base.apk classes.dex lib/$(ABI)/libexact.so
 	"$(tools)/zipalign" -f -P 16 4 $(@D)/base.apk $(@D)/aligned.apk
 	"$(tools)/apksigner" sign --ks $(out)/debug.keystore --ks-pass pass:android --out $@ $(@D)/aligned.apk

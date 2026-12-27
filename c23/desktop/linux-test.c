@@ -272,6 +272,112 @@ static void check_navigation(GtkWidget *bar) {
     g_list_free(children);
 }
 
+#ifdef EX_HTTP_HOST
+#include <curl/curl.h>
+extern void drain_requests(void);
+
+// Only the transfer is replaced. The worker, body limit, delivery on the
+// main loop and the Contract's handling of the reply are exercised as usual.
+long test_fetch(const char *url, curl_write_callback write_chunk, void *target) {
+    static int berlin;
+    char forecast[] = "{\"current\":{\"temperature_2m\":17.8,\"apparent_temperature\":15.1,"
+                      "\"wind_speed_10m\":8.3,\"relative_humidity_2m\":81}}";
+    char places[] = "{\"results\":[{\"id\":11,\"name\":\"São Paulo\",\"admin1\":\"SP\","
+                    "\"country\":\"Brazil\",\"latitude\":-23.55,\"longitude\":-46.63},"
+                    "{\"id\":22,\"name\":\"São Pedro\",\"country\":\"Brazil\","
+                    "\"latitude\":-22.55,\"longitude\":-47.91}]}";
+    char *json = forecast;
+    long code = 200;
+    if (g_str_has_prefix(url, "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&")) {
+        switch (++berlin) {
+        case 1: return 0;
+        case 2: code = 503; break;
+        case 3: {
+            char *body = g_malloc0(65536);
+            size_t n = write_chunk(body, 1, 65535, target);
+            size_t extra = write_chunk(body + 65535, 1, 1, target);
+            g_free(body);
+            g_assert_cmpuint(n, ==, 65535);
+            g_assert_cmpuint(extra, ==, 0);
+            return 0;
+        }
+        }
+    } else if (g_str_has_prefix(url, "https://geocoding-api.open-meteo.com/v1/search?name=")) {
+        if (strstr(url, "name=S%C3%A3o%20P&count=6&")) json = places;
+        else if (strstr(url, "name=zz&count=6&")) json = "{}";
+        else g_error("Unexpected query %s", url);
+    } else if (!g_str_has_prefix(url, "https://api.open-meteo.com/v1/forecast?latitude=-23.55&longitude=-46.63&"))
+        g_error("Unexpected forecast %s", url);
+    size_t n = strlen(json);
+    return write_chunk(json, 1, 1, target) == 1 && write_chunk(json + 1, 1, n - 1, target) == n - 1
+               ? code : 0;
+}
+
+static void check_weather(void) {
+    GtkWidget *query = find(window, "query");
+    CHECK(GTK_IS_SEARCH_ENTRY(query));
+    if (!GTK_IS_SEARCH_ENTRY(query)) return;
+    CHECK(!g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(query)), "Find a city"));
+    CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(query)), "Find a city"));
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(query, window, 0, 0, &x, &y));
+    CHECK(x == 20 && y == 20);
+    // apps/weather-now/app.test.contract starts with two failed attempts.
+    for (int i = 0; i < 3; ++i) {
+        drain_requests();
+        text("city", "Berlin");
+        text("error", "The weather couldn't be reached.");
+        CHECK(!find(window, "temp"));
+        tap("retry");
+        GtkWidget *loading = find(window, "loading");
+        CHECK(GTK_IS_SPINNER(loading));
+        if (loading) CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(loading)), "Loading"));
+    }
+    drain_requests();
+    text("temp", "18°");
+    text("feels", "Feels like 15°");
+    text("wind", "Wind 8 km/h · Humidity 81%");
+    CHECK(!find(window, "loading") && !find(window, "retry"));
+    edit("query", " z ", FALSE);
+    drain_requests();
+    CHECK(!find(window, "places"));
+    edit("query", "zz", FALSE);
+    drain_requests();
+    text("none", "No places found.");
+    edit("query", "  São P ", FALSE);
+    drain_requests();
+    CHECK(!find(window, "none") && !find(window, "city"));
+    GtkWidget *row = find(window, "place-11");
+    GtkWidget *second = find(window, "place-22");
+    CHECK(GTK_IS_BUTTON(row) && GTK_IS_BUTTON(second));
+    if (!row || !second) return;
+    CHECK(ancestor(row, "places"));
+    CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(row)), "São Paulo SP, Brazil"));
+    CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(second)), "São Pedro Brazil"));
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    GtkWidget *title = find(row, NULL);
+    CHECK(GTK_IS_LABEL(title));
+    if (GTK_IS_LABEL(title)) {
+        CHECK(!strcmp(gtk_label_get_text(GTK_LABEL(title)), "São Paulo"));
+        CHECK(gtk_widget_translate_coordinates(title, row, 0, 0, &x, &y));
+        CHECK(x == 16 && y == 8);
+    }
+    // Change the query before the previous response can be delivered.
+    edit("query", "zz", FALSE);
+    edit("query", "São P", FALSE);
+    drain_requests();
+    CHECK(!find(window, "none"));
+    tap("place-11");
+    CHECK(!*gtk_entry_get_text(GTK_ENTRY(query)) && !find(window, "places"));
+    drain_requests();
+    text("city", "São Paulo");
+    text("temp", "18°");
+    // The window closes while this request still awaits delivery.
+    edit("query", "zz", FALSE);
+    CHECK(find(window, "places") && !find(window, "none"));
+}
+#endif
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -281,6 +387,10 @@ static gboolean drive(gpointer data) {
         check_slots();
     } else if (!strcmp(fixture, "windows-desk")) {
         check_desk();
+#ifdef EX_HTTP_HOST
+    } else if (!strcmp(fixture, "weather-now")) {
+        check_weather();
+#endif
     } else if (!strcmp(fixture, "material-specimens")) {
         text(NULL, "Launch with x_plan naming a specimen's plan.");
     } else if (!strcmp(fixture, "navigation-bar")) {

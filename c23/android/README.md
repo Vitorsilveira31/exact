@@ -25,6 +25,17 @@ Pass `APP=../semantics/corpus/counter.contract` to Make for the original
 counter. Its two buttons run the same Contract actions as the corpus test.
 Use `APP=../apps/select-walk-fixture/app.contract` to check nested components,
 slot content and the root's 240 dp top padding.
+
+Use `APP=../apps/weather-now/app.contract` to build Weather Now.
+It opens with Berlin's forecast. Typing at least two characters sends the
+trimmed query to Open-Meteo. Selecting a city requests its forecast.
+The APK requests the Internet permission only for Contracts with sources.
+Worker threads fetch the HTTPS URLs provided by C with redirects disabled,
+10-second connect and read timeouts and a 65,535-byte response limit.
+The UI thread passes response bytes to C, which rejects stale replies.
+Destroying the Activity cancels its workers. On recreation the new Activity
+resumes pending requests.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -49,8 +60,9 @@ segmented buttons, filled text fields, button defaults and bars, plus
 Android 14's system palette roles when available. Earlier versions use
 Exact's baseline palette.
 Android measures text, places the cursor and animates presses. Font metrics,
-touch areas, focus transitions and wrapping can differ. A button and its
-text share a single view and a single testId.
+touch areas, focus transitions and wrapping can differ. Simple buttons and
+their text share a single view and a single testId. Rich list buttons
+preserve the child views and text styles inside one clickable row.
 
 The Material app's launcher shows its original instructions. The C23 host
 builds each specimen directly. For example, use
@@ -67,4 +79,5 @@ The C23 adapter does not implement transition animations or predictive
 Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
-IDs and the Material specimens. These checks do not establish pixel parity.
+IDs, offline Weather Now responses and the Material specimens.
+These checks do not establish pixel parity.

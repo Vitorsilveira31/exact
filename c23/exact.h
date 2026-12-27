@@ -4,6 +4,7 @@
 #ifdef __wasm__
 #define EX_API(name) __attribute__((export_name(#name)))
 EX_API(ex_buffer) char *ex_buffer(void);
+EX_API(ex_response_buffer) char *ex_response_buffer(void);
 #else
 #define EX_API(name)
 #endif
@@ -15,6 +16,12 @@ enum { EX_ROWS = 16 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
+// A pending request has a positive token and a nonempty URL. An empty
+// response denotes failure. Supply at most 65,535 bytes on the UI thread.
+EX_API(ex_request_count) int ex_request_count(void);
+EX_API(ex_request_token) int ex_request_token(int i);
+EX_API(ex_request_url) const char *ex_request_url(int i);
+EX_API(ex_respond) int ex_respond(int i, int token, const char *json, int length);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);
@@ -24,6 +31,12 @@ EX_API(ex_width) int ex_width(int i);
 EX_API(ex_height) int ex_height(int i);
 EX_API(ex_full_height) int ex_full_height(int i);
 EX_API(ex_font_size) int ex_font_size(int i);
+EX_API(ex_font) const char *ex_font(int i);
+EX_API(ex_color) const char *ex_color(int i);
+EX_API(ex_tabular) int ex_tabular(int i);
+EX_API(ex_rich_button) int ex_rich_button(int i);
+EX_API(ex_list_rows) int ex_list_rows(int i);
+EX_API(ex_padding_x) int ex_padding_x(int i);
 EX_API(ex_margin_top) int ex_margin_top(int i);
 EX_API(ex_min_zero) int ex_min_zero(int i); // bit 0 width, bit 1 height
 EX_API(ex_tag) const char *ex_tag(int i);

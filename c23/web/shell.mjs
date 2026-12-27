@@ -20,15 +20,31 @@ const names = new Set(nodes.map(i => read(ex.ex_icon(i))).filter(Boolean));
 const tags = new Set(nodes.map(i => read(ex.ex_tag(i))).filter(Boolean));
 const routed = !!read(ex.ex_location());
 const tabs = nodes.some(i => read(ex.ex_role(i)) === 'tablist');
-const { symbols: roles, metrics, textStyles, textStyleBodies } =
+const { symbols: roles, metrics, textStyles, textStyleBodies, colors } =
   JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
+const fonts = new Set(nodes.map(i => read(ex.ex_font(i))).filter(Boolean));
+const labels = new Set(nodes.map(i => read(ex.ex_color(i))).filter(Boolean));
+const body = textStyleBodies.indexOf(16);
+let typography = '';
+for (const font of fonts) {
+  const row = textStyles.find(([key]) => '-exact-' + key === font);
+  if (!row) throw new Error('Unknown text style ' + font);
+  typography += '#exact-root [data-exact-font="' + font + '"]{font-size:' + row[5][body] / 16 +
+    'rem;font-style:normal;font-weight:' + row[4][3] + ';line-height:normal}';
+}
+for (const label of labels) {
+  const row = colors.find(([key]) => '-exact-' + key === label);
+  if (!row) throw new Error('Unknown color ' + label);
+  typography += '#exact-root [data-exact-color="' + label + '"]{color:var(-' + label +
+    ',light-dark(' + row[6] + ',' + row[7] + '))}';
+}
 // Match contract/lower/src/headings.rs against the neutral column.
 const levels = new Set(nodes.map(i => ex.ex_heading(i)).filter(Boolean));
 let headings = '';
 for (const level of levels) {
   const style = level >= 4 ? 'headline' : 'title' + level;
   const row = textStyles.find(([key]) => key === style);
-  const size = row[5][textStyleBodies.indexOf(16)] / 16;
+  const size = row[5][body] / 16;
   const metric = level === 3 ? 'heading-small-title-weight' : 'heading-title-weight';
   const weight = level >= 4 ? row[4][3] : metrics.find(([key]) => key === metric)[5];
   headings += '#exact-root h' + level + '{font-size:' + size + 'rem;font-weight:' + weight + ';line-height:normal}';
@@ -49,6 +65,12 @@ const bundle = await Bun.build({
     EXACT_WASM_SRC: JSON.stringify(inline ? 'data:application/wasm;base64,' + wasm.toString('base64') : './app.wasm'),
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
+    EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
+    EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
+    EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),
+    EXACT_FONTS: JSON.stringify(fonts.size > 0),
+    EXACT_COLORS: JSON.stringify(labels.size > 0),
+    EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
     EXACT_ROUTED: JSON.stringify(routed),
     EXACT_TABS: JSON.stringify(tabs),
     EXACT_BACK: JSON.stringify(back),
@@ -64,15 +86,19 @@ if (tags.has('header')) elements += '<header data-exact-bar data-exact-back-word
 for (const level of levels) elements += '<h' + level + ' data-fontshorthand>';
 if (nodes.some(i => ex.ex_height(i))) elements += '<div data-exact-said>';
 if (tags.has('list')) elements += '<div data-exact-list role data-exact-said data-scroll><div data-exact-list-item role>';
+if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';
+if (tags.has('progress')) elements += '<div data-exact-progress aria-busy aria-label>';
+if (fonts.size) elements += '<div data-fontshorthand>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
-const css = select(analyze(base), tokens(elements)) + headings;
+const css = select(analyze(base), tokens(elements)) + headings + typography;
 const adapter = inline
   ? 'data:text/javascript;base64,' + Buffer.from(await bundle.outputs[0].arrayBuffer()).toString('base64')
   : './host.js';
 process.stdout.write(shell
   .replace('<base href="/">', '<base href="./">')
   .replace(/<link rel="modulepreload" href="\.\/navigation.js">/, '')
+  .replace(/<link rel="preload" href="\.\/app\.wasm"[^>]*>/, link => inline ? '' : link)
   .replace(/<style>[\s\S]*?<\/style>/, () => schemeHead(null) + '<style>' + css + '</style>')
   .replace('src="./glue.js"', 'src="' + adapter + '"'));

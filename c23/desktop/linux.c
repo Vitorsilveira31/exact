@@ -5,6 +5,135 @@
 static GtkWidget **widgets;
 static gboolean rendering;
 
+#ifdef EX_HTTP_HOST
+#include <curl/curl.h>
+
+// The UI owns one task per resource. The worker reads a copy of the URL
+// and never touches a widget or the runtime's event-scoped strings.
+typedef struct {
+    int source, token;
+    size_t length;
+    char json[65536];
+    char url[];
+} Request;
+static GTask **requests;
+static bool closing;
+static void refresh(void);
+static void start_requests(void);
+
+static size_t receive(char *data, size_t size, size_t count, void *output) {
+    Request *request = output;
+    if (!size || count > (sizeof request->json - 1 - request->length) / size) return 0;
+    memcpy(request->json + request->length, data, size * count);
+    request->length += size * count;
+    return size * count;
+}
+
+#ifndef EX_GTK_TEST
+static int cancelled(void *cancel, curl_off_t total, curl_off_t done, curl_off_t up, curl_off_t sent) {
+    (void)total;
+    (void)done;
+    (void)up;
+    (void)sent;
+    return g_cancellable_is_cancelled(cancel);
+}
+
+static long fetch(Request *request, GCancellable *cancel) {
+    CURL *curl = curl_easy_init();
+    if (!curl) return 0;
+    struct curl_slist *headers = curl_slist_append(NULL, "Accept: application/json");
+    const char *url = request->url;
+    long code = 0;
+    if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") == CURLE_OK &&
+#else
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS) == CURLE_OK &&
+#endif
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, request) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelled) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L) == CURLE_OK &&
+        curl_easy_perform(curl) == CURLE_OK)
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    return code;
+}
+#endif
+
+static void download(GTask *task, gpointer object, gpointer data, GCancellable *cancel) {
+    (void)object;
+    Request *request = data;
+    long code = 0;
+    if (g_str_has_prefix(request->url, "https://") && !g_cancellable_is_cancelled(cancel)) {
+#ifdef EX_GTK_TEST
+        extern long test_fetch(const char *, curl_write_callback, void *);
+        code = test_fetch(request->url, receive, request);
+#else
+        code = fetch(request, cancel);
+#endif
+    }
+    g_task_return_boolean(task, code >= 200 && code < 300 &&
+                               g_utf8_validate(request->json, request->length, NULL));
+}
+
+static void completed(GObject *object, GAsyncResult *result, gpointer data) {
+    (void)object;
+    (void)data;
+    GTask *task = G_TASK(result);
+    Request *request = g_task_get_task_data(task);
+    requests[request->source] = NULL;
+    if (closing) return;
+    bool ok = g_task_propagate_boolean(task, NULL);
+    if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0))
+        refresh();
+    else
+        start_requests();
+}
+
+static void start_requests(void) {
+    if (closing) return;
+    for (int i = 0; i < ex_request_count(); ++i) {
+        int token = ex_request_token(i);
+        if (requests[i]) {
+            // Typing can change the URL faster than DNS can resolve it.
+            // Launch only the latest replacement when this worker stops.
+            Request *active = g_task_get_task_data(requests[i]);
+            if (active->token != token)
+                g_cancellable_cancel(g_task_get_cancellable(requests[i]));
+            continue;
+        }
+        if (token <= 0) continue;
+        const char *url = ex_request_url(i);
+        size_t size = strlen(url) + 1;
+        Request *request = g_malloc0(sizeof *request + size);
+        request->source = i;
+        request->token = token;
+        memcpy(request->url, url, size);
+        GCancellable *cancel = g_cancellable_new();
+        GTask *task = g_task_new(NULL, cancel, completed, NULL);
+        g_object_unref(cancel);
+        g_task_set_task_data(task, request, g_free);
+        requests[i] = task;
+        g_task_run_in_thread(task, download);
+        g_object_unref(task);
+    }
+}
+
+// The callback runs on the GTK thread after the worker releases libcurl.
+// Drain cancelled tasks before global cleanup.
+void drain_requests(void) {
+    for (int i = 0; i < ex_request_count(); ++i)
+        while (requests[i]) g_main_context_iteration(NULL, TRUE);
+}
+#endif
+
 static void set_id(GtkWidget *w, const char *id) {
     if (!w) return;
     const char *previous = gtk_buildable_get_name(GTK_BUILDABLE(w));
@@ -171,6 +300,18 @@ static void update_options(GtkComboBoxText *combo, int i) {
     g_free(selected);
 }
 
+// GtkButton normally takes its accessible name from its single label.
+// A rich button can draw several labels, including a row's subtitle.
+static char *button_name(int i) {
+    GString *name = g_string_new(NULL);
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_kind(j) != EX_TEXT || !ex_visible(j) || !*ex_text(j)) continue;
+        if (name->len) g_string_append_c(name, ' ');
+        g_string_append(name, ex_text(j));
+    }
+    return g_string_free(name, FALSE);
+}
+
 static void refresh(void) {
     rendering = TRUE;
     for (int i = 0; i < ex_count(); ++i) {
@@ -182,6 +323,10 @@ static void refresh(void) {
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
+            if (GTK_IS_SPINNER(w)) {
+                if (ex_visible(i)) gtk_spinner_start(GTK_SPINNER(w));
+                else gtk_spinner_stop(GTK_SPINNER(w));
+            }
             if (!strcmp(ex_tag(i), "header")) {
                 GtkStyleContext *context = gtk_widget_get_style_context(w);
                 if (*ex_nav_key(ex_parent(i)))
@@ -213,7 +358,7 @@ static void refresh(void) {
             gtk_label_set_text(GTK_LABEL(w), text);
             break;
         case EX_BUTTON:
-            update_button(w, i, text);
+            if (!ex_rich_button(i)) update_button(w, i, text);
             break;
         case EX_TOGGLE:
             if (ex_radio(i))
@@ -227,14 +372,20 @@ static void refresh(void) {
         // Hidden and reused rows must lose the previous item's accessible name.
         AtkObject *accessible = gtk_widget_get_accessible(w);
         const char *fallback = ex_kind(i) == EX_INPUT ? ex_placeholder(i) : text;
+        char *caption = !*label && ex_visible(i) && ex_rich_button(i) ? button_name(i) : NULL;
+        if (caption) fallback = caption;
         const char *name = *label ? label : fallback;
         const char *previous = atk_object_get_name(accessible);
         if (strcmp(previous ? previous : "", name))
             atk_object_set_name(accessible, name);
+        g_free(caption);
         gtk_widget_set_sensitive(w, !ex_disabled(i));
         gtk_widget_set_visible(w, ex_visible(i));
     }
     rendering = FALSE;
+#ifdef EX_HTTP_HOST
+    start_requests();
+#endif
 }
 
 static void activated(GtkWidget *w, gpointer data) {
@@ -366,10 +517,10 @@ static void neutral_look(GtkWidget *window) {
     const char *colors = dark ?
         "@define-color page #121212; @define-color ink #fff; @define-color accent #68a5fe;"
         "@define-color surface #1e1e1e; @define-color gray #929292; @define-color edge alpha(#fff,.16);"
-        "@define-color field #1e1e1e; @define-color tertiary alpha(#fff,.09);" :
+        "@define-color field #1e1e1e; @define-color secondary #bdbdbd; @define-color tertiary alpha(#fff,.09);" :
         "@define-color page #fff; @define-color ink #000; @define-color accent #0b66d6;"
         "@define-color surface #f5f5f5; @define-color gray #707070; @define-color edge alpha(#000,.12);"
-        "@define-color field #fff; @define-color tertiary alpha(#000,.07);";
+        "@define-color field #fff; @define-color secondary #474747; @define-color tertiary alpha(#000,.07);";
     const char *rules =
         ".exact, .exact viewport { background-color: @page; color: @ink; font-size: 16px; }"
         ".exact button, .exact entry { min-height: 34px; min-width: 2px; padding: 0 16px;"
@@ -389,6 +540,10 @@ static void neutral_look(GtkWidget *window) {
         ".exact button:disabled { color: @gray; }"
         ".exact button.bordered:disabled { border-color: @edge; }"
         ".exact button.filled:disabled, .exact button.tinted:disabled { background: @tertiary; }"
+        ".exact .list-rows > label, .exact .list-rows > button.cell { padding: 0 16px; border: none;"
+        "  border-radius: 0; font-weight: normal; min-height: 0; }"
+        ".exact .list-rows > :not(:last-child) { box-shadow: inset 0 -1px @edge; }"
+        ".exact spinner, .exact .secondary { color: @secondary; }"
         ".exact entry { padding: 0 12px; background: @field; }"
         ".exact entry:focus { border-color: @accent; }"
         ".exact entry:disabled { color: @gray; background: @surface; border-color: @edge; }"
@@ -435,6 +590,13 @@ static GtkWidget *make_widget(int i) {
             w = gtk_combo_box_text_new();
             break;
         }
+        if (!strcmp(ex_tag(i), "progress")) {
+            w = gtk_spinner_new();
+            gtk_widget_set_size_request(w, 20, 20);
+            gtk_widget_set_halign(w, GTK_ALIGN_CENTER);
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_PROGRESS_BAR);
+            break;
+        }
         GtkOrientation axis = ex_kind(i) == EX_ROW ? GTK_ORIENTATION_HORIZONTAL
                                                     : GTK_ORIENTATION_VERTICAL;
         w = gtk_box_new(axis, ex_gap(i));
@@ -449,12 +611,15 @@ static GtkWidget *make_widget(int i) {
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_PANEL);
         } else if (!strcmp(ex_tag(i), "header")) {
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_HEADER);
+        } else if (!strcmp(ex_tag(i), "list")) {
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_LIST);
+            if (ex_list_rows(i)) gtk_style_context_add_class(gtk_widget_get_style_context(w), "list-rows");
         }
-        int padding = ex_padding(i), top = ex_padding_top(i);
+        int padding = ex_padding(i), top = ex_padding_top(i), horizontal = ex_padding_x(i);
         // Keep padding inside the measured box, including on nested cards.
-        if (top || padding) {
+        if (top || padding || horizontal) {
             GtkCssProvider *insets = gtk_css_provider_new();
-            char *css = g_strdup_printf("box { padding: %dpx %dpx %dpx; }", top, padding, padding);
+            char *css = g_strdup_printf("box { padding: %dpx %dpx %dpx; }", top, horizontal, padding);
             gtk_css_provider_load_from_data(insets, css, -1, NULL);
             gtk_style_context_add_provider(gtk_widget_get_style_context(w), GTK_STYLE_PROVIDER(insets),
                                            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -475,7 +640,12 @@ static GtkWidget *make_widget(int i) {
             w = gtk_toggle_button_new();
         else
             w = gtk_button_new();
-        if (*ex_icon(i)) add_icon(w, i, tab);
+        if (ex_rich_button(i))
+            gtk_container_add(GTK_CONTAINER(w), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(i)));
+        else if (*ex_icon(i))
+            add_icon(w, i, tab);
+        if (ex_list_rows(ex_parent(i)) && !ex_explicit_style(i))
+            gtk_style_context_add_class(gtk_widget_get_style_context(w), "cell");
         gtk_style_context_add_class(gtk_widget_get_style_context(w), ex_button_style(i));
         signal = "clicked";
         break;
@@ -503,7 +673,7 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect(w, "focus-out-event", G_CALLBACK(focus_out), GINT_TO_POINTER(i));
             break;
         }
-        w = gtk_entry_new();
+        w = !strcmp(ex_tag(i), "search") ? gtk_search_entry_new() : gtk_entry_new();
         gtk_entry_set_width_chars(GTK_ENTRY(w), 8);
         if (ex_commit_only(i)) {
             g_signal_connect(w, "changed", G_CALLBACK(edited), NULL);
@@ -520,21 +690,23 @@ static GtkWidget *make_widget(int i) {
         gtk_label_set_xalign(GTK_LABEL(w), 0);
         gtk_label_set_yalign(GTK_LABEL(w), 0);
         PangoAttrList *attrs = pango_attr_list_new();
-        pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum"));
+        if (ex_tabular(i)) pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum"));
+        if (!strcmp(ex_color(i), "-exact-secondary-label"))
+            gtk_style_context_add_class(gtk_widget_get_style_context(w), "secondary");
+        int size = ex_font_size(i);
+        if (!size && !strcmp(ex_font(i), "-exact-large-title")) size = 33;
+        if (!size && !strcmp(ex_font(i), "-exact-footnote")) size = 12;
         if (ex_heading(i)) {
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_HEADING);
             pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
-            if (ex_heading(i) == 1 && !strcmp(ex_tag(ex_parent(i)), "header")) {
-                gtk_label_set_yalign(GTK_LABEL(w), .5);
-                if (!ex_font_size(i))
-                    pango_attr_list_insert(attrs, pango_attr_size_new_absolute(27 * PANGO_SCALE));
-            } else {
-                pango_attr_list_insert(attrs, pango_attr_scale_new(
-                    ex_heading(i) == 1 ? PANGO_SCALE_XX_LARGE : PANGO_SCALE_LARGE));
-            }
+            if (ex_heading(i) == 1) {
+                if (!strcmp(ex_tag(ex_parent(i)), "header")) gtk_label_set_yalign(GTK_LABEL(w), .5);
+                if (!size) size = 27;
+            } else if (!size)
+                pango_attr_list_insert(attrs, pango_attr_scale_new(PANGO_SCALE_LARGE));
         }
-        if (ex_font_size(i))
-            pango_attr_list_insert(attrs, pango_attr_size_new_absolute(ex_font_size(i) * PANGO_SCALE));
+        if (size)
+            pango_attr_list_insert(attrs, pango_attr_size_new_absolute(size * PANGO_SCALE));
         gtk_label_set_attributes(GTK_LABEL(w), attrs);
         pango_attr_list_unref(attrs);
         break;
@@ -578,8 +750,17 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 }
 
 int main(int argc, char **argv) {
+#ifdef EX_HTTP_HOST
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+        g_printerr("Could not initialize libcurl\n");
+        return 1;
+    }
+#endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_HTTP_HOST
+    requests = g_new0(GTask *, ex_request_count());
+#endif
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     neutral_look(window);
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
@@ -606,10 +787,13 @@ int main(int argc, char **argv) {
         GtkWidget *item = layout_widget(i, widgets[i]);
         if (parent < 0)
             gtk_container_add(GTK_CONTAINER(scroll), item);
-        else
+        else {
             // The current route fills the stack. The runtime keeps all
             // other routes and panels hidden until selected.
-            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
+            GtkWidget *box = widgets[parent];
+            if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
+            gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
+        }
     }
     gtk_widget_show_all(scroll);
     refresh();
@@ -620,6 +804,14 @@ int main(int argc, char **argv) {
     status = test_window(window, argc == 2 ? argv[1] : "");
 #else
     gtk_main();
+#endif
+#ifdef EX_HTTP_HOST
+    closing = true;
+    for (int i = 0; i < ex_request_count(); ++i)
+        if (requests[i]) g_cancellable_cancel(g_task_get_cancellable(requests[i]));
+    drain_requests();
+    g_free(requests);
+    curl_global_cleanup();
 #endif
     g_free(widgets);
     return status;

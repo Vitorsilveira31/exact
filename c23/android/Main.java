@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -24,8 +25,18 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.HttpsURLConnection;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -36,6 +47,14 @@ public final class Main extends Activity {
     private Material material;
     private boolean refreshing;
     private Runnable unregisterBack;
+    private ThreadPoolExecutor network;
+    private Future<?>[] jobs;
+    private int[] tokens;
+
+    interface Connections {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+    Connections connections = url -> (HttpsURLConnection) url.openConnection();
 
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
@@ -56,6 +75,15 @@ public final class Main extends Activity {
             return system;
         });
 
+        int slots = Native.requestCount();
+        tokens = new int[slots];
+        if (slots > 0) {
+            jobs = new Future<?>[slots];
+            int threads = Math.min(2, slots);
+            network = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(slots));
+            network.allowCoreThreadTimeOut(true);
+        }
         views = new View[Native.count()];
         // Stack absolutely positioned pages on top of the parent's regular
         // row or column. A hidden panel takes no space in the active page.
@@ -76,9 +104,13 @@ public final class Main extends Activity {
                 }
             }
             views[i] = view;
+            if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
+            if (view instanceof TextView && Native.tabular(i) != 0)
+                ((TextView) view).setFontFeatureSettings("'tnum'");
             int pad = dp(Native.padding(i));
+            int horizontal = dp(Native.paddingX(i));
             int top = dp(Native.paddingTop(i));
-            if (pad > 0 || top > 0) view.setPadding(pad, top, pad, pad);
+            if (horizontal > 0 || pad > 0 || top > 0) view.setPadding(horizontal, top, horizontal, pad);
             if ((Native.minZero(i) & 1) != 0) view.setMinimumWidth(0);
             if ((Native.minZero(i) & 2) != 0) view.setMinimumHeight(0);
             if (view instanceof TextView && Native.fontSize(i) > 0)
@@ -145,8 +177,73 @@ public final class Main extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (network != null) {
+            network.shutdownNow();
+            network = null;
+        }
         syncBack(false);
         super.onDestroy();
+    }
+
+    // The compiler provides the complete URL. Only response bytes cross JNI.
+    // A server cannot redirect a declared source to another endpoint.
+    byte[] download(String address) throws IOException {
+        URL url = new URL(address);
+        if (!"https".equals(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null)
+            return null;
+        HttpURLConnection connection = connections.open(url);
+        try {
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            if (connection.getResponseCode() / 100 != 2 || connection.getContentLengthLong() > Native.MAX_RESPONSE)
+                return null;
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                for (;;) {
+                    if (Thread.currentThread().isInterrupted()) return null;
+                    int n = input.read(chunk);
+                    if (n == -1) return body.toByteArray();
+                    if (n > Native.MAX_RESPONSE - body.size()) return null;
+                    body.write(chunk, 0, n);
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    // C owns request identity and rejects late replies. Only the activity's
+    // main thread reads and commits that state, including after a rotation.
+    private void syncRequests() {
+        for (int i = 0; i < tokens.length; i++) {
+            int token = Native.requestToken(i);
+            if (tokens[i] == token) continue;
+            tokens[i] = token;
+            if (jobs[i] != null) {
+                jobs[i].cancel(true);
+                jobs[i] = null;
+                network.purge();
+            }
+            if (token <= 0) continue;
+            int slot = i;
+            String url = decode(Native.requestUrl(slot));
+            jobs[i] = network.submit(() -> {
+                byte[] response;
+                try {
+                    response = download(url);
+                } catch (IOException | SecurityException e) {
+                    response = null;
+                }
+                byte[] bytes = response;
+                runOnUiThread(() -> {
+                    if (network != null && Native.respond(slot, token, bytes) != 0) refresh();
+                });
+            });
+        }
     }
 
     private void commit(int i, Material.Field field) {
@@ -162,6 +259,7 @@ public final class Main extends Activity {
             case Native.COLUMN:
             case Native.ROW:
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
+                if ("progress".equals(decode(Native.tag(i)))) return material.progress();
                 if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
                 if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));
@@ -172,6 +270,7 @@ public final class Main extends Activity {
                 return box;
             case Native.INPUT:
                 Material.Field field = material.new Field();
+                if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 if ("textarea".equals(decode(Native.tag(i)))) {
                     field.setSingleLine(false);
                     field.setGravity(Gravity.TOP | Gravity.START);
@@ -200,6 +299,14 @@ public final class Main extends Activity {
             case Native.BUTTON:
             case Native.TOGGLE:
                 if (Native.kind(i) == Native.BUTTON) {
+                    if (Native.richButton(i) != 0) {
+                        Material.RichButton button = material.new RichButton();
+                        button.setOnClickListener(v -> {
+                            Native.press(i);
+                            refresh();
+                        });
+                        return button;
+                    }
                     String role = decode(Native.role(i));
                     text = "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
                             : "radio".equals(role) ? material.new Segment()
@@ -227,6 +334,7 @@ public final class Main extends Activity {
                         text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
                     }
                 }
+                material.style(text, decode(Native.font(i)), decode(Native.color(i)));
                 break;
             default:
                 throw new IllegalStateException("Unsupported Exact node " + i);
@@ -301,5 +409,6 @@ public final class Main extends Activity {
             }
         }
         refreshing = false;
+        if (network != null) syncRequests();
     }
 }
