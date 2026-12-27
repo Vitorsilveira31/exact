@@ -139,7 +139,10 @@ public final class Main extends Activity {
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             templateEnd = Native.listEnd(i);
-            View view = templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
+            int transcript = History.template(i);
+            if (transcript >= 0) templateEnd = Native.listEnd(transcript);
+            View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
+                    : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
@@ -190,7 +193,8 @@ public final class Main extends Activity {
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
-                        || view instanceof MapView || view instanceof Orientation.Scroller || stacked[i])
+                        || view instanceof MapView || view instanceof Orientation.Scroller
+                        || view instanceof History || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
@@ -546,6 +550,7 @@ public final class Main extends Activity {
             if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
+            if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -586,6 +591,7 @@ public final class Main extends Activity {
             surfaces.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
+            if (view instanceof History) ((History) view).mount();
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));

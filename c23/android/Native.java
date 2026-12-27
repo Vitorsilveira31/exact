@@ -14,6 +14,7 @@ final class Native {
     private static native void init();
     static native int count();
     static final int CHANGE = 64, MOVEEND = 128, CONTEXTMENU = 256;
+    static final int REACHSTART = 512, REACHEND = 1024, SWIPE = 2048;
     static native byte[] effectKind();
     static native byte[] effectArgs();
     static native void effectPop();
@@ -135,6 +136,9 @@ final class Native {
     static native int tabular(int node);
     static native int listRows(int node);
     static native int listEnd(int node);
+    static native int listVersion(int node);
+    static native byte[] listKey(int node, int row);
+    static native int scroll(int node, double x, double y);
     static native int listCount(int node);
     static native int listBind(int node, int row);
     static native int listOffset(int node, int row);

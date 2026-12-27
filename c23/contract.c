@@ -105,7 +105,7 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES,
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK,
                RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
@@ -124,6 +124,7 @@ static Type type(void) {
         need(">");
         return (Type)(OPTIONAL | v);
     }
+    if (take("action")) return CALLBACK;
     if (take("number")) return NUMBER;
     if (take("string")) {
         if (take("[")) {
@@ -337,6 +338,10 @@ static Expr call(char *id) {
             need(")");
             return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};
         }
+        if(eq(id,"failed") && history_site>=0 && eq(target,provider_names[history_site])) {
+            need(")");
+            return (Expr){BOOL,"transcript.failed"};
+        }
         if(eq(id,"pending")) for(int j=0;j<provider_count;++j)
             if(pending_reads[j] && eq(provider_names[j],target)) {
                 need(")");
@@ -397,7 +402,7 @@ static Expr primary(void) {
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
     if(take("some")){
         need("(");Expr val=expression(0);need(")");
-        if(val.type<RECORD || (val.type&OPTIONAL)) fail("expected a record option");
+        if((val.type<RECORD && val.type!=STRING) || (val.type&OPTIONAL)) fail("expected a record option");
         return (Expr){val.type|OPTIONAL,val.code};
     }
     if (take("[")) {
@@ -806,6 +811,10 @@ enum { PRESS, INPUT, CHANGE };
 static char *handler(int event) {
     char *id = name();
     Action *a = find_action(id);
+    if (!a) {
+        Binding *callback=lookup(id);
+        if(callback && callback->value.type==CALLBACK) a=&actions[atoi(callback->value.code)];
+    }
     if (!a) fail("unknown action '%s'", id);
     int n = 0;
     char *args = "";
@@ -1008,6 +1017,8 @@ static void parse(void) {
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
+    if(history_site>=0) puts("#define EX_HISTORY 1");
+    puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
     if (effects_used) puts("#define EX_EFFECTS 1");
@@ -1229,7 +1240,7 @@ static void generate(void) {
     for (int i = 0; i < steps; ++i)
         puts(tests[i]);
     printf("printf(\"%d tests, %%d failures\\n\",errors);\n", cases);
-    puts("return errors;\n}\n#endif");
+    puts("return errors;\n}\n#endif\n#endif");
 }
 
 int main(int argc, char **argv) {

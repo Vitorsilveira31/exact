@@ -65,7 +65,7 @@ EX_API(ex_timer_fire) int ex_timer_fire(int j);
 // SVG viewports and their descendants are EX_COLUMN nodes.
 EX_API(ex_svg) int ex_svg(int i);
 EX_API(ex_pressable) int ex_pressable(int i);
-enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256 };
+enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256, EX_REACHSTART=512, EX_REACHEND=1024, EX_SWIPE=2048 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);
@@ -96,6 +96,9 @@ EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char
 // another row. Bind an outer row before a nested list, -1 to unbind.
 // The exclusive end is zero for ordinary nodes and non-templated lists.
 EX_API(ex_list_end) int ex_list_end(int i);
+EX_API(ex_list_version) int ex_list_version(int i);
+EX_API(ex_list_key) const char *ex_list_key(int i,int row);
+EX_API(ex_scroll) int ex_scroll(int i,double x,double y);
 EX_API(ex_list_count) int ex_list_count(int i);
 EX_API(ex_list_bind) int ex_list_bind(int i, int row);
 // Logical pixels before row, including margins. count gives total extent.

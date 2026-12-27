@@ -10,6 +10,7 @@ const streams = EXACT_STREAMS && (await import('./streams.js')).streams;
 const services = EXACT_SERVICES && (await import('./services.js')).services;
 const maps = EXACT_MAPS && await import('../../packages/maps/web/index.js');
 const overlay = EXACT_SURFACES && await import('./surfaces.js');
+const transcript = EXACT_TRANSCRIPT && await import('./transcript.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
@@ -38,7 +39,7 @@ function mount(ex) {
 
   function write(value) {
     const bytes = encoder.encode(value);
-    if (bytes.length >= 1024 || bytes.includes(0)) return 0;
+    if (bytes.length >= (EXACT_TRANSCRIPT ? 4096 : 1024) || bytes.includes(0)) return 0;
     const dst = ex.ex_buffer();
     memory.set(bytes, dst);
     memory[dst + bytes.length] = 0;
@@ -58,6 +59,7 @@ function mount(ex) {
   const updateServices = EXACT_SERVICES && services(ex, memory, read, refresh);
   const mapModule = EXACT_MAPS && maps.implementation({ config: JSON.parse(read(ex.ex_map_config())) });
   const layers = EXACT_SURFACES && overlay.surfaces(ex, read, write, refresh);
+  const measured = EXACT_TRANSCRIPT && transcript.measure(ex, read, write, refresh);
   const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
@@ -274,7 +276,7 @@ function mount(ex) {
           el.style.overflowWrap = 'break-word';
         }
         if (ex.ex_width(i)) el.style.boxSizing = 'border-box';
-        if (EXACT_VIDEO || EXACT_SURFACES) el.addEventListener('keydown', event => {
+        if (EXACT_VIDEO || EXACT_SURFACES || EXACT_TRANSCRIPT) el.addEventListener('keydown', event => {
           if (event.key !== 'Enter' || event.isComposing) return;
           if (EXACT_VIDEO) ex.ex_set_time(performance.now());
           if (ex.ex_submit(i)) { event.preventDefault(); refresh(); }
@@ -294,6 +296,7 @@ function mount(ex) {
       if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', e => {
         if (EXACT_SCREENS && el.hasAttribute('command')) e.preventDefault();
         if (EXACT_VIDEO || EXACT_FLOW) ex.ex_set_time(performance.now());
+        if (EXACT_TRANSCRIPT) bind?.();
         ex.ex_press(i);
         refresh();
       });
@@ -304,6 +307,11 @@ function mount(ex) {
       if (ex.ex_inset(i)) el.style.inset = '0';
     }
     if (EXACT_GESTURES && ex.ex_event_mask(i)) gestures(ex, write, refresh, el, i);
+    if (EXACT_TRANSCRIPT && (ex.ex_event_mask(i) & 2048))
+      transcript.swipe(el, () => {
+        bind();
+        if (ex.ex_event(i, 2048, write(''))) refresh();
+      });
     if (ex.ex_width(i)) el.style.width = ex.ex_width(i) + 'px';
     if (ex.ex_height(i)) {
       el.style.height = ex.ex_height(i) + 'px';
@@ -353,7 +361,7 @@ function mount(ex) {
     }
     // Inactive branches and list wrappers do not count for :first-child
     // or :last-child. Preserve the controls and listeners across updates.
-    if (((EXACT_ROUTED || EXACT_SOURCES || EXACT_SERVICES || EXACT_FLOW) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
+    if (((EXACT_ROUTED || EXACT_SOURCES || EXACT_SERVICES || EXACT_FLOW || EXACT_TRANSCRIPT) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
       if (!visible && !item.anchor) {
         item.anchor = document.createComment('');
         branch.replaceWith(item.anchor);
@@ -438,7 +446,7 @@ function mount(ex) {
       update(item, i, items[ex.ex_parent(i)]);
       if (EXACT_RECORDS && ex.ex_list_end(i)) {
         if (ex.ex_visible(i)) {
-          item.records ??= recordList(ex, create, update, item, i);
+          item.records ??= recordList(ex, create, update, item, i, measured);
           item.records.update();
         } else if (item.records) {
           item.records.dispose();
@@ -625,6 +633,11 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_TRANSCRIPT && key === 'scrollFollowEnd') item.follow = value === 'true';
+      else if (EXACT_TRANSCRIPT && key === 'scroll-start') item.atEnd = value === 'end';
+      else if (EXACT_TRANSCRIPT && key === 'retainFocus') {
+        el.onmousedown = value === 'true' ? event => event.preventDefault() : null;
+      }
       else if (EXACT_SURFACES && overlay.property(item, key, value)) continue;
       else if (EXACT_MAPS && el.localName === 'exact-map' &&
           ['latitude', 'longitude', 'zoomLevel', 'markers', 'selected'].includes(key))

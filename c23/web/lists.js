@@ -1,7 +1,7 @@
 // The C runtime projects a record into a shared slice of the node table.
 // Copy its current values to the DOM while the record is bound. Rebind
 // ancestors before a nested list scrolls, since a sibling may have run last.
-export function recordList(ex, create, update, item, i, bindParent, saved = new Map()) {
+export function recordList(ex, create, update, item, i, measured, bindParent, saved = new Map()) {
   const { el } = item;
   const horizontal = item.display === 'flex';
   const axis = horizontal ? 'width' : 'height';
@@ -27,16 +27,20 @@ export function recordList(ex, create, update, item, i, bindParent, saved = new 
         const parent = subtree[ex.ex_parent(j)];
         const node = subtree[j] = create(j, parent, j === i + 1 ? before : null, bind);
         update(node, j, parent);
-        if (nested) children.push(recordList(ex, create, update, node, j, bind, saved));
+        if (nested) children.push(recordList(ex, create, update, node, j, measured, bind, saved));
       }
       if (nested) j = nested - 1;
     }
     const { branch } = subtree[i + 1];
-    branch.setAttribute('aria-posinset', index + 1);
-    branch.setAttribute('aria-setsize', count);
+    if (!measured || windowed) {
+      branch.setAttribute('aria-posinset', index + 1);
+      branch.setAttribute('aria-setsize', measured ? ex.ex_list_count(i) : count);
+    }
     for (const child of children) child.update();
     return { branch, children };
   }
+
+  if (measured) return measured(item, i, project);
 
   function forget(index) {
     const { branch, children } = rows.get(index);

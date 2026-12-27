@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **25 of 60 application entry
+C for the selected screen and its actions. **26 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -67,6 +67,12 @@ source files.
   actions emit clipboard, haptic, share and URL requests to the host.
   The input rewrite supports ASCII and Latin-1 case conversion. Linux
   offers copy and email options for sharing and has no haptic output.
+* [Messages Stress](../apps/messages-stress/app.contract) recreates the
+  original synthetic provider, including its six body templates and UTF-8
+  counters. C binds rows by ID. The web host measures wrapped text. GTK
+  and Android retain the eager records but recycle visible widgets for
+  large inputs (over 1,000 rows on Android). The displayed Rust references
+  belong to the original copy. The composer keeps one local echo.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -249,6 +255,11 @@ selection, zoom limits and movement callbacks using synthetic map tiles.
 Unsaid covers all six routes, dialog confirmation and cancellation, menus,
 context actions, input rewriting, submit and row jumps. The test replaces
 external actions with local checks.
+Messages Stress checks the UTF-8 fields of 110,701 rows across six cases
+against values computed from the original model, 120 ticks, navigation
+between bounded windows, reply and the composer. Web static captures use
+the original renderer with motion disabled. Swipe and timers have separate
+interaction checks.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

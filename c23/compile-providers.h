@@ -36,6 +36,7 @@ static Type provider_result(void) {
     return result;
 }
 static bool activities_used, clock_used, time_value;
+#include "compile-history.h"
 #include "compile-activities.h"
 #include "compile-mutations.h"
 static void provider_decl(char *binding, char *id) {
@@ -44,7 +45,9 @@ static void provider_decl(char *binding, char *id) {
     provider_names[i]=binding;
     Type result;
     need("(");
-    if(service_type(id,false)!=NUMBER) {
+    if(eq(id,"history")) {
+        result=history_provider(i);
+    } else if(service_type(id,false)!=NUMBER) {
         int slot=service_call(id,-1);
         result=provider_result();
         if(result!=service_type(id,false)) fail("wrong service result shape");

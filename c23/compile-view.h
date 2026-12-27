@@ -15,7 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[3],*limit_check;
+    char *custom[6],*limit_check;
     char *gesture, *dimensions[6], *submit, *media[6];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
@@ -57,6 +57,8 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
+        "max-width","max-height","scroll-start","reach-margin",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",
@@ -149,6 +151,14 @@ static void attrs(Node *n) {
             *slot=format("act%td(event);",a-actions);
             continue;
         }
+        if(eq(k,"reachstart") || eq(k,"reachend") || eq(k,"swipe")){
+            need("=");
+            int slot=eq(k,"reachstart")?3:eq(k,"reachend")?4:5;
+            if(n->custom[slot]) fail("duplicate list listener");
+            n->custom[slot]=handler(PRESS);
+            n->mask|=EX_CHANGE<<slot;
+            continue;
+        }
         if(eq(k,"contextmenu")){
             need("=");
             if(n->custom[2]) fail("duplicate contextmenu listener");
@@ -225,7 +235,14 @@ static void attrs(Node *n) {
                 n->styles[n->style_count++].value="\"100%\"";
                 continue;
             }
-            if (length()) fail("only zero minimums supported");
+            int px=length();
+            if(px) {
+                if(n->style_count==64) fail("too many attributes");
+                int j=n->style_count++;
+                n->styles[j].key=k;
+                n->styles[j].value=format("\"%dpx\"",px);
+                continue;
+            }
             n->min_zero |= eq(k, "min-width") ? 1 : 2;
         } else if (eq(k, "height")) {
             if (take("\"100%\""))
@@ -234,6 +251,14 @@ static void attrs(Node *n) {
                 dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
             if(n->kind==EX_BUTTON && take("\"auto\"")) continue;
+            if(n->kind==EX_BUTTON) {
+                need("\"none\"");
+                if(n->style_count==64) fail("too many styles");
+                int j=n->style_count++;
+                n->styles[j].key=k;
+                n->styles[j].value="\"none\"";
+                continue;
+            }
             if (n->kind==EX_INPUT) {
                 if (n->style_count==64) fail("too many style keys");
                 int j=n->style_count++;
@@ -525,7 +550,11 @@ static void component(int parent, int level, char *visible, char *id) {
             if (argc == MAX_ARGS) fail("too many component arguments");
             keys[argc] = name();
             need("=");
-            args[argc++] = expression(0);
+            space();
+            char *at=p;
+            Action *callback=alpha(*p)?find_action(name()):NULL;
+            if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
+            else {p=at;args[argc++] = expression(0);}
         } while (take(","));
         need(")");
     }
@@ -760,7 +789,7 @@ static void view(int parent, int level, char *visible) {
                 Position first = position();
                 int before = bound;
                 if (s->period) {
-                    if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag,"list") ||
+                    if (parent < 0 || (s->period>0 && (!nodes[parent].tag || !eq(nodes[parent].tag,"list"))) ||
                         parent+1!=count || templates[parent].sequence)
                         fail("expected a single list template");
                     int slot=template_count++;
@@ -774,7 +803,7 @@ static void view(int parent, int level, char *visible) {
                     in_repeat=was;
                     if(start==count) fail("empty template");
                     for(int j=start;j<count;++j)
-                        if (nodes[j].call || (j>start && nodes[j].parent==parent))
+                        if ((s->period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent))
                             fail("expected a single read-only row");
                     templates[parent]=(Template){list,count,s->period,slot};
                     continue;

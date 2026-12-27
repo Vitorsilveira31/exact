@@ -48,6 +48,7 @@ int ex_list_offset(int i, int row) {
     RecordWindow *w = window_at(i);
     if (!w || row < 0 || row > json_count(w->list)) return -1;
     if (!row) return 0;
+    if (w->period < 0) return row*96; // Estimate until the host measures wrapped text.
     // The input widths repeat after five cards. Both classifications
     // of feed posts repeat after lcm(5,7) posts. Cache a single period.
     int period = w->period;
@@ -96,3 +97,21 @@ int ex_list_offset(int i, int row) {
     return -1;
 }
 #endif
+
+int ex_list_version(int i) {
+#ifdef EX_HISTORY
+    RecordWindow *w=window_at(i);
+    if(w && w->period==-1) return transcript.version;
+#endif
+    return ex_list_count(i);
+}
+const char *ex_list_key(int i,int row){
+    static char key[24];
+    if(row<0 || row>=ex_list_count(i)) return "";
+#ifdef EX_HISTORY
+    RecordWindow *w=window_at(i);
+    if(w && w->period==-1) return history_key(key,row);
+#endif
+    return integer_text(key,row);
+}
+int ex_scroll(int i,double x,double y){(void)i;(void)x;(void)y;return 0;}

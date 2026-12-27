@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { messagesStress } from './test-transcript.mjs';
 
 const reference = process.env.EXACT_REFERENCE;
 const samples = [
@@ -35,6 +36,7 @@ const samples = [
   ['contacts-calendar-fixture', 'apps/contacts-calendar-fixture/app.contract'],
   ['map-demo', 'apps/map-demo/app.contract'],
   ['unsaid', 'apps/unsaid/app.contract'],
+  ['messages-stress', 'apps/messages-stress/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -1099,6 +1101,8 @@ async function exercise(dir, sample, width, scheme, variant) {
         ['open', 'https://example.com/', '_blank', 'noopener,noreferrer'],
       ]);
       await back();
+    } else if (sample === 'messages-stress') {
+      await messagesStress(page, id, capture, variant);
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -1203,7 +1207,7 @@ try {
       const comparable = !['module-fixture', 'variable-type', 'textflow', 'completion-storm'].includes(sample);
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
-      const external = ['sparkline', 'update-lab', 'carousel'].includes(sample);
+      const external = ['sparkline', 'update-lab', 'carousel', 'messages-stress'].includes(sample);
       if (!external && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.

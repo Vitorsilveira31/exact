@@ -82,7 +82,7 @@ public final class Widgets {
         if (contract.equals("motion-gallery") || contract.equals("update-lab")
                 || contract.equals("variable-type") || contract.equals("video-player")
                 || contract.equals("stream-fixture") || contract.equals("textflow")
-                || contract.equals("completion-storm")) {
+                || contract.equals("completion-storm") || contract.equals("messages-stress")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -107,6 +107,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "messages-stress":
+                    HistoryFixture.exercise(root);
+                    break;
                 case "unsaid":
                     Unsaid.exercise(activity.get(), root);
                     break;

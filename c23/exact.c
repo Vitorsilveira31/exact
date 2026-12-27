@@ -3,7 +3,14 @@
 #include "exact.h"
 #include <stddef.h>
 
+#define EX_CONFIG
+#include <app.h>
+#undef EX_CONFIG
+#ifdef EX_HISTORY
+enum { CAP = 4096 };
+#else
 enum { CAP = 1024 };
+#endif
 typedef struct { int delay, done; } Timer;
 typedef struct { const char *key, *value; } Style;
 typedef struct { const char *name, *key, *value; int percent; } Frame;
@@ -382,7 +389,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#ifdef EX_SERVICES
+#if defined(EX_SERVICES) || defined(EX_HISTORY)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }

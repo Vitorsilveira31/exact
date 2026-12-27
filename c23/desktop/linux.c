@@ -375,7 +375,11 @@ static void update_layers(void) {
 #ifdef EX_SURFACES_HOST
 #include "gtk-surfaces.h"
 #endif
-#ifdef EX_LIST_HOST
+#ifdef EX_HISTORY_HOST
+static GtkWidget *make_widget(int i);
+static GtkWidget *layout_widget(int i, GtkWidget *w);
+#include "gtk-history.h"
+#elif defined(EX_LIST_HOST)
 #include "gtk-lists.h"
 #endif
 
@@ -417,7 +421,9 @@ static void refresh(void) {
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
-#ifdef EX_LIST_HOST
+#ifdef EX_HISTORY_HOST
+        if (ex_list_end(i)) update_history(w);
+#elif defined(EX_LIST_HOST)
         if (ex_list_end(i)) update_list(w);
 #endif
 #ifdef EX_MOTION_HOST
@@ -816,7 +822,12 @@ static GtkWidget *make_widget(int i) {
 #ifdef EX_STREAM_HOST
         if (*property(i, "animation") && (w = turn_widget(i))) break;
 #endif
-#ifdef EX_LIST_HOST
+#ifdef EX_HISTORY_HOST
+        if (ex_list_end(i)) {
+            w = history_widget(i);
+            break;
+        }
+#elif defined(EX_LIST_HOST)
         if (ex_list_end(i)) {
             w = record_port(i, -1, -1);
             break;
@@ -850,7 +861,7 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
             }
 #endif
-#if defined(EX_FLOW_HOST) || defined(EX_MAP_HOST)
+#if defined(EX_FLOW_HOST) || defined(EX_MAP_HOST) || defined(EX_HISTORY_HOST)
             g_object_set_data(G_OBJECT(w), "justify", GINT_TO_POINTER(!strcmp(property(i, "justify-content"), "space-between")));
 #else
             if (ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT)
@@ -961,6 +972,9 @@ static GtkWidget *make_widget(int i) {
         }
         w = !strcmp(ex_tag(i), "search") ? gtk_search_entry_new() : gtk_entry_new();
         gtk_entry_set_width_chars(GTK_ENTRY(w), 8);
+#ifdef EX_HISTORY_HOST
+        g_signal_connect(w, "activate", G_CALLBACK(history_submit), GINT_TO_POINTER(i));
+#endif
 #ifdef EX_VIDEO_HOST
         g_signal_connect(w, "activate", G_CALLBACK(video_submit), GINT_TO_POINTER(i));
 #endif
@@ -1019,7 +1033,11 @@ static GtkWidget *make_widget(int i) {
 }
 
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
-    if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w) && (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
+    if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w) &&
+#ifdef EX_HISTORY_HOST
+        !ex_list_end(i) && !ex_list_end(i + 1) &&
+#endif
+        (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
         bool horizontal = !strcmp(property(i, "overflow-x"), "scroll");
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
@@ -1128,6 +1146,9 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+#ifdef EX_HISTORY_HOST
+    gtk_window_set_default_size(GTK_WINDOW(window), 980, 820);
+#endif
 #ifdef EX_MAP_HOST
     ex_viewport(900, 700, 0, EX_FINE);
     gtk_window_set_default_size(GTK_WINDOW(window), 900, 700);
@@ -1224,6 +1245,8 @@ int main(int argc, char **argv) {
 #else
     gtk_main();
 #endif
+    // Network and media shutdown iterate the main context after the
+    // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
 #ifdef EX_HTTP_HOST
     closing = true;

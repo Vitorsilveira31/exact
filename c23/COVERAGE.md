@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **25 of 60 entry points**. A launch means compilation
+The current result is **26 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -46,7 +46,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/markdown-stress](../apps/markdown-stress/app.contract) | Line 9 · `theme` |
 | [apps/material-specimens](../apps/material-specimens/app.contract) | Shows launcher prompt only. Compile each specimen separately |
 | [apps/messages](../apps/messages/app.contract) | shapes.contract Line 70 · `style Ink` |
-| [apps/messages-stress](../apps/messages-stress/app.contract) | Line 41 · `resource history = history(count, revision, batch, echo, offse…` |
+| [apps/messages-stress](../apps/messages-stress/app.contract) | 100 to 100,000 synthetic messages, bounded windows, keyed rows, timer, reply, swipe, local echo |
 | [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
 | [apps/module-fixture](../apps/module-fixture/app.contract) | Geolocation status and lookup through the C provider. Tests use synthetic coordinates |
 | [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |

@@ -246,6 +246,18 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_mapConfig(JNIEnv *env, jc
     return utf8(env, ex_map_config());
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listVersion(JNIEnv *, jclass, jint node) {
+    return ex_list_version(node);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_listKey(JNIEnv *env, jclass, jint node, jint row) {
+    return utf8(env, ex_list_key(node, row));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_scroll(JNIEnv *, jclass, jint node, jdouble x, jdouble y) {
+    return ex_scroll(node, x, y);
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_effectKind(JNIEnv *env, jclass) {
     return utf8(env, ex_effect_kind());
 }
@@ -507,7 +519,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, 
 }
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_input(JNIEnv *env, jclass, jint i, jbyteArray bytes) {
-    char value[1024];
+    // The Contract-specific length limit is enforced by ex_input.
+    char value[4096];
     jsize n = (*env)->GetArrayLength(env, bytes);
     if (n >= (jsize)sizeof(value)) return 0;
     (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)value);

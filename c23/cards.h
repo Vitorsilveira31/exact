@@ -6,7 +6,11 @@ typedef struct {
     const Json *list, *item;
     Json record, cells[5];
     char id[16], label[24];
+#ifdef EX_HISTORY
+    char body[CAP],meta[64];
+#endif
 } RecordWindow;
+#include "history.h"
 [[maybe_unused]] static const Json *card_sequence(int index, int posts, double count) {
     static Json lists[32];
     int limit = posts ? 10000 : 100000;
@@ -31,6 +35,9 @@ typedef struct {
         w->item = NULL;
         return;
     }
+#ifdef EX_HISTORY
+    if(w->period==-1){history_row(w,n);return;}
+#endif
     if(equal(w->list->key,"indices")) {
         w->record=(Json){.kind=J_NUMBER,.number=n};
         w->item=&w->record;

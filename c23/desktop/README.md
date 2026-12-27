@@ -397,6 +397,30 @@ without starting a network request.
 )
 ```
 
+Messages Stress keeps variable-height rows aligned by key and follows
+the tail until the user scrolls away. Manual and eager modes build and
+retain the entire supplied page of text records in C. Virtualized mode
+keeps keys and height estimates outside the viewport. All modes allocate
+native GTK widgets only inside the viewport to avoid X11 coordinate
+limits. Eager mode therefore measures record construction and retention
+without allocating 100,000 GTK widget trees. The test covers all four
+modes up to that size, keyboard paging, reply buttons and gestures,
+timed updates, local echo and the Unicode draft limit.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/messages-stress/app.contract > build/gtk/app.h
+  cc -std=c23 -O1 -DEX_GTK_TEST -DEX_LIST_HOST -DEX_HISTORY_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/history
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/history messages-stress
+)
+```
+
 The Carousel test compares virtualized and eager pixels, inspects the
 mounted widget counts, jumps to the last card and scrolls a nested
 inbox separately from the feed.

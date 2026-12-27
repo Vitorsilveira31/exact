@@ -9,6 +9,7 @@ const base = shell.match(/<style>([\s\S]*?)<\/style>/)[1]
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/:\s+/g, ':').replace(/;}/g, '}');
 const inline = process.argv.includes('--inline');
 const wasm = readFileSync('build/web/app.wasm');
+const transcript = /^#define EX_HISTORY 1$/m.test(readFileSync('build/app.h', 'utf8'));
 const { instance: { exports: ex } } = await WebAssembly.instantiate(wasm);
 ex.ex_init();
 const nodes = Array.from({ length: ex.ex_count() }, (_, i) => i);
@@ -139,6 +140,7 @@ const bundle = await Bun.build({
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
     EXACT_RECORDS: JSON.stringify(nodes.some(i => ex.ex_list_end(i))),
+    EXACT_TRANSCRIPT: JSON.stringify(transcript),
     EXACT_WINDOWED: JSON.stringify(windowed),
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
     EXACT_STREAMS: JSON.stringify(ex.ex_stream_count() > 0),

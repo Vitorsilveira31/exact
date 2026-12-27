@@ -1105,8 +1105,10 @@ static void check_lab(void) {
 #ifdef EX_STREAM_HOST
 #include "gtk-stream-test.h"
 #endif
-#ifdef EX_LIST_HOST
+#if defined(EX_LIST_HOST) && !defined(EX_HISTORY_HOST)
 #include "gtk-lists-test.h"
+#elif defined(EX_HISTORY_HOST) && !defined(EX_LIVE_LIST_HOST)
+#include "gtk-history-test.h"
 #endif
 #ifdef EX_SURFACES_HOST
 #include "gtk-surfaces-test.h"
@@ -1179,9 +1181,12 @@ static gboolean drive(gpointer data) {
     } else if (!strcmp(fixture, "stream-fixture")) {
         check_streams();
 #endif
-#ifdef EX_LIST_HOST
+#if defined(EX_LIST_HOST) && !defined(EX_HISTORY_HOST)
     } else if (!strcmp(fixture, "carousel") || !strcmp(fixture, "carousel-dark")) {
         check_carousel(g_str_has_suffix(fixture, "-dark"));
+#elif defined(EX_HISTORY_HOST) && !defined(EX_LIVE_LIST_HOST)
+    } else if (!strcmp(fixture, "messages-stress")) {
+        check_history();
 #endif
 #ifdef EX_SURFACES_HOST
     } else if (!strcmp(fixture, "unsaid") || !strcmp(fixture, "unsaid-dark")) {

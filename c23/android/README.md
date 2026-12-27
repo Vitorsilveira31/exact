@@ -193,6 +193,15 @@ anchored popovers and menus. The app's explicit actions can request
 haptic feedback, copy text, show a share sheet or open a URL. Phone
 links open the dialer and email links open the mail composer.
 
+`APP=../apps/messages-stress/app.contract` uses the C synthetic record
+provider. The default manual mode materializes a page of 100 messages.
+The virtualized modes use an Android ListView, with measured text, reply
+actions, long press, rightward swipe, edge paging and tail following.
+Eager mode constructs the selected records on each revision. Up to
+1,000 records also get individual native view trees. Above that limit
+ListView recycles the views to bound Android heap use. This changes
+the cost of the largest eager runs compared with the Rust renderer.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
