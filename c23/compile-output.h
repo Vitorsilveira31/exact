@@ -53,6 +53,8 @@ static void generate(void) {
     if (meter_used) puts("#define EX_METER 1");
     if(album_used)puts("#define EX_SHARED 1");
     live_config();
+    if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
+    if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
@@ -69,6 +71,7 @@ static void generate(void) {
     emit_design();
     emit_routes();
     emit_sources();
+    if (http_queues) printf("static Document http_answers[%d][2];\n", http_queues);
     emit_providers();
     emit_services();
     emit_map_config();
@@ -112,6 +115,7 @@ static void generate(void) {
     if(fieldbook || live_list || service_count) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
+    if (http_sends) puts("HttpQueue queues[EX_HTTP_QUEUES];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i) {

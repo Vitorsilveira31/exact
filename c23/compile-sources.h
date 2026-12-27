@@ -327,6 +327,20 @@ static void emit_sources(void) {
         printf("static const int completion[%d]={", resource_count);
         for (int i=0; i<resource_count; ++i) printf("%d,",resources[i].completion);
         puts("};");
+        if (http_sends) {
+            printf("static const int queue_ids[%d]={", resource_count);
+            for (int i = 0; i < resource_count; ++i) {
+                int m = resources[i].completion;
+                printf("%d,", m ? mutations[m - 1].http_id - 1 : -1);
+            }
+            puts("};");
+        }
+    }
+    if (source_problems) printf("static Result request_failures[%d];\n", resource_count);
+    if (source_problems || http_sends) {
+        puts("static const char *const request_names[]={");
+        for (int i = 0; i < resource_count; ++i) printf("\"%s\",", resources[i].source->name);
+        puts("};");
     }
     if (emit_samples()) remote = false;
     puts(remote?"#define EX_HTTP_SOURCES 1":"#define EX_LOCAL_ONLY 1");

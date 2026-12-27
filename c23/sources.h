@@ -17,6 +17,27 @@ typedef struct {
     const char *name, *value;
 } SourceArg;
 
+#ifdef EX_HTTP_QUEUES
+// One request may be in flight and 64 may wait. A turn appends only
+// to unused entries. The head and count live in the transaction so a
+// refusal discards staged work without copying request bodies on input.
+enum { HTTP_CAPACITY = 65 };
+typedef struct { int head, count; bool active, landing; } HttpQueue;
+typedef struct { int slot; char url[CAP], body[4 * CAP]; } HttpCall;
+static HttpCall http_calls[EX_HTTP_QUEUES][HTTP_CAPACITY];
+static HttpCall *http_reserve(HttpQueue *queue, int q, int slot) {
+    if (queue->count >= HTTP_CAPACITY - queue->landing) {
+        overflow = 1;
+        return NULL;
+    }
+    int at = (queue->head + queue->count++) % HTTP_CAPACITY;
+    HttpCall *call = &http_calls[q][at];
+    call->slot = slot;
+    call->body[0] = 0;
+    return call;
+}
+#endif
+
 static bool unreserved(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
            c == '-' || c == '_' || c == '.' || c == '~';

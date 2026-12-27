@@ -632,6 +632,7 @@ const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
 static int commit(void);
+#include "http-queue.h"
 const char *ex_request_body(int i) {
 #ifdef EX_REMOTE_MUTATIONS
     if (ex_request_token(i) && posts[i]) return model.bodies[i];
@@ -674,9 +675,15 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
     bool ok=status>=200 && status<300;
     r->value = ok ? source_read(r, sources[i], bytes, length) : NULL;
     r->failed = !r->value;
+#ifdef EX_SOURCE_PROBLEMS
+    if (r->failed) http_problem(&request_failures[i], i, status, bytes, length);
+#endif
 #ifdef EX_REMOTE_MUTATIONS
     int action = completion[i];
     if (action) {
+#ifdef EX_HTTP_QUEUES
+        if (queue_ids[i] >= 0) return http_finish(i, status, bytes, length);
+#endif
         model.replies[action - 1] = (Result){.external=r->value,.failed=r->failed};
         if (r->failed) {
             char *error=model.replies[action - 1].message;
@@ -733,6 +740,9 @@ int ex_timer_token(int j) {
 #endif
 }
 static int commit(void) {
+#ifdef EX_HTTP_QUEUES
+    http_prepare();
+#endif
 #ifdef EX_ORACLE_MUTATIONS
     test_answer_sends();
 #endif

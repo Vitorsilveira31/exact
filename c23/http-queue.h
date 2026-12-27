@@ -1,0 +1,105 @@
+#if defined(EX_SOURCE_PROBLEMS) || defined(EX_HTTP_QUEUES)
+static void http_problem(Result *out, int i, int status, const char *bytes, int length) {
+    out->failed = 1;
+    out->failure_code = "error";
+    if (status <= 0) {
+        out->failure_code = "offline";
+        copy_text(out->message, "Network error");
+        return;
+    }
+    int n = append_text(out->message, CAP, 0, request_names[i]);
+    if (status < 200 || status >= 300) {
+        char digits[32];
+        n = append_text(out->message, CAP, n, ": HTTP ");
+        n = append_text(out->message, CAP, n, decimal(digits, status));
+        n = append_text(out->message, CAP, n, " from ");
+        int slashes = 0;
+        for (const char *p = resources[i].url; *p && n < CAP - 1; ++p) {
+            if (*p == '?' || *p == '#' || (*p == '/' && ++slashes == 3)) break;
+            out->message[n++] = *p;
+        }
+        out->message[n] = 0;
+    } else if (!bytes || !json_read(&resources[i].doc, bytes, length)) {
+        append_text(out->message, CAP, n, ": invalid JSON");
+    } else {
+        out->failure_code = "shape";
+        append_text(out->message, CAP, n, ": unexpected response shape");
+    }
+}
+#endif
+
+#ifdef EX_HTTP_QUEUES
+// Only a committed turn starts a request. A refused dequeue leaves the
+// head waiting, so a subsequent state change can try it again.
+static void http_prepare(void) {
+    for (int q = 0; q < EX_HTTP_QUEUES; ++q) {
+        HttpQueue *queue = &pending.queues[q];
+        if (!queue->count || queue->active || queue->landing) continue;
+        queue->active = true;
+        const HttpCall *call = &http_calls[q][queue->head];
+        int i = call->slot;
+        copy_text(pending.urls[i], call->url);
+        append_text(pending.bodies[i], 4 * CAP, 0, call->body);
+        pending.refresh[i] = 1;
+        Result *reply = &pending.replies[completion[i] - 1];
+        reply->pending = 1;
+        reply->failed = 0;
+    }
+}
+
+static void http_refresh(int i, bool success) {
+    unsigned mask = invalidate[i];
+    // A failed write reconciles only the resources without outstanding writers.
+    if (!success)
+        for (int j = 0; j < EX_SOURCES; ++j)
+            if (completion[j] && pending.replies[completion[j] - 1].pending)
+                mask &= ~invalidate[j];
+    for (int k = 0; k < EX_SOURCES; ++k)
+        if (mask & (1u << k)) pending.refresh[k] = 1;
+}
+
+// Commit the answer before its continuation. The continuation may send
+// again or be refused. Neither case may replace an older waiting request.
+static int http_finish(int i, int status, const char *bytes, int length) {
+    int q = queue_ids[i], action = completion[i];
+    const Json *value = resources[i].value;
+    HttpQueue queue = model.queues[q];
+    if (!queue.active || http_calls[q][queue.head].slot != i) return 0;
+    queue.head = (queue.head + 1) % HTTP_CAPACITY;
+    --queue.count;
+    queue.active = false;
+    queue.landing = true;
+    pending = model;
+    pending.queues[q] = queue;
+    Result *reply = &pending.replies[action - 1];
+    if (value) {
+        reply->external = save_rows(http_answers[q], reply->external, value);
+        reply->failed = 0;
+    } else http_problem(reply, i, status, bytes, length);
+    reply->pending = queue.count != 0;
+    http_refresh(i, value != NULL);
+    if (!commit()) {
+        // The request is consumed even when rendering its reply was refused.
+        // Preserve the prior successful value and release the rest of the queue.
+        pending = model;
+        pending.queues[q] = queue;
+        reply->pending = queue.count != 0;
+        reply->failed = 1;
+        reply->failure_code = "error";
+        copy_text(reply->message, "Response refused");
+        http_refresh(i, false);
+        if (!commit()) {
+            model.queues[q] = queue;
+            model.replies[action - 1] = *reply;
+        }
+    } else if (value) {
+        pending = model;
+        complete_action(action);
+        commit();
+    }
+    model.queues[q].landing = false;
+    if (!model.queues[q].count) return 1;
+    pending = model;
+    return commit();
+}
+#endif

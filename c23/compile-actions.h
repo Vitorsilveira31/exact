@@ -201,8 +201,22 @@ static void body(int parent) {
             while(m<mutation_count && !eq(mutations[m].name,id)) ++m;
             if(m<mutation_count) {
                 need("=");
+                if (mutations[m].queue && source_count && take("some")) {
+                    Type t = mutations[m].type;
+                    if (t < RECORD) fail("expected a record response");
+                    need("(");
+                    char *value = as(expression(0), t);
+                    need(")");
+                    emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending,"
+                                ".external=save_patch(http_answers[%d],model.replies[%d].external,%s)};",
+                                m,m,http_queue_index(m),m,value));
+                    next();
+                    continue;
+                }
                 need("none");
-                emit(format("pending.replies[%d]=(Result){0};",m));
+                if (mutations[m].queue && source_count)
+                    emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending};",m,m));
+                else emit(format("pending.replies[%d]=(Result){0};",m));
                 if (test_oracle)
                     emit(format("#ifdef EX_ORACLE_MUTATIONS\npending.sends[%d]=(TestSend){"
                                 ".version=model.sends[%d].version};\n#endif", m, m));

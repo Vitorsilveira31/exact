@@ -4,11 +4,18 @@ typedef struct {
     char *name;
     Type type;
     bool queue;
+    int http_id;
     int oracle_slot;
     char *answer_type, *oracle_refresh;
 } Mutation;
 static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
+static int http_queues;
+static bool http_sends, source_problems;
+static int http_queue_index(int mutation) {
+    if (!mutations[mutation].http_id) mutations[mutation].http_id = ++http_queues;
+    return mutations[mutation].http_id - 1;
+}
 static bool oracle_mutations;
 static bool canvas_used;
 static char *then_action[MAX_REQUESTS];
@@ -25,12 +32,18 @@ static Expr failure_projection(void) {
         return (Expr){source_failure|OPTIONAL,"(const Json *)NULL"};
     }
     if (!failure_type)
-        failure_type=imported_shape((Shape){.name="RequestFailure",.count=2,
-            .fields={"message","reason"},.types={STRING,STRING}});
+        failure_type=imported_shape((Shape){.name="RequestFailure",.count=3,
+            .fields={"message","reason","code"},.types={STRING,STRING,STRING}});
     for (int i=0;i<mutation_count;++i)
         if (eq(mutations[i].name,id))
             return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",i)};
     if(fieldbook && eq(id,"library")) return (Expr){failure_type|OPTIONAL,"(const Json *)NULL"};
+    for (int i=0;i<resource_count;++i)
+        if (!resources[i].completion && eq(resources[i].name,id)) {
+            source_problems = true;
+            return (Expr){failure_type|OPTIONAL,
+                format("(source_failed(&resources[%d])?result_error(&request_failures[%d]):NULL)", i, i)};
+        }
     fail("unknown mutation '%s'",id);
 }
 typedef struct {
@@ -149,14 +162,22 @@ static char *send_stmt(void) {
         SourceDecl *s=&sources[j];
         if (!eq(op,s->name)) continue;
         if (t!=s->result) fail("mutation type mismatch");
-        if (resource_count==MAX_REQUESTS) fail("too many requests");
-        int slot=resource_count++;
+        int slot = resource_count;
+        if (mutations[i].queue)
+            for (int k = 0; k < resource_count; ++k)
+                if (resources[k].completion == i + 1 && resources[k].source == s) { slot = k; break; }
+        if (slot == resource_count) {
+            if (resource_count == MAX_REQUESTS) fail("too many requests");
+            ++resource_count;
+        }
         ResourceDecl *r=&resources[slot];
         r->source=s;
         r->completion=i+1;
         r->refresh=refresh_after[i];
         r->name=key;
         r->prepare=format("if(model.refresh[%d]) publish_url(&resources[%d],model.urls[%d]);",slot,slot,slot);
+        if (mutations[i].queue)
+            r->prepare = format("%s else resources[%d].changed=0;", r->prepare, slot);
         char *args="", *body="";
         for (int k=0;k<s->count;++k) {
             if(k) need(",");
@@ -171,6 +192,17 @@ static char *send_stmt(void) {
         }
         need(")");
         remote_mutations=true;
+        if (mutations[i].queue) {
+            http_sends = true;
+            int q = http_queue_index(i);
+            return format("{HttpCall *call=http_reserve(&pending.queues[%d],%d,%d);if(call){"
+                          "source_url(call->url,%s,(const SourceArg[]){%s{0}});%s"
+                          "pending.replies[%d].pending=1;}}",
+                          q,q,slot,s->url,args,s->compound ?
+                          format("encoded(call->body,4*CAP,%s);",object_call(body,s->count)) :
+                          s->json ? format("source_body(call->body,(const BodyArg[]){%s{0}});",body) : "",
+                          i);
+        }
         return format("source_url(pending.urls[%d],%s,(const SourceArg[]){%s{0}});"
                       "%spending.refresh[%d]=1;pending.replies[%d]=(Result){.pending=1};",
                       slot,s->url,args,s->compound ?

@@ -5,6 +5,9 @@ typedef struct {
     const Json *external;
     Region region;
     char id[128], message[CAP];
+#if defined(EX_HTTP_QUEUES) || defined(EX_SOURCE_PROBLEMS)
+    const char *failure_code;
+#endif
     int failed, pending;
     int count;
 } Result;
@@ -20,7 +23,12 @@ typedef struct {
     if (!r->failed) return NULL;
     r->cells[0]=(Json){.kind=J_STRING,.key="message",.text=r->message};
     r->cells[1]=(Json){.kind=J_STRING,.key="reason",.text=""};
-    r->record=provider_object(r->cells,2);
+    const char *code = "error";
+#if defined(EX_HTTP_QUEUES) || defined(EX_SOURCE_PROBLEMS)
+    if (r->failure_code) code = r->failure_code;
+#endif
+    r->cells[2]=(Json){.kind=J_STRING,.key="code",.text=code};
+    r->record=provider_object(r->cells,3);
     return &r->record;
 }
 [[maybe_unused]] static void result_sent(Result *r, bool sent) {

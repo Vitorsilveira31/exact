@@ -67,7 +67,7 @@ make -C c23 examples
 
 The test target checks the compiler and exercises the original apps.
 Run `make -C c23 test-compiler` for the smaller suite covering imports,
-variants and persistence. The corpus target runs selected upstream
+variants, persistence and HTTP queues. The corpus target runs selected upstream
 programs and their own assertions. Supply `RUST_EXACT=/path/to/exact` to
 run the shared cases in both engines. The command reports cases that
 run only in the C23 inline test runner separately.
@@ -147,6 +147,16 @@ permission dialogs and available capture surfaces.
   The C adapter covers display transactions, coupon errors, anonymous
   messages and linked feedback. SDK profiling, replay, native symbol
   upload, logs, metrics and offline queues are not implemented.
+
+## Queued HTTP mutations
+
+The [saves fixture](../apps/web-fixture/saves/app.contract) uses a declared
+HTTP source. A queued mutation can have one request in flight and 64
+waiting. Each request keeps its URL and body at the time of the send.
+The next request starts after the answer and any successful continuation.
+The host test supplies responses locally, including offline, HTTP and
+response shape errors. This queue is in memory. It applies to declared
+HTTP mutations, independently of the Shop sample's local data provider.
 
 ## Local page examples
 
