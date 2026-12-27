@@ -63,50 +63,72 @@ permissions, online services and physical hardware need separate testing.
 ## Nested Web entry points
 
 The [audit](tests/audit-web.mjs) found 63 additional `app.contract`
-files below the top level. These include small internal fixtures and
-separate entry points. With `WASM_OPT=-O0`, **37 built and initialized**
-and **26 failed to build**. The audit builds each HTML document,
-instantiates its Wasm module, calls `ex_init`, and checks `ex_ready`
-and the initial node count. It supplies no network responses. It cannot
-confirm that every view, operation or external dependency works. This
-count is separate from the 39 examples and the Rust image comparisons.
+files below the top level. With `WASM_OPT=-O0`, **60 compiled and
+initialized**. The other **three were refused by both C23 and Rust**
+in separate Web builds. The C23 audit builds the HTML, instantiates
+the Wasm module, calls `ex_init`, and checks `ex_ready` and the initial
+node count. It supplies no network responses. These are startup checks,
+separate from the 39 examples and the screenshot comparisons.
 
 ~~~sh
 make -C c23 audit-web WASM_OPT=-O0
 ~~~
 
-The audit prints every path and the first build diagnostic for failures.
-It reports partial coverage and exits successfully if at least one
-entry point initializes. The following paths under `apps/` failed.
-The groups describe the first failure encountered for each entry point.
+The audit prints the first build diagnostic for each failure. It exits
+successfully if at least one entry point initializes. For the three
+failures we also ran `exact build web --release` in the original app
+directories with fresh output paths. Diagnostics differ between engines.
 
-| First failure | Entry point directories |
-| --- | --- |
-| Unknown handler or document source | `apple-navigation/sheet-editor`, `notes/fixtures/local`, `notes/release` |
-| Source declaration, resource type or module | `web-fixture/data`, `web-fixture/package-call`, `web-fixture/reach`, `web-fixture/refusals`, `web-fixture/requests`, `web-fixture/src3-items`, `web-fixture/static-blog`, `web-fixture/turn-shop/back-members` |
-| Record lists and mapped collections | `web-fixture/delivery-turn`, `web-fixture/expr`, `web-fixture/turn`, `web-fixture/turn-journey`, `web-fixture/turn-shop`, `web-fixture/turn-startup/64`, `web-fixture/turn-startup/8` |
-| View keys, route arguments and localization | `web-fixture/delivery-mount`, `web-fixture/list-window`, `web-fixture/routed-items`, `web-fixture/texts` |
-| Events, layout and roles | `web-fixture/events`, `web-fixture/long-list`, `web-fixture/products`, `web-fixture/turn-startup/slots` |
+| Entry point under apps/ | C23 | Rust |
+| --- | --- | --- |
+| `notes/fixtures/local` | No origin collection implementation | Refuses the origin collection |
+| `notes/release` | No secret-bearing Authorization header support | Refuses the origin collection |
+| `web-fixture/refusals` | Unresolved relaunch action | Four expected diagnostics in [the upstream test](../web/tests/collection.rs) |
 
-[Browser checks](tests/controls.mjs) exercise four nested fixtures
-separately. They cover validation and resubmission in `form`, image
-sources in `nodes` and `wprops` and round-trip navigation in `pages`.
-These use intercepted requests and check DOM results. The same script
-also checks radio controls from the language corpus.
+The [browser checks](tests/controls.mjs) cover form events and validation,
+assets, switching tabs, route history, nested sheets, keyed row updates,
+scroll position, delayed mounts and component styles. Additional scripts
+check [paging](tests/reach.mjs), [source families](tests/members.mjs),
+[localization](tests/languages.mjs) and [sorting, focus and scroll anchors
+in 1,000 rows](tests/long-list.mjs). They use intercepted requests.
+The Web permission adapter for `@exact/location` queries permission
+state only. It does not ask for coordinates.
+
+* [Expressions](tests/expr.mjs) matched all 636 text values from the
+  official Chromium record. The order and the full-page PNG at 390 px
+  also matched a fresh Rust build.
+* [Static blog](tests/static-pages.mjs) published four HTML files from
+  the original JSON and route declarations. All four matched Rust
+  `--release` byte for byte, with zero scripts. This path supports
+  flat scalar records from a sibling JSON file, one final path parameter,
+  local links and a subset of Markdown.
+* [POST tests](tests/http-post.c) cover the original `requests` app,
+  resource and branches contracts. Checks include 15 requests with typed
+  JSON bodies. The tests never send data to the example domain. The
+  transport accepts static custom X- headers and retains its original
+  origin restrictions.
+
+To repeat the two extra comparisons, pass each script the corresponding
+Rust build. Run from `c23/` with the Web dependencies installed.
+
+~~~sh
+bun tests/expr.mjs /absolute/path/to/expr/index.html
+bun tests/static-pages.mjs /absolute/path/to/static-blog
+~~~
 
 ## Language checks
 
 Of 294 programs with inline tests under `semantics/corpus`, 257 have
 at least one inline assertion. The [corpus selection](tests/corpus.py)
-runs **535 original tests with 1,396 assertions in 207 of those 257
+runs **594 original tests with 1,641 assertions in 247 of those 257
 programs**. Sidecar tests and scripts without assertions are excluded
 from that denominator.
 
 | Execution | Programs | Tests | Assertions |
 | --- | ---: | ---: | ---: |
-| Same checks in C23 and the Rust CLI | 116 | 389 | 1,015 |
-| C23 inline runner only | 48 | 89 | 223 |
-| C23 with generated test data | 43 | 57 | 158 |
+| Same checks in C23 and the Rust CLI | 143 | 426 | 1,208 |
+| C23 inline runner only | 52 | 101 | 238 |
+| C23 with generated test data | 52 | 67 | 195 |
 
 The Rust CLI stops at a refused initialization or event, and its text
 queries omit SVG tspan content. Some timers require host scheduling
@@ -120,23 +142,33 @@ The third group uses `--test-oracle` and `EX_TEST`. It follows the
 upstream differential runner's seeded generator for resource reads,
 mutations, continuations and queues. The seed includes the original
 fixture path and test name. Ordinary app builds still require a provider.
-The [source value checks](tests/oracle.c) also check 40 visible values
-across eight programs, including duplicate row keys and forwarded input.
-Six of those programs have no original assertions and are outside the
+The [source value checks](tests/oracle.c) also check 56 visible values
+across eleven programs, including duplicate row keys and forwarded input.
+Seven of those programs have no original assertions and are outside the
 table. These checks do not run the full Rust and Lean differential suite.
+
+Two original row deletion programs pass in both engines. A third,
+`views/delete-row-contexts`, expects three buttons to be absent.
+Both engines generate them. A separate [card test](tests/delete-cards.test.contract)
+checks those IDs and their actions against the current Rust behavior.
+It is excluded from the counts above.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
 ordering, expressions, UTF-16 strings, binary64 arithmetic, decimal
 formatting, list construction, structural record and option equality,
 component state, persistence and view updates. Formatting covers fixed
-numeric UTC offsets and US English dates, times and number styles. Named
-time zones and arbitrary locales are outside this coverage. The generic
-stable sort handles up to 64 elements. The text checks cover
+numeric UTC offsets, translated messages and the tested number, date
+and time patterns from the upstream CLDR tables. Set `EXACT_CLDR_FILE`
+when building localized formats outside the checkout. Named time zones,
+arbitrary locales and structured message selectors remain outside this
+coverage. The generic stable sort handles up to 64 elements. A projected
+Web resource list supports up to 1,024 sorted rows. The text checks cover
 UTF-16 positions and substitutions, plus Unicode 17 default case
 conversions including final sigma and uppercase expansions. The [mapping generator](lowercase-data.mjs)
 is only needed to update the checked-in tables. Materialized
-ranges are bounded by `EX_ROWS`, which defaults to 16.
+ranges are bounded by `EX_ROWS`, which defaults to 16. Direct range
+templates can represent up to 65,536 rows.
 Run both engines from the repository root with
 
 ~~~sh
@@ -321,20 +353,16 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | apple-navigation | 4/4 |
 | apple-text | 4/4 |
 | apple-vectors | 4/4 |
-| forma-starter | 2/4 |
+| forma-starter | 4/4 |
 | tier2-text | 4/4 |
 
-In total 34 of 36 pairs matched. Apple Navigation matched after updating
-link captions, button text colors and navigation bars. Forma Starter
-matched at both resized widths. The opening windows
-differed in 32 light pixels and 31 dark pixels along the shadow above
-the icon. Product Tabs has an animated progress indicator and did
-not settle for the static-window test.
+All **36 of 36** pairs matched. Product Tabs has an animated progress
+indicator and did not settle for the static-window test.
 
 The Tier2 Text row covers the initial and resized windows. After selecting
-the 190, 270 and 330 pt widths at 390 × 810 in light mode, 13, 15 and
-12 pixels differed. Resizing the Rust window away and back after the
-270 pt selection changed those same 15 pixels and gave a full match.
+the 190, 270 and 330 pt widths at 390 × 810 in light mode, 31, 29 and
+12 pixels differed. Resizing away and back changed only the Rust captures.
+The differences then measured 2, 0 and 0 pixels, respectively.
 
 All four additional Apple Text comparisons with `--scale 2` also matched.
 These runs are separate from the default scale table.

@@ -32,8 +32,11 @@ make -C c23 android APP=../apps/apple-navigation/app.contract
 
 * Web uses Clang with wasm32, wasm-ld and Bun. Open
   c23/build/web/index.html after building. It is a
-  standalone document. Hello ships static HTML. Interactive documents
-  embed C23/Wasm and the browser adapter.
+  standalone document for the top-level examples. Hello ships static
+  HTML. Interactive documents embed C23/Wasm and the browser adapter.
+  For the nested static blog, publish the entire `build/web/` directory
+  from a fresh build at the root of an HTTP site. Its article links
+  use absolute paths and each article has its own index.html.
 * [Linux](desktop/README.md) uses GTK 3, pkg-config and libcurl for HTTP
   examples. A GTK display or Xvfb is required.
 * [Android](android/README.md) uses JDK 17 or 21, SDK platform 35,
