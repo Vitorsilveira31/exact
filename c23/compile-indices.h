@@ -44,3 +44,43 @@ static void index_rows(int parent, int level, char *item, Expr sequence, char *v
     }
     bound = before;
 }
+
+// A dynamic range can share a parent with ordinary controls. Project only
+// primitive rows whose bindings can be evaluated independently on demand.
+// Composite and stateful rows keep their existing expansion.
+static bool simple_range_row(int level,char *item) {
+    Position start=position();
+    need(item);
+    int child=block(level);
+    bool simple=take("text") || take("box") || take("button");
+    skip_line();
+    if (indent>child && take("text")) skip_line();
+    simple=simple && indent<child;
+    restore(start);
+    return simple;
+}
+static bool project_range(int parent,int level,char *item,char *list,char *visible,bool direct) {
+    if (parent+1!=count || (direct && !nodes[parent].list_rows)) {
+        if (!direct || digit(*list) || !simple_range_row(level,item)) return false;
+        if (count==MAX_NODES) fail("too many range templates");
+        nodes[count]=(Node){.kind=EX_COLUMN,.parent=parent,.tag="range",.visible=visible};
+        parent=count++;
+    }
+    int slot=template_count++, saved=bound, root=count, before=states;
+    in_repeat=true;
+    bind(item,(Expr){NUMBER,format("((double)windows[%d].row)",slot)},false);
+    Expr key=expression(0);
+    char *text=key.type==NUMBER ? format("decimal(%s,slot_number(%s))",buffer(),key.code)
+                                : as(key,STRING);
+    view(parent,block(level),format("(%s&&windows[%d].item!=NULL)",visible,slot));
+    bound=saved;
+    in_repeat=false;
+    if (root==count || before!=states) fail("expected a stateless range template");
+    for (int j=root+1;j<count;++j)
+        if (nodes[j].parent==parent) fail("expected a single range row");
+    nodes[root].row_key=format("(windows[%d].item?%s:NULL)",slot,text);
+    nodes[root].row_key_type=key.type;
+    projected_rows[parent]=true;
+    templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
+    return true;
+}

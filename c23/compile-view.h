@@ -674,26 +674,8 @@ static void view(int parent, int level, char *visible) {
                 char *start=p;
                 bool direct=take(item) && end();
                 p=start;
-                if (web_target && parent>=0 && parent+1==count && !in_repeat &&
-                    (!direct || nodes[parent].list_rows) && !index) {
-                    int slot=template_count++, saved=bound, root=count, before=states;
-                    in_repeat=true;
-                    bind(item,(Expr){NUMBER,format("((double)windows[%d].row)",slot)},false);
-                    Expr key=expression(0);
-                    char *text=key.type==NUMBER ? format("decimal(%s,slot_number(%s))",buffer(),key.code)
-                                                : as(key,STRING);
-                    view(parent,block(level),format("(%s&&windows[%d].item!=NULL)",visible,slot));
-                    bound=saved;
-                    in_repeat=false;
-                    if (root==count || before!=states) fail("expected a stateless range template");
-                    for (int j=root+1;j<count;++j)
-                        if (nodes[j].parent==parent) fail("expected a single range row");
-                    nodes[root].row_key=format("(windows[%d].item?%s:NULL)",slot,text);
-                    nodes[root].row_key_type=key.type;
-                    projected_rows[parent]=true;
-                    templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
-                    continue;
-                }
+                if (web_target && parent>=0 && !in_repeat && !index &&
+                    project_range(parent,level,item,list,visible,direct)) continue;
                 if (!direct) {
                     list=format("number_range(%s)",list);
                     sequence=(Expr){NUMBERS,list};

@@ -59,7 +59,46 @@ export async function rangeViews(check) {
   await check('routes/history',async get=>{
     const scroller=get('list-scroller').filter({visible:true}).locator(':scope > *');
     assert.deepEqual(await scroller.allTextContents(),rows(32,String));
+    await get('load-8').click();
+    assert.equal(await get('ordinary-7').textContent(),'7:false');
+    const first=await get('ordinary-0').elementHandle();
+    await get('load-64').click();
+    assert.equal(await get('ordinary-63').textContent(),'63:false');
+    await get('update-list').click();
+    assert.equal(await get('ordinary-63').textContent(),'63:true');
+    assert.equal(await get('ordinary-0').evaluate((el,original)=>el===original,first),true);
+    assert.equal(await get('ordinary-63').evaluate(el=>el.nextElementSibling.dataset.testid),'replace');
+    await get('load-8').click();
+    assert.equal(await get('ordinary-8').count(),0);
+    await get('load').click();
+    await get('tab-cart').click();
+    assert.equal(await get('retained').count(),1024);
+    assert.equal(await get('retained').last().textContent(),'1023');
     await get('tab-search').click();
     assert.deepEqual(await scroller.allTextContents(),rows(32,String));
+    await get('push-product').filter({visible:true}).click();
+    assert.equal(await get('retained').count(),1024);
+  },'web/tests');
+  await check('fixtures/turn-focus',async get=>{
+    await get('load-64').click();
+    assert.deepEqual(await get('retained').allTextContents(),rows(64,String));
+    await get('load-8').click();
+    assert.deepEqual(await get('retained').allTextContents(),rows(8,String));
+  },'web/tests');
+  await check('fixtures/turn-refusal',async get=>{
+    await get('refuse').filter({visible:true}).click();
+    assert.equal(await get('count').filter({visible:true}).textContent(),'0');
+    await get('accept').filter({visible:true}).click();
+    assert.equal(await get('count').filter({visible:true}).textContent(),'2');
+  },'web/tests');
+  await check('workloads/board',async get=>{
+    await get('load').click();
+    assert.equal(await get('tile-4095').textContent(),'4095');
+    await get('tile-4095').click();
+    assert.equal(await get('selected').textContent(),'4095');
+    await get('shrink').click();
+    assert.equal(await get('tile-64').count(),0);
+    await get('tile-63').click();
+    assert.equal(await get('selected').textContent(),'63');
   },'web/tests');
 }

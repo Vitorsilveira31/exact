@@ -3,7 +3,7 @@ import { matchesRowKey } from './commands.js';
 
 // A projected row owns its DOM. Bind its C template when reading properties
 // or dispatching an event. An edit can synchronously reorder the result.
-export function attachRows(ex,index,host,read,write,refresh,virtual) {
+export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   const parent=virtual ? document.createElement('div') : host;
   let retained=new Map(), previousCount=0, scheduled=false, reached=false;
   let heights=[], prefix=[0];
@@ -107,6 +107,11 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
     return 0;
   }
   function draw() {
+    // A hidden keyed visit keeps its rows mounted until the visit returns.
+    if (marker) {
+      const owner=ex.ex_parent(index);
+      if (!ex.ex_visible(owner) && read(ex.ex_nav_key(owner))) return;
+    }
     const next=new Map(),count=ex.ex_list_count(index);
     let first=0,last=count,end=false;
     if (virtual) {
@@ -140,7 +145,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
       first=Math.max(0,position(top)-2);
       last=Math.min(count,position(bottom)+(end ? 2 : 3));
     }
-    let before=parent.firstChild;
+    let before=marker ? retained.values().next().value?.roots[0] || marker : parent.firstChild;
     for (let n=first;n<last || (end && n<count);++n) {
       if (n>=last) n=count-1;
       if (!ex.ex_list_bind(index,n)) break;

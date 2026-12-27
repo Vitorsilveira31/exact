@@ -8,6 +8,12 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
   const projected=PROJECTED && PROJECTED.includes(index);
   const eager=projected && !Array.from({length:ex.ex_style_count(index)},(_,i)=>i)
     .some(i=>read(ex.ex_style_key(index,i))==='virtualized' && read(ex.ex_style_value(index,i))==='true');
+  if (projected && read(ex.ex_tag(index))==='range') {
+    // The marker preserves the range's position without a layout wrapper.
+    const marker=document.createComment('');
+    el.replaceWith(marker);
+    return attachRows(ex,index,marker.parentNode,read,write,refresh,false,marker);
+  }
   if (projected) return attachRows(ex,index,el,read,write,refresh,!eager);
   const templated=CHAT_HISTORY || FIELDBOOK || localGrid || SHOP;
   const surface = document.createElement('div');
