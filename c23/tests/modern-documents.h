@@ -208,3 +208,97 @@ static void fieldbook(void) {
     press("mode-short");
     CHECK(text("05:00")>=0);
 }
+
+static void file_reply(int slot,const char *s) {
+    int token=ex_files_token(slot);
+    CHECK(token>0 && ex_files_reply(slot,token,s,(int)strlen(s)));
+    CHECK(!ex_files_reply(slot,token,s,(int)strlen(s)));
+}
+static void files(void) {
+    const char *page="{\"location\":\"Demo\",\"up\":\"\",\"skipped\":0,\"entries\":["
+        "{\"id\":\"p\",\"name\":\"z.png\",\"file\":true,\"size\":3300000000,\"modified\":1709164800000},"
+        "{\"id\":\"d\",\"name\":\"Books\",\"folder\":true},"
+        "{\"id\":\"f\",\"name\":\"a.md\",\"file\":true,\"size\":2048}]}";
+    CHECK(ex_files_token(0)>0 && strstr(ex_files_args(0),"\"id\":\"\""));
+    CHECK(!ex_files_token(-1) && !ex_files_token(3));
+    file_reply(0,"{}");
+    CHECK(text("Cannot open this folder")>=0);
+    press("refresh");
+    file_reply(0,page);
+    int list=find("entries");
+    CHECK(ex_list_count(list)==3 && EQ(ex_list_key(list,0),"f"));
+    CHECK(ex_list_bind(list,0) && text("a.md")>=0 && text("2 KiB")>=0);
+    press("open-0");
+    CHECK(EQ(ex_take_focus_id(),"preview"));
+    CHECK(ex_list_bind(list,2) && ex_mouse_press(list+1,1));
+    CHECK(text("3 selected on this page")>=0);
+    CHECK(ex_list_bind(list,1) && ex_mouse_press(list+1,2));
+    CHECK(text("2 selected on this page")>=0 && text("3.1 GiB")>=0);
+    while (*ex_effect_kind())ex_effect_pop();
+    press("copy-range");
+    CHECK(EQ(ex_effect_kind(),"copyText") && strstr(ex_effect_args(),"a.md") && strstr(ex_effect_args(),"z.png"));
+    ex_effect_pop();
+    press("clear-range");
+    press("newest");
+    CHECK(ex_list_bind(list,0) && text("2024-02-29 00:00 UTC")>=0 && text("3.1 GiB")>=0);
+    CHECK(ex_event(list+1,256,""));
+    press("preview");
+    CHECK(strstr(ex_files_args(2),"\"p\""));
+    file_reply(2,"{\"source\":\"p\",\"width\":32,\"height\":28}");
+    CHECK(text("32 × 28")>=0 && EQ(ex_text(find("photo")),"p"));
+    press("expand");
+    press("collapse");
+    press("photos");
+    CHECK(find("thumb-0")>=0 && EQ(ex_text(find("thumb-0")),"p"));
+    tap("List");
+    press("newest");
+    CHECK(ex_list_bind(list,1) && ex_press(list+1));
+    CHECK(strstr(ex_files_args(0),"\"d\""));
+    file_reply(0,"{\"location\":\"Demo / Books\",\"up\":\"\",\"entries\":[]}");
+    press("back");
+    file_reply(0,page);
+    CHECK(strstr(ex_text(find("detail")),"Books"));
+    CHECK(ex_input(find("filter"),"A.MD"));
+    CHECK(ex_list_count(list)==1 && ex_list_bind(list,0));
+    press("open-0");
+    press("preview");
+    file_reply(1,"\"# File\"");
+    CHECK(text("# File")>=0);
+    press("expand");
+    press("format");
+    CHECK(EQ(style(find("content"),"markup"),"markdown"));
+    press("expand");
+    CHECK(ex_input(find("filter"),"note"));
+    press("find-text");
+    CHECK(strstr(ex_files_args(0),"\"inText\":true"));
+    file_reply(0,"{\"location\":\"Demo\",\"up\":\"\",\"entries\":[{\"id\":\"f\",\"file\":true,"
+        "\"name\":\"a.md\",\"line\":1,\"excerpt\":\"Note\"}]}");
+    CHECK(ex_list_bind(list,0) && text("1 · Note")>=0);
+    press("open-0");
+    press("preview");
+    file_reply(1,"\"Note\\r\\nmore\\rNOTE\"");
+    press("expand");
+    CHECK(text("1 of 2 · Line 1")>=0);
+    while (*ex_effect_kind())ex_effect_pop();
+    press("next-line");
+    CHECK(text("2 of 2 · Line 3")>=0);
+    int reader=find("reader");
+    CHECK(ex_list_count(reader)==3 && ex_list_offset(reader,2)==52);
+    CHECK(ex_list_bind(reader,2) && text("NOTE")>=0);
+    ex_init();
+    static char data[131072];
+    int n=snprintf(data,sizeof data,"{\"location\":\"Large\",\"entries\":[");
+    for(int i=0;i<1024;++i)n+=snprintf(data+n,sizeof data-n,"%s{\"name\":\"file-%04d\",\"id\":\"row%d\",\"file\":true}",i?",":"",i,i);
+    snprintf(data+n,sizeof data-n,"]}");
+    file_reply(0,data);
+    CHECK(ex_list_count(list)==128);
+    CHECK(ex_shortcut(0,"a",2) && text("128 selected on this page")>=0);
+    press("clear-range");
+    press("all-names");
+    int all=find("names");
+    CHECK(ex_list_count(all)==1024 && ex_list_bind(all,900) && text("file-0900")>=0);
+    CHECK(ex_list_offset(all,900)==36000);
+    press("pick-900");
+    file_reply(0,data);
+    CHECK(text("Page 8")>=0 && strstr(ex_text(find("detail")),"file-0900"));
+}

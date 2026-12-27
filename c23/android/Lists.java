@@ -38,6 +38,7 @@ final class Lists extends FrameLayout {
     private final boolean conversation = Native.chatHistory();
     private final boolean queue = Native.playlist();
     private final boolean notes = Native.fieldbook();
+    private final boolean browse = Native.files();
     private int queueVersion=-1, focusedNode=-1, focusedRow=-1;
     private View focused;
     private String queuedFocus="";
@@ -106,7 +107,7 @@ final class Lists extends FrameLayout {
 
     void mount() {
         int n = Native.listCount(node);
-        if ((queue || notes) && queueVersion != Native.listVersion(node)) {
+        if ((queue || notes || browse) && queueVersion != Native.listVersion(node)) {
             queueVersion=Native.listVersion(node);
             rows.clear();
             focused=null;
@@ -193,7 +194,7 @@ final class Lists extends FrameLayout {
     }
 
     boolean keyOnTrack(View target,String key,int mask) {
-        if (!queue || target==null || target!=focused || Native.listBind(node,focusedRow)==0) return false;
+        if (!(queue || browse) || target==null || target!=focused || Native.listBind(node,focusedRow)==0) return false;
         int sent=Native.shortcut(focusedNode,key,mask);
         Native.listBind(node,-1);
         return sent!=0;
@@ -285,6 +286,46 @@ final class Lists extends FrameLayout {
     private void pressable(View view, int i, int row) {
         if (Native.pressable(i) == 0 || Native.disabled(i) != 0) return;
         view.setFocusable(true);
+        if (browse) {
+            int[] modifiers={0};
+            view.setTransitionName(decode(Native.domId(i)));
+            view.setOnFocusChangeListener((v,on) -> {
+                if (on) { focused=v; focusedNode=i; focusedRow=row; }
+                else if (focused==v) focused=null;
+            });
+            view.setOnTouchListener((v,event) -> {
+                if (event.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                    int m=event.getMetaState();
+                    modifiers[0]=((m&android.view.KeyEvent.META_SHIFT_ON)!=0?1:0)
+                            |((m&android.view.KeyEvent.META_CTRL_ON)!=0?2:0)
+                            |((m&android.view.KeyEvent.META_ALT_ON)!=0?4:0)
+                            |((m&android.view.KeyEvent.META_META_ON)!=0?8:0);
+                }
+                return false;
+            });
+            view.setOnClickListener(v -> {
+                if (Native.listBind(node,row)==0) return;
+                int fired=Native.mousePress(i,modifiers[0]);
+                modifiers[0]=0;
+                deactivate();
+                if (fired!=0) ((Main)getContext()).refreshRows();
+            });
+            String panel=forma.prop(i,"contextPopover");
+            if (!panel.isEmpty()) {
+                view.setOnLongClickListener(v -> {
+                    if (Native.listBind(node,row)==0) return false;
+                    int fired=Native.event(i,Native.CONTEXTMENU,null);
+                    deactivate();
+                    if (fired==0) return false;
+                    Main main=(Main)getContext();
+                    main.files.menu(node,v,panel);
+                    main.refreshRows();
+                    return true;
+                });
+                view.setOnContextClickListener(View::performLongClick);
+            }
+            return;
+        }
         view.setOnClickListener(v -> {
             if (!activate() || Native.listBind(node, row) == 0) return;
             Native.clock();
@@ -428,7 +469,7 @@ final class Lists extends FrameLayout {
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
-        if (conversation || queue || notes) return message(root, end, row);
+        if (conversation || queue || notes || browse) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
             text(root, label);

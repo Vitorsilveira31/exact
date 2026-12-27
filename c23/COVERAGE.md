@@ -61,4 +61,3 @@ The command exits nonzero while any in-scope example fails to launch.
 | Input, gestures and layout | duo-lab, sheet |
 | Host components and modules | shop |
 | Navigation, components and imports | caltrain |
-| Records, arrays, actions and sources | files |

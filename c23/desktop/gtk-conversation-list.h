@@ -6,7 +6,14 @@ static void conversation_select(GtkButton *button, gpointer data) {
     (void)button;
     ConversationPress press = *(ConversationPress *)data;
     if (!ex_list_bind(press.list, press.row)) return;
+#ifdef EX_FILES_HOST
+    int modifiers = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "file-modifiers"));
+    g_object_set_data(G_OBJECT(button), "file-modifiers", NULL);
+    bool changed = !strcmp(ex_dom_id(press.list), "entries") ?
+                   ex_mouse_press(press.action, modifiers) : ex_press(press.action);
+#else
     bool changed = ex_press(press.action);
+#endif
     ex_list_bind(press.list, -1);
     if (changed) refresh();
 }
@@ -32,6 +39,9 @@ static GtkWidget *conversation_record(int list, int row) {
             if (ex_event_mask(i) & 65536)
                 g_object_set_data(G_OBJECT(w), "queue-key", GINT_TO_POINTER(i));
             if (*property(i, "reorderFor")) player_drag(w);
+#endif
+#ifdef EX_FILES_HOST
+            files_record(w, list, row, i);
 #endif
             if (*ex_label(i)) atk_object_set_name(gtk_widget_get_accessible(w), ex_label(i));
 #ifdef EX_FIELDBOOK_HOST
@@ -77,7 +87,8 @@ static GtkWidget *conversation_record(int list, int row) {
         }
         int h = MAX(ex_height(i), pixels(property(i, "min-height")));
         if (ex_width(i) || h) gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, h ? h : -1);
-#ifdef EX_PLAYER_HOST
+#if defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
+        if (*property(i, "padding-left")) gtk_widget_set_margin_start(w, pixels(property(i, "padding-left")));
         if (!strcmp(property(ex_parent(i), "align-items"), "center")) gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
         if (*property(i, "padding-right")) gtk_widget_set_margin_end(w, pixels(property(i, "padding-right")));
 #endif

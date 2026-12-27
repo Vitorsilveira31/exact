@@ -84,6 +84,12 @@ EX_API(ex_map_config) const char *ex_map_config(void);
 // A selected UTF-8 document (up to 1 MiB), or NULL on cancellation.
 EX_API(ex_open_document) int ex_open_document(const char *data,int length);
 // Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8) and key repeat (16).
+// Read-only, host-mediated directory and preview requests. Replies carry
+// the token returned by the active request. Stale callbacks are ignored.
+EX_API(ex_files_token) int ex_files_token(int slot);
+EX_API(ex_files_args) const char *ex_files_args(int slot);
+EX_API(ex_files_reply) int ex_files_reply(int slot,int token,const char *data,int length);
+EX_API(ex_mouse_press) int ex_mouse_press(int node,int modifiers);
 EX_API(ex_shortcut) int ex_shortcut(int node,const char *key,int modifiers);
 EX_API(ex_prevented) int ex_prevented(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);

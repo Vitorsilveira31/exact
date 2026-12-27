@@ -344,6 +344,36 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_files(JNIEnv *, jclass) {
+#ifdef EX_FILES
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_filesToken(JNIEnv *, jclass, jint slot) {
+    return ex_files_token(slot);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_filesArgs(JNIEnv *env, jclass, jint slot) {
+    return utf8(env,ex_files_args(slot));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_filesReply(JNIEnv *env, jclass, jint slot, jint token, jbyteArray bytes) {
+    jsize n=bytes ? (*env)->GetArrayLength(env,bytes) : 0;
+    if (n<=0 || n>1048576) return ex_files_reply(slot,token,NULL,0);
+    jbyte *data=(*env)->GetByteArrayElements(env,bytes,NULL);
+    if (!data) return 0;
+    int result=ex_files_reply(slot,token,(const char *)data,n);
+    (*env)->ReleaseByteArrayElements(env,bytes,data,JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_mousePress(JNIEnv *, jclass, jint node, jint modifiers) {
+    return ex_mouse_press(node,modifiers);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_fieldbook(JNIEnv *, jclass) {
 #ifdef EX_FIELDBOOK
     return JNI_TRUE;

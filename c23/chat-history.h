@@ -35,7 +35,9 @@ static Numbers sort_numbers(Numbers values) {
     }
     return values;
 }
-static const Json *word_at(Json *dst,const Words *w,int i) {
+#endif
+#if defined(EX_FILES) || defined(EX_CHAT_HISTORY)
+[[maybe_unused]] static const Json *word_at(Json *dst,const Words *w,int i) {
     if (i<0) i+=w->count;
     if (i<0 || i>=w->count) return NULL;
     *dst=(Json){.kind=J_STRING,.text=w->word[i]};
@@ -53,7 +55,7 @@ static const Words *words_from_list(Words *w,const List *l) {
     for (int i=0;i<l->count;++i) w->word[i]=l->item[i];
     return words_done(w);
 }
-static const Words *slice_words(Words *w,const Words *xs,int start,int end) {
+[[maybe_unused]] static const Words *slice_words(Words *w,const Words *xs,int start,int end) {
     w->count=0;
     int limit=offset(end,xs->count);
     for(int i=offset(start,xs->count);i<limit;++i) w->word[w->count++]=xs->word[i];

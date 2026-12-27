@@ -10,6 +10,9 @@ static bool modern_cover(int i) {
 }
 
 static bool inline_container(int i) {
+#ifdef EX_FILES_HOST
+    if (!strcmp(ex_id(i), "drag-text") || *property(i, "popover")) return true;
+#endif
 #ifdef EX_SDUI_HOST
     if (demo_surface(i)) return true;
 #endif
@@ -91,7 +94,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
         chat_markdown(label, ex_text(i), attrs);
 #else
         document_code(label, ex_text(i), attrs);
@@ -349,6 +352,9 @@ static bool modern_detent(GtkWidget *body, GdkRectangle *rect) {
 }
 
 static bool modern_visible(int i) {
+#ifdef EX_FILES_HOST
+    if (*property(i, "popover")) return false;
+#endif
 #ifdef EX_PLAYER_HOST
     if (!strcmp(ex_tag(i), "audio")) return false;
 #endif
@@ -746,6 +752,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_FILES_HOST
+    if (!strcmp(ex_id(i), "drag-text")) return files_link(i);
+#endif
 #ifdef EX_FIELDBOOK_HOST
     if (!strcmp(ex_tag(i), "range")) return book_scale(i);
 #endif
@@ -799,6 +808,8 @@ static GtkWidget *modern_widget(int i) {
         else if (ex_asset_size(i) > 0) g_signal_connect(w, "draw", G_CALLBACK(draw_asset), GINT_TO_POINTER(i));
 #ifdef EX_CHAT_HISTORY_HOST
         else g_signal_connect(w, "draw", G_CALLBACK(conversation_draw), GINT_TO_POINTER(i));
+#elif defined(EX_FILES_HOST)
+        else g_signal_connect(w, "draw", G_CALLBACK(files_draw), GINT_TO_POINTER(i));
 #endif
 #ifdef EX_HTTP_HOST
         else g_signal_connect(w, "draw", G_CALLBACK(draw_photo), GINT_TO_POINTER(i));
@@ -902,6 +913,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_FILES_HOST
+    if (ex_visible(i)) files_update(w, i);
+#endif
 #ifdef EX_FIELDBOOK_HOST
     if (ex_visible(i)) book_update(w, i);
 #endif

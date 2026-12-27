@@ -18,6 +18,11 @@ final class Native {
     static native boolean playlist();
     static native boolean sdui();
     static native boolean fieldbook();
+    static native boolean files();
+    static native int filesToken(int slot);
+    static native byte[] filesArgs(int slot);
+    static native int filesReply(int slot,int token,byte[] response);
+    static native int mousePress(int i,int modifiers);
     static native int bookVersion();
     static native byte[] bookData();
     static native boolean bookRestore(byte[] data);

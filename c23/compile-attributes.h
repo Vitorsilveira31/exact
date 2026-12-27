@@ -1,7 +1,7 @@
 // Parse styles, control bindings, module props and event handlers.
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
@@ -44,7 +44,7 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (length_value) {
+    if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         Expr x=atom();
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) {
@@ -73,6 +73,7 @@ static void dimension(Node *n,int k,int *target) {
         ++unit;
         while(digit(*unit))++unit;
     }
+    if(*unit=='.' && digit(unit[1])){ ++unit;while(digit(*unit))++unit; }
     if ((*p=='"' && digit(p[1]) && *unit!='%' && *unit!='r') || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
@@ -98,6 +99,13 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if (files_app && eq(k,"dataTransfer")) {
+            need("=");need("DataTransfer");need("(");need("text");need("=");
+            if(n->style_count==64)fail("too many styles");
+            n->styles[n->style_count].key=k;
+            n->styles[n->style_count++].value=as(expression(0),STRING);
+            need(")");continue;
+        }
         if (eq(k,"keydown") || eq(k,"beforeunload")) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
@@ -385,7 +393,7 @@ static void attrs(Node *n) {
                 n->styles[j].key=k;n->styles[j].value="\"grid\"";
             } else {
                 need("\"flex\"");
-                if (fieldbook && n->kind==EX_BUTTON) {
+                if ((fieldbook || files_app) && n->kind==EX_BUTTON) {
                     if(n->style_count==64)fail("too many styles");
                     int j=n->style_count++;
                     n->styles[j].key=k;n->styles[j].value="\"flex\"";
@@ -402,6 +410,12 @@ static void attrs(Node *n) {
                 if (n->style_count==64) fail("too many styles");
                 n->styles[n->style_count].key=k;
                 n->styles[n->style_count++].value=string();
+                continue;
+            }
+            if (*p=='(') {
+                if (n->style_count==64)fail("too many styles");
+                n->styles[n->style_count].key=k;
+                n->styles[n->style_count++].value=concat(format("decimal(%s,%s)",buffer(),as(atom(),NUMBER)),"\"px\"");
                 continue;
             }
             int px=length();
@@ -639,6 +653,12 @@ static void style_decl(void) {
             if(eq(key,"padding-top"))d->top=px+1;else d->font_size=px;
         } else if (eq(key,"width") || eq(key,"height")) {
             need("=");
+            if(take("\"100%\"")) {
+                if (d->style_count==64)fail("too many styles");
+                d->styles[d->style_count].key=key;
+                d->styles[d->style_count++].value="\"100%\"";
+                next();continue;
+            }
             int pixels=length();
             if (eq(key,"width")) d->width=pixels;
             else d->height=pixels;

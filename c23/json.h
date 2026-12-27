@@ -1,6 +1,8 @@
 // Bounded JSON documents. Responses live outside the action snapshot.
 // Strings are unescaped in place, and children are linked in input order.
-#ifdef EX_FIELDBOOK
+#ifdef EX_FILES
+enum { JSON_BYTES=1048577, JSON_VALUES=12288, JSON_DEPTH=32 };
+#elif defined(EX_FIELDBOOK)
 enum { JSON_BYTES=1048577, JSON_VALUES=6208, JSON_DEPTH=32 };
 #elif defined(EX_PLAYER)
 enum { JSON_BYTES = 1<<20, JSON_VALUES = 6208, JSON_DEPTH = 32 };

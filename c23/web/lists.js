@@ -2,7 +2,7 @@ import { describe } from './props.js';
 
 // Each visible text row is bound only while we copy its DOM attributes.
 // Rows outside the viewport have no DOM, including after a page is appended.
-export function attachList(ex, index, el, read, write, refresh) {
+export function attachList(ex, index, el, read, write, refresh,files) {
   const surface = document.createElement('div');
   surface.style.position = 'relative';
   el.setAttribute('role','list');
@@ -14,27 +14,34 @@ export function attachList(ex, index, el, read, write, refresh) {
   // The history lists have sorted numeric message or line keys. Keep a
   // pending destination until the virtual row can be measured and shown.
   let destination, geometry, sizes;
-  if (CHAT_HISTORY) schedule.reveal=args=>{ destination=args; schedule(); };
+  if (CHAT_HISTORY || FILES) schedule.reveal=args=>{ destination=args; schedule(); };
   function reveal(count,offset) {
     if (!destination) return;
     const {key,block,offset:shift=0}=destination;
     let lo=0,hi=count;
-    while (lo<hi) {
+    if (FILES) {
+      // Files uses opaque entry IDs. The two auxiliary lists address
+      // their rows by position, independent of any displayed filename.
+      if (el.id==='entries') {
+        while (lo<count && read(ex.ex_list_key(index,lo))!==String(key)) lo++;
+      } else lo=Number(key);
+      if (!(lo>=0 && lo<count)) return;
+    } else while (lo<hi) {
       const mid=(lo+hi)>>>1;
       if (Number(read(ex.ex_list_key(index,mid)))<Number(key)) lo=mid+1;
       else hi=mid;
     }
-    if (lo===count || read(ex.ex_list_key(index,lo))!==String(key)) return;
+    if (!FILES && (lo===count || read(ex.ex_list_key(index,lo))!==String(key))) return;
     const top=offset(lo), end=offset(lo+1)-el.clientHeight;
     if (block==='start' || top<el.scrollTop) el.scrollTop=top+shift;
     else if (block==='end' || end>el.scrollTop) el.scrollTop=end+shift;
   }
   function draw() {
     queued = 0;
-    if ((CHAT_HISTORY || FIELDBOOK) && !el.clientHeight) return;
+    if ((CHAT_HISTORY || FIELDBOOK || FILES) && !el.clientHeight) return;
     const count = ex.ex_list_count(index);
     let offset = row => ex.ex_list_offset(index, row);
-    if ((CHAT_HISTORY || FIELDBOOK) && count && el.id!=='timeline') {
+    if ((CHAT_HISTORY || FIELDBOOK || (FILES && el.id==='reader')) && count && el.id!=='timeline') {
       // A long message or a wrapped source line can exceed its estimate.
       // Only the visible rows are mounted. Prefixes use their last measured
       // heights and an estimate for rows not yet seen at this width.
@@ -50,7 +57,7 @@ export function attachList(ex, index, el, read, write, refresh) {
     }
     const height = offset(count);
     surface.style.height = height+'px';
-    if (CHAT_HISTORY) reveal(count,offset);
+    if (CHAT_HISTORY || FILES) reveal(count,offset);
     let left=0, right=count;
     const first = el.scrollTop, bottom = first + el.clientHeight;
     while (left < right) {
@@ -61,7 +68,7 @@ export function attachList(ex, index, el, read, write, refresh) {
     const page = document.createDocumentFragment();
     for (let row=left; row<count && offset(row)<bottom; ++row) {
       if (!ex.ex_list_bind(index,row)) break;
-      if (LOCAL_CHAT || CHAT_HISTORY || FIELDBOOK) {
+      if (LOCAL_CHAT || CHAT_HISTORY || FIELDBOOK || FILES) {
         const wrapper=document.createElement('div');
         wrapper.setAttribute('role','listitem');
         wrapper.setAttribute('aria-posinset',String(row+1));
@@ -69,7 +76,7 @@ export function attachList(ex, index, el, read, write, refresh) {
         Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px',
           display:'flex',flexDirection:'column'});
         const nodes=new Map([[index,wrapper]]);
-        const key=FIELDBOOK && read(ex.ex_list_key(index,row));
+        const key=(FIELDBOOK || FILES) && read(ex.ex_list_key(index,row));
         for (let i=index+1;i<ex.ex_list_end(index);i++) {
           if (!ex.ex_visible(i)) continue;
           const { name, attrs, style, text }=describe(ex, read, i);
@@ -77,7 +84,8 @@ export function attachList(ex, index, el, read, write, refresh) {
           for (const key in attrs) el.setAttribute(key,attrs[key]);
           for (const key in style) el.style.setProperty(key,style[key]);
           el.textContent=text;
-          if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
+          if (FILES && name==='button') files.row(el,index,row,key,i);
+          else if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
             if (FIELDBOOK && read(ex.ex_list_key(index,row))!==key) return;
             if (ex.ex_list_bind(index,row) && ex.ex_press(i)) refresh();
             ex.ex_list_bind(index,-1);
@@ -100,9 +108,9 @@ export function attachList(ex, index, el, read, write, refresh) {
       page.append(node);
     }
     ex.ex_list_bind(index,-1);
-    if (!FIELDBOOK || page.childNodes.length!==surface.childNodes.length ||
+    if (!(FIELDBOOK || FILES) || page.childNodes.length!==surface.childNodes.length ||
         [...page.childNodes].some((node,i)=>!node.isEqualNode(surface.childNodes[i]))) surface.replaceChildren(page);
-    if (CHAT_HISTORY || FIELDBOOK) {
+    if (CHAT_HISTORY || FIELDBOOK || FILES) {
       let changed=false;
       if (sizes) for (const [i,row] of Array.from(surface.children).entries()) {
         const h=row.getBoundingClientRect().height+(FIELDBOOK ? ex.ex_gap(index) : 0);

@@ -82,6 +82,7 @@ public final class Main extends Activity {
     Playlist playlist;
     private boolean sdui;
     private Fieldbook book;
+    FileBrowser files;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
     private boolean[] metadata;
@@ -112,7 +113,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || chat != null || playlist != null || sdui || book != null
+                if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null
                         || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
@@ -172,6 +173,7 @@ public final class Main extends Activity {
         if (Native.playlist()) playlist = new Playlist(this, views, forma);
         sdui = Native.sdui();
         if (Native.fieldbook()) book = new Fieldbook(this,forma);
+        if (Native.files()) files = new FileBrowser(this,views,forma,surfaces);
         if (chat != null || playlist != null) documentSave = new DocumentSave(this);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
@@ -218,7 +220,7 @@ public final class Main extends Activity {
             if (parent >= 0 && views[parent] instanceof Sdui) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             templateEnd = Native.listEnd(i);
-            int transcript = book == null ? History.template(i) : -1;
+            int transcript = book == null && files == null ? History.template(i) : -1;
             if (transcript >= 0) templateEnd = Native.listEnd(transcript);
             View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
@@ -267,6 +269,7 @@ public final class Main extends Activity {
             if (fixture != null) fixture.prepare(i, view);
             if (chat != null) chat.prepare(i, view);
             if (playlist != null) playlist.prepare(i,view);
+            if (files != null) files.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -351,6 +354,7 @@ public final class Main extends Activity {
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
                 if (book != null && !row && grow > 0) height = 0;
+                if (files != null && !row && grow > 0) height = 0;
                 if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -392,6 +396,7 @@ public final class Main extends Activity {
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (playlist != null && playlist.shortcut(event)) return true;
         if (book != null && book.shortcut(event)) return true;
+        if (files != null && Playlist.shortcut(this,views,forma,event,true)) return true;
         if (chat != null && chat.shortcut(event)) return true;
         return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
     }
@@ -478,10 +483,12 @@ public final class Main extends Activity {
         if (people != null) people.result(requestCode, resultCode, data);
         if (chat != null && chat.history != null) chat.history.result(requestCode, resultCode, data);
         if (playlist != null) playlist.result(requestCode, resultCode, data);
+        if (files != null) files.result(requestCode,resultCode,data);
         if (documentSave != null) documentSave.result(requestCode, resultCode, data);
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
+        if (files != null) return files.retain();
         return playlist == null ? null : playlist.retain();
     }
 
@@ -497,6 +504,7 @@ public final class Main extends Activity {
         for (View view : views) if (view instanceof MapView) ((MapView) view).destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (playlist != null) playlist.destroy();
+        if (files != null) files.destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
@@ -627,6 +635,7 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (files != null && "image".equals(decode(Native.tag(i)))) return files.new Picture();
         if (book != null) {
             View v = book.create(i);
             if (v != null) return v;
@@ -635,7 +644,7 @@ public final class Main extends Activity {
             View panel = Sdui.mount(this,i);
             if (panel != null) return panel;
         }
-        if ((chat != null || playlist != null) && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
+        if ((chat != null || playlist != null || files != null) && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
         if (playlist != null && "audio".equals(decode(Native.tag(i)))) return new Player(this,i,media,this::refresh);
         if (fixture != null) {
             View element = fixture.create(i);
@@ -699,7 +708,7 @@ public final class Main extends Activity {
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
-                Material.Field field = material.new Field(book != null || "none".equals(forma.prop(i, "appearance")));
+                Material.Field field = material.new Field(book != null || files != null || "none".equals(forma.prop(i, "appearance")));
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -845,6 +854,7 @@ public final class Main extends Activity {
             if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
+            if (!shown && view instanceof FileBrowser.Picture) ((FileBrowser.Picture)view).reset();
             if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
             if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
@@ -897,6 +907,7 @@ public final class Main extends Activity {
             if (playlist != null) playlist.layout(i,view);
             if (view instanceof Sdui) ((Sdui)view).sync();
             if (book != null) book.update(i,view);
+            if (files != null) files.update(i,view);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (forms != null) forms.update(i, view);
@@ -913,7 +924,7 @@ public final class Main extends Activity {
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
-                if (chat != null && "markdown".equals(forma.prop(i, "markup")))
+                if ((chat != null || files != null) && "markdown".equals(forma.prop(i, "markup")))
                     LocalChat.format(text, value);
                 else if (book != null && "markdown-preview".equals(view.getTag()))
                     book.format(text,value);
@@ -936,7 +947,7 @@ public final class Main extends Activity {
         if (book != null) book.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
-        int target = playlist == null ? Native.takeFocusTarget() : -1;
+        int target = playlist == null && files == null ? Native.takeFocusTarget() : -1;
         if (target >= 0) {
             views[target].setFocusableInTouchMode(true);
             views[target].requestFocus();
@@ -964,7 +975,8 @@ public final class Main extends Activity {
         if (sentry != null) sentry.sync();
         if (terminal != null) terminal.sync();
         surfaces.sync();
-        if (playlist != null) playlist.focus();
+        if (files != null) files.sync();
+        if (playlist != null || files != null) Playlist.focus(views);
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();
         if (messages != null) messages.sync();

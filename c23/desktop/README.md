@@ -69,6 +69,7 @@ The checks cover the following interactions.
 | `player` | Local selection, playlist order, playback controls, seeking, video display, drag, keyboard and export |
 | `sdui-demo` | Feed updates, scratchpad preservation, mortgage chart, quiz, formula, diagram and artifact preview |
 | `fieldbook` | Note creation, editing, local recovery, search, 96-note pagination, Markdown preview, timer and conflicting writes |
+| `files` | Private folder selection, paging, multi-selection, context menu, Markdown, text search and picture previews |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -310,3 +311,22 @@ Control+N for a new note, Control+S to save and Control+Shift+P to
 toggle preview. Preview applies native text tags for headings, quoted
 text, emphasis and inline or fenced code. The test uses a temporary
 private library, simulates a second writer and intercepts New Window.
+
+## Files
+
+Install GTK 3 and `libwebp-dev`. Pick a local folder in the native
+chooser. Cancel leaves Home available to try again. The host keeps
+an open descriptor for the selected folder. It opens descendants
+read-only and checks their identities without following symlinks.
+
+This adapter supports up to 1,024 entries per directory and 128 entries
+per page. Search in text reads UTF-8 Markdown and plain text files up
+to 12 KiB. Still pictures are limited to 8 MiB and 16 megapixels. JPEG
+and PNG use GdkPixbuf, WebP uses libwebp, and HEIC and AVIF require a
+compatible installed loader.
+
+Use Control+F to filter, Control+G to browse all names in a large folder,
+Shift or Control to extend a selection and right-click for file actions.
+A drag on Drag text transfers plain text. The tests substitute the chooser
+and clipboard and read only a generated temporary tree, including a link
+that must remain unavailable.

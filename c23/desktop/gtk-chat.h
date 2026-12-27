@@ -207,6 +207,10 @@ static void chat_setup(GtkWindow *window) {
 #include "gtk-player.h"
 #endif
 
+#ifdef EX_FILES_HOST
+#include "gtk-files.h"
+#endif
+
 static void chat_effects(void) {
     static bool started;
     GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(widgets[0]));
@@ -216,6 +220,9 @@ static void chat_effects(void) {
     }
 #ifdef EX_PLAYER_HOST
     player_apply();
+    char *target = g_strdup(ex_take_focus_id());
+#elif defined(EX_FILES_HOST)
+    files_schedule();
     char *target = g_strdup(ex_take_focus_id());
 #else
     int target = ex_take_focus_target();
@@ -233,7 +240,7 @@ static void chat_effects(void) {
         if (object && !strcmp(kind, "saveFile"))
             chat_save(window, json_text(json_member(object, "suggestedName")), text);
         else if (object && !strcmp(kind, "copyText")) chat_copy(text);
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
         else if (object && !strcmp(kind, "scrollIntoView")) conversation_scroll(object);
 #endif
 #ifdef EX_PLAYER_HOST
@@ -260,6 +267,9 @@ static void chat_effects(void) {
     }
 #ifdef EX_PLAYER_HOST
     player_request_focus(target);
+    g_free(target);
+#elif defined(EX_FILES_HOST)
+    files_request_focus(target);
     g_free(target);
 #endif
 }

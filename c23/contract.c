@@ -123,7 +123,7 @@ static const char *types[] = {"double", "int", "const char *", "const List *",
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
 static int number_limit;
-static bool terminal_surface;
+static bool terminal_surface, entry_shape;
 static Type type(void) {
     if (take("option")) {
         need("<");
@@ -139,7 +139,7 @@ static Type type(void) {
         return STRING;
     }
     if (take("action")) return CALLBACK;
-    if(take("Entry")) {need("[");need("]");return STACK;}
+    if(!entry_shape && take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
         if (!take("[")) return NUMBER;
         int limit=*p==']' ? EX_ROWS : integer();
@@ -157,7 +157,7 @@ static Type type(void) {
     }
     if (take("bool")) return BOOL;
     if (take("PointerEvent")) return POINTER;
-    if (take("KeyboardEvent")) return KEYBOARD;
+    if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
     if (take("[")) { need("]"); t = (Type)(ARRAY | t); }
     return t;
@@ -425,6 +425,13 @@ static Expr primary(void) {
     if (take("`")) return template_string();
     if (*p == '"') return (Expr){STRING, string()};
     if (digit(*p)) {
+        char *digits=p;
+        while(digit(*p))++p;
+        if (p-digits>9) {
+            if (p-digits>19)fail("numeric literal too large");
+            return (Expr){NUMBER,format("%.*s.0",(int)(p-digits),digits)};
+        }
+        p=digits;
         int n = integer();
         if (*p == '.' && digit(p[1])) {
             char *start = ++p;
@@ -553,6 +560,9 @@ static Expr atom(void) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
             if (builder_count>=256) fail("too many list operations");
             x=(Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
+        } else if (x.type==LIST && take("includes")) {
+            need("(");char *value=as(expression(0),STRING);need(")");
+            x=(Expr){BOOL,format("(list_index(%s,%s)>=0)",x.code,value)};
         } else if (x.type==LIST && take("indexOf")) {
             need("(");
             char *value=as(expression(0),STRING);
@@ -586,6 +596,15 @@ static Expr atom(void) {
             need(")");
             if (array_sites>=64) fail("too many array expressions");
             x.code=format("join_rows(&joins[%d],%s,%s)",array_sites++,x.code,rhs);
+        } else if ((x.type & ARRAY) && take("find")) {
+            x=filter_records(x);
+            need("?.");
+            char *key=name();
+            Shape *s=&shapes[(x.type&~ARRAY)-RECORD];
+            int j=0;
+            while(j<s->count && !eq(key,s->fields[j]))++j;
+            if (j==s->count)fail("unknown field");
+            x=(Expr){s->types[j]|OPTIONAL,format("json_member(json_item(%s,0),\"%s\")",x.code,key)};
         } else if ((x.type & ARRAY) && take("filter")) {
             x=filter_records(x);
         } else if (x.type & ARRAY) {
@@ -799,6 +818,10 @@ static char *handler(int event) {
             need(")");
         }
     }
+    if (files_app && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
+        args=format("%s%s&shortcut_event",args,n?",":"");
+        ++n;
+    }
     if (event != PRESS) {
         if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
@@ -861,6 +884,7 @@ typedef struct {
 static Derive decls[MAX_LINES];
 static int declared;
 static Expr derived_values[MAX_LINES];
+static Binding resolved[MAX_LINES];
 static Binding *resolve(char *id) {
     Binding *b = lookup(id);
     if (b || scope >= 0) return b;
@@ -868,6 +892,10 @@ static Binding *resolve(char *id) {
         Derive *d = &decls[i];
         if (!d->id)continue;
         if (!eq(d->id, id)) continue;
+        if (resolved[i].name) {
+            bind(id,resolved[i].value,false);
+            return &bindings[bound-1];
+        }
         if (d->active) fail("cycle through derive '%s'", id);
         d->active = true;
         int saved_line = line;
@@ -880,6 +908,7 @@ static Binding *resolve(char *id) {
         derived_values[derives] = (Expr){e.type, key};
         derive[derives++] = format("%s=%s;", key, e.code);
         bind(id, (Expr){e.type, key}, false);
+        resolved[i]=bindings[bound-1];
         p = saved_p;
         line = saved_line;
         return lookup(id);
@@ -970,7 +999,7 @@ static void parse(void) {
         }
         if (take("resource")) {
             int old_providers=provider_count, old_resources=resource_count;
-            if (!modern || fieldbook) for (int j=0;j<declared;++j) resolve(decls[j].id);
+            if (!modern || fieldbook || files_app) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
             if (provider_count>old_providers) after_derive[old_providers]=derives;
             else if (resource_count>old_resources) resources[resource_count-1].after = derives;

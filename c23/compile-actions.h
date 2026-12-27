@@ -259,7 +259,10 @@ static void action(int level) {
             } else a->types[i]=inferred_type(level, a->params[i]);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
-            bind(a->params[i], (Expr){a->types[i], arg}, false);
+            for (int k=saved;k<bound;++k)
+                if(eq(bindings[k].name,a->params[i]))fail("duplicate parameter");
+            if (bound==MAX_LINES) fail("too many names");
+            bindings[bound++]=(Binding){a->params[i],{a->types[i],arg},false};
         } while (take(","));
         need(")");
     }

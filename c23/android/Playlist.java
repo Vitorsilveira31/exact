@@ -225,11 +225,12 @@ final class Playlist {
         }
     }
 
-    void focus() {
+    static void focus(View[] views) {
         String id = decode(Native.takeFocusId());
         if (id.isEmpty()) return;
         for (int i=0; i<views.length; i++) {
-            if (views[i] != null && Native.visible(i)!=0 && id.equals(decode(Native.domId(i)))) {
+            if (views[i] != null && Native.visible(i)!=0
+                    && (id.equals(decode(Native.domId(i))) || id.equals(decode(Native.id(i))))) {
                 views[i].setFocusableInTouchMode(true);
                 views[i].requestFocus();
                 return;
@@ -239,8 +240,14 @@ final class Playlist {
     }
 
     boolean shortcut(KeyEvent event) {
+        return shortcut(main,views,style,event,false);
+    }
+
+    static boolean shortcut(Main main,View[] views,Forma style,KeyEvent event,boolean files) {
         if (event.getAction()!=KeyEvent.ACTION_DOWN) return false;
         int code=event.getKeyCode();
+        if (files && main.getCurrentFocus() instanceof android.widget.EditText
+                && code!=KeyEvent.KEYCODE_ESCAPE && !event.isCtrlPressed()) return false;
         String key;
         switch (code) {
             case KeyEvent.KEYCODE_MOVE_HOME: key="Home"; break;
@@ -250,7 +257,11 @@ final class Playlist {
             case KeyEvent.KEYCODE_DPAD_UP: key="ArrowUp"; break;
             case KeyEvent.KEYCODE_DPAD_DOWN: key="ArrowDown"; break;
             case KeyEvent.KEYCODE_ESCAPE: key="Escape"; break;
-            case KeyEvent.KEYCODE_SPACE: key="Space"; break;
+            case KeyEvent.KEYCODE_SPACE: key=files?" ":"Space"; break;
+            case KeyEvent.KEYCODE_PAGE_UP: key="PageUp"; break;
+            case KeyEvent.KEYCODE_PAGE_DOWN: key="PageDown"; break;
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: key="Enter"; break;
+            case KeyEvent.KEYCODE_DEL: key="Backspace"; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY: key="MediaPlay"; break;
             case KeyEvent.KEYCODE_MEDIA_PAUSE: key="MediaPause"; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: key="MediaPlayPause"; break;

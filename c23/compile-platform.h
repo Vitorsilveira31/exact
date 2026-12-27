@@ -7,6 +7,15 @@ static char *word_buffer(void) {
 // Mapping each item to its index produces an arithmetic sequence and
 // requires no intermediate array, even for virtualized lists.
 static Expr word_method(Expr x) {
+    if (take("indexOf")) {
+        need("(");char *v=as(expression(0),STRING);need(")");
+        return (Expr){NUMBER,format("word_index(%s,%s)",x.code,v)};
+    }
+    if (take("filter")) {
+        need("(");char *key=name();need("=>");need(key);need(".");need("toLowerCase");need("(");need(")");
+        need(".");need("includes");need("(");char *query=as(expression(0),STRING);need(")");need(")");
+        return (Expr){WORDS,format("filter_names(%s,%s,%s)",word_buffer(),x.code,query)};
+    }
     if (take("at")) {
         need("(");char *index=as(expression(0),NUMBER);need(")");
         if (builder_count>=256) fail("too many word accesses");
@@ -36,6 +45,12 @@ static Expr word_method(Expr x) {
     if (eq(item, index)) fail("duplicate index binding");
     need(")");
     need("=>");
+    if (files_app && take(item)) {
+        need(".");need("toLowerCase");need("(");need(")");need(".");need("includes");
+        need("(");char *term=as(expression(0),STRING);need(")");need("?");need(index);need(":");need("-");need("1");need(")");
+        need(".");need("filter");need("(");char *n=name();need("=>");need(n);need(">=");need("0");need(")");
+        return (Expr){NUMBERS,format("matching_lines(%s,%s)",x.code,term)};
+    }
     need(index);
     need(")");
     return (Expr){INDICES, format("&(%s)->indices", x.code)};
@@ -57,7 +72,11 @@ static char *platform_action(void) {
     if (take("scrollIntoView")) {
         effects_used=true;
         need("(");char *id=field_init("id",STRING);
-        need(",");char *key=field_init("key",player?STRING:NUMBER);
+        need(",");
+        Expr k=expression(0);
+        if (k.type!=NUMBER && k.type!=STRING)fail("expected a string or numeric key");
+        char *key=k.type==NUMBER?format("{.key=\"key\",.kind=J_NUMBER,.number=%s},",k.code):
+                                format("{.key=\"key\",.kind=J_STRING,.text=%s},",k.code);
         need(",");need("block");need("=");char *block=field_init("block",STRING);
         char *offset="";
         if(take(",")){need("offset");need("=");offset=field_init("offset",NUMBER);}

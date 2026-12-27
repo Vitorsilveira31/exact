@@ -82,7 +82,7 @@ final class Surfaces {
         return true;
     }
 
-    private void show(int i, View source, String id) {
+    void show(int i, View source, String id) {
         Popover panel = panels.get(id);
         if (panel == null) return;
         dismiss();
@@ -542,6 +542,7 @@ final class Surfaces {
                 if (main.panes != null && main.panes.effect(kind, args)) continue;
                 if (main.chat != null && main.chat.effect(kind, args)) continue;
                 if (main.playlist != null && main.playlist.effect(kind,args)) continue;
+                if (main.files != null && main.files.effect(kind,args)) continue;
                 if (main.documentSave != null && main.documentSave.effect(kind,args)) continue;
                 switch (kind) {
                     case "scrollIntoView":

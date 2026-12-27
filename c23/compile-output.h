@@ -12,6 +12,7 @@ static void generate(void) {
             printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
         }
     }
+    if (files_app) puts("#define EX_FILES 1");
     if (player) puts("#define EX_PLAYER 1");
     if (remote_section) puts("#define EX_SDUI 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");

@@ -21,7 +21,7 @@ typedef struct {
     unsigned refresh;
 } ResourceDecl;
 static char *remote_name, *remote_section, *remote_active;
-static bool fieldbook;
+static bool fieldbook, files_app;
 // Fixed "data" literals can specialize a view that selects one icon by ID.
 static struct {char *list,*ids[EX_ROWS];int count;} fixed_ids[64];
 static int data_count;
@@ -42,6 +42,7 @@ static void shape_decl(bool object) {
     if (shape_count == MAX_SHAPES) fail("too many shapes");
     Shape *s = &shapes[shape_count];
     s->name = name();
+    if (eq(s->name,"Entry")) entry_shape=true;
     for (int i = 0; i < shape_count; ++i)
         if (eq(s->name, shapes[i].name)) fail("duplicate shape");
     if (object) {need("=");need("{");}
@@ -131,6 +132,7 @@ static void source_decl(void) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
     s->name = name();
+    if (eq(s->name,"Entry")) entry_shape=true;
     need("(");
     if (!take(")")) {
         do {

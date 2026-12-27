@@ -76,7 +76,49 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"exactPage")) {
+    if (eq(id,"folder")) {
+        files_app=true;
+        char *a=as(expression(0),STRING);need(",");
+        char *page=as(expression(0),NUMBER);need(",");
+        char *term=as(expression(0),STRING);need(",");
+        char *text=as(expression(0),BOOL);need(",");
+        char *desc=as(expression(0),BOOL);need(",");
+        char *revision=as(expression(0),NUMBER);need(",");
+        char *reveal=as(expression(0),STRING);
+        result=provider_result();
+        provider_reads[i]=format("files_directory(%s,%s,%s,%s,%s,%s,%s)",a,page,term,text,desc,revision,reveal);
+        pending_reads[i]="(file_requests[0].token!=0)";
+        failed_reads[i]="file_requests[0].failed";
+    } else if (files_app && eq(id,"folderNames")) {
+        as(expression(0),STRING);need(",");as(expression(0),STRING);need(",");
+        as(expression(0),BOOL);need(",");as(expression(0),NUMBER);
+        need(")"); need("when");as(expression(0),BOOL);
+        need("as");need("shape");need("string");need("[");need("]");
+        need("else");need("empty");need("(");need(")");
+        provider_reads[i]="&directory_names.indices";
+        pending_reads[i]="(file_requests[0].token!=0)";
+        failed_reads[i]="file_requests[0].failed";
+        bind(binding,(Expr){WORDS,"(&directory_names)"},false);
+        next();return;
+    } else if (files_app && eq(id,"thumbnails")) {
+        char *items=as(expression(0),LIST);
+        need(")");need("when");char *active=as(expression(0),BOOL);
+        need("as");need("shape");need("string");need("[");need("]");
+        need("else");need("empty");need("(");need(")");
+        provider_reads[i]="NULL";
+        pending_reads[i]=failed_reads[i]="0";
+        bind(binding,(Expr){LIST,format("((%s)?%s:&empty_tiles)",active,items)},false);
+        next();return;
+    } else if (files_app && (eq(id,"fileText") || eq(id,"filePicture"))) {
+        int slot=eq(id,"fileText")?1:2;
+        char *item=as(expression(0),STRING);
+        need(")");need("when");char *active=as(expression(0),BOOL);
+        need("as");need("shape");
+        if (slot==1) {need("string");result=STRING;} else result=record_type();
+        provider_reads[i]=format("files_preview(%d,%s,%s)",slot,active,item);
+        pending_reads[i]=format("(file_requests[%d].token!=0)",slot);
+        failed_reads[i]=format("file_requests[%d].failed",slot);
+    } else if (eq(id,"exactPage")) {
         fieldbook=true;
         result=provider_result();
         provider_reads[i]="book_page()";

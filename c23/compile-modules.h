@@ -143,9 +143,11 @@ static Expr filter_records(Expr x) {
     need("(");
     bool wrapped = take("(");
     char *key = name();
+    char *index=wrapped && take(",") ? name() : NULL;
     if (wrapped) need(")");
     need("=>");
     int outer = bound;
+    if(index)bind(index,(Expr){NUMBER,"row_index"},false);
     bind(key, (Expr){(Type)(x.type & ~ARRAY), "row"}, false);
     char *test = as(expression(0), BOOL);
     bound = outer;
@@ -171,7 +173,7 @@ static void emit_filters(void) {
     for (int i = 0; i < filter_count; ++i) {
         printf("[[maybe_unused]] static const Json *filter%d(const Json *list%s){\n", i,filter_types[i]);
         printf("static Json out,items[%d];out=(Json){.kind=J_ARRAY};"
-             "for(const Json *row=list?list->first:NULL;row;row=row->next){\n",chat_history?4096:64);
+             "int row_index=-1;for(const Json *row=list?list->first:NULL;row;row=row->next){++row_index;(void)row_index;\n",chat_history?4096:files_app?128:64);
         printf("if(!(%s))continue;\n", filters[i]);
         puts("if(out.count==(int)(sizeof items/sizeof items[0])){overflow=1;return NULL;}"
              "Json *item=&items[out.count++];*item=*row;item->next=NULL;"

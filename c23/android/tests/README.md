@@ -80,7 +80,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -99,7 +99,7 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
-            local-chat chat player sdui-demo fieldbook; do
+            local-chat chat player sdui-demo fieldbook files; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -131,6 +131,10 @@ The test draws the chart and pipeline into Android bitmaps.
 Fieldbook uses Robolectric's temporary app directory for note creation,
 draft recovery, saves and deletion. The suite also exercises notes in
 the virtual list, Markdown preview, the focus timer and narrow windows.
+Files receives synthetic cursors, UTF-8 text and a generated PNG from an
+in-memory document provider. The test covers cancellation, retry, folders,
+multi-selection, clipboard, text search, Markdown, images and pagination.
+The real Android storage picker and provider permissions need a device.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

@@ -154,3 +154,14 @@ keep test data separate. Both Web and GTK check for external edits before
 saving. Web storage cannot guarantee atomic writes across tabs. Android
 uses one window. On narrow screens the minimum layout scrolls horizontally.
 The Markdown preview supports a subset of formatting.
+
+## Files
+
+Choose a directory to browse it read-only. A browser may require an
+explicit click to open the picker. The adapters return opaque IDs and
+local metadata. The C runtime handles ordering, pagination, focus,
+selection, keyboard navigation and previews. It accepts up to 1,024
+entries, 128 per page, within a 1 MiB metadata reply. Text search and
+preview cover UTF-8 .md and .txt files up to 12 KiB. Name comparisons
+fold ASCII and common Latin letters. Available still image codecs vary
+by platform. These hosts do not offer write access to the directory.

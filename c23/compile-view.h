@@ -516,6 +516,7 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if (files_app && eq(s->name,"Entry"))rows=4;
                 if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
@@ -596,7 +597,16 @@ static void view(int parent, int level, char *visible) {
             }
             as(sequence, LIST);
             bool keyed = !index || (modern && take(item));
-            if (!index) need(item);
+            char *dynamic_key=NULL;
+            if (!index) {
+                space();
+                if (*p==96) {
+                    int outer=bound;
+                    bind(item,(Expr){STRING,format("(%s)->item[0]",list)},false);
+                    dynamic_key=as(atom(),STRING);
+                    bound=outer;
+                } else need(item);
+            }
             if (!keyed) need(index);
             int first = block(level);
             char *start = p, *after = cursor;
@@ -605,6 +615,7 @@ static void view(int parent, int level, char *visible) {
             // across appends without a platform-specific reconciliation loop.
             int repetitions=EX_ROWS;
             for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
+            if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
             for (int i = 0; i < repetitions; ++i) {
                 p = start;
                 cursor = after;
@@ -614,7 +625,7 @@ static void view(int parent, int level, char *visible) {
                 if (index) bind(index, (Expr){NUMBER, format("%d", i)}, false);
                 int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
-                if (keyed && count>root) nodes[root].row_key=format("(%s)->item[%d]", list,i);
+                if (keyed && count>root) nodes[root].row_key=dynamic_key?dynamic_key:format("(%s)->item[%d]", list,i);
                 bound = saved;
             }
             continue;
@@ -737,7 +748,7 @@ static void view(int parent, int level, char *visible) {
             if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
-            else if((album_used || canvas_used || chat_history) && *p!='"')n->text=as(atom(),STRING);
+            else if((album_used || canvas_used || chat_history || files_app) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
@@ -795,7 +806,10 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag, "button")) {
             n->kind = EX_BUTTON;
             space();
-            if (*p == '"' || *p == '`' || *p == '(' ||
+            char *at=p;
+            bool title=false;
+            if (alpha(*p)) {name();title=!take("=");p=at;}
+            if (title || *p == '"' || *p == '`' || *p == '(' ||
                 (alpha(*p) && p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] == '.'))
                 n->text = as(atom(), STRING);
         } else

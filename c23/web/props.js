@@ -28,7 +28,7 @@ export function describe(ex, read, i) {
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
   const attrs = {}, style = {};
-  let stops, viewport, markup;
+  let stops, viewport, markup, transfer;
   const put = (key, value) => { if (value) attrs[key] = value; };
   const px = (key,value) => { if (value) style[key] = value+'px'; };
   const token = key => {
@@ -98,7 +98,9 @@ export function describe(ex, read, i) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
-      'title','spellcheck'].includes(key)) attrs[key] = value;
+      'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
+    else if (key === 'contextPopover') attrs['data-context']=value;
+    else if (key === 'dataTransfer') transfer=value;
     else if (key==='autofocus') { if (value==='true') attrs.autofocus=''; }
     else if ((tag==='audio' || tag==='video') && ['paused','volume','muted','playbackRate','playback'].includes(key))
       attrs['data-'+key.toLowerCase()]=value;
@@ -137,5 +139,5 @@ export function describe(ex, read, i) {
     }
   }
   if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
-  return { name, style, attrs, text, stops, viewport, markup };
+  return { name, style, attrs, text, stops, viewport, markup, transfer };
 }

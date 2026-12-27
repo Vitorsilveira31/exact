@@ -1,14 +1,18 @@
 // Each concat expression owns its links. The records may borrow fields
 // until the end of the current action or render.
 typedef struct {
+#ifdef EX_FILES
+    Json root, rows[256];
+#else
     Json root, rows[JSON_VALUES];
+#endif
 } ArrayJoin;
 [[maybe_unused]] static const Json *join_rows(ArrayJoin *out, const Json *a, const Json *b) {
     int n = 0;
     for (int i = 0; i < 2; ++i) {
         const Json *list = i ? b : a;
         for (const Json *v = list ? list->first : NULL; v; v = v->next) {
-            if (n == JSON_VALUES) {
+            if (n == (int)(sizeof out->rows/sizeof out->rows[0])) {
                 overflow = 1;
                 return NULL;
             }
@@ -40,7 +44,7 @@ typedef struct {
     int j=0;
     for (const Json *row=list?list->first:NULL; row && j<limit; row=row->next,++j) {
         if (j<begin) continue;
-        if (n==JSON_VALUES) { overflow=1; return NULL; }
+        if (n==(int)(sizeof dst->rows/sizeof dst->rows[0])) { overflow=1; return NULL; }
         dst->rows[n]=*row;
         dst->rows[n].next=NULL;
         if (n) dst->rows[n-1].next=&dst->rows[n];
@@ -54,7 +58,9 @@ typedef struct {
 // copied into the pending model, independently of the current action.
 typedef struct {
     int count;
-#ifdef EX_CHAT_HISTORY
+#ifdef EX_FILES
+    double items[12289];
+#elif defined(EX_CHAT_HISTORY)
     double items[4096];
 #else
     double items[2*EX_ROWS];

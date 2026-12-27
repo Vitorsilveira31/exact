@@ -184,6 +184,14 @@ The three columns scroll horizontally on smaller screens. Android keeps
 one document per process, so New Window is disabled. Keyboard shortcuts
 accept Control or Meta. Markdown preview uses the local text formatter.
 
+Files starts with Android's local folder picker. The provider uses temporary
+read access within that tree. It gives C opaque identifiers, lists up to
+1,024 direct children per directory and keeps at most 16,384 handles in the
+session. Text search and preview read plain UTF-8 Markdown and text files
+up to 12 KiB. Photo preview accepts up to 8 MiB and 40 megapixels, samples
+large images for display and uses the device's available decoders. Virtual
+and partial documents are skipped. A long press opens the entry menu.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

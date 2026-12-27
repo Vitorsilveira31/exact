@@ -213,7 +213,7 @@ static void init_services(void) {
 }
 static char *row_maps[256];
 static bool row_matches[256];
-static bool row_sums[256], row_indices[256];
+static bool row_sort[256], row_text[256], row_sums[256], row_indices[256];
 static int row_map_count;
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
@@ -234,7 +234,13 @@ static Expr map_join(Expr list) {
         row_maps[i]=mapped.code;
         return (Expr){NUMBER,format("map_sum%d(%s)",i,list.code)};
     }
-    need(".");
+    if (mapped.type==STRING && !take(".")) {
+        int i=row_map_count++;
+        row_text[i]=true;
+        row_maps[i]=mapped.code;
+        return (Expr){LIST,format("map_strings%d(%s,%s)",i,list_buffer(),list.code)};
+    }
+    if (mapped.type==BOOL)need(".");
     if (mapped.type==BOOL && take("includes")) {
         need("(");
         char *want=as(expression(0),BOOL);
@@ -262,6 +268,20 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
+        if (row_sort[i]) {
+            printf("static const Json *sort_page%d(const Json *list){static FilePage page;"
+                   "int n=0;for(const Json *row=list?list->first:NULL;row;row=row->next)"
+                   "file_insert(&page,n++,row,%s);return file_link(&page,n);}\n",i,row_maps[i]);
+            continue;
+        }
+        if (row_text[i]) {
+            printf("static const List *map_strings%d(List *out,const Json *list){out->count=0;"
+                   "for(const Json *row=list?list->first:NULL;row;row=row->next){"
+                   "if(out->count>=(int)(sizeof out->item/sizeof out->item[0])){overflow=1;break;}"
+                   "int n=append_text(out->item[out->count],256,0,%s);out->item[out->count++][n]=0;}"
+                   "return out;}\n",i,row_maps[i]);
+            continue;
+        }
         if (row_indices[i]) {
             printf("static int row_index%d(const Json *list,const char *wanted){int n=0;"
                    "for (const Json *row=list?list->first:NULL;row;row=row->next,++n){"

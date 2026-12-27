@@ -1,4 +1,4 @@
-#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)) && !defined(_GNU_SOURCE)
+#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
@@ -553,7 +553,7 @@ static void refresh(void) {
 #ifdef EX_LIVE_LIST_HOST
     update_store();
 #endif
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
     chat_effects();
 #endif
 #ifdef EX_SURFACES_HOST

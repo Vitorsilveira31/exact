@@ -1,8 +1,26 @@
 static Expr call(char *id) {
+    if (eq(id,"formatDate") || eq(id,"formatTime")) {
+        char *ms=as(expression(0),NUMBER);need(",");need("0");need(",");
+        bool date=eq(id,"formatDate");
+        need(date?"\"iso\"":"\"short\"");need(")");
+        return (Expr){STRING,format("files_datetime(%s,%s,%d)",buffer(),ms,date)};
+    }
     if (eq(id,"sortBy")) {
         Expr list=expression(0);
         if (list.type&ARRAY) {
             need(",");
+            if (files_app) {
+                if (row_map_count>=256)fail("too many sorting expressions");
+                int saved=bound;
+                char *arg=name();need("=>");
+                bind(arg,(Expr){list.type&~ARRAY,"row"},false);
+                char *key=as(expression(0),NUMBER);
+                bound=saved;
+                need(",");need("\"desc\"");need(")");
+                int i=row_map_count++;
+                row_sort[i]=true;row_maps[i]=key;
+                return (Expr){list.type,format("sort_page%d(%s)",i,list.code)};
+            }
             return transform(list,true);
         }
         char *xs=as(list,NUMBERS);
@@ -119,6 +137,10 @@ static Expr call(char *id) {
     for (int i = 0; i < f->count; ++i) {
         if (i) need(",");
         args[i] = expression(0);
+        if (i==0 && files_app && eq(id,"sourceAt") && args[i].type==WORDS) {
+            need(",");char *n=as(expression(0),NUMBER);need(")");
+            return (Expr){STRING,format("row_word(&(%s)->indices,%s)",args[i].code,n)};
+        }
         as(args[i], f->types[i]);
     }
     need(")");

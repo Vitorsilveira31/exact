@@ -12,7 +12,8 @@ const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && sources(ex, read, refresh);
+const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -100,7 +101,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
     METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
-  const list = end && (PLAYER ? player.attach(i,el) : attachList(ex, i, el, read, write, refresh));
+  const list = end && (PLAYER ? player.attach(i,el) : attachList(ex, i, el, read, write, refresh,files));
   const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
@@ -152,7 +153,8 @@ function refresh() {
     if (!item) continue;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
-    if (PHOTOS && name==='img') updateImage(i,item,attrs);
+    if (FILES && name==='img') files.image(i,item);
+    else if (PHOTOS && name==='img') updateImage(i,item,attrs);
     const { el, glyph, old } = item;
     if (GESTURES) motion.row(el, i);
     // The original SurfaceHost observes connection changes. Keep a live
@@ -181,6 +183,7 @@ function refresh() {
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
       if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
+      else if (FILES && node.markup==='markdown') files.markdown(el,text);
       else if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
       else if (METADATA && node.markup==='markdown') content.markdown(el,text);
       else el.textContent = text;
@@ -205,7 +208,8 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK) updateRequests();
+  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES) updateRequests();
+  if (FILES) files.update();
   if (FIELDBOOK) book.update();
   if (LOCAL_CHAT) chat.update();
   if (CHAT_HISTORY) conversation.update();

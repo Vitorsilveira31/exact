@@ -24,12 +24,13 @@ import { tryHistory, mockHistory } from './test-history.mjs';
 import { tryPlayer, mockPlayer } from './test-player.mjs';
 import { trySdui } from './test-sdui.mjs';
 import { tryFieldbook, mockBook } from './test-fieldbook.mjs';
+import { tryFiles, mockFiles } from './test-files.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
-  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook'];
+  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -50,6 +51,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   if (sample==='chat') await mockHistory(page);
   if (sample==='player') await mockPlayer(page);
   if (sample==='fieldbook') await mockBook(page);
+  if (sample==='files') await mockFiles(page);
   if (sample === 'live-video') await mockVideo(page);
   const reports=sample==='sentry' && mockReports();
   const notes=sample==='notes' && mockNotes();
@@ -74,7 +76,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if ((sample==='sdui-demo' || sample==='fieldbook') && variant==='c23' && url.href!==origin+'/') {
+    if (['sdui-demo','fieldbook','files'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
       errors.push('Unexpected request to '+url.origin);
       return route.abort();
     }
@@ -146,6 +148,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (notes) await id('row-2').waitFor();
     if (sample==='chat') await id('retry').waitFor();
     if (sample==='player') await page.getByRole('button',{name:'Choose tracks…'}).waitFor();
+    if (sample==='files') await page.getByRole('button',{name:'Choose folder…'}).waitFor();
     if (sample==='sdui-demo') await id('x3rs-meta').filter({hasText:'X3RS binary frame'}).waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
@@ -199,6 +202,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await trySdui(page,id,capture);
     } else if (sample==='fieldbook') {
       await tryFieldbook(page,id,capture);
+    } else if (sample==='files') {
+      await tryFiles(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

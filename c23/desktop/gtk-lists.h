@@ -13,7 +13,7 @@ typedef struct {
     double offset, drag_origin;
     char *command;
     GHashTable *items;
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     int *prefix, version, measured_width, requested, block, shift;
 #endif
     guint pending;
@@ -34,7 +34,7 @@ static void free_record_list(gpointer data) {
 #ifdef EX_MODERN_HOST
     if (list->reach) g_source_remove(list->reach);
 #endif
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     g_free(list->prefix);
 #endif
     g_clear_object(&list->drag);
@@ -127,7 +127,7 @@ static GtkWidget *row_controls(int i, int row) {
 
 #endif
 
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
 #include "gtk-conversation-list.h"
 #endif
 
@@ -136,7 +136,7 @@ static GtkWidget *row_controls(int i, int row) {
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (ex_list_end(i)) {
         GtkWidget *item = conversation_record(i, row);
         if (item) {
@@ -196,7 +196,7 @@ static void initialize_list(RecordList *list) {
 }
 
 static int record_top(RecordList *list, int row) {
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (list->prefix) return list->prefix[row];
 #endif
     return ex_list_offset(list->node, row);
@@ -255,7 +255,7 @@ static void position_items(RecordList *list) {
         length = viewport_pixels(list);
     }
     if (!list->active || !list->count) return;
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (!list->prefix || list->measured_width != list->width) conversation_reset(list);
     conversation_target(list);
     int old_extent = list->extent;
@@ -289,7 +289,7 @@ static void position_items(RecordList *list) {
     if (list->parent_list >= 0) ex_list_bind(list->parent_list, -1);
 #ifdef EX_MODERN_HOST
     check_edge(list, length);
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (old_extent != list->extent) {
         if (!list->pending) list->pending = g_timeout_add(1, reposition, list);
     } else list->requested = 0;
@@ -312,7 +312,7 @@ static void size_list(GtkWidget *w, GtkAllocation *size, gpointer data) {
     list->width = size->width;
     list->height = size->height;
     // Add and remove children outside the container's allocation traversal.
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (!list->pending) list->pending = g_timeout_add(1, reposition, list);
 #else
     if (!list->pending) list->pending = g_idle_add(reposition, list);
@@ -335,7 +335,7 @@ static void update_list(GtkWidget *w) {
         }
         return;
     }
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)
     if (!list->active || list->version != ex_list_version(i) || list->count != ex_list_count(i)) {
         if (!list->active) initialize_list(list);
         conversation_reset(list);

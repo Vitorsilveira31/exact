@@ -48,7 +48,11 @@ int ex_list_offset(int i, int row) {
     RecordWindow *w = window_at(i);
     if (!w || row < 0 || row > json_count(w->list)) return -1;
     if (!row) return 0;
-    if (w->period == -5) return row*24;
+    if (w->period == -5) {
+        int height=ex_height(i+1);
+        if(!height)height=style_pixels(i+1,"min-height");
+        return row*(height>0 && height<=4096?height:24);
+    }
     if (w->period == -4) return row * (ex_height(i+1)>0?ex_height(i+1):96);
     if (w->period == -3) return row*76;
     if (w->period == -2) return row*28;
@@ -103,6 +107,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_FILES
+    if(window_at(i))return files_revision;
+#endif
 #ifdef EX_FIELDBOOK
     if(window_at(i))return book_rows_version;
 #endif
@@ -138,6 +145,10 @@ const char *ex_list_key(int i,int row){
     RecordWindow *window=window_at(i);
     if (window && window->period==-4)
         return integer_text(key,(int)json_num(json_member(json_item(window->list,row),"number")));
+#endif
+#ifdef EX_FILES
+    RecordWindow *w=window_at(i);
+    if(w && w->period==-4)return json_text(json_member(json_item(w->list,row),"id"));
 #endif
 #ifdef EX_PLAYER
     if(window_at(i))return json_text(json_member(json_item(window_at(i)->list,row),"id"));
