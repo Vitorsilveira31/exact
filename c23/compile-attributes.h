@@ -1,7 +1,7 @@
 // Parse styles, control bindings, module props and event handlers.
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
@@ -99,6 +99,9 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if(shop_app && eq(k,"scroll")) {need("=");need("paged");continue;}
+        if(shop_app && eq(k,"prompt")) {need("=");n->placeholder=string();continue;}
+        if(shop_app && eq(k,"entered")) {need("=");n->event=INPUT;n->call=handler(INPUT);continue;}
         if (files_app && eq(k,"dataTransfer")) {
             need("=");need("DataTransfer");need("(");need("text");need("=");
             if(n->style_count==64)fail("too many styles");
@@ -387,13 +390,16 @@ static void attrs(Node *n) {
             if (length()) fail("only inset=0 is supported");
             n->inset = true;
         } else if (eq(k, "display")) {
-            if(take("\"grid\"")) {
+            if(shop_app && take("\"block\"")) {
+                if(n->style_count==64)fail("too many styles");
+                int j=n->style_count++;n->styles[j].key=k;n->styles[j].value="\"block\"";
+            } else if(take("\"grid\"")) {
                 if(n->style_count==64) fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key=k;n->styles[j].value="\"grid\"";
             } else {
                 need("\"flex\"");
-                if ((fieldbook || files_app || sheet_app) && n->kind==EX_BUTTON) {
+                if (shop_app || ((fieldbook || files_app || sheet_app) && n->kind==EX_BUTTON)) {
                     if(n->style_count==64)fail("too many styles");
                     int j=n->style_count++;
                     n->styles[j].key=k;n->styles[j].value="\"flex\"";
@@ -402,8 +408,13 @@ static void attrs(Node *n) {
         }
         else if (eq(k, "font-size"))
             dimension(n,2,&n->font_size);
-        else if (eq(k, "margin-top"))
-            n->margin_top = length();
+        else if (eq(k, "margin-top")) {
+            if (take("\"auto\"")) {
+                if(n->style_count==64)fail("too many styles");
+                n->styles[n->style_count].key=k;
+                n->styles[n->style_count++].value="\"auto\"";
+            } else n->margin_top = length();
+        }
         else if (eq(k, "min-width") || eq(k, "min-height")) {
             space();
             if (*p=='"') {
@@ -434,7 +445,7 @@ static void attrs(Node *n) {
                 dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
             if(n->kind==EX_BUTTON && take("\"auto\"")) continue;
-            if(n->kind==EX_BUTTON) {
+            if(shop_app || n->kind==EX_BUTTON) {
                 need("\"none\"");
                 if(n->style_count==64) fail("too many styles");
                 int j=n->style_count++;
@@ -557,8 +568,11 @@ static void attrs(Node *n) {
             else if (take("\"group\"")) n->role="\"group\"";
             else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";
-            else if (n->kind == EX_ROW && take("\"tablist\""))
+            else if (n->kind == EX_ROW && take("\"tablist\"")) {
                 n->role = "\"tablist\"";
+                // ProductRoute declares chrome tab-bar = false, including error and loading states.
+                if(shop_app)n->visible=format("(%s&&!equal(nav_top(%s)->name,\"product\"))",n->visible,active_stack);
+            }
             else if (n->kind == EX_COLUMN && take("\"tabpanel\"")) {
                 n->role = "\"tabpanel\"";
                 if (tab_context >= 0)
@@ -625,6 +639,9 @@ static void style_decl(void) {
     }
     int level=block(0);
     while (indent==level) {
+        if(shop_app && take("when env.reducedMotion")) {
+            block(level);need("transition");need("=");need("\"none\"");next();continue;
+        }
         if(take("::")){
             char *target=name();
             if(!eq(target,"view-transition-new") && !eq(target,"view-transition-old"))fail("unknown style pseudo element");
@@ -720,6 +737,7 @@ static void check_attrs(Node *n) {
         if (n->kind != EX_BUTTON || !n->role) fail("aria-checked requires a radio button");
         n->checked = n->aria_checked;
     }
+    if (shop_app && n->tag && eq(n->tag,"item-entry"))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
     if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))

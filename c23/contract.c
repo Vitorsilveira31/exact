@@ -11,7 +11,8 @@
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 1800, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path;
 static int line, indent;
-static bool modern;
+static bool modern, shop_app;
+static void view_arguments(char *,size_t);
 static char *p;
 static int buffers, lists;
 static char pool[8 << 20];
@@ -159,6 +160,7 @@ static Type type(void) {
         if (take("[")) { need("]");return NUMBERS; }
         return BOOL;
     }
+    if (shop_app && take("ScrollEvent"))return POINTER;
     if (take("PointerEvent")) return POINTER;
     if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
@@ -400,7 +402,7 @@ static Expr primary(void) {
                 if(n==1) item=element.type;
                 if(item!=STRING && item!=NUMBER && (item<RECORD || item>=ARRAY)) fail("expected strings or records");
                 args = format("%s%s,", args, as(element,item));
-            } while (take(","));
+            } while (take(",") && (space(),*p!=']'));
             need("]");
         }
         if (item==NUMBER)
@@ -763,6 +765,8 @@ static Expr expression(int prec) {
         Expr yes = expression(0);
         need(":");
         Expr no = expression(0);
+        if(shop_app && (yes.type&ARRAY) && no.type==LIST && strstr(no.code,"(const char *[]){0}"))
+            no=(Expr){yes.type,"NULL"};
         if (yes.type==LIST && no.type==WORDS)
             yes=(Expr){WORDS,format("words_from_list(%s,%s)",word_buffer(),yes.code)};
         if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
@@ -804,6 +808,12 @@ static char *assign(char *lhs, Expr rhs) {
 }
 static bool targets;
 static void collect_video_literal(void);
+static void skip_line(void);
+static Type shop_type(const char *name) {
+    for(int i=0;i<shape_count;++i)if(eq(shapes[i].name,name))return (Type)(RECORD+i);
+    fail("missing shape %s",name);
+}
+static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
@@ -934,6 +944,7 @@ static Binding *resolve(char *id) {
     return NULL;
 }
 #include "compile-imports.h"
+#include "compile-shop.h"
 static void parse(void) {
     next();
     if (indent != 0) fail("expected component");
@@ -1001,6 +1012,10 @@ static void parse(void) {
         else if (take("type")) shape_decl(true);
         else if (take("enum")) variant_decl();
         else if (take("source")) source_decl();
+        else if(shop_app && take("api")) {
+            need("shopApi");block(0);
+            while(indent>0)skip_line();
+        }
         else if (take("fn")) function();
         else break;
     }
@@ -1024,6 +1039,9 @@ static void parse(void) {
             if (provider_count>old_providers) after_derive[old_providers]=derives;
             else if (resource_count>old_resources) resources[resource_count-1].after = derives;
             continue;
+        }
+        if (shop_app && take("derive collectionHandle")) {
+            shop_declarations();continue;
         }
         if (take("derive")) {
             char *id = name();
@@ -1120,6 +1138,7 @@ int main(int argc, char **argv) {
     if (ferror(f) || n == sizeof source || memchr(source, 0, n)) fail("invalid or oversized source");
     fclose(f);
     // Split once. Replaying a for body must see the same line boundaries.
+    shop_app=!strncmp(source,"use normalize as normalizeItemCode from \"local/item-code\"",strlen("use normalize as normalizeItemCode from \"local/item-code\""));
     view_arguments(source,n);
     limit = source + n;
     for (char *q = source; q < limit; ++q) {

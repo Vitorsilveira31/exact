@@ -53,6 +53,9 @@ int ex_list_offset(int i, int row) {
         if(!height)height=style_pixels(i+1,"min-height");
         return row*(height>0 && height<=4096?height:24);
     }
+#ifdef EX_SHOP
+    if (w->period == -4)return row*(equal(ex_id(i),"product-grid")?330:101);
+#endif
     if (w->period == -4) return row * (ex_height(i+1)>0?ex_height(i+1):96);
     if (w->period == -3) return row*76;
     if (w->period == -2) return row*28;
@@ -107,6 +110,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_SHOP
+    if(window_at(i))return shop_version;
+#endif
 #ifdef EX_SHEET
     if(window_at(i))return sheet_revision;
 #endif
@@ -134,6 +140,9 @@ int ex_list_version(int i) {
 const char *ex_list_key(int i,int row){
     static char key[24];
     if(row<0 || row>=ex_list_count(i)) return "";
+#ifdef EX_SHOP
+    return json_text(json_member(json_item(window_at(i)->list,row),"key"));
+#endif
 #ifdef EX_SHARED
     return album[row].id;
 #endif

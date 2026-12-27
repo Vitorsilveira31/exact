@@ -13,6 +13,9 @@ static char *active_stack = "(&model.tabs[model.nav.selected])";
 static void route_block(int level, int parent) {
     enter();
     while (indent == level) {
+        if (shop_app && take("redirect")) {
+            string();need("->");name();next();continue;
+        }
         if (route_count == 256) fail("too many routes");
         int index = route_count++;
         RouteDecl *r = &routes[index];

@@ -22,6 +22,9 @@ final class Native {
     static native boolean sdui();
     static native boolean fieldbook();
     static native boolean files();
+    static native boolean shop();
+    static native int shopMore(int node);
+    static native int shopScroll(int node,double x,double width);
     static native boolean sheet();
     static native int sheetToken(int slot);
     static native byte[] sheetArgs(int slot);

@@ -71,6 +71,7 @@ The checks cover the following interactions.
 | `fieldbook` | Note creation, editing, local recovery, search, 96-note pagination, Markdown preview, timer and conflicting writes |
 | `files` | Private folder selection, paging, multi-selection, context menu, Markdown, text search and picture previews |
 | `sheet` | Stock table, CSV parsing, aligned columns, range selection, editable formulas, sorting, copy, export and close confirmation |
+| `shop` | Four pages of collections and search, item code entry, carousel, variant and basket changes, local checkout |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -347,3 +348,17 @@ extends a range. F2 loads a cell into the draft, and Control+Enter
 applies the draft. Control+Shift+S opens a save dialog for a TSV copy.
 The tests run both original functions, import a temporary CSV, and
 intercept clipboard, export and window-close requests.
+
+## Shop
+
+Shop uses the storefront data bundled from `apps/shop/data`. The
+original sample names a reserved domain for product photos. The GTK
+host displays the contract's background colors and image dimensions
+in those slots and makes no external requests. The checkout link stays
+local and cannot submit an order.
+
+Try Search and enter `  jkt-12  ` in the item code field. Press Enter
+to submit it through the original item-entry interaction. Pick the
+Hearthline Jacket, change its finish and add it to the cart. In a long
+collection or search, Page Down and End move through the measured
+list. Scrolling near the end loads the next page.

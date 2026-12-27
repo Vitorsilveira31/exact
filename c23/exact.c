@@ -349,6 +349,7 @@ static const char *meter_level(char *dst,double value) {
 #include "fieldbook.h"
 #include "files.h"
 #include "sheet.h"
+#include "shop.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -798,6 +799,11 @@ const char *ex_location(void) {
 }
 int ex_go(const char *path) {
     if (overflow || !path || !*path) return 0;
+#ifdef EX_SHOP
+    static char target[CAP];
+    if(search(path,"/products/",1))path=join(target,"/product/",path+10);
+    else if(search(path,"/collections/",1))path=join(target,"/collection/",path+13);
+#endif
     pending = model;
     if (!dispatch(-2, path) && !overflow) return 0;
     return commit();
@@ -825,7 +831,7 @@ static int text_event(int i, const char *s) {
         if (!s[j]) return event(i, s);
     return 0;
 }
-int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select")) && text_event(i,s); }
+int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select") || equal(ex_tag(i),"item-entry")) && text_event(i,s); }
 static bool is_meter(int i) {
 #ifdef EX_METER
     return ex_visible(i) && equal(ex_tag(i), "canvas");
@@ -861,3 +867,4 @@ int ex_message(int i, const char *s) {
 #include "fieldbook-events.h"
 #include "files-events.h"
 #include "sheet-events.h"
+#include "shop-events.h"

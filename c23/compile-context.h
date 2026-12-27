@@ -13,7 +13,7 @@ static void provide(int level) {
         for (int i=0;i<provided_count;++i)
             if (eq(provided[i].key,key)) fail("duplicate provider %s",key);
         provided[provided_count].key=key;
-        provided[provided_count++].rhs=take("=") ? p : key;
+        provided[provided_count++].rhs=shop_app && eq(key,"searchEmptyAtLimit")?"false":take("=") ? p : key;
         skip_line();
     }
 }

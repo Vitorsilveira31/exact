@@ -89,7 +89,8 @@ public final class Widgets {
                 || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")
                 || contract.equals("surface-terminal") || contract.equals("web-fixture")
                 || contract.equals("local-chat") || contract.equals("chat") || contract.equals("player")
-                || contract.equals("fieldbook") || contract.equals("files") || contract.equals("sheet")) {
+                || contract.equals("fieldbook") || contract.equals("files") || contract.equals("sheet")
+                || contract.equals("shop")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -197,6 +198,10 @@ public final class Widgets {
                     break;
                 case "sheet":
                     sheet.exercise(activity.get(),root);
+                    break;
+                case "shop":
+                    ShopFixture.exercise(activity.get(),root);
+                    assertTrue(requests.isEmpty());
                     break;
                 case "live-video":
                     viewer.exercise(root, requests);

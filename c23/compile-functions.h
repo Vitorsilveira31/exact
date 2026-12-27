@@ -1,4 +1,9 @@
 static Expr call(char *id) {
+    if(shop_app && (eq(id,"collectionTitle") || eq(id,"valueOf"))) {
+        Expr item=expression(0);
+        need(",");char *value=as(expression(0),STRING);need(")");
+        return (Expr){STRING,format("%s(%s,%s)",eq(id,"valueOf")?"shop_option":"shop_title",item.code,value)};
+    }
     if (eq(id,"formatDate") || eq(id,"formatTime")) {
         char *ms=as(expression(0),NUMBER);need(",");need("0");need(",");
         bool date=eq(id,"formatDate");

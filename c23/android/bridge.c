@@ -344,6 +344,23 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_shop(JNIEnv *, jclass) {
+#ifdef EX_SHOP
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_shopMore(JNIEnv *, jclass, jint node) {
+    return ex_shop_more(node);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_shopScroll(JNIEnv *, jclass, jint node,
+                                                          jdouble x,jdouble width) {
+    return ex_shop_scroll(node,x,width);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_sheet(JNIEnv *, jclass) {
 #ifdef EX_SHEET
     return JNI_TRUE;

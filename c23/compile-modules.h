@@ -16,13 +16,20 @@ static Type imported_shape(Shape s) {
 static void import_local(char **names,int n);
 static Type input_shape, size_shape;
 static void module_import(void) {
+    if (shop_app && (take("normalize as normalizeItemCode from \"local/item-code\"") ||
+                     take("item-entry from \"local/item-entry\""))) {next();return;}
     bool grouped=take("{");
+    if (grouped && end())next();
     char *names[MAX_FIELDS];
     int n = 0;
     do {
         if (n == MAX_FIELDS) fail("too many imports");
         names[n++] = name();
-    } while (take(","));
+        if(!take(","))break;
+        if(grouped && end())next();
+        space();
+        if(grouped && *p=='}')break;
+    } while (true);
     if (grouped) need("}");
     if (n==1 && eq(names[0],"Browser") && take("as")) {
         need("reference-page");
@@ -34,6 +41,9 @@ static void module_import(void) {
     }
     need("from");
     if(take("\"./")) {
+        if (shop_app && (take("helpers.contract\"") || take("operations.contract\""))) {
+            next();return;
+        }
         import_local(names,n);
         return;
     }

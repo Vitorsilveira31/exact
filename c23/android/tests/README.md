@@ -80,7 +80,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     if test "$1" = sheet; then
         "${BUN:-bun}" sheet.mjs "$dir/sheet.js" || return 1
@@ -114,7 +114,7 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
-            local-chat chat player sdui-demo fieldbook files sheet; do
+            local-chat chat player sdui-demo fieldbook files sheet shop; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -156,6 +156,11 @@ replays the table's replies in place of Robolectric's inactive WebView.
 The test covers Shift selection, sorting, formula editing, keyboard
 submission, undo, redo, copying, TSV export and discard confirmation.
 The Android System WebView integration still needs a device.
+
+Shop exercises the local catalog and search lists, paging, sort, navigation,
+the original JKT-12 example via both submission paths, photo geometry,
+variant selection and cart quantities. It checks that checkout cannot open
+an external activity and that the HTTP request queue stays empty.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

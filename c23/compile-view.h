@@ -186,6 +186,15 @@ static void component(int parent, int level, char *visible, char *id) {
             Type t=type();
             int at=0;
             while(at<argc && !eq(key,keys[at])) ++at;
+            if(shop_app && at==argc && (eq(key,"visitId") || eq(key,"handle"))) {
+                char *visit=format("nav_top(%s)",active_stack);
+                bind(key,(Expr){STRING,eq(key,"visitId")?format("decimal(%s,%s->id)",buffer(),visit):
+                    format("nav_param(%s,%s,\"handle\",1)",buffer(),visit)},false);
+                continue;
+            }
+            if(t==CALLBACK && take("(")) {
+                if(!take(")")){do {type();}while(take(","));need(")");}
+            }
             if (at==argc) fail("expected argument '%s'",key);
             as(args[at],t);
             bind(key,args[at],false);
@@ -236,6 +245,13 @@ static void component(int parent, int level, char *visible, char *id) {
         }
     }
     if (take("inject")) inject(member);
+    if(shop_app && take("chrome")) {
+        block(member);while(indent>member)skip_line();
+    }
+    if(shop_app && take("resource productRaw")) {
+        skip_line();need("derive detail");skip_line();
+        bind("detail",(Expr){shop_type("ProductDetail"),"shop_product"},false);
+    }
     if (argc) fail("unknown prop '%s'", keys[0]);
     if(share) {
         if(group->start+group->argc>=MAX_NODES) fail("too many row components");
@@ -264,6 +280,13 @@ static void component(int parent, int level, char *visible, char *id) {
     int outer_action=first_action;
     first_action=action_count;
     int initial_state=states;
+    if(shop_app && eq(id,"ProductScreen")) {
+        need("state variantId");skip_line();
+        need("state page");skip_line();
+        need("derive selected");skip_line();
+        bind("selected",(Expr){shop_type("Variant"),"shop_selected"},false);
+        bind("page",(Expr){NUMBER,"shop_page"},false);
+    }
     while (indent==member && take("state")) {
         if (in_repeat) fail("large record lists require stateless rows");
         state_decl();
@@ -370,6 +393,22 @@ static bool screen_templates(int parent, int level, char *item, char *list, char
 static void view(int parent, int level, char *visible) {
     enter();
     while (indent == level) {
+        if (shop_app && take("with style")) {
+            need("(");need("color");need("=");char *color=as(expression(0),STRING);need(")");
+            int first=count;view(parent,block(level),visible);
+            for(int j=first;j<count;++j)if(nodes[j].parent==parent && !nodes[j].color)nodes[j].color=color;
+            continue;
+        }
+        if (shop_app && take("let")) {
+            char *id=name();need("=");Expr value=expression(0);
+            bind(id,value,false);next();continue;
+        }
+        if (shop_app && take("match productRaw")) {
+            int arm=block(level);need("Ok");need("(");need("_");need(")");
+            view(parent,block(arm),visible);
+            while(indent>=arm)skip_line();
+            continue;
+        }
         if (take("match")) {
             Expr x=expression(0);
             if (!(x.type & OPTIONAL)) fail("expected an optional match value");
@@ -491,7 +530,7 @@ static void view(int parent, int level, char *visible) {
                     nodes[parent].tag="list";
                     nodes[parent].list_rows=true;
                 }
-                if (modern && (array_sites || chat_history || player) && parent>=0 && nodes[parent].list_rows)
+                if (modern && (array_sites || chat_history || player || shop_app) && parent>=0 && nodes[parent].list_rows)
                     period=-4;
                 if(album_used && eq(s->name,"Photo") && parent>=0 && nodes[parent].list_rows)
                     period=-3;
@@ -516,13 +555,20 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if (shop_app) {
+                    if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:12;
+                    if(eq(s->name,"Card"))rows=in_repeat?2:10;
+                    if(eq(s->name,"ProductOption"))rows=1;
+                    if(eq(s->name,"Line"))rows=4;
+                    if(eq(s->name,"SortChip"))rows=4;
+                }
                 if (sheet_app && eq(s->name,"Cell"))rows=26;
                 if (files_app && eq(s->name,"Entry"))rows=4;
                 if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
                 bool grid=false;
-                if (modern && !in_repeat && parent>=0)
+                if (!shop_app && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
                 if ((rows>EX_ECHO_ROWS && !sheet_app) || grid) {
@@ -614,7 +660,7 @@ static void view(int parent, int level, char *visible) {
             int saved_line = line, saved = bound;
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
-            int repetitions=sheet_app?26:EX_ROWS;
+            int repetitions=shop_app?3:sheet_app?26:EX_ROWS;
             for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
             if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
             for (int i = 0; i < repetitions; ++i) {
@@ -749,12 +795,12 @@ static void view(int parent, int level, char *visible) {
             if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
-            else if((album_used || canvas_used || chat_history || files_app) && *p!='"')n->text=as(atom(),STRING);
+            else if((album_used || canvas_used || chat_history || files_app || shop_app) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if (eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
+        } else if ((shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
                    eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||
@@ -862,7 +908,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if (shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

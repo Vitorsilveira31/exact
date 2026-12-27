@@ -37,6 +37,7 @@ static void import_local(char **names, int n) {
         fail("invalid or oversized imports");
     fclose(f);
     used += len + 1;
+    if(shop_app)view_arguments(cursor,len);
     limit = cursor + len;
     for (char *q = cursor; q < limit; ++q)
         if (*q == '\r' && q[1] == '\n')

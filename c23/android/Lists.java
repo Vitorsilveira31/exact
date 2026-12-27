@@ -39,6 +39,7 @@ final class Lists extends FrameLayout {
     private final boolean queue = Native.playlist();
     private final boolean notes = Native.fieldbook();
     private final boolean browse = Native.files() || Native.sheet();
+    private final boolean catalog = Native.shop();
     private int queueVersion=-1, focusedNode=-1, focusedRow=-1;
     private View focused;
     private String queuedFocus="";
@@ -62,7 +63,7 @@ final class Lists extends FrameLayout {
         density = getResources().getDisplayMetrics().density;
         horizontal = forma.prop(node, "overflow-x").equals("scroll");
         virtual = notes || forma.prop(node, "virtualized").equals("true");
-        observeEnd = (Native.eventMask(node) & Native.REACHEND) != 0;
+        observeEnd = catalog || (Native.eventMask(node) & Native.REACHEND) != 0;
         rows = new Rows(context);
         port = horizontal ? new HorizontalScrollView(context) : new Vertical(context);
         port.setHorizontalScrollBarEnabled(horizontal && !forma.prop(node, "scrollbar-width").equals("none"));
@@ -107,8 +108,12 @@ final class Lists extends FrameLayout {
 
     void mount() {
         int n = Native.listCount(node);
-        if ((queue || notes || browse) && queueVersion != Native.listVersion(node)) {
+        if ((queue || notes || browse || catalog) && queueVersion != Native.listVersion(node)) {
             queueVersion=Native.listVersion(node);
+            if (catalog) {
+                extraHeight.clear();
+                extent = dp(Native.listOffset(node,n));
+            }
             rows.clear();
             focused=null;
             requestLayout();
@@ -217,7 +222,8 @@ final class Lists extends FrameLayout {
     private void reach() {
         if (!nearEnd || !isAttachedToWindow() || Native.visible(node) == 0) return;
         Native.clock();
-        if (Native.event(node, Native.REACHEND, null) != 0) ((Main)getContext()).refreshRows();
+        int change = catalog ? Native.shopMore(node) : Native.event(node, Native.REACHEND, null);
+        if (change != 0) ((Main)getContext()).refreshRows();
     }
 
     private int span() { return horizontal ? port.getWidth() : port.getHeight(); }
@@ -380,7 +386,9 @@ final class Lists extends FrameLayout {
         int kind = Native.kind(i);
         boolean plain = kind == Native.TEXT || kind == Native.BUTTON && Native.richButton(i) == 0;
         View view;
-        if (plain) {
+        if (catalog && "image".equals(decode(Native.tag(i)))) {
+            view = ((Main)getContext()).shop.image(i);
+        } else if (plain) {
             TextView label = new TextView(getContext());
             text(i, label);
             if (kind == Native.BUTTON) label.setGravity(Gravity.CENTER);
@@ -389,7 +397,7 @@ final class Lists extends FrameLayout {
             view = label;
         } else {
             LinearLayout box = new LinearLayout(getContext());
-            boolean across = kind == Native.ROW;
+            boolean across = kind == Native.ROW || catalog && "row".equals(forma.prop(i,"flex-direction"));
             box.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             if (across) box.setGravity(Gravity.CENTER_VERTICAL);
             for (int j=i+1; j<end && Native.parent(j) >= i; j++) {
@@ -469,7 +477,7 @@ final class Lists extends FrameLayout {
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
-        if (conversation || queue || notes || browse) return message(root, end, row);
+        if (conversation || queue || notes || browse || catalog) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
             text(root, label);
@@ -545,7 +553,7 @@ final class Lists extends FrameLayout {
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = horizontal ? extent : MeasureSpec.getSize(widthSpec);
-            if (conversation && width != previousWidth) {
+            if ((conversation || catalog) && width != previousWidth) {
                 previousWidth = width;
                 extraHeight.clear();
                 extent = dp(Native.listOffset(node, count));
@@ -583,7 +591,7 @@ final class Lists extends FrameLayout {
                     } else if (!layout) continue;
                     int width = horizontal ? child.getLayoutParams().width : getWidth();
                     int height = horizontal ? getHeight() : child.getLayoutParams().height;
-                    if (conversation) {
+                    if (conversation || catalog) {
                         child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                         if (child.getMeasuredHeight() > height) {

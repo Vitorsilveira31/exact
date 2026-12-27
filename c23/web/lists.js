@@ -4,6 +4,7 @@ import { describe } from './props.js';
 // Rows outside the viewport have no DOM, including after a page is appended.
 export function attachList(ex, index, el, read, write, refresh,desktop) {
   const localGrid = FILES || SHEET;
+  const templated=CHAT_HISTORY || FIELDBOOK || localGrid || SHOP;
   const surface = document.createElement('div');
   surface.style.position = 'relative';
   el.setAttribute('role','list');
@@ -39,10 +40,10 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
   }
   function draw() {
     queued = 0;
-    if ((CHAT_HISTORY || FIELDBOOK || localGrid) && !el.clientHeight) return;
+    if (templated && !el.clientHeight) return;
     const count = ex.ex_list_count(index);
     let offset = row => ex.ex_list_offset(index, row);
-    if ((CHAT_HISTORY || FIELDBOOK || (localGrid && el.id==='reader')) && count && el.id!=='timeline') {
+    if ((CHAT_HISTORY || FIELDBOOK || SHOP || (localGrid && el.id==='reader')) && count && el.id!=='timeline') {
       // A long message or a wrapped source line can exceed its estimate.
       // Only the visible rows are mounted. Prefixes use their last measured
       // heights and an estimate for rows not yet seen at this width.
@@ -69,7 +70,7 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
     const page = document.createDocumentFragment();
     for (let row=left; row<count && offset(row)<bottom; ++row) {
       if (!ex.ex_list_bind(index,row)) break;
-      if (LOCAL_CHAT || CHAT_HISTORY || FIELDBOOK || localGrid) {
+      if (LOCAL_CHAT || templated) {
         const wrapper=document.createElement('div');
         wrapper.setAttribute('role','listitem');
         wrapper.setAttribute('aria-posinset',String(row+1));
@@ -77,17 +78,18 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
         Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px',
           display:'flex',flexDirection:'column'});
         const nodes=new Map([[index,wrapper]]);
-        const key=(FIELDBOOK || localGrid) && read(ex.ex_list_key(index,row));
+        const key=(FIELDBOOK || localGrid || SHOP) && read(ex.ex_list_key(index,row));
         for (let i=index+1;i<ex.ex_list_end(index);i++) {
           if (!ex.ex_visible(i)) continue;
           const { name, attrs, style, text }=describe(ex, read, i);
+          if (SHOP && name==='img') attrs.src='data:,';
           const el=document.createElement(name);
           for (const key in attrs) el.setAttribute(key,attrs[key]);
           for (const key in style) el.style.setProperty(key,style[key]);
           el.textContent=text;
           if (localGrid && name==='button') desktop.row(el,index,row,key,i);
           else if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
-            if (FIELDBOOK && read(ex.ex_list_key(index,row))!==key) return;
+            if ((FIELDBOOK || SHOP) && read(ex.ex_list_key(index,row))!==key) return;
             if (ex.ex_list_bind(index,row) && ex.ex_press(i)) refresh();
             ex.ex_list_bind(index,-1);
           });
@@ -111,7 +113,7 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
     ex.ex_list_bind(index,-1);
     if (!(FIELDBOOK || localGrid) || page.childNodes.length!==surface.childNodes.length ||
         [...page.childNodes].some((node,i)=>!node.isEqualNode(surface.childNodes[i]))) surface.replaceChildren(page);
-    if (CHAT_HISTORY || FIELDBOOK || localGrid) {
+    if (templated) {
       let changed=false;
       if (sizes) for (const [i,row] of Array.from(surface.children).entries()) {
         const h=row.getBoundingClientRect().height+(FIELDBOOK ? ex.ex_gap(index) : 0);
@@ -119,7 +121,7 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
       }
       if (changed) schedule();
       else destination=null;
-      return;
+      if (!SHOP) return;
     }
     let margin = 0;
     for (let j=0; j<ex.ex_style_count(index); ++j) {
@@ -130,7 +132,7 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
     const now = count>0 && height-bottom <= margin;
     if (now === inside) return;
     inside = now;
-    if (now && ex.ex_event(index,1024,write(''))) refresh();
+    if (now && (SHOP ? ex.ex_shop_more(index) : ex.ex_event(index,1024,write('')))) refresh();
   }
   el.addEventListener('scroll',schedule,{passive:true});
   new ResizeObserver(schedule).observe(el);

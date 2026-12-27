@@ -12,6 +12,7 @@ static void generate(void) {
             printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
         }
     }
+    if (shop_app) puts("#define EX_SHOP 1");
     if (sheet_app) puts("#define EX_SHEET 1");
     if (files_app) puts("#define EX_FILES 1");
     if (player) puts("#define EX_PLAYER 1");
@@ -38,6 +39,7 @@ static void generate(void) {
     if (effects_used) puts("#define EX_EFFECTS 1");
     if (selections) printf("static MessageSelection selected[%d];\n",selections);
     if (word_count) printf("static Words words[%d];\n",word_count);
+    if (shop_app)emit_shop();
     emit_pages();
     emit_assets();
     emit_faces();
@@ -126,6 +128,7 @@ static void generate(void) {
     if(album_used)puts("album_init();");
     if (meter_used) puts("model.zoom=1;");
     init_services();
+    if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");
@@ -178,6 +181,8 @@ static void generate(void) {
             services[j].when,j,j,services[j].args);
     }
 
+    if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s);\n",
+        lookup("submitted")->value.code,lookup("sort")->value.code);
     int next_provider=0;
     for (int i=0;i<=derives;++i) {
         for (int j=0; j<resource_count; ++j)

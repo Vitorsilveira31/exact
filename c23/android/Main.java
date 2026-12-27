@@ -84,6 +84,7 @@ public final class Main extends Activity {
     private Fieldbook book;
     FileBrowser files;
     Sheet sheet;
+    Shop shop;
     Sheet.Engine calculator;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
@@ -117,7 +118,7 @@ public final class Main extends Activity {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
                 if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null || sheet != null
-                        || (navigation != null || badge != null || frame != null || terminal != null)
+                        || shop != null || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
@@ -178,8 +179,9 @@ public final class Main extends Activity {
         if (Native.fieldbook()) book = new Fieldbook(this,forma);
         if (Native.files()) files = new FileBrowser(this,views,forma,surfaces);
         if (Native.sheet()) sheet = new Sheet(this,views,forma,calculator);
+        if (Native.shop()) shop = new Shop(this,forma);
         if (chat != null || playlist != null || sheet != null) documentSave = new DocumentSave(this);
-        if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
+        if (modern && shop == null && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
         motion = new Motion(page, views.length, this::timer);
@@ -224,7 +226,7 @@ public final class Main extends Activity {
             if (parent >= 0 && views[parent] instanceof Sdui) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             templateEnd = Native.listEnd(i);
-            int transcript = book == null && files == null ? History.template(i) : -1;
+            int transcript = book == null && files == null && shop == null ? History.template(i) : -1;
             if (transcript >= 0) templateEnd = Native.listEnd(transcript);
             View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
@@ -253,7 +255,7 @@ public final class Main extends Activity {
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
                 if (stacked[i]) {
-                    FrameLayout layer = new FrameLayout(this);
+                    FrameLayout layer = shop == null ? new FrameLayout(this) : shop.layer(i);
                     if (view instanceof Orientation.Panel) {
                         Orientation.Panel panel = (Orientation.Panel)view;
                         panel.overlay = layer;
@@ -275,6 +277,7 @@ public final class Main extends Activity {
             if (playlist != null) playlist.prepare(i,view);
             if (files != null) files.prepare(i,view);
             if (sheet != null) sheet.prepare(i,view);
+            if (shop != null) shop.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -304,7 +307,9 @@ public final class Main extends Activity {
                             Gravity.CENTER_HORIZONTAL));
                 } else page.addView(view, width, height);
             } else if (Native.absolute(i) != 0) {
-                if (views[parent] instanceof Orientation.Panel) {
+                if (shop != null) {
+                    ((FrameLayout)views[parent]).addView(view,shop.params(i,height));
+                } else if (views[parent] instanceof Orientation.Panel) {
                     Orientation.Panel panel = (Orientation.Panel)views[parent];
                     int gravity = forma.has(i, "bottom") ? Gravity.BOTTOM : Gravity.TOP;
                     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH_PARENT, height, gravity);
@@ -359,7 +364,7 @@ public final class Main extends Activity {
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
                 if (book != null && !row && grow > 0) height = 0;
-                if ((files != null || sheet != null) && !row && grow > 0) height = 0;
+                if ((files != null || sheet != null || shop != null) && !row && grow > 0) height = 0;
                 if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -651,6 +656,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (shop != null) {
+            View special=shop.create(i);
+            if (special!=null) return special;
+        }
         if (files != null && "image".equals(decode(Native.tag(i)))) return files.new Picture();
         if (book != null) {
             View v = book.create(i);
@@ -928,6 +937,7 @@ public final class Main extends Activity {
             if (files != null) files.update(i,view);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
+            if (shop != null) shop.update(i,view);
             if (forms != null) forms.update(i, view);
             if (tour != null) tour.update(i, view);
             if (reflow != null) reflow.update(i, view);

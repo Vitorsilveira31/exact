@@ -52,9 +52,10 @@ static GtkWidget *conversation_record(int list, int row) {
             gtk_widget_set_can_focus(w, FALSE);
 #endif
             if (*ex_label(i)) atk_object_set_name(gtk_widget_get_accessible(w), ex_label(i));
-#ifdef EX_FIELDBOOK_HOST
+#if defined(EX_FIELDBOOK_HOST) || defined(EX_SHOP_HOST)
             if (ex_rich_button(i)) {
-                GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, ex_gap(i));
+                bool horizontal = !strcmp(property(i, "flex-direction"), "row");
+                GtkWidget *body = gtk_box_new(horizontal ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, ex_gap(i));
                 gtk_container_add(GTK_CONTAINER(w), body);
                 gtk_widget_set_margin_bottom(w, ex_gap(list));
             }
@@ -68,8 +69,10 @@ static GtkWidget *conversation_record(int list, int row) {
                 gtk_widget_set_margin_start(w, ex_padding_x(i) - ex_padding(i));
                 gtk_widget_set_margin_end(w, ex_padding_x(i) - ex_padding(i));
             }
+#ifndef EX_SHOP_HOST
             if (*property(i, "padding-bottom"))
                 gtk_widget_set_margin_bottom(w, pixels(property(i, "padding-bottom")));
+#endif
         }
 #ifdef EX_SHEET_HOST
         if (kind == EX_ROW) g_signal_connect_after(w, "size-allocate", G_CALLBACK(sheet_allocate), NULL);
@@ -93,7 +96,7 @@ static GtkWidget *conversation_record(int list, int row) {
             gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
             gtk_label_set_xalign(GTK_LABEL(w), !strcmp(property(i, "text-align"), "right") ? 1 : 0);
 #endif
-#ifdef EX_FIELDBOOK_HOST
+#if defined(EX_FIELDBOOK_HOST) || defined(EX_SHOP_HOST)
             int limit = pixels(property(i, "line-clamp"));
             if (limit > 0) {
                 gtk_label_set_lines(GTK_LABEL(w), limit);
@@ -112,9 +115,12 @@ static GtkWidget *conversation_record(int list, int row) {
         if (!strcmp(property(ex_parent(i), "align-items"), "center")) gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
         if (*property(i, "padding-right")) gtk_widget_set_margin_end(w, pixels(property(i, "padding-right")));
 #endif
+#ifdef EX_SHOP_HOST
+        shop_record(w, i, list);
+#endif
         if (i == root) continue;
         GtkWidget *parent = items[ex_parent(i) - root];
-#ifdef EX_FIELDBOOK_HOST
+#if defined(EX_FIELDBOOK_HOST) || defined(EX_SHOP_HOST)
         if (GTK_IS_BUTTON(parent)) parent = gtk_bin_get_child(GTK_BIN(parent));
 #endif
         if (GTK_IS_BUTTON(parent)) gtk_container_add(GTK_CONTAINER(parent), w);
@@ -168,7 +174,7 @@ static void conversation_target(RecordList *list) {
     list->offset += list->shift;
 }
 
-#ifndef EX_FIELDBOOK_HOST
+#if !defined(EX_FIELDBOOK_HOST) && !defined(EX_SHOP_HOST)
 static void conversation_scroll(const Json *args) {
     const char *id = json_text(json_member(args, "id"));
     const char *block = json_text(json_member(args, "block"));

@@ -10,6 +10,9 @@ static bool modern_cover(int i) {
 }
 
 static bool inline_container(int i) {
+#ifdef EX_SHOP_HOST
+    if (!strcmp(ex_tag(i), "link")) return false;
+#endif
 #ifdef EX_FILES_HOST
     if (!strcmp(ex_id(i), "drag-text") || *property(i, "popover")) return true;
 #endif
@@ -196,6 +199,11 @@ static void modern_input(GtkWidget *w, int i) {
     if (!strcmp(caps, "sentences")) hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
     if (!strcmp(property(i, "autocomplete"), "off")) hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
     gtk_entry_set_input_hints(entry, hints);
+#ifdef EX_SHOP_HOST
+    if (!strcmp(property(i, "type"), "search"))
+        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, NULL);
+    else
+#endif
     if (*property(i, "type"))
         gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY,
                                          !strcmp(property(i, "type"), "search") ? "edit-find-symbolic" : NULL);
@@ -451,6 +459,10 @@ static gboolean settle_scroll(gpointer data) {
     }
     if (best > .5 && (g_str_has_suffix(mode, "mandatory") || best < 36))
         gtk_adjustment_set_value(a, target);
+#ifdef EX_SHOP_HOST
+    if (ex_visible(s->node) && !strcmp(ex_id(s->node), "product-carousel") &&
+        ex_shop_scroll(s->node, gtk_adjustment_get_value(a), gtk_adjustment_get_page_size(a))) refresh();
+#endif
     return G_SOURCE_REMOVE;
 }
 
@@ -501,6 +513,11 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
     s->frame = gtk_scrolled_window_new(NULL, NULL);
     GtkScrolledWindow *frame = GTK_SCROLLED_WINDOW(s->frame);
     s->vertical = list || !g_str_has_prefix(property(i, "scroll-snap-type"), "x ");
+#ifdef EX_SHOP_HOST
+    if (!strcmp(property(i, "overflow-x"), "auto")) s->vertical = false;
+    if (!s->vertical && !ex_inset(i))
+        gtk_scrolled_window_set_propagate_natural_height(frame, TRUE);
+#endif
     gtk_scrolled_window_set_policy(frame, s->vertical ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
                                   s->vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
     gtk_container_add(GTK_CONTAINER(frame), w);
@@ -752,6 +769,15 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_SHOP_HOST
+    if (!strcmp(ex_tag(i), "item-entry")) return shop_entry(i);
+    if (!strcmp(ex_tag(i), "image")) {
+        GtkWidget *image = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        atk_object_set_role(gtk_widget_get_accessible(image), ATK_ROLE_IMAGE);
+        return image;
+    }
+    if (!strcmp(property(i, "display"), "grid")) return shop_grid(i);
+#endif
 #ifdef EX_FILES_HOST
     if (!strcmp(ex_id(i), "drag-text")) return files_link(i);
 #endif
@@ -913,6 +939,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_SHOP_HOST
+    shop_update(w, i);
+#endif
 #ifdef EX_SHEET_HOST
     if (ex_visible(i)) sheet_update(w, i);
 #endif

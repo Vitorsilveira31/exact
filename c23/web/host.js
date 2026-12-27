@@ -14,7 +14,8 @@ ex.ex_init();
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && sources(ex, read, refresh);
+const store = SHOP && (await import('./shop.js')).shop(ex,read,write,refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -76,12 +77,12 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     if (ex.ex_press(i)) refresh();
     else el.checked=!!ex.ex_checked(i);
   });
-  if (kind===4 || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
+  if ((kind===4 && tag!=='item-entry') || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
     if (FIELDBOOK) return book.input(i,el);
     const ptr = write(el.value,0,SHEET ? 65537 : LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
-  if (kind===4) el.addEventListener('keydown',e=>{
+  if (kind===4 && tag!=='item-entry') el.addEventListener('keydown',e=>{
     if (e.key==='Enter' && !e.isComposing && !e.repeat && ex.ex_submit(i)) {
       e.preventDefault();
       refresh();
@@ -107,7 +108,9 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
   const anchor=SDUI && (tag==='remote-surface' || tag==='widget-surface') && document.createComment(tag);
-  items[i] = { el, glyph, draw, list, preview, anchor };
+  const updateShop=SHOP && (tag==='item-entry' ? store.entry(i,el) :
+    attrs['data-testid']==='product-carousel' && store.gallery(i,el));
+  items[i] = { el, glyph, draw, list, preview, anchor, updateShop };
   if (end) i = end-1;
 }
 
@@ -155,7 +158,16 @@ function refresh() {
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
     if (FILES && name==='img') files.image(i,item);
-    else if (PHOTOS && name==='img') updateImage(i,item,attrs);
+    // The published Shop fixture has no photo bytes. Empty local data
+    // retains the contract's alt text without contacting the demo host.
+    else if (SHOP && name==='img') attrs.src='data:,';
+    else if (PHOTOS && !SHOP && name==='img') updateImage(i,item,attrs);
+    if (SHOP && name==='a') {
+      // The only external link is the checkout on the example domain.
+      delete attrs.href;
+      attrs.role='link';
+      attrs['aria-disabled']='true';
+    }
     const { el, glyph, old } = item;
     if (GESTURES) motion.row(el, i);
     // The original SurfaceHost observes connection changes. Keep a live
@@ -191,6 +203,7 @@ function refresh() {
     }
     item.old = node;
     if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
+    if (SHOP && item.updateShop) item.updateShop();
     if (STOCK) stock.render(el,i,attrs);
     if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
     if ((METER || TERMINAL) && item.draw) item.draw();

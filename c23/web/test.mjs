@@ -26,12 +26,13 @@ import { trySdui } from './test-sdui.mjs';
 import { tryFieldbook, mockBook } from './test-fieldbook.mjs';
 import { tryFiles, mockFiles } from './test-files.mjs';
 import { trySheet, mockSheet } from './test-sheet.mjs';
+import { tryShop } from './test-shop.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
-  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files','sheet'];
+  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files','sheet','shop'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -78,7 +79,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (['sdui-demo','fieldbook','files','sheet'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
+    if (['sdui-demo','fieldbook','files','sheet','shop'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
       errors.push('Unexpected request to '+url.origin);
       return route.abort();
     }
@@ -152,6 +153,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (sample==='player') await page.getByRole('button',{name:'Choose tracks…'}).waitFor();
     if (sample==='files') await page.getByRole('button',{name:'Choose folder…'}).waitFor();
     if (sample==='sheet') await page.getByRole('button',{name:'Stock.tsv'}).waitFor();
+    if (sample==='shop') await id('best-seller-0').filter({visible:true}).waitFor();
     if (sample==='sdui-demo') await id('x3rs-meta').filter({hasText:'X3RS binary frame'}).waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
@@ -209,6 +211,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryFiles(page,id,capture);
     } else if (sample==='sheet') {
       await trySheet(page,id,capture);
+    } else if (sample==='shop') {
+      await tryShop(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

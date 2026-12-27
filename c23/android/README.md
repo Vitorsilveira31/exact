@@ -204,6 +204,13 @@ document. The sender must grant temporary read access to a content URI
 with MIME type `text/csv` or `text/tab-separated-values`. The input limit
 is 64 KiB of UTF-8. Save a copy opens the system destination picker.
 
+Shop uses the original local catalog data. Search accepts names or item
+codes. The native item-entry field submits only on Search or Enter. The
+catalog supports paging and sorting, product variants and an in-memory
+cart. The fixture provides reserved-domain image URLs without local photos.
+Android keeps the image dimensions, backgrounds and accessibility labels.
+Checkout is disabled. No Internet permission is needed.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

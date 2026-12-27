@@ -47,7 +47,12 @@ static void shape_decl(bool object) {
         if (eq(s->name, shapes[i].name)) fail("duplicate shape");
     if (object) {need("=");need("{");}
     bool inline_type = object && !end();
-    int level = inline_type ? indent : block(0);
+    if (object && !inline_type) {
+        next();
+        if(!indent && take("}")) {next();++shape_count;return;}
+        if(indent<=0)fail("expected a member");
+    }
+    int level = object ? indent : block(0);
     while (indent == level && !(object && *p=='}')) {
         if (s->count == MAX_FIELDS) fail("too many shape members");
         char *key = name();
@@ -132,7 +137,6 @@ static void source_decl(void) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
     s->name = name();
-    if (eq(s->name,"Entry")) entry_shape=true;
     need("(");
     if (!take(")")) {
         do {

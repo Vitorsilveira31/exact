@@ -33,6 +33,25 @@
 #include "gtk-fieldbook.h"
 #endif
 
+#ifdef EX_SHOP_HOST
+#include "gtk-shop.h"
+#endif
+
+static bool module_boot(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+#ifdef EX_SHEET_HOST
+    sheet.open = argc == 2 && !strcmp(argv[1], "--open");
+#endif
+#ifdef EX_FIELDBOOK_HOST
+    if (!book_open()) return false;
+#endif
+#ifdef EX_STOCK_HOST
+    start_labels();
+#endif
+    return true;
+}
+
 static void module_actions(void) {
 #ifdef EX_FIELDBOOK_HOST
     book_actions();
@@ -105,6 +124,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
+#ifdef EX_SHOP_HOST
+    return "Alder & Spindle";
+#endif
 #ifdef EX_SHEET_HOST
     return "Sheet";
 #endif
@@ -133,6 +155,9 @@ static const char *module_title(void) {
 }
 
 static const char *module_label(GtkWidget *w, int i, const char *name) {
+#ifdef EX_SHOP_HOST
+    if (!strcmp(ex_tag(i), "item-entry")) return ex_placeholder(i);
+#endif
     if (!strcmp(ex_tag(i), "image") && *property(i, "alt")) return property(i, "alt");
     if (GTK_IS_LINK_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w))) return gtk_button_get_label(GTK_BUTTON(w));
 #ifdef EX_VIEWER_HOST

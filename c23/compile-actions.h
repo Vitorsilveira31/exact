@@ -7,6 +7,11 @@ static void state_decl(void) {
     Type t = typed ? type() : NUMBER;
     if(typed && take("?")) t|=OPTIONAL;
     need("=");
+    if(shop_app && eq(id,"cart")) {
+        need("emptyCart");need("(");need(")");
+        bind(id,(Expr){shop_type("Cart"),"shop_cart"},false);
+        next();return;
+    }
     if (enum_decl.type && take(enum_decl.name)) {
         need("."); need(enum_decl.empty);
         char *key=format("s%d",states);
@@ -279,7 +284,7 @@ static void action(int level) {
     emit(format("[[maybe_unused]] static void act%d(%s) {", action_count++, *args ? args : "void"));
     for (int i = 0; i < a->count; ++i)
         emit(format("(void)a%d;", i));
-    body(level);
+    if (!shop_app || !shop_handler(id,level))body(level);
     emit("}");
     bound = saved;
 }

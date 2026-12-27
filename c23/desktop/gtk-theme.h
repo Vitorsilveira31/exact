@@ -168,7 +168,7 @@ static void apply_theme(GtkWidget *w, int i) {
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
     g_string_append(css, "* {");
     GdkRGBA color;
-#ifdef EX_SHARED_HOST
+#if defined(EX_SHARED_HOST) || defined(EX_SHOP_HOST)
     if (ex_kind(i) == EX_BUTTON) {
         g_string_append(css, "border:none; min-width:0; min-height:0; padding:0; background:transparent;");
         if (ex_font_size(i)) g_string_append_printf(css, "font-size:%dpx;", ex_font_size(i));
@@ -213,6 +213,25 @@ static void apply_theme(GtkWidget *w, int i) {
             if (!strcmp(ex_token_name(j), property(i, "border-radius")))
                 radius = pixels(ex_token_value(i, j, system_dark));
 #endif
+#ifdef EX_SHOP_HOST
+    if (GTK_IS_LABEL(w) && !strcmp(ex_tag(ex_parent(i)), "link"))
+        g_string_append(css, "text-decoration-line:none;");
+    if (width > 0 && paint_color(i, property(i, "border-color"), &color))
+        add_color(css, "border-color", &color);
+    if (paint_color(i, property(i, "border-bottom-color"), &color)) add_color(css, "border-bottom-color", &color);
+    int top = pixels(property(i, "border-top-width"));
+    if (top > 0 && paint_color(i, property(i, "border-top-color"), &color)) {
+        add_color(css, "border-top-color", &color);
+        g_string_append_printf(css, "border-top-width:%dpx; border-top-style:solid;", top);
+    }
+    if (GTK_IS_ENTRY(w) && !strcmp(property(i, "appearance"), "none"))
+        g_string_append(css, "padding:0; background:transparent;");
+    if (g_str_has_suffix(property(i, "border-radius"), "rem"))
+        radius = (int)(g_ascii_strtod(property(i, "border-radius"), NULL) * 16 + .5);
+    if (!strcmp(property(i, "scroll-snap-align"), "start") &&
+        paint_color(i, property(ex_parent(ex_parent(ex_parent(i))), "background-color"), &color))
+        add_color(css, "background-color", &color);
+#endif
     int bottom = pixels(property(i, "border-bottom-width"));
 #ifdef EX_TYPE_TOUR_HOST
     if (!strcmp(property(i, "border-bottom-width"), "0.5px")) bottom = 1;
@@ -227,10 +246,18 @@ static void apply_theme(GtkWidget *w, int i) {
         if (!*property(i, "padding-left")) left = ex_padding_x(i);
         if (!*property(i, "padding-right")) right = ex_padding_x(i);
         int foot = pixels(property(i, "padding-bottom"));
+#ifdef EX_SHOP_HOST
+        if (g_str_has_prefix(property(i, "padding-bottom"), "calc(12px + env(")) foot = 12;
+#endif
         g_string_append_printf(css, "padding: %dpx %dpx %dpx %dpx;", ex_padding_top(i),
                                MAX(0, right), MAX(0, foot), MAX(0, left));
-        if (ex_rich_button(i) && !ex_explicit_style(i))
-            g_string_append(css, "min-height: 0; border: none; font-weight: normal;");
+        if (ex_rich_button(i) && !ex_explicit_style(i)) {
+#ifdef EX_SHOP_HOST
+            g_string_append(css, "min-height:0; font-weight:normal;");
+#else
+            g_string_append(css, "min-height:0; border:none; font-weight:normal;");
+#endif
+        }
     }
     bool plain_entry = ex_kind(i) == EX_INPUT && !strcmp(property(i, "appearance"), "none");
     bool custom_button = ex_kind(i) == EX_BUTTON && !ex_explicit_style(i) &&

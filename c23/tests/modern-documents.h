@@ -354,3 +354,54 @@ static void sheet(void) {
     CHECK(EQ(ex_effect_kind(),"saveFile") && strstr(ex_effect_args(),"Table.tsv"));
     ex_effect_pop();
 }
+
+static void shop(void) {
+    CHECK(ex_ready() && text("Alder & Spindle")>=0 && text("Breakwater Jacket")>=0);
+    CHECK(EQ(ex_location(),"/") && find("best-seller-9")>=0);
+    press("collection-chip-0");
+    CHECK(EQ(ex_location(),"/collection/outer-layers"));
+    int grid=find("product-grid");
+    CHECK(ex_list_count(grid)==12 && ex_list_bind(grid,0));
+    CHECK(text("Hearthline Jacket")>=0 && find("product-card-1")>=0);
+    CHECK(ex_shop_more(grid) && ex_list_count(grid)==24);
+    CHECK(ex_shop_more(grid) && ex_shop_more(grid) && !ex_shop_more(grid));
+    CHECK(ex_list_count(grid)==42 && ex_list_bind(grid,41) && find("product-card-83")>=0);
+    press("sort-price-asc");
+    CHECK(ex_list_count(grid)==12 && ex_list_bind(grid,0));
+    press("sort-featured");
+    CHECK(ex_list_bind(grid,0));
+    press("product-card-0");
+    CHECK(EQ(ex_location(),"/product/hearthline-jacket"));
+    CHECK(find("tabs")<0 && find("tab-search")<0);
+    CHECK(EQ(ex_text(find("product-price")),"$123.58"));
+    CHECK(ex_shop_scroll(find("product-carousel"),375,375));
+    press("option-Finish-Slate");
+    CHECK(EQ(ex_text(find("option-label-Finish")),"Slate"));
+    press("add-to-cart");
+    CHECK(EQ(ex_location(),"/cart") && text("Slate")>=0);
+    CHECK(find("checkout")>=0 && EQ(style(find("checkout"),"href"),""));
+    press("qty-inc-0");
+    CHECK(EQ(ex_text(find("cart-subtotal")),"$247.16"));
+    press("qty-dec-0");
+    press("qty-dec-0");
+    CHECK(find("cart-empty")>=0);
+    press("start-shopping");
+    CHECK(EQ(ex_location(),"/"));
+    press("tab-search");
+    int entry=-1;
+    for(int j=0;j<ex_count();++j)
+        if(ex_visible(j) && EQ(ex_tag(j),"item-entry"))entry=j;
+    CHECK(entry>=0 && ex_input(entry,"  jkt-12 "));
+    CHECK(EQ(ex_text(find("search-input")),"JKT-12"));
+    CHECK(ex_timer_delay(0)==300 && ex_timer_fire(0));
+    int results=find("search-results");
+    CHECK(ex_list_count(results)>0 && ex_list_bind(results,0));
+    CHECK(text("Hearthline Jacket")>=0);
+    CHECK(ex_input(find("search-input"),"Jacket") && ex_timer_fire(0));
+    CHECK(text("81 results")>=0 && ex_list_count(results)==24);
+    CHECK(ex_shop_more(results) && ex_shop_more(results) && ex_shop_more(results));
+    CHECK(ex_list_count(results)==81 && ex_list_bind(results,80) && find("search-result-80")>=0);
+    CHECK(ex_input(find("search-input"),"unknown term") && ex_timer_fire(0) && text("0 results")>=0);
+    CHECK(ex_go("/products/breakwater-jacket") && text("Breakwater Jacket")>=0);
+    CHECK(ex_go("/product/missing") && find("error-state")>=0);
+}

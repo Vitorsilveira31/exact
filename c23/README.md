@@ -177,3 +177,14 @@ without a device. The engine accepts CSV or TSV input up to 64 KiB, 26
 columns, 4,096 rows and 6,144 cells. Use Stock.tsv for the bundled demo.
 The C adapter caps a calculation reply at 4 MiB. The set of inputs whose
 numeric summaries fit the C formatter is smaller than in TypeScript.
+
+## Shop
+
+This build uses the original screens and local JSON catalog. Browse the
+four collections, search for Jacket or enter JKT-12, choose a finish
+and adjust quantities in the basket. Each collection uses the same
+84-item sample. The demo keeps the source order for best sellers.
+Only two products have bundled detail records. The other products
+show the app's error view. Remote image URLs have offline placeholders.
+The in-memory basket holds four lines of up to 99 units each. Checkout
+and live orders are disabled.

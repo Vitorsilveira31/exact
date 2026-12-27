@@ -81,7 +81,7 @@ final class Shared {
         }
     }
 
-    static final class Tray extends HorizontalScrollView {
+    static class Tray extends HorizontalScrollView {
         final LinearLayout content;
         private boolean snap, proximity, dismissOnDrag;
         private int paddingStart, paddingEnd;
