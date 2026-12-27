@@ -34,7 +34,7 @@ const controls=process.argv.includes('--compare-controls');
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
 const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function check(name, run, dir='contract/corpus', prepare, settle) {
+async function check(name, run, dir='contract/corpus', prepare, settle, sequence) {
   if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
@@ -42,7 +42,7 @@ async function check(name, run, dir='contract/corpus', prepare, settle) {
   if (pixels) {
     const rust=checkWeb(process.env.RUST_EXACT,app,true);
     assert.ok(rust.accepted,app+' refused by Rust');
-    await pixels.compare(name,rust.html,body,rust.assets,settle);
+    await pixels.compare(name,rust.html,body,rust.assets,settle,sequence);
   }
   const page=await browser.newPage({viewport:{width:390,height:810}});
   const errors=[];

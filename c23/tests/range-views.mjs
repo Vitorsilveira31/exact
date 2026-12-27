@@ -28,6 +28,24 @@ export async function rangeViews(check) {
     await first.getByTestId('row-83').waitFor();
     assert.equal(await get('list-a-done').evaluate(el=>el.scrollTop),0);
   },'web/tests');
+  const mailReplies=page=>page.route('https://workload.example/note?*',r=>r.fulfill({
+    json:{term:new URL(r.request().url()).searchParams.get('q')},
+    headers:{'access-control-allow-origin':'*'}
+  }));
+  async function mailFrames(page,snapshot) {
+    await mailReplies(page);
+    for (const step of ['pick-173','expand-4','deliver','filter','pick-198','clear']) {
+      if (step==='filter' || step==='clear') {
+        await page.getByTestId('search').fill(step==='filter' ? '19' : '');
+        if (step==='filter') await page.waitForFunction(()=>document.querySelector('[data-testid=remote]').textContent==='19');
+      } else {
+        // Select offscreen rows without moving the scroll window.
+        await page.getByTestId(step).evaluate(el=>el.click());
+      }
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await snapshot(step);
+    }
+  }
   await check('workloads/pressure',async (get,page)=>{
     const ids=()=>get('rows').locator('[data-testid^=row-]').evaluateAll(nodes=>nodes.map(n=>n.dataset.testid));
     const initial=rows(200,i=>'row-'+i), delivered=rows(200,i=>'row-'+(i-1));
@@ -46,10 +64,7 @@ export async function rangeViews(check) {
     assert.equal(await get('current').textContent(),'173');
     assert.equal(await get('unread').textContent(),'101');
     assert.equal(await get('pick-173').evaluate((el,old)=>el===old,pick),true);
-    await page.route('https://workload.example/note?*',r=>r.fulfill({
-      json:{term:new URL(r.request().url()).searchParams.get('q')},
-      headers:{'access-control-allow-origin':'*'}
-    }));
+    await mailReplies(page);
     await get('search').fill('19');
     await page.waitForFunction(()=>document.querySelector('[data-testid=remote]').textContent==='19');
     assert.deepEqual(await ids(),delivered.filter(id=>id.includes('19')));
@@ -58,7 +73,7 @@ export async function rangeViews(check) {
     await get('search').fill('');
     assert.deepEqual(await ids(),delivered);
     assert.equal(await get('row-4').evaluate(el=>el.offsetHeight),64);
-  },'web/tests');
+  },'web/tests',undefined,undefined,mailFrames);
   await check('workloads/reflow',async (get,page)=>{
     const cells=get('content').locator(':scope > *');
     assert.equal(await cells.count(),48);

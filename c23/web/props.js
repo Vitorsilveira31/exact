@@ -101,7 +101,7 @@ export function describe(ex, read, i, roles) {
   px('margin-top', ex.ex_margin_top(i));
   if (ex.ex_flex(i)) style.flex = ex.ex_flex(i);
   if (ex.ex_absolute(i)) { style.position = 'absolute'; if (ex.ex_inset(i)) style.inset = '0'; }
-  else if (ex.ex_relative(i) || (read(ex.ex_nav_back(i)) && !!read(ex.ex_nav_key(i)))) style.position = 'relative';
+  else if (tag==='list' || ex.ex_relative(i) || (read(ex.ex_nav_back(i)) && !!read(ex.ex_nav_key(i)))) style.position = 'relative';
   const py = ex.ex_padding(i), x = ex.ex_padding_x(i);
   if (py || x) style.padding = py+'px '+x+'px';
   px('padding-top', ex.ex_padding_top(i));

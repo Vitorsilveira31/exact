@@ -8,7 +8,7 @@ export async function contractPixels() {
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH,args:['--disable-partial-raster']
   });
-  async function capture(body,path,assets,settle) {
+  async function capture(body,path,assets,settle,sequence) {
     const page=await browser.newPage({
       viewport:{width:390,height:810},colorScheme:'light',reducedMotion:'reduce'
     });
@@ -33,21 +33,33 @@ export async function contractPixels() {
       await page.mouse.move(-1,-1);
       await page.evaluate(()=>document.fonts.ready);
       if (settle) await settle(page);
-      const png=await page.screenshot({path,animations:'disabled',caret:'hide'});
+      const frames=new Map();
+      async function snapshot(label) {
+        const file=label ? path.replace(/\.png$/,'-'+label+'.png') : path;
+        frames.set(label,await page.screenshot({path:file,animations:'disabled',caret:'hide'}));
+      }
+      await snapshot('');
+      if (sequence) {
+        await page.clock.resume();
+        await sequence(page,snapshot);
+      }
       if (errors.length) throw errors[0];
-      return png;
+      return frames;
     } finally {
       await page.close();
     }
   }
   return {
     browser,
-    async compare(name,rust,c23,assets,settle) {
+    async compare(name,rust,c23,assets,settle,sequence) {
       const dir=join('build/contract-screens',name);
       mkdirSync(dir,{recursive:true});
-      const expected=await capture(rust,join(dir,'rust.png'),assets,settle);
-      const actual=await capture(c23,join(dir,'c23.png'),null,settle);
-      if (!actual.equals(expected)) throw Error('PNG mismatch in '+dir);
+      const expected=await capture(rust,join(dir,'rust.png'),assets,settle,sequence);
+      const actual=await capture(c23,join(dir,'c23.png'),null,settle,sequence);
+      if (actual.size!==expected.size) throw Error('Frame count mismatch in '+dir);
+      for (const [label,png] of expected) {
+        if (!actual.get(label)?.equals(png)) throw Error('PNG mismatch in '+dir+' at '+(label || 'startup'));
+      }
     },
     close:()=>browser.close()
   };

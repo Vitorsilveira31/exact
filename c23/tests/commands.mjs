@@ -6,7 +6,13 @@ import { readFileSync } from 'node:fs';
 import { deliverCommands, focusTarget } from '../web/commands.js';
 import { binding } from '../web/props.js';
 
-execFileSync('make',['-s','web','APP=../semantics/corpus/actions/commands.contract'],{stdio:'inherit'});
+const app='../semantics/corpus/actions/commands.contract';
+// This corpus exercises window focus in a test adapter. Both Web
+// publishers refuse focus() without an element ID. Build only the
+// platform-neutral Wasm for delivery, and check the Web refusal separately.
+execFileSync('make',['-s','build/app.wasm','contract_flags=','APP='+app],{stdio:'inherit'});
+assert.throws(()=>execFileSync('build/contract',['--web',app],{stdio:'pipe'}),
+  error=>error.status===1 && error.stderr.toString().includes('browser Command focus needs one element id'));
 const {instance:{exports:ex}} = await WebAssembly.instantiate(readFileSync('build/app.wasm'));
 const {read} = binding(ex);
 ex.ex_init();

@@ -359,8 +359,8 @@ The next checks exercise behavior beyond the decision to publish.
 
 [See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
 Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **201 of those 223** and refused 22. Five files generated a C23
-header despite a Rust refusal. The remaining 26 failed both checks.
+for **201 of those 223** and refused 22. Both compilers refused the
+remaining 31 files. The reasons for refusal can differ.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
 for both compilers. Sibling imports, application assets and custom providers
@@ -375,10 +375,11 @@ delivers events, device readings or network replies.
 the Rust initial PNG in Chromium at 390 × 810. Requests were held pending
 for the initial comparison in the network cases. The browser tests also
 exercise the C23 interactions. These files are separate from the 138
-app comparisons. Subsequent frames can still differ. In the 200-row
-[mail workload](../web/tests/workloads/pressure.contract), six of seven
-frames matched exactly. Clearing the filter left two button corner pixels
-one gray level apart.
+app comparisons. For the 200-row [mail workload](../web/tests/workloads/pressure.contract),
+the [paired test](tests/range-views.mjs) also compares six later frames.
+All seven PNGs matched, including the frame after clearing the filter.
+The list now uses the Rust publisher's relative positioning. That fixed a
+two-pixel difference at the corners of a button after the rows returned.
 
 | Example accepted only by Rust | First gap in C23 |
 | --- | --- |
@@ -442,15 +443,26 @@ password and payment inputs into request and navigation addresses at
 compile time, including change values and visible row keys.
 [Private rows](tests/private-rows.mjs) also exercise allowed navigation
 after a password edit and a scroll. These checks do not cover all data
-flows through arbitrary actions
-or providers. Keep secrets out of URLs.
+flows through arbitrary actions or providers. Keep secrets out of URLs.
 
-The five C23-only headers need review. They cover
-[focus without a target](../web/tests/fixtures/active/active.contract),
-[visit ownership](../web/tests/fixtures/covered-gates.contract),
-[duplicate dialog targets](../web/tests/fixtures/dialog-conditional-copy.contract),
-[mode configuration](../web/tests/fixtures/mode-viewport/app.contract)
-and [reading a state after writing it](../web/tests/fixtures/repeated-write-snapshot.contract).
+**Refusal checks.** [Compiler regressions](tests/imports.py) cover five files
+that previously generated C23 headers despite a Rust refusal. The checks
+cover [focus without a target](../web/tests/fixtures/active/active.contract)
+through reachable Web handlers, [passive tabs with state](../web/tests/fixtures/covered-gates.contract),
+[duplicate constant dialog targets](../web/tests/fixtures/dialog-conditional-copy.contract)
+and [scalar reads after a write](../web/tests/fixtures/repeated-write-snapshot.contract)
+in the same action block or a nested block. C23 stops at the first error.
+It does not reproduce the full Rust analysis across actions or control paths.
+The [commands test](tests/commands.mjs) verifies that Web rejects window
+focus and runs the original command sequence in platform-neutral Wasm
+with a local test adapter.
+
+The [mode example](../web/tests/fixtures/mode-viewport/app.contract) depends
+on a [sibling design](../web/tests/fixtures/mode-viewport/app.forma).
+Both compilers refuse the isolated mode declarations. With that file present,
+the initial Chromium PNG matched Rust. The C23 test also checks the gap
+switching from 4 to 8 pixels and back across viewport changes. This extra
+comparison is outside the 70 standalone matches.
 
 Run from the repository root with Bun and a prebuilt original CLI.
 The first command prints a Markdown table of every discrepancy with links
