@@ -444,6 +444,9 @@ static void refresh(void) {
         else
 #endif
         {
+#ifdef EX_REFLOW_HOST
+            if (!GTK_IS_LAYOUT(w))
+#endif
             if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
             if (!strcmp(ex_tag(i), "svg")) update_svg(w);
         }
@@ -579,6 +582,9 @@ static void activated(GtkWidget *w, gpointer data) {
     int i = GPOINTER_TO_INT(data);
 #ifdef EX_SURFACES_HOST
     if (GTK_IS_BUTTON(w)) surface_command(w, i);
+#endif
+#ifdef EX_REFLOW_HOST
+    reflow_action(i);
 #endif
     if (GTK_IS_TEXT_VIEW(w)) {
         char *value = buffer_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w)));
@@ -849,7 +855,9 @@ static GtkWidget *make_widget(int i) {
             break;
         }
 #endif
-#ifdef EX_FLOW_HOST
+#ifdef EX_REFLOW_HOST
+        if (reflow_sheet(i)) return flow_widget(i);
+#elif defined(EX_FLOW_HOST)
         if (!strcmp(ex_tag(i), "box") && !ex_absolute(i)) {
             w = flow_widget(i);
             break;
@@ -901,7 +909,11 @@ static GtkWidget *make_widget(int i) {
             w = svg_widget(i);
             break;
         }
-        if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")) {
+        if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")
+#ifdef EX_REFLOW_HOST
+            && ex_width(i) && strcmp(property(i, "justify-content"), "space-between")
+#endif
+           ) {
             w = gtk_flow_box_new();
 #ifdef EX_MOTION_HOST
             if (motion_node(i + 1) || ex_svg(i + 1)) {
@@ -1231,6 +1243,13 @@ int main(int argc, char **argv) {
     ex_viewport(900, 700, 0, EX_FINE);
     gtk_window_set_default_size(GTK_WINDOW(window), 900, 700);
 #endif
+#ifdef EX_REFLOW_HOST
+    if (!register_families()) {
+        unregister_families();
+        g_printerr("Could not register the Reflow fonts.\n");
+        return 1;
+    }
+#endif
 #ifdef EX_FLOW_HOST
     start_flow(window);
 #endif
@@ -1386,6 +1405,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef EX_LISTEN_HOST
     stop_listening();
+#endif
+#ifdef EX_REFLOW_HOST
+    unregister_families();
 #endif
 #ifdef EX_FLOW_HOST
     if (page.resize) g_source_remove(page.resize);

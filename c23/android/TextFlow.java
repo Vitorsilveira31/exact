@@ -52,13 +52,19 @@ final class TextFlow extends TextView {
     final ArrayList<Run> runs = new ArrayList<>();
     private final int node;
     private final Forma forma;
+    private final boolean exclusions;
     private final float density;
     private int used;
     private String text = "";
     private float line;
 
     TextFlow(Context context, int node, Forma forma) {
+        this(context, node, forma, true);
+    }
+
+    TextFlow(Context context, int node, Forma forma, boolean exclusions) {
         super(context);
+        this.exclusions = exclusions;
         this.node = node;
         this.forma = forma;
         density = getResources().getDisplayMetrics().density;
@@ -86,7 +92,7 @@ final class TextFlow extends TextView {
         int n = paint.breakText(text, start, stop, true, width, null);
         int end = start + n;
         if (end >= stop) return stop;
-        while (end > start && text.charAt(end) != ' ') end--;
+        while (end > start && text.charAt(end) != ' ' && text.charAt(end - 1) != '-') end--;
         // On a narrow fragment the next word may fit after the shape.
         if (end != start || !unbroken) return end;
         return start + Math.max(1, n);
@@ -108,7 +114,8 @@ final class TextFlow extends TextView {
         float y = top();
         text = getText().toString();
         Paint paint = getPaint();
-        line = Math.max(1, getTextSize() * Forma.number(forma.prop(node, "line-height")));
+        String raw = forma.prop(node, "line-height");
+        line = Math.max(1, (raw.endsWith("px") ? density : getTextSize()) * Forma.number(raw));
         int at = 0, lines = 0;
         int fixed = MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(heightSpec) : 0;
         used = 0;
@@ -122,7 +129,9 @@ final class TextFlow extends TextView {
             }
             int stop = text.indexOf('\n', at);
             if (stop < 0) stop = text.length();
-            int n = Native.flowLine(node, left / density, (y + dy) / density, width / density, line / density);
+            int n = exclusions
+                    ? Native.flowLine(node, left / density, (y + dy) / density, width / density, line / density)
+                    : -1;
             for (int j = 0; j < (n < 0 ? 1 : n) && at < stop; j++) {
                 float x1 = n < 0 ? 0 : (float) Native.flowLeft(j) * density;
                 float x2 = n < 0 ? width : (float) Native.flowRight(j) * density;

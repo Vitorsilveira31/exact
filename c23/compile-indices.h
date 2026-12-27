@@ -29,7 +29,7 @@ static void index_rows(int parent, int level, char *item, Expr sequence, char *v
         repeats[start] = (Repeat){start, size, rows, buffers - initial_buffers};
         count = start + size * rows;
         buffers += (rows - 1) * (buffers - initial_buffers);
-        if (buffers > 2048) fail("too many string operations");
+        if (buffers > 4096) fail("too many string operations");
         nodes[start].limit_check = list;
     }
     bound = before;

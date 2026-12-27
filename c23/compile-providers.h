@@ -10,7 +10,7 @@ static int provider_count;
 static Type geo_type;
 static bool viewport_used;
 static int stream_count;
-static bool flow_used, scheme_used;
+static bool flow_used, scheme_used, reflow_used;
 static int after_derive[MAX_PROVIDERS];
 #include "compile-modules.h"
 static void provider_field(Type t, const char *key, Type expected) {
@@ -40,13 +40,17 @@ static bool activities_used, clock_used, time_value;
 #include "compile-live-list.h"
 #include "compile-activities.h"
 #include "compile-mutations.h"
+#include "compile-reflow.h"
 static void provider_decl(char *binding, char *id) {
     if (provider_count == MAX_PROVIDERS) fail("too many local sources");
     int i = provider_count++;
     provider_names[i]=binding;
     Type result;
     need("(");
-    if(eq(id,"photos") || (album_used && (eq(id,"rows") || eq(id,"cards") || eq(id,"tasks")))) {
+    int scene = reflow_source(id);
+    if (scene>=0) {
+        result=reflow_provider(scene,i);
+    }else if(eq(id,"photos") || (album_used && (eq(id,"rows") || eq(id,"cards") || eq(id,"tasks")))) {
         int kind=eq(id,"photos")?0:eq(id,"rows")?1:eq(id,"cards")?2:3;
         result=provider_result();
         need("[");need("]");
@@ -288,7 +292,7 @@ static void emit_providers(void) {
     }
     if(clock_used) puts("#define EX_CLOCK 1");
     if (fence_import) puts("#define EX_FENCES 1");
-    if (flow_used) puts("#define EX_FLOW 1");
+    if (flow_used || reflow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (geo_used) puts("#define EX_GEO 1");

@@ -68,10 +68,10 @@ static void exclude_interval(double left, double right) {
 }
 static void exclude_polygon(const char *p, double left, double top, double w, double h, double margin,
                             double y, double end) {
-    Point points[VERTICES];
+    Point points[128];
     int n = 0;
     double bottom = 0;
-    while (n < VERTICES && *p && *p != ')') {
+    while (n < 128 && *p && *p != ')') {
         const char *start = p;
         points[n].x = flow_coord(&p, w);
         points[n].y = flow_coord(&p, h);
@@ -139,10 +139,11 @@ int ex_flow_line(int text, double x, double y, double width, double height) {
             }
             if (!*prefix) exclude_polygon(shape, left, top, w, h, margin, y, y + height);
         } else {
-            // inset(0) uses a corner radius equal to the growth margin.
-            double dy = choose(0, choose(y - (top + h), top - y - height, 0), 0);
-            double dx = dy < margin ? flow_sqrt(margin * margin - dy * dy) : 0;
-            exclude_interval(left - dx, left + w + dx);
+            double corner = equal(shape,"inset(0 round 14px)") ? 14 : 0;
+            double r = corner + margin;
+            double dy = choose(0, choose(y - (top + h - corner), top + corner - y - height, 0), 0);
+            double dx = dy < r ? flow_sqrt(r * r - dy * dy) : 0;
+            exclude_interval(left + corner - dx, left + w - corner + dx);
         }
     }
     if (!found) {
@@ -171,3 +172,24 @@ double ex_flow_right(int j) {
     return 0;
 }
 #endif
+
+int ex_reflow_line(int i, int offset, double width) {
+#ifdef EX_REFLOW
+    if (!ex_visible(i) || ex_kind(i)!=EX_TEXT || offset<0 || !(width>0 && width<1e6)) return 0;
+    const char *start=ex_text(i);
+    for (int j=0;j<offset;++j) {
+        if (!*start) return 0;
+        ++start;
+    }
+    if (!*start || ((unsigned char)*start & 0xc0)==0x80) return 0;
+    const RfFace *face=equal(property(i,"font-weight"),"700") ? &rf_Bold :
+                        equal(property(i,"font-style"),"italic") ? &rf_Italic : &rf_Regular;
+    float ink;
+    int size=ex_font_size(i);
+    const char *end=rf_line(start,face,size>0?size:16,(float)width,&ink);
+    return ink>width+.005 ? 0 : (int)(end-start);
+#else
+    (void)i; (void)offset; (void)width;
+    return 0;
+#endif
+}

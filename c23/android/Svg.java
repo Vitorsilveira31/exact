@@ -394,7 +394,7 @@ final class Svg extends View {
 
     // The public SDK exposes Path but no path-data parser. The gallery
     // uses absolute and relative moves, lines, cubics and circular arcs.
-    private static void pathData(Path path, String d) {
+    static void pathData(Path path, String d) {
         Matcher commands = Pattern.compile("([MmLlHhVvCcAaZz])([^MmLlHhVvCcAaZz]*)").matcher(d);
         float x = 0, y = 0, x0 = 0, y0 = 0;
         while (commands.find()) {

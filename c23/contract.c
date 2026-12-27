@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 1024, MAX_DEPTH = 64, MAX_ARGS = 8 };
+enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 1800, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path;
 static int line, indent;
 static char *p;
@@ -175,7 +175,7 @@ static void enter(void) {
 }
 
 static char *buffer(void) {
-    if (buffers >= 2048) fail("too many string operations");
+    if (buffers >= 4096) fail("too many string operations");
     return format("buf[%d]", buffers++);
 }
 
@@ -1066,6 +1066,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(history_site>=0) puts("#define EX_HISTORY 1");
     if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    if(reflow_used)puts("#define EX_REFLOW 1");
     if(canvas_used)puts("#define EX_CANVAS 1");
     if(album_used)puts("#define EX_SHARED 1");
     live_config();

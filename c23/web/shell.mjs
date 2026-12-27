@@ -170,6 +170,7 @@ const bundle = await Bun.build({
     EXACT_VIEWPORT: JSON.stringify(!!ex.ex_wants_viewport()),
     EXACT_GESTURES: JSON.stringify(nodes.some(i => ex.ex_event_mask(i))),
     EXACT_FLOW: JSON.stringify(flow),
+    EXACT_REFLOW: JSON.stringify(/^#define EX_REFLOW 1$/m.test(header)),
     EXACT_COLORS: JSON.stringify(labels.size > 0),
     EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
     EXACT_DESIGN: JSON.stringify(design),

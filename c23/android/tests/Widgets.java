@@ -83,7 +83,7 @@ public final class Widgets {
                 || contract.equals("variable-type") || contract.equals("video-player")
                 || contract.equals("stream-fixture") || contract.equals("textflow")
                 || contract.equals("shared-elements") || contract.equals("completion-storm")
-                || contract.equals("messages-stress")) {
+                || contract.equals("messages-stress") || contract.equals("reflow")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -110,6 +110,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "reflow":
+                    ReflowFixture.exercise(root);
+                    break;
                 case "canvas-gallery":
                     CanvasFixture.exercise(root);
                     break;

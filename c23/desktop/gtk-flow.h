@@ -13,13 +13,23 @@ static void page_time(void) {
     ex_set_time((g_get_monotonic_time() - page.origin) / 1000.);
 }
 
+#ifdef EX_REFLOW_HOST
+#include "gtk-fonts.h"
+#endif
+
 static double flow_size(int i) {
     return number(property(i, "font-size"), ex_font_size(i) ? ex_font_size(i) : 16);
 }
 
 static PangoAttrList *flow_style(int i) {
     PangoAttrList *attrs = pango_attr_list_new();
+#ifdef EX_REFLOW_HOST
+    const char *family = fonts.families[0];
+    if (pixels(property(i, "font-weight")) == 700)
+        pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+#else
     const char *family = property(i, "font-family");
+#endif
     if (*family) pango_attr_list_insert(attrs, pango_attr_family_new(family));
     if (!strcmp(property(i, "font-style"), "italic"))
         pango_attr_list_insert(attrs, pango_attr_style_new(PANGO_STYLE_ITALIC));
@@ -44,6 +54,42 @@ static PangoLayout *flow_layout(GtkWidget *w, cairo_t *cr, int i) {
     return layout;
 }
 
+// The sceneGeometry resource emits only closed M/L polygons.
+static void flow_outline(cairo_t *cr, int i, double width, double height) {
+    const char *path = property(i, "clip-path");
+    if (!g_str_has_prefix(path, "path('M")) {
+        rounded(cr, width, height, number(property(i, "border-radius"), 0));
+        return;
+    }
+    path += 6;
+    while (*path == 'M' || *path == 'L') {
+        char *end;
+        double x = g_ascii_strtod(path + 1, &end);
+        double y = g_ascii_strtod(end, &end);
+        if (*path == 'M') cairo_move_to(cr, x, y);
+        else cairo_line_to(cr, x, y);
+        while (*end == ' ') ++end;
+        path = end;
+    }
+    cairo_close_path(cr);
+}
+
+static gboolean flow_move(GtkWidget *w, GdkEventMotion *event, gpointer data) {
+    (void)w;
+    int i = GPOINTER_TO_INT(data);
+    if (page.contact != i || !(event->state & GDK_BUTTON1_MASK)) return FALSE;
+    double dx = event->x_root - page.x, dy = event->y_root - page.y;
+    if (!page.dragging && hypot(dx, dy) < 4) return TRUE;
+    page.dragging = true;
+    page.x = event->x_root;
+    page.y = event->y_root;
+    if (ex_pointer(i, EX_PAN, dx, dy)) refresh();
+    return TRUE;
+}
+
+#ifdef EX_REFLOW_HOST
+#include "gtk-reflow.h"
+#else
 typedef struct {
     int node, x, y, width;
     GtkWidget *widget;
@@ -117,26 +163,6 @@ static void flow_inset(GtkWidget *w, cairo_t *cr, int i, double width, double he
     g_object_unref(layout);
 }
 
-// The sceneGeometry resource emits only closed M/L polygons.
-static void flow_outline(cairo_t *cr, int i, double width, double height) {
-    const char *path = property(i, "clip-path");
-    if (!g_str_has_prefix(path, "path('M")) {
-        rounded(cr, width, height, number(property(i, "border-radius"), 0));
-        return;
-    }
-    path += 6;
-    while (*path == 'M' || *path == 'L') {
-        char *end;
-        double x = g_ascii_strtod(path + 1, &end);
-        double y = g_ascii_strtod(end, &end);
-        if (*path == 'M') cairo_move_to(cr, x, y);
-        else cairo_line_to(cr, x, y);
-        while (*end == ' ') ++end;
-        path = end;
-    }
-    cairo_close_path(cr);
-}
-
 static gboolean draw_flow_child(GtkWidget *w, cairo_t *cr, gpointer data) {
     FlowChild *child = data;
     int i = child->node;
@@ -181,19 +207,6 @@ static gboolean flow_contact(GtkWidget *w, GdkEventButton *event, gpointer data)
     page.dragging = false;
     page.x = event->x_root;
     page.y = event->y_root;
-    return TRUE;
-}
-
-static gboolean flow_move(GtkWidget *w, GdkEventMotion *event, gpointer data) {
-    (void)w;
-    int i = GPOINTER_TO_INT(data);
-    if (page.contact != i || !(event->state & GDK_BUTTON1_MASK)) return FALSE;
-    double dx = event->x_root - page.x, dy = event->y_root - page.y;
-    if (!page.dragging && hypot(dx, dy) < 4) return TRUE;
-    page.dragging = true;
-    page.x = event->x_root;
-    page.y = event->y_root;
-    if (ex_pointer(i, EX_PAN, dx, dy)) refresh();
     return TRUE;
 }
 
@@ -291,6 +304,8 @@ static void flow_update(GtkWidget *w, int i) {
         gtk_widget_set_valign(w, GTK_ALIGN_FILL);
     }
 }
+
+#endif
 
 static gboolean resize_flow(gpointer data) {
     (void)data;

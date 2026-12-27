@@ -140,6 +140,9 @@ EX_API(ex_stream_buffer) unsigned char *ex_stream_buffer(void); // 65536 bytes
 // One line band in parent coordinates. Return -1 for ordinary text or
 // the number of free spans, relative to x, before font-specific fitting.
 EX_API(ex_flow_line) int ex_flow_line(int text,double x,double y,double width,double height);
+// Reflow's proportional type. Byte count includes trailing spaces and a
+// hard break. Zero means no line, no room or an invalid UTF-8 offset.
+EX_API(ex_reflow_line) int ex_reflow_line(int i,int offset,double width);
 EX_API(ex_flow_left) double ex_flow_left(int j);
 EX_API(ex_flow_right) double ex_flow_right(int j);
 // Geofence commands are published to the native host only after an

@@ -17,7 +17,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 58 Contracts come directly from this checkout, including the 24 Material
+All 59 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -98,6 +98,10 @@ Canvas Gallery checks all 34 surfaces using native graphics. It samples
 shape directions, holes, alpha, clips, the fixed bitmap, retained drawing,
 reset and resize. It decodes seven PNG/JPEG captures and verifies the new
 step, dimensions, backdrop, file signatures and three error paths.
+Reflow drives the seven original scenes at phone and wide widths. It
+checks the clock, appearance, pause, polygon drag and clipping, 36 cards,
+shuffle, magazine resizing, 32 animated ASCII rows, a scroll from card 0
+to card 1199 and the responsive spread with native graphics.
 
 ```sh
 make build/contract
@@ -109,7 +113,7 @@ javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/andro
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player|carousel|stream-fixture|textflow|geofence-fixture|activity-fixture|completion-storm|contacts-calendar-fixture|map-demo|unsaid|messages-stress|large-live-list|typetour|shared-elements|canvas-gallery)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player|carousel|stream-fixture|textflow|geofence-fixture|activity-fixture|completion-storm|contacts-calendar-fixture|map-demo|unsaid|messages-stress|large-live-list|typetour|shared-elements|canvas-gallery|reflow)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -118,7 +122,7 @@ run_widget_test() {
     esac
     dir="$out/$1"
     graphics=LEGACY
-    case "$1" in motion-gallery|svg-gallery|variable-type|textflow|map-demo|typetour|shared-elements|canvas-gallery) graphics=NATIVE ;; esac
+    case "$1" in motion-gallery|svg-gallery|variable-type|textflow|map-demo|typetour|shared-elements|canvas-gallery|reflow) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -131,7 +135,7 @@ run_widget_test() {
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
             weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery svg-gallery \
-            update-lab variable-type video-player carousel stream-fixture textflow geofence-fixture activity-fixture completion-storm contacts-calendar-fixture map-demo unsaid messages-stress large-live-list typetour shared-elements canvas-gallery \
+            update-lab variable-type video-player carousel stream-fixture textflow geofence-fixture activity-fixture completion-storm contacts-calendar-fixture map-demo unsaid messages-stress large-live-list typetour shared-elements canvas-gallery reflow \
             material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \

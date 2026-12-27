@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { largeLiveList, messagesStress } from './test-transcript.mjs';
 import { sharedElements } from './test-shared.mjs';
 import { canvasGallery, compareGallery, regions } from './test-canvas.mjs';
+import { reflow } from './test-reflow.mjs';
 
 const reference = process.env.EXACT_REFERENCE;
 const samples = [
@@ -43,6 +44,7 @@ const samples = [
   ['typetour', 'apps/typetour/app.contract'],
   ['shared-elements', 'apps/shared-elements/app.contract'],
   ['canvas-gallery', 'apps/canvas-gallery/app.contract'],
+  ['reflow', 'apps/reflow/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -1118,6 +1120,8 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
       await sharedElements(page, id, capture, variant);
     } else if (sample === 'canvas-gallery') {
       await canvasGallery(page, id, capture, variant);
+    } else if (sample === 'reflow') {
+      await reflow(page, id, capture);
     } else if (sample === 'typetour') {
       const visit = async (key, path) => {
         await id(key).waitFor();
@@ -1262,7 +1266,7 @@ try {
       // Module Fixture's original data binding only ships on native hosts.
       // Variable Type and Textflow rely on optional original WASM modules.
       // Storm is checked against its real two-server fixture instead.
-      const comparable = !['module-fixture', 'variable-type', 'textflow', 'completion-storm'].includes(sample);
+      const comparable = !['module-fixture', 'variable-type', 'textflow', 'completion-storm', 'reflow'].includes(sample);
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
       const external = ['sparkline', 'update-lab', 'carousel', 'messages-stress', 'shared-elements'].includes(sample);

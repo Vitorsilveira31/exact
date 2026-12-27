@@ -5,14 +5,17 @@ static bool pointer_attr(Node *n, const char *key) {
         if (n->mask & EX_PAN) fail("duplicate pan");
         need("=");
         Action *a = find_action(name());
-        if (!a || a->count != 3 || a->types[0] != NUMBER || a->types[1] != NUMBER ||
-            a->types[2] != NUMBER)
-            fail("expected pan(which,dx,dy)");
-        need("(");
-        char *which = as(expression(0), NUMBER);
-        need(")");
-        n->gesture = format("%scase %d:act%td(%s,e->offsetX,e->offsetY);return 1;",
-                            n->gesture ? n->gesture : "", EX_PAN, a - actions, which);
+        if (!a || (a->count != 2 && a->count != 3) || a->types[0] != NUMBER ||
+            a->types[1] != NUMBER || (a->count==3 && a->types[2] != NUMBER))
+            fail("expected pan(dx,dy) or pan(which,dx,dy)");
+        char *prefix = "";
+        if (a->count==3) {
+            need("(");
+            prefix = format("%s,",as(expression(0), NUMBER));
+            need(")");
+        }
+        n->gesture = format("%scase %d:act%td(%se->offsetX,e->offsetY);return 1;",
+                            n->gesture ? n->gesture : "", EX_PAN, a - actions, prefix);
         n->mask |= EX_PAN;
         gestures = true;
         return true;

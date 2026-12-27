@@ -234,6 +234,13 @@ The drawing code implements these fixtures specifically. Font baselines,
 shadows, color conversion and the API 30 radial gradient can vary from
 browser rendering.
 
+`APP=../apps/reflow/app.contract` displays the seven studies using Exposure Sans.
+C provides the positions, article chunks, measurements, glyph rows and
+scroll window. Android lays out and paints the text, intersects line bands
+with the exclusions in C and clips the illustrated manuscript. A timer tick
+updates only the moving spheres or ASCII rows. Shaping, line breaks and
+card heights can differ from the predictions in a footer.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

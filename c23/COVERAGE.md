@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **30 of 60 entry points**. A launch means compilation
+The current result is **31 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -58,11 +58,11 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/photos-fixture](../apps/photos-fixture/app.contract) | Line 11 · `use … from "@exact/photos"` |
 | [apps/realworld](../apps/realworld/app.contract) | Line 9 · `tab home "/" render=cached` |
 | [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
-| [apps/reflow](../apps/reflow/app.contract) | Line 125 · `color="light-dark(#7a6a55, #b8a98f)"` |
+| [apps/reflow](../apps/reflow/app.contract) | All seven studies, measured cards and paragraphs, scrolling, drag, type and color scheme |
 | [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
 | [apps/shared-elements](../apps/shared-elements/app.contract) | Eight tabs, shared photos, 200 rows, routes, transitions and retained video instances |
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
-| [apps/spark](../apps/spark/app.contract) | Line 54 · `color="AccentColor"` |
+| [apps/spark](../apps/spark/app.contract) | Line 64 · `resource profiles = profiles() as shape Profile[]` |
 | [apps/sparkline](../apps/sparkline/app.contract) | 40 market rows, chart geometry, Freeze, Run and Tick |
 | [apps/stream-fixture](../apps/stream-fixture/app.contract) | Three independent loopback feeds, chunked AVCC and SEMU framing. Agent decode gate excluded |
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Ten stages and shape presses. Native effects differ by renderer |

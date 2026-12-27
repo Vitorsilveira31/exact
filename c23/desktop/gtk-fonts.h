@@ -26,7 +26,7 @@ static void unregister_face(char *path) {
     }
 }
 
-#if defined(EX_TYPE_TOUR_HOST) || defined(EX_CANVAS_HOST)
+#if defined(EX_TYPE_TOUR_HOST) || defined(EX_CANVAS_HOST) || defined(EX_REFLOW_HOST)
 static struct { char **paths, **families; } fonts;
 
 static bool register_families(void) {

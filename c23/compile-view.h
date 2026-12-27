@@ -125,7 +125,12 @@ static bool style_attr(Node *n, char *key) {
 }
 static void dimension(Node *n,int k,int *target) {
     space();
-    if ((*p=='"' && digit(p[1])) || digit(*p)) { *target=length(); return; }
+    const char *unit=p;
+    if (*unit=='"') {
+        ++unit;
+        while(digit(*unit))++unit;
+    }
+    if ((*p=='"' && digit(p[1]) && *unit!='%') || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -175,7 +180,7 @@ static void attrs(Node *n) {
             }
             continue;
         }
-        if(live_list && eq(k,"scroll")){
+        if((live_list || reflow_used) && eq(k,"scroll")){
             need("=");
             Action *a=find_action(name());
             if(!a || a->count!=2 || a->types[0]!=NUMBER || a->types[1]!=NUMBER || scroll_action)
@@ -444,7 +449,13 @@ static void style_decl(void) {
             next();continue;
         }
         char *key=take("-")?format("-%s",name()):name();
-        if(eq(key,"padding-top") || eq(key,"font-size")){
+        if (eq(key,"color")) {
+            need("=");
+            d->color=as(atom(),STRING);
+        } else if (eq(key,"padding")) {
+            need("=");
+            d->padding=length();
+        } else if(eq(key,"padding-top") || eq(key,"font-size")){
             need("=");int px=length();
             if(eq(key,"padding-top"))d->top=px+1;else d->font_size=px;
         } else if (eq(key,"width") || eq(key,"height")) {
@@ -463,6 +474,8 @@ static void apply_class(Node *n) {
         if (eq(classes[j].key,n->class_name)) base=&classes[j].defaults;
     if (!base) fail("unknown style class '%s'",n->class_name);
     if(!n->top)n->top=base->top;
+    if(!n->color)n->color=base->color;
+    if(!n->padding && !n->dimensions[3])n->padding=base->padding;
     if(!n->font_size)n->font_size=base->font_size;
     if (!n->width && !n->full_width && !n->dimensions[0]) n->width=base->width;
     if (!n->height && !n->full_height && !n->dimensions[1]) n->height=base->height;
@@ -662,7 +675,7 @@ static void component(int parent, int level, char *visible, char *id) {
         group->values[group->argc++]=values;
         if(append) {
             Repeat *r=&repeats[group->start];
-            if(count+r->size>MAX_NODES || buffers+r->buffers>2048) fail("too many row nodes");
+            if(count+r->size>MAX_NODES || buffers+r->buffers>4096) fail("too many row nodes");
             ++r->rows;
             group->end=count+=r->size;
             group->buffers=buffers+=r->buffers;
@@ -890,7 +903,7 @@ static void view(int parent, int level, char *visible) {
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
                     count=start+size*rows;
                     buffers+=(rows-1)*(buffers-initial_buffers);
-                    if (buffers>2048) fail("too many string operations");
+                    if (buffers>4096) fail("too many string operations");
                     continue;
                 }
                 for (int j = 0; j < rows; ++j) {

@@ -128,6 +128,10 @@ const char *ex_list_key(int i,int row){
 int ex_scroll(int i,double x,double y){
 #ifdef EX_LIVE_LIST
     if(!ex_visible(i) || !window_at(i))return 0;
+#elif defined(EX_REFLOW)
+    if(!ex_visible(i) || !equal(ex_tag(i),"scroll") || !(y>=0 && y<1e8))return 0;
+#endif
+#if defined(EX_LIVE_LIST) || defined(EX_REFLOW)
     pending=model;scroll_action(i,x,y);return commit();
 #else
     (void)i;(void)x;(void)y;return 0;

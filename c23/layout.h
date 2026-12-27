@@ -28,7 +28,7 @@ typedef struct {
     return whole + (ceiling ? (double)(whole < x) : -(double)(whole > x));
 }
 [[maybe_unused]] static int pixel_size(double n) {
-    if (!(n >= 0 && n <= 32768)) {
+    if (!(n >= 0 && n <= 1048576)) {
         overflow = 1;
         return 0;
     }

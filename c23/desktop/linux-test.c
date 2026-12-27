@@ -1102,6 +1102,9 @@ static void check_lab(void) {
 #ifdef EX_FLOW_HOST
 #include "gtk-flow-test.h"
 #endif
+#ifdef EX_REFLOW_HOST
+#include "gtk-reflow-test.h"
+#endif
 #ifdef EX_STREAM_HOST
 #include "gtk-stream-test.h"
 #endif
@@ -1233,6 +1236,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_FLOW_HOST
     } else if (!strcmp(fixture, "textflow")) {
         check_flow();
+#endif
+#ifdef EX_REFLOW_HOST
+    } else if (!strcmp(fixture, "reflow") || !strcmp(fixture, "reflow-dark")) {
+        check_reflow(g_str_has_suffix(fixture, "-dark"));
 #endif
     } else if (!strcmp(fixture, "update-lab")) {
         check_lab();

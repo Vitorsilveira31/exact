@@ -419,6 +419,30 @@ without starting a network request.
 )
 ```
 
+Reflow uses its three bundled Exposure Sans faces. The C runtime supplies
+line breaks and available intervals. Pango shapes each span and Cairo
+draws the illustrations. The wall uses a logical scroll adjustment and
+only mounts the short window of cards selected by the app. The GTK test
+covers all seven scenes. It checks the heights of the 36 masonry cards
+before and after Shuffle, dragging the dragon and the magazine handle,
+the animated and paused rows, scrolling and resizing the wall, and text
+fit in the spread from 360 to 1,200 logical pixels.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/reflow/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_FLOW_HOST -DEX_REFLOW_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 fontconfig) -lm -o build/gtk/reflow
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/reflow reflow
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/reflow reflow-dark
+)
+```
+
 Canvas Gallery draws the original six pages with Cairo and Pango. It
 keeps a context per mounted canvas and uses the bundled fonts and PNG.
 Font metrics, antialiasing and shadow blur can differ between renderers.

@@ -52,6 +52,7 @@ public final class Main extends Activity {
     private Tour tour;
     Shared shared;
     CanvasGallery gallery;
+    private Reflow reflow;
     Player.Factory media = android.media.MediaPlayer::new;
     Streams.Factory sockets = java.net.Socket::new;
     private Streams streams;
@@ -127,7 +128,7 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
-        motion = new Motion(page, views.length, this::refresh);
+        motion = new Motion(page, views.length, this::timer);
         // Stack absolutely positioned pages on top of the parent's regular
         // row or column. A hidden panel takes no space in the active page.
         boolean[] stacked = new boolean[views.length];
@@ -137,6 +138,8 @@ public final class Main extends Activity {
         for (int i = 1; i < views.length; i++) {
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
+            if (reflow == null && tour != null && Native.wantsViewport() != 0 && forma.has(i, "wrap-flow"))
+                reflow = new Reflow(this, forma, tour, type, views);
             if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
                 shared = new Shared(this, forma, views);
             if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i))))
@@ -158,10 +161,16 @@ public final class Main extends Activity {
             if (view == null && gallery != null) view = gallery.create(i);
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
+            if (view == null && reflow != null) {
+                view = reflow.create(i);
+                if (view instanceof Reflow.Deck) templateEnd = ((Reflow.Deck)view).end;
+            }
             if (view == null) view = create(i);
             if (tour != null) tour.prepare(i, view);
+            if (reflow != null) reflow.attach(i, view);
             if (shared != null) shared.prepare(i, view);
             if (view instanceof Shared.Tray) flow[i] = ((Shared.Tray)view).content;
+            if (view instanceof Reflow.Window) flow[i] = ((Reflow.Window)view).content;
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
@@ -202,7 +211,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
-                if (tour == null && row && i == parent + 1 && Native.kind(parent) == Native.ROW
+                if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
@@ -554,6 +563,14 @@ public final class Main extends Activity {
         if (index >= 0 && spinner.getSelectedItemPosition() != index) spinner.setSelection(index);
     }
 
+    private void timer() {
+        if (reflow == null) refresh();
+        else {
+            reflow.animate();
+            motion.schedule();
+        }
+    }
+
     private void refresh() {
         refreshing = true;
         boolean canBack = Native.canBack() != 0;
@@ -576,6 +593,7 @@ public final class Main extends Activity {
             if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
             if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
+            if (!shown && reflow != null) reflow.hide(view);
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -617,6 +635,7 @@ public final class Main extends Activity {
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (tour != null) tour.update(i, view);
+            if (reflow != null) reflow.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
             if (view instanceof History) ((History) view).mount();

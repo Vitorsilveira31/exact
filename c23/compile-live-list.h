@@ -93,12 +93,12 @@ static char *live_send(char *op, Type t, int index) {
     return format("live_sync(&pending.replies[%d],%s,%s,%s);", index, id, attempt, failed);
 }
 static void emit_store_bindings(void) {
+    if (scroll_action)
+        printf("static void scroll_action(int i,double x,double y) {%s}\n", scroll_action);
     if (!live_list) return;
     for (int i = 0; i < 3; ++i)
         if (!live_fields[i]) fail("incomplete conversation state");
     printf(
         "static void restore_store_state(void) {copy_text(%s,db.selected);%s=db.opened;%s=db.online;}\n",
         live_fields[0], live_fields[1], live_fields[2]);
-    if (scroll_action)
-        printf("static void scroll_action(int i,double x,double y) {%s}\n", scroll_action);
 }

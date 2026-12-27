@@ -39,6 +39,7 @@ async function mount(ex) {
     const data = memory.subarray(ptr, ptr + ex.ex_face_size(j));
     document.fonts.add(new FontFace(read(ex.ex_face_name(j)), data, descriptors));
   });
+  if (EXACT_REFLOW) await Promise.all(Array.from(document.fonts, face => face.load()));
   if (EXACT_VIEWPORT) viewport(ex, refresh);
 
   function write(value) {
@@ -123,6 +124,9 @@ async function mount(ex) {
       // The browser owns the dialog's display while it is in the top layer.
     } else if (tag === 'scroll') {
       el.dataset.scroll = 'true';
+      if (EXACT_REFLOW) el.addEventListener('scroll', () => {
+        if (ex.ex_scroll(i, el.scrollLeft, el.scrollTop)) refresh();
+      }, { passive: true });
       if (parent < 0) el.style.display = 'flow-root';
       el.style.position = 'relative';
     } else if (svg || tag === 'view') {
@@ -363,6 +367,9 @@ async function mount(ex) {
   function update(item, i, ancestor) {
     const { el, branch, content, kind, role } = item;
     const visible = !!ex.ex_visible(i);
+    // The seven Reflow scenes are compiled together. An animation tick
+    // only needs to visit the visible scene and nodes changing visibility.
+    if (EXACT_REFLOW && !visible && item.anchor) return;
     if (EXACT_DESIGN) paint(item, i, ancestor, definitions);
     if (EXACT_TABS && role === 'tabpanel') {
       el.inert = !visible;

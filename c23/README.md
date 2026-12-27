@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **30 of 60 application entry
+C for the selected screen and its actions. **31 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -97,6 +97,13 @@ source files.
   and permission checks. A preview holds an encoded image in memory inside
   the app. Text, effects and
   antialiasing depend on the renderer.
+* [Reflow](../apps/reflow/app.contract) uses the original prose, artwork
+  coordinates and three Exposure Sans faces. The C providers compute ball
+  positions, the dragon silhouette, 36 cards and the scroll positions of
+  a 1,200-card wall. The wall publishes up to 80 cards around the viewport.
+  The line walker covers the alphabet and break opportunities in this
+  fixture. The checked-in advance tables and prose can be rebuilt from
+  the source files with Python and fontTools using reflow-data.py.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -296,6 +303,10 @@ include 32 captures after the transitions settle.
 Canvas Gallery checks all six pages, stateful drawing, scale, resizing,
 the blank canvas, both formats and refused captures. Chromium uses the
 upstream Canvas comparison tolerances in drawing regions.
+Reflow checks animation, pause, drag, wall scrolling, shuffling and
+columns. A separate check compared all fields of 252 provider responses
+against the original Rust data functions at 12 widths and three states.
+Font rasterization and host line breaks still vary.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
