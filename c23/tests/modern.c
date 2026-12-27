@@ -1,0 +1,281 @@
+// Runs against the current Contract entry point. No live network requests.
+#include "exact.h"
+#include <stdio.h>
+#include <string.h>
+static int errors;
+#define CHECK(c)                                                                                        \
+    do {                                                                                                \
+        if (!(c)) {                                                                                     \
+            fprintf(stderr, "%s:%d: %s\n", app, __LINE__, #c);                                          \
+            ++errors;                                                                                   \
+        }                                                                                               \
+    } while (0)
+#define EQ(x, y) (!strcmp(x, y))
+static const char *app;
+static int find(const char *id) {
+    for (int i = 0; i < ex_count(); ++i)
+        if (ex_visible(i) && (EQ(ex_id(i), id) || EQ(ex_dom_id(i), id))) return i;
+    return -1;
+}
+static int text(const char *s) {
+    for (int i = 0; i < ex_count(); ++i)
+        if (ex_visible(i) && EQ(ex_text(i), s)) return i;
+    return -1;
+}
+static const char *style(int i, const char *key) {
+    for (int j = 0; j < ex_style_count(i); ++j)
+        if (EQ(ex_style_key(i, j), key)) return ex_style_value(i, j);
+    return "";
+}
+static void press(const char *s) { CHECK(ex_press(find(s))); }
+static void tap(const char *s) {
+    int i = text(s);
+    while (i >= 0 && !ex_pressable(i))
+        i = ex_parent(i);
+    CHECK(ex_press(i));
+}
+static void deliver_page(int slot, int start, int last) {
+    char data[4096];
+    int n=snprintf(data,sizeof data,"{\"last\":%s,\"rows\":[",last?"true":"false");
+    for(int i=start;i<start+30;++i)
+        n+=snprintf(data+n,sizeof data-n,"%s{\"id\":\"%d\",\"title\":\"Tile %d\"}",
+                    i==start?"":",",i,i);
+    n+=snprintf(data+n,sizeof data-n,"]}");
+    CHECK(ex_respond(slot,ex_request_token(slot),data,n));
+}
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    app = argv[1];
+    ex_init();
+    CHECK(ex_ready() && ex_modern());
+    if (EQ(app, "hello")) {
+        CHECK(ex_count() == 1 && text("Hello world") == 0);
+    } else if (EQ(app, "forma-starter")) {
+        CHECK(text("0 actions") >= 0);
+        press("starter-primary");
+        CHECK(text("1 action") >= 0);
+        press("starter-secondary");
+        press("starter-tertiary");
+        press("starter-icon");
+        CHECK(text("4 actions") >= 0);
+    } else if (EQ(app, "apple-alerts")) {
+        press("open");
+        CHECK(ex_dialog() == find("alert"));
+        press("keep");
+        CHECK(ex_dialog() < 0 && text("keep|1") >= 0);
+        press("open");
+        press("remove");
+        CHECK(text("remove|2") >= 0);
+        press("open-guarded");
+        CHECK(ex_dismiss());
+        CHECK(ex_dialog() == find("guarded") && text("cancels:1") >= 0);
+        ex_init();
+        press("open-sheet");
+        CHECK(ex_height(find("sheet")) == 240);
+        tap("Resize");
+        CHECK(ex_height(find("sheet")) == 288);
+        press("close-sheet");
+        CHECK(text("none|1") >= 0);
+    } else if (EQ(app, "apple-appearance")) {
+        CHECK(ex_disabled(find("styled-disabled")));
+        press("toggle-disabled");
+        press("styled-disabled");
+        CHECK(text("1") >= 0);
+        press("advance");
+        CHECK(EQ(style(find("faded"), "opacity"), "0.5"));
+        int i = ex_parent(text("Valleys"));
+        CHECK(ex_event(i, EX_HOVER, "true") && text("Lake") >= 0);
+        CHECK(ex_event(i, EX_HOVER, "false") && text("Water") >= 0);
+        CHECK(!ex_event(i, EX_HOVER, "1"));
+    } else if (EQ(app, "process-identity")) {
+        CHECK(!strcmp(ex_request_url(0), "local:processIdentity"));
+        CHECK(find("identity") < 0);
+        int old = ex_request_token(0);
+        press("refresh");
+        CHECK(!ex_respond(0, old, "\"stale\"", 7));
+        CHECK(ex_respond(0, ex_request_token(0), "\"id-1\"", 6));
+        CHECK(text("id-1") == find("identity") && find("identity") >= 0);
+        press("refresh");
+        CHECK(find("identity") < 0);
+        CHECK(ex_respond(0, ex_request_token(0), "[]", 2));
+        CHECK(text("Could not read the identifier") >= 0);
+        press("refresh");
+        CHECK(ex_respond(0, ex_request_token(0), "\"id-1\"", 6));
+        CHECK(text("id-1") >= 0);
+    } else if (EQ(app, "apple-images")) {
+        CHECK(EQ(ex_request_url(0), "http://127.0.0.1:1/rows"));
+        char data[2048] = "[";
+        int at = 1;
+        for (int i = 0; i < 12; ++i)
+            at +=
+                snprintf(data + at, sizeof data - at, "%s{\"id\":%d,\"url\":\"http://127.0.0.1:1/%s\"}",
+                         i ? "," : "", i, i == 11 ? "slow" : "image");
+        data[at++] = ']';
+        data[at] = 0;
+        CHECK(ex_respond(0, ex_request_token(0), data, at));
+        CHECK(find("photo-11") >= 0 && find("photo-12") < 0);
+        CHECK(EQ(ex_text(find("photo-11")), "http://127.0.0.1:1/slow"));
+        CHECK(EQ(style(find("photo-4"), "object-fit"), "scale-down"));
+        press("repoint");
+        CHECK(EQ(ex_text(find("photo-11")), "http://127.0.0.1:1/fast"));
+        press("cache");
+        CHECK(EQ(style(find("photo-0"), "-exact-tint-color"), "red"));
+        int img = find("asset");
+        CHECK(ex_asset_size(img) > 8 && !memcmp(ex_asset_data(img), "\x89PNG", 4));
+        CHECK(ex_event(img, EX_IMAGE_LOAD, "") && text("Bundled image loaded") > 0);
+        CHECK(ex_event(find("failed"), EX_IMAGE_ERROR, "unavailable") &&
+              text("Remote image: unavailable") > 0);
+        press("retire");
+        CHECK(find("photo-0") < 0);
+    } else if (EQ(app, "apple-navigation")) {
+        CHECK(EQ(ex_location(),"/") && !ex_can_back());
+        CHECK(EQ(style(find("external"),"href"),"https://example.com"));
+        CHECK(!ex_press(find("external")));
+        press("detail");
+        CHECK(EQ(ex_location(),"/detail") && text("1 move")>=0 && text("Home")<0);
+        CHECK(EQ(ex_role(find("detail-ready")),"status"));
+        CHECK(ex_back() && text("1")>=0 && !ex_can_back());
+        press("chrome");
+        CHECK(EQ(style(ex_parent(find("home-body")),"navigationBar"),"transparent"));
+        press("chrome");
+        CHECK(EQ(style(ex_parent(find("home-body")),"navigationBar"),"none"));
+        press("pad");
+        CHECK(EQ(style(find("home-body"),"padding-top"),"env(safe-area-inset-top)"));
+        press("sheet");
+        CHECK(ex_modal()>=0 && EQ(ex_detents(),"medium large"));
+        CHECK(text("Home")>=0 && !ex_press(find("detail")));
+        press("sheet-bar");
+        CHECK(EQ(style(ex_modal(),"navigationBar"),"transparent"));
+        press("sheet-reload");
+        CHECK(find("sheet-body")<0);
+        press("sheet-load");
+        CHECK(EQ(style(find("sheet-body"),"padding-top"),"max(96px, var(--exact-safe-area-inset-top, 0px))"));
+        CHECK(ex_back() && !*ex_detents());
+        press("reset");
+        press("fit");
+        CHECK(ex_modal()>=0 && EQ(ex_detents(),"fit-content large"));
+        int pane=ex_parent(text("Resize sheet"));
+        CHECK(ex_height(pane)==240);
+        tap("Resize sheet");
+        CHECK(ex_height(pane)==288);
+        tap("Close sheet");
+        CHECK(!ex_can_back() && ex_modal()<0);
+    } else if (EQ(app, "apple-list")) {
+        int list=find("rows"), search=find("search");
+        CHECK(ex_request_count()==3 && EQ(ex_request_url(0),"https://list.example/rows/1"));
+        CHECK(ex_event(list,EX_REACHEND,"") && !ex_request_token(1));
+        CHECK(ex_input(search,"bl") && ex_timer_delay(0)==300);
+        int generation=ex_timer_token(0);
+        CHECK(generation && ex_input(search,"blue") && ex_timer_token(0)!=generation);
+        CHECK(ex_timer_fire(0) && !ex_timer_fire(0));
+        CHECK(EQ(ex_request_url(2),"https://list.example/search/blue"));
+        int previous=ex_request_token(2);
+        CHECK(ex_input(search,"a/b ?") && ex_timer_fire(0));
+        CHECK(EQ(ex_request_url(2),"https://list.example/search/a%2Fb%20%3F"));
+        CHECK(!ex_respond(2,previous,"{}",2));
+        CHECK(ex_respond(2,ex_request_token(2),"{\"rows\":[]}",11));
+        CHECK(ex_input(search,"cancel"));
+        press("close-search");
+        CHECK(!ex_timer_token(0) && !ex_timer_fire(0) && !ex_request_token(2));
+        deliver_page(0,0,0);
+        CHECK(ex_list_count(list)==30 && ex_list_offset(list,30)==30*44);
+        CHECK(ex_list_bind(list,29) && EQ(ex_text(list+1),"Tile 29"));
+        CHECK(ex_event(list,EX_REACHEND,"") && EQ(ex_request_url(1),"https://list.example/rows/2"));
+        int token=ex_request_token(1);
+        CHECK(ex_event(list,EX_REACHEND,"") && ex_request_token(1)==token);
+        CHECK(ex_respond(1,token,"{}",2) && ex_list_count(list)==30);
+        CHECK(ex_event(list,EX_REACHEND,"") && ex_request_token(1)!=token);
+        deliver_page(1,30,0);
+        CHECK(ex_list_count(list)==60);
+        CHECK(ex_event(list,EX_REACHEND,"") && EQ(ex_request_url(1),"https://list.example/rows/3"));
+        deliver_page(1,60,1);
+        CHECK(ex_event(list,EX_REACHEND,"") && !ex_request_token(1));
+        CHECK(text("90|4|true|6")>=0 && ex_list_count(list)==90);
+        for(int j=0;j<90;++j){
+            char expected[40];
+            snprintf(expected,sizeof expected,"Tile %d",j);
+            CHECK(ex_list_bind(list,j) && EQ(ex_text(list+1),expected));
+        }
+        ex_init();
+        CHECK(ex_list_count(list)==0 && !ex_timer_token(0));
+    } else if (EQ(app, "surface-meter")) {
+        int i = find("meter");
+        CHECK(i >= 0 && EQ(style(i, "surface"), "meter") && EQ(style(i, "level"), "0.4"));
+        CHECK(text("Zoom 1") >= 0 && ex_meter_fraction(i) == (float)0.4);
+        press("low");
+        CHECK(ex_meter_fraction(i) == .25 && text("Level 0.25") >= 0);
+        CHECK(ex_message(i, "tap") && text("Taps 1") >= 0);
+        CHECK(!ex_message(find("high"), "tap") && !ex_meter_pinch(i, -1));
+        for (int k = 0; k < 3; ++k) CHECK(ex_meter_pinch(i, 1.5));
+        CHECK(text("Zoom 3.4") >= 0 && ex_meter_fraction(i) == .84375);
+        press("high");
+        CHECK(ex_meter_fraction(i) == 1);
+        CHECK(ex_meter_pinch(i, 9) && text("Zoom 8") >= 0);
+        CHECK(ex_meter_pinch(i, .001) && text("Zoom 1") >= 0 && ex_meter_fraction(i) == .75);
+        CHECK(ex_event(i, EX_IMAGE_ERROR, "failed") && text("failed") >= 0);
+    } else if (EQ(app, "apple-tabs")) {
+        CHECK(ex_request_count() == 1);
+        const char *data = "[{\"id\":12,\"title\":\"Bottle\"}]";
+        CHECK(ex_respond(0, ex_request_token(0), data, (int)strlen(data)));
+        CHECK(text("Bottle") >= 0);
+        press("row-12");
+        CHECK(find("detail-title") >= 0);
+        CHECK(ex_back());
+        press("tab-search");
+        CHECK(find("search-title") >= 0);
+        press("tab-saved");
+        CHECK(find("saved-title") >= 0);
+        press("cover");
+        CHECK(find("cover-panel") >= 0);
+        press("uncover");
+        CHECK(find("cover-panel") < 0);
+        ex_init();
+        data = "[{\"id\":\"12\",\"title\":\"bad\"}]";
+        CHECK(ex_respond(0, ex_request_token(0), data, (int)strlen(data)));
+        CHECK(text("bad") < 0);
+    } else if (EQ(app, "apple-vectors")) {
+        CHECK(find("search") > 0 && find("row-icon-7") > 0);
+        press("icon-button");
+        CHECK(text("Pressed") >= 0 && EQ(style(find("search"), "stroke"), "red"));
+        press("disable");
+        CHECK(!ex_press(find("disabled-button")));
+        press("unrelated");
+        CHECK(EQ(ex_text(find("ticks")), "1"));
+    } else if (EQ(app, "apple-fields")) {
+        int field = find("name");
+        CHECK(EQ(style(field, "inputmode"), "text"));
+        CHECK(EQ(ex_placeholder(field), "Your name"));
+        press("advance");
+        CHECK(EQ(ex_placeholder(field), "Full name"));
+        CHECK(EQ(style(find("tinted"), "placeholder-color"), "#0000ffff"));
+        press("advance");
+        CHECK(!*ex_placeholder(field));
+        CHECK(!*style(find("tinted"), "placeholder-color"));
+    } else if (EQ(app, "apple-text")) {
+        CHECK(EQ(style(find("title"), "line-clamp"), "2"));
+        CHECK(EQ(style(find("old-price"), "text-decoration-line"), "line-through"));
+        CHECK(EQ(style(find("definition"), "min-height"), "2lh"));
+        CHECK(EQ(style(find("strip"), "scroll-snap-type"), "x mandatory"));
+    } else if (EQ(app, "product-tabs")) {
+        tap("Stock");
+        CHECK(text("12 in stock.") >= 0);
+        tap("Reviews");
+        CHECK(text("4.8 from 210 reviews.") >= 0);
+        tap("Reload");
+        CHECK(EQ(style(ex_parent(text("4.8 from 210 reviews.")), "aria-busy"), "false"));
+        tap("Delete item");
+        CHECK(text("Cancel") >= 0);
+        tap("Cancel");
+        CHECK(text("Cancel") < 0);
+    } else if (EQ(app, "tier2-text")) {
+        CHECK(text("bold") >= 0 && EQ(ex_tag(text("bold")), "strong"));
+        CHECK(text("serif italic") >= 0);
+        tap("190 pt");
+        tap("330 pt");
+        CHECK(text("Contract → CoreLayout → exact-text · 330 pt · Long-press text to select & copy") >=
+              0);
+    } else
+        return 2;
+    printf("%s: %d failures\n", app, errors);
+    return errors != 0;
+}

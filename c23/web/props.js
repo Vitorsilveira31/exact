@@ -1,0 +1,104 @@
+// The same projection produces a static document at build time or updates a
+// live DOM. The C model owns the tree, bindings, navigation and event state.
+export function binding(ex) {
+  const memory = new Uint8Array(ex.memory.buffer);
+  const decoder = new TextDecoder();
+  const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
+  const encoder = new TextEncoder();
+  function write(value) {
+    const bytes = encoder.encode(value);
+    if (bytes.length >= 1024 || bytes.includes(0)) return 0;
+    const dst = ex.ex_buffer();
+    memory.set(bytes, dst);
+    memory[dst + bytes.length] = 0;
+    return dst;
+  }
+  return { read, write };
+}
+
+export function describe(ex, read, i) {
+  const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
+  const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
+  const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
+  const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
+    tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') : tag === 'paragraph' ? 'p' :
+    ['main','dialog','header','section','progress','strong','em','canvas'].includes(tag) ? tag :
+    kind === 3 ? 'button' : kind === 4 ? 'input' : inline ? 'span' : 'div';
+  const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
+  const attrs = {}, style = {};
+  let stops, viewport;
+  const put = (key, value) => { if (value) attrs[key] = value; };
+  const px = (key,value) => { if (value) style[key] = value+'px'; };
+  const token = key => {
+    for (let j=0; j<ex.ex_token_count(); ++j) {
+      if (read(ex.ex_token_name(j)) !== key) continue;
+      const day = read(ex.ex_token_value(i,j,0)), night = read(ex.ex_token_value(i,j,1));
+      return day === night ? day : 'light-dark('+day+','+night+')';
+    }
+    return key;
+  };
+  put('id', read(ex.ex_dom_id(i)));
+  put('data-testid', read(ex.ex_id(i)));
+  put('role', role);
+  put('aria-label', read(ex.ex_label(i)));
+  if (name === 'img') attrs.alt = read(ex.ex_label(i));
+  put('aria-controls', read(ex.ex_controls(i)));
+  if (role === 'radio') attrs['aria-checked'] = String(!!ex.ex_checked(i));
+  if (role === 'tab') attrs['aria-selected'] = String(!!ex.ex_selected(i));
+  if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = String(!!ex.ex_pressed(i));
+  if (ex.ex_disabled(i)) attrs.disabled = '';
+  if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
+  if (heading) attrs['data-exact-layout'] = 'h';
+  if (kind === 3) attrs['data-exact-layout'] = 'b';
+  if (!tag && kind <= 1) {
+    style.display = 'flex';
+    if (!kind) style['flex-direction'] = 'column';
+  }
+  // web/src/projection.rs drops the user-agent chrome before applying
+  // authored styles, even for a button with no explicit appearance.
+  if (kind === 3) Object.assign(style, {
+    background:'none', border:'0', padding:'0', font:'inherit', color:'inherit', 'text-align':'center',
+  });
+  if (tag === 'scroll' || tag === 'list') style['overflow-y'] = 'auto';
+  if (ex.ex_full_width(i)) style.width = '100%';
+  if (ex.ex_full_height(i)) style.height = '100%';
+  px('width', ex.ex_width(i));
+  px('height', ex.ex_height(i));
+  if (ex.ex_min_zero(i) & 1) style['min-width'] = '0';
+  if (ex.ex_min_zero(i) & 2) style['min-height'] = '0';
+  px('gap', ex.ex_gap(i));
+  px('margin-top', ex.ex_margin_top(i));
+  if (ex.ex_flex(i)) style.flex = ex.ex_flex(i);
+  if (ex.ex_absolute(i)) { style.position = 'absolute'; style.inset = '0'; }
+  if (ex.ex_relative(i) || read(ex.ex_nav_back(i))) style.position = 'relative';
+  const py = ex.ex_padding(i), x = ex.ex_padding_x(i);
+  if (py || x) style.padding = py+'px '+x+'px';
+  px('padding-top', ex.ex_padding_top(i));
+  if (read(ex.ex_font(i)) === '-exact-body') style.font = '1rem system-ui,sans-serif';
+  px('font-size', ex.ex_font_size(i));
+  if (ex.ex_tabular(i)) style['font-variant-numeric'] = 'tabular-nums';
+  const color = read(ex.ex_color(i));
+  if (color) style.color = token(color);
+  for (let j=0; j<ex.ex_style_count(i); ++j) {
+    const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
+    if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
+      'enterkeyhint','href','value'].includes(key)) attrs[key] = value;
+    else if (key === 'detents') stops = value;
+    else if (key === 'viewport-fit') viewport = value;
+    else if (key === 'navigationPresentation') attrs.navigationpresentation = value;
+    else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
+    else if (key === 'placeholder-color') {
+      if (value && value !== 'none') style['--exact-placeholder'] = value;
+    } else if (key === 'line-clamp') {
+      style.display = '-webkit-box';
+      style['-webkit-box-orient'] = 'vertical';
+      style['-webkit-line-clamp'] = value;
+      style.overflow = 'hidden';
+    } else if (key === 'destructive' && value === 'true') style.color = '#d70015';
+    else if (!['commandfor','command','destructive','navigationBar','listStyle','keyboardDismissMode','surface','viewport-fit'].includes(key)) {
+      if (['left','top','bottom','right'].includes(key)) delete style.inset;
+      style[key] = value;
+    }
+  }
+  return { name, style, attrs, text, stops, viewport };
+}

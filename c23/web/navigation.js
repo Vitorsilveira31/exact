@@ -1,0 +1,74 @@
+// The browser owns Back. The C stack stays authoritative for the selected
+// route, tab visits and explicit back() actions in the contract.
+export function navigation(ex, items, read, write, refresh) {
+  const online = /^https?:$/.test(location.protocol);
+  const route = () => read(ex.ex_location());
+  let sheet, current;
+  function back() {
+    if (ex.ex_back()) refresh();
+  }
+  if (online) {
+    if (location.pathname !== '/' && !location.pathname.endsWith('/index.html'))
+      ex.ex_go(write(location.pathname));
+    current = { path:route() };
+    history.replaceState(current,'');
+    addEventListener('popstate', ({ state }) => {
+      if (!state?.path) return;
+      if (current.previous === state.path && route() !== state.path) ex.ex_back();
+      current = state;
+      if (route() !== state.path) ex.ex_go(write(state.path));
+      refresh();
+    });
+  }
+  function update() {
+    const closing = sheet?.open;
+    if (SHEETS) {
+      const next = items[ex.ex_modal()]?.el;
+      if (sheet !== next) {
+        sheet?.close();
+        sheet = next;
+        if (sheet) {
+          const stops = read(ex.ex_detents()).split(' ');
+          if (stops[0]) sheet.setAttribute('navigationdetent',stops[0]);
+          const title = sheet.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]');
+          if (title) {
+            title.id ||= 'sheet-title-'+sheet.dataset.routeSheet;
+            sheet.setAttribute('aria-labelledby',title.id);
+          }
+          sheet.showModal();
+        }
+      }
+      const mode = items[0].old?.viewport;
+      if (mode) document.querySelector('meta[name=viewport]').content =
+        'width=device-width,initial-scale=1,viewport-fit='+mode;
+    }
+    if (!online || current.path === route()) return;
+    if (closing && current.previous === route()) {
+      history.back();
+    } else {
+      current = { path:route(), previous:current.path };
+      history.pushState(current,'',current.path);
+    }
+  }
+  return { update, back };
+}
+
+export function setupSheet(node, i, detents, back) {
+  node.dataset.routeModal = node.dataset.routeSheet = String(i);
+  node.setAttribute('aria-modal','true');
+  node.addEventListener('cancel', e => { e.preventDefault(); back(); });
+  node.addEventListener('click', e => {
+    if (e.target !== node || e.defaultPrevented) return;
+    const box = node.getBoundingClientRect();
+    if (e.clientY<box.top || e.clientY>=box.bottom || e.clientX<box.left || e.clientX>=box.right) back();
+  });
+  const stops = detents?.split(' ') || [];
+  if (stops.length < 2) return;
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.setAttribute('aria-label','Resize');
+  handle.dataset.sheetResize = '';
+  node.append(handle);
+  // Supplied from the original web/src/route-sheet.js at build time.
+  routeResize(node,stops);
+}

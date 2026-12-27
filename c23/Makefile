@@ -1,0 +1,120 @@
+BUN ?= bun
+APP ?= ../apps/hello/app.contract
+CFLAGS ?= -Os -Wall -Wextra -std=c23
+HOSTCC ?= $(CC)
+WINCC ?= x86_64-w64-mingw32-gcc
+WASMCC ?= clang
+WASMFLAGS ?= --target=wasm32 -std=c23 -Oz -nostdlib -ffreestanding -Wl,--no-entry,--strip-all
+.PHONY: all generate headless web linux windows macos ios ios-device android
+all: headless
+
+build:
+	mkdir -p $@
+
+RUNTIME = record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
+build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-reflow.h json.h | build
+	$(HOSTCC) $(CFLAGS) contract.c -o $@
+
+# APP may change to an older file. Keep the generated header's timestamp
+# stable when the program is unchanged.
+generate: build/contract
+	build/contract "$(APP)" > build/app.new
+	@if cmp -s build/app.new build/app.h; then $(RM) build/app.new; else mv build/app.new build/app.h; fi
+
+build/app.h: generate
+	@test -f $@
+
+headless: build/exact
+build/exact: $(RUNTIME) headless.c build/app.h
+	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@ -lm
+
+web: build/web/index.html
+web-file: build/web/index.html
+	cp build/web/index.html build/exact.html
+.PHONY: web-file
+build/web/index.html: build/app.wasm $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) web/shell.mjs ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs
+	mkdir -p build/web
+	$(BUN) web/shell.mjs "$(APP)" > build/web/index.new
+	mv build/web/index.new $@
+build/app.wasm: $(RUNTIME) build/app.h
+	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
+
+linux: build/exact-linux
+build/exact-linux: desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
+	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
+		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
+	if grep -q '^#define EX_IMAGES ' build/app.h && ! grep -q '^#define EX_MODERN ' build/app.h; then \
+		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
+	if grep -q '^#define EX_REFLOW ' build/app.h; then http="$$http -DEX_REFLOW_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	elif grep -q '^#define EX_CANVAS ' build/app.h; then http="$$http -DEX_CANVAS_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	elif grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	elif grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
+	if grep -q '^#define EX_MODERN ' build/app.h; then http="$$http -DEX_MODERN_HOST"; fi; \
+	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_FLOW ' build/app.h; then http="$$http -DEX_FLOW_HOST"; fi; \
+	if grep -q '^#define EX_STREAMS ' build/app.h; then http="$$http -DEX_STREAM_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_LIVE_LIST ' build/app.h; then http="$$http -DEX_LIVE_LIST_HOST -DEX_HISTORY_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_HISTORY ' build/app.h; then http="$$http -DEX_HISTORY_HOST"; fi; \
+	if grep -q '^#define EX_SHARED ' build/app.h; then http="$$http -DEX_SHARED_HOST"; \
+	elif grep -q '^#define EX_EFFECTS ' build/app.h && ! grep -q '^#define EX_LIVE_LIST ' build/app.h; then http="$$http -DEX_SURFACES_HOST"; fi; \
+	if grep -q '^#define EX_LISTS ' build/app.h; then http="$$http -DEX_LIST_HOST"; fi; \
+	if grep -q '^#define EX_VIDEO ' build/app.h; then http="$$http -DEX_VIDEO_HOST"; fi; \
+	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
+
+windows: build/exact-windows.exe
+build/exact-windows.exe: desktop/windows.c $(RUNTIME) build/app.h
+	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32 -lm
+
+macos ios ios-device: generate
+	$(MAKE) -C apple $@
+
+android: generate
+	$(MAKE) -C android
+
+# Use the original apps as the test inputs. Each one gets its own generated header.
+APPS = hello forma-starter apple-alerts apple-appearance apple-fields apple-images \
+       apple-list apple-navigation apple-tabs apple-text apple-vectors \
+       process-identity product-tabs surface-meter tier2-text
+.PHONY: test test-linux test-web
+test: build/contract
+	@set -e; for name in $(APPS); do \
+		dir=build/tests/$$name; mkdir -p "$$dir"; \
+		build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c tests/modern.c -o "$$dir/check" -lm; \
+		"$$dir/check" "$$name"; \
+	done
+
+test-web:
+	$(BUN) web/test.mjs $(APPS)
+
+test-linux: build/contract
+	@set -e; for name in $(APPS); do \
+		dir=build/gtk/$$name; mkdir -p "$$dir"; \
+		build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
+		extra=""; deps="gtk+-3.0"; \
+		if grep -q '^#define EX_HTTP_SOURCES ' "$$dir/app.h"; then \
+			extra="$$extra -DEX_HTTP_HOST"; deps="$$deps libcurl"; fi; \
+		if grep -q '^#define EX_LISTS ' "$$dir/app.h"; then extra="$$extra -DEX_LIST_HOST"; fi; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST $$extra \
+			desktop/linux.c desktop/linux-test.c exact.c -o "$$dir/check" \
+			$$(pkg-config --cflags --libs $$deps) -lm; \
+		"$$dir/check" "$$name"; \
+	done
+
+# Inventory the original entry points without substituting a demo when a
+# feature is missing. Exit with a failure if any source cannot run.
+.PHONY: examples
+GAMES = chronobounce plant-life vector-swarm
+examples: sources = $(filter-out $(addprefix ../apps/,$(addsuffix /app.contract,$(GAMES))),$(wildcard ../apps/*/app.contract))
+examples: build/contract
+	@mkdir -p build/$@
+	@passed=0; total=0; for f in $(sources); do \
+		total=$$((total + 1)); \
+		if build/contract "$$f" > build/$@/app.h && \
+		   $(HOSTCC) $(CFLAGS) -Ibuild/$@ exact.c headless.c -o build/$@/run -lm && \
+		   build/$@/run > build/$@/tree; then \
+			echo "Headless launch: $$f"; \
+			passed=$$((passed + 1)); \
+		fi; \
+	done; echo "$$passed/$$total entry points launched"; test "$$passed" -eq "$$total"

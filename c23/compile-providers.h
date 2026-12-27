@@ -1,0 +1,311 @@
+// Native providers are selected by their declared source signatures.
+// Each port defines its input types and the record fields it supplies.
+static bool geo_import, geo_used, listen_used, focus_used;
+enum { MAX_PROVIDERS=160 };
+static char *provider_reads[MAX_PROVIDERS];
+static char *pending_reads[MAX_PROVIDERS],*provider_names[MAX_PROVIDERS];
+static bool storm_used,album_used;
+static char *storm_counter;
+static int provider_count;
+static Type geo_type;
+static bool viewport_used;
+static int stream_count;
+static bool meter_used;
+static bool flow_used, scheme_used, reflow_used;
+static int after_derive[MAX_PROVIDERS];
+#include "compile-modules.h"
+static void provider_field(Type t, const char *key, Type expected) {
+    Shape *s = &shapes[t - RECORD];
+    for (int i = 0; i < s->count; ++i)
+        if (eq(key, s->fields[i]) && s->types[i] == expected) return;
+    fail("provider requires field %s.%s", s->name, key);
+}
+static void provider_shape(Type t, const char *key, int count) {
+    Shape *s = &shapes[t - RECORD];
+    if (!eq(s->name, key) || s->count != count) fail("expected %s shape with %d fields", key, count);
+}
+static Type provider_result(void) {
+    need(")");
+    need("as");
+    need("shape");
+    Type result = record_type();
+    if (take("else")) {
+        need("empty");
+        need("(");
+        need(")");
+    }
+    return result;
+}
+static bool activities_used, clock_used, time_value;
+#include "compile-history.h"
+#include "compile-live-list.h"
+#include "compile-activities.h"
+#include "compile-mutations.h"
+#include "compile-reflow.h"
+static void provider_decl(char *binding, char *id) {
+    if (provider_count == MAX_PROVIDERS) fail("too many local sources");
+    int i = provider_count++;
+    provider_names[i]=binding;
+    Type result;
+    need("(");
+    int scene = reflow_source(id);
+    if (eq(id,"exactSurface")) {
+        if (meter_used || !take("\"meter\"")) fail("unknown or duplicate surface");
+        result = provider_result();
+        provider_shape(result,"Seen",1);
+        provider_field(result,"zoom",NUMBER);
+        meter_used = true;
+        provider_reads[i] = "meter_record(model.zoom)";
+    } else if (scene>=0) {
+        result=reflow_provider(scene,i);
+    }else if(eq(id,"photos") || (album_used && (eq(id,"rows") || eq(id,"cards") || eq(id,"tasks")))) {
+        int kind=eq(id,"photos")?0:eq(id,"rows")?1:eq(id,"cards")?2:3;
+        result=provider_result();
+        need("[");need("]");
+        album_used=true;
+        Shape *s=&shapes[result-RECORD];
+        if(kind<2){
+            provider_shape(result,"Photo",5);
+            provider_field(result,"asset",STRING);
+            s->rows=12;
+        }else if(kind==2){
+            provider_shape(result,"Card",4);s->rows=3;
+        }else{
+            provider_shape(result,"Task",3);s->rows=5;
+        }
+        provider_field(result,"id",STRING);
+        result|=ARRAY;
+        provider_reads[i]=format("&selections[%d]",kind);
+    }else if(eq(id,"loadWindow")) {
+        result=window_provider(i);
+    } else if(live_list && eq(id,"events")) {
+        result=feed_provider(i);
+    } else if(live_list && eq(id,"socketMode")) {
+        need(")");need("as");need("shape");need("string");need("else");need("empty");need("(");need(")");need("transient");
+        --provider_count;
+        bind(binding,(Expr){STRING,"(LIVE_URL[0]?\"socket\":\"fixture\")"},false);
+        next();return;
+    } else if(eq(id,"history")) {
+        result=history_provider(i);
+    } else if(service_type(id,false)!=NUMBER) {
+        int slot=service_call(id,-1);
+        result=provider_result();
+        if(result!=service_type(id,false)) fail("wrong service result shape");
+        provider_reads[i]=format("service_value(&services[%d])",slot);
+    } else if(eq(id,"settings")) {
+        char *count=as(expression(0),STRING);
+        need(",");
+        char *errors=as(expression(0),STRING);
+        result=provider_result();
+        provider_shape(result,"Settings",2);
+        provider_field(result,"count",NUMBER);
+        provider_field(result,"errors",NUMBER);
+        provider_reads[i]=format("storm_settings(%s,%s)",count,errors);
+        storm_used=true;
+    } else if(eq(id,"counters") && storm_used) {
+        result=provider_result();
+        provider_shape(result,"Counters",2);
+        provider_field(result,"emitted",NUMBER);
+        provider_field(result,"accepted",NUMBER);
+        storm_counter=binding;
+        provider_reads[i]="storm_counters(&model.storm)";
+    } else if(eq(id,"completion") && storm_used) {
+        char *wave=as(expression(0),NUMBER);
+        need(",");
+        int lane=integer();
+        if(lane>=128) fail("lane index exceeds 127");
+        need(",");
+        char *count=as(expression(0),NUMBER);
+        need(",");
+        char *active=as(expression(0),BOOL);
+        result=provider_result();
+        provider_shape(result,"Reply",4);
+        provider_field(result,"wave",NUMBER);
+        provider_field(result,"lane",NUMBER);
+        provider_field(result,"ok",BOOL);
+        provider_field(result,"message",STRING);
+        provider_reads[i]=format("storm_lane(%d,%s,%s,%s)",lane,wave,count,active);
+        pending_reads[i]=format("(lanes[%d].token!=0)",lane);
+    } else if(eq(id,"exactActivities")) {
+        result=provider_result();
+        provider_shape(result,"Activities",2);
+        provider_field(result,"linked",BOOL);
+        Shape *s=&shapes[result-RECORD];
+        Type row=NUMBER;
+        for(int j=0;j<s->count;++j) if(eq(s->fields[j],"activities")) row=s->types[j];
+        if(!(row&ARRAY) || (row&OPTIONAL)) fail("expected ActivityFact[]");
+        row=(Type)(row&~ARRAY);
+        provider_shape(row,"ActivityFact",4);
+        provider_field(row,"id",STRING);
+        provider_field(row,"kind",STRING);
+        provider_field(row,"promoted",BOOL);
+        provider_field(row,"activityState",STRING);
+        activities_used=true;
+        provider_reads[i]="activity_records(&model.activities)";
+    } else if(eq(id,"exactTime")) {
+        result=provider_result();
+        provider_field(result,"epochAtZero",NUMBER);
+        clock_used=true;
+        provider_reads[i]="clock_record(model.epoch)";
+    } else if (eq(id,"exactViewport")) {
+        result=provider_result();
+        Shape *s=&shapes[result-RECORD];
+        for (int j=0;j<s->count;++j) {
+            char *key=s->fields[j];
+            Type t=s->types[j];
+            if ((eq(key,"width") || eq(key,"height")) && t==NUMBER) continue;
+            if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
+            if (eq(key,"pointer") && t==STRING) continue;
+            fail("unsupported viewport property '%s'",key);
+        }
+        viewport_used=true;
+        provider_reads[i]="viewport_record(&model.viewport)";
+    } else if (geo_import && eq(id, "geolocationStatus")) {
+        result = provider_result();
+        if (result != geo_type) fail("expected GeolocationStatus");
+        geo_used = true;
+        provider_reads[i] = "geo_status_record(&model.geo)";
+    } else if (geo_import && eq(id, "here")) {
+        char *asked = as(expression(0), NUMBER);
+        result = provider_result();
+        provider_shape(result, "Spot", 1);
+        provider_field(result, "text", STRING);
+        geo_used = true;
+        provider_reads[i] = format("geo_position_record(&model.geo,%s)", asked);
+    } else if (fence_import && eq(id,"geofencingStatus")) {
+        result=provider_result();
+        if(result!=fence_status_type) fail("expected GeofencingStatus");
+        provider_reads[i]="fence_status_record(&model.fences)";
+    } else if (fence_import && eq(id,"geofences")) {
+        result=provider_result();
+        if(result!=fence_type) fail("expected Geofence");
+        need("[");
+        need("]");
+        if(take("else")) { need("empty");need("(");need(")"); }
+        result=(Type)(result|ARRAY);
+        provider_reads[i]="fence_records(&model.fences)";
+    } else if (eq(id,"rustConstants")) {
+        result=provider_result();
+        provider_shape(result,"Constants",2);
+        provider_field(result,"label",STRING);
+        provider_field(result,"multiplier",NUMBER);
+        ProbeConfig values=probe_config(0);
+        provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
+    } else if (eq(id, "sceneGeometry")) {
+        if(flow_used) fail("expected a single geometry source");
+        flow_used=true;
+        char *scene=as(expression(0),STRING);
+        need(",");
+        char *elapsed=as(expression(0),NUMBER);
+        need(",");
+        char *width=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        provider_shape(result,"Part",8);
+        const char *fields[]={"id","outline","clip","color","x","y","w","h"};
+        for (int j=0;j<8;++j) provider_field(result,fields[j],j<4?STRING:NUMBER);
+        shapes[result-RECORD].rows=14;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("scene_geometry(%s,%s,%s)",scene,elapsed,width);
+    } else if (eq(id, "screen")) {
+        char *mode=as(expression(0),STRING);
+        need(",");
+        char *track=as(expression(0),STRING);
+        result=provider_result();
+        provider_shape(result,"Feed",2);
+        provider_field(result,"live",BOOL);
+        provider_field(result,"failed",STRING);
+        provider_reads[i]=format("feed_record(&model.feeds[%d],%s,%s)",stream_count++,mode,track);
+    } else if (eq(id,"cards") || eq(id,"posts")) {
+        if(i>=32) fail("too many providers before card sequence");
+        bool posts=eq(id,"posts");
+        char *n=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        Type card=result;
+        if(posts) {
+            provider_shape(result,"Post",4);
+            provider_field(result,"id",STRING);
+            provider_field(result,"n",NUMBER);
+            provider_field(result,"kind",STRING);
+            Shape *s=&shapes[result-RECORD];
+            s->period=35;
+            for(int j=0;j<s->count;++j) if(eq(s->fields[j],"cards")) card=(Type)(s->types[j]&~ARRAY);
+            provider_field(result,"cards",(Type)(card|ARRAY));
+            if(card<RECORD || (card&OPTIONAL)) fail("expected nested cards");
+        }
+        provider_shape(card,"Card",5);
+        provider_field(card,"id",STRING);
+        provider_field(card,"n",NUMBER);
+        provider_field(card,"width",NUMBER);
+        provider_field(card,"color",STRING);
+        provider_field(card,"label",STRING);
+        shapes[card-RECORD].period=5;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("card_sequence(%d,%d,%s)",i,posts,n);
+    } else if (eq(id, "coins")) {
+        char *version=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        provider_shape(result,"Coin",11);
+        const char *fields[]={"id","name","ticker","letter","color","price","change","points"};
+        for (int k=0; k<8; ++k) provider_field(result,fields[k],STRING);
+        provider_field(result,"up",BOOL);
+        provider_field(result,"lastX",NUMBER);
+        provider_field(result,"lastY",NUMBER);
+        if (shapes[result-RECORD].rows) fail("expected a single market series");
+        shapes[result-RECORD].rows=EX_COINS;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("coins_record(%s)",version);
+    } else if (eq(id, "echo")) {
+        if (listen_used) fail("only one local listener supported");
+        char *path = as(expression(0), STRING);
+        need(",");
+        char *on = as(expression(0), BOOL);
+        need(",");
+        char *takeover = as(expression(0), BOOL);
+        result = provider_result();
+        provider_shape(result, "Echo", 4);
+        provider_field(result, "status", STRING);
+        provider_field(result, "supported", BOOL);
+        provider_field(result, "waiting", NUMBER);
+        Shape *s = &shapes[result - RECORD];
+        Type row = NUMBER;
+        for (int j = 0; j < s->count; ++j)
+            if (eq(s->fields[j], "lines")) row = s->types[j];
+        if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
+        row = (Type)(row & ~ARRAY);
+        provider_shape(row, "Line", 2);
+        shapes[row-RECORD].rows=EX_ECHO_ROWS;
+        provider_field(row, "key", STRING);
+        provider_field(row, "text", STRING);
+        listen_used = true;
+        provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
+    } else
+        fail("unsupported data provider '%s'", id);
+    bind(binding, (Expr){result, format("provider%d", i)}, false);
+    next();
+}
+static void emit_providers(void) {
+    if(storm_used) {
+        if(resource_count) fail("cannot combine loopback and HTTPS sources");
+        puts("#define EX_STORM 1");
+    }
+    if (activities_used) {
+        puts("#define EX_ACTIVITIES 1");
+        if (mutation_count) puts("#define EX_ACTIVITY_SEND 1");
+    }
+    if(clock_used) puts("#define EX_CLOCK 1");
+    if (fence_import) puts("#define EX_FENCES 1");
+    if (flow_used || reflow_used) puts("#define EX_FLOW 1");
+    if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
+    if (viewport_used) puts("#define EX_VIEWPORT 1");
+    if (geo_used) puts("#define EX_GEO 1");
+    if (listen_used) puts("#define EX_LISTEN 1");
+    if (focus_used) puts("#define EX_FOCUS 1");
+    for (int i = 0; i < provider_count; ++i)
+        printf("static const Json *provider%d;\n", i);
+}

@@ -1,0 +1,737 @@
+package dev.exact.c23;
+
+import android.app.Activity;
+import android.content.res.Configuration;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.HttpsURLConnection;
+
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static dev.exact.c23.Native.decode;
+
+public final class Main extends Activity {
+    private View[] views;
+    private Material material;
+    private Forma forma;
+    private Motion motion;
+    private VariableType type;
+    private Tour tour;
+    Shared shared;
+    CanvasGallery gallery;
+    private Reflow reflow;
+    Player.Factory media = android.media.MediaPlayer::new;
+    Streams.Factory sockets = java.net.Socket::new;
+    private Streams streams;
+    private Storm storm;
+    private Orientation orientation;
+    private Surfaces surfaces;
+    private LocationProvider location;
+    Fences.Service regions;
+    private Fences.Controller fences;
+    private Activities activities;
+    People.Store store;
+    MapView.Tiles tiles;
+    private People people;
+    private Images images;
+    private final boolean modern = Native.modern();
+    private Store messages;
+    private boolean refreshing;
+    private Runnable unregisterBack;
+    private ThreadPoolExecutor network;
+    private Future<?>[] jobs;
+    private int[] tokens;
+
+    interface Connections {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+    Connections connections = url -> (HttpsURLConnection) url.openConnection();
+
+    @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
+    @Override public void onCreate(Bundle saved) {
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        boolean dark = Native.dark(0, mode == Configuration.UI_MODE_NIGHT_YES ? 1 : 0) != 0;
+        setTheme(dark ? android.R.style.Theme_Material_NoActionBar
+                      : android.R.style.Theme_Material_Light_NoActionBar);
+        super.onCreate(saved);
+        if (Native.usesStore()) messages = new Store(this, sockets, this::refresh);
+        if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
+        ScrollView page = new ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // Commit the new logical viewport before measuring any
+                // responsive children, including auto-height paragraphs.
+                int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+                int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom();
+                if (type != null && type.viewport(width, height)) refresh();
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        material = new Material(this, dark);
+        type = new VariableType(page, this::refresh);
+        forma = new Forma(this, material, dark);
+        if (Native.faceCount() > 1) tour = new Tour(this, forma, this::refresh);
+        orientation = new Orientation(this, material, this::up);
+        surfaces = new Surfaces(this, forma, material, this::refresh);
+        if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
+        if (Native.fenceToken() >= 0) fences = new Fences.Controller(this, this::refresh, regions, saved);
+        if (Native.activityToken() >= 0) activities = new Activities(this, this::refresh, saved);
+        if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
+        page.setBackgroundColor(material.surface);
+        page.setFillViewport(true);
+        page.setOnApplyWindowInsetsListener((v, system) -> {
+            Insets safe = system.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return system;
+        });
+
+        int slots = Native.requestCount();
+        if (Native.streamCount() != 0) streams = new Streams(sockets, this::refresh);
+        tokens = new int[slots];
+        if (slots == Storm.SLOTS) storm = new Storm(sockets, this::refresh);
+        else if (slots > 0) {
+            jobs = new Future<?>[slots];
+            int threads = Math.min(2, slots);
+            network = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(slots));
+            network.allowCoreThreadTimeOut(true);
+        }
+        views = new View[Native.count()];
+        motion = new Motion(page, views.length, this::timer);
+        // Stack absolutely positioned pages on top of the parent's regular
+        // row or column. A hidden panel takes no space in the active page.
+        boolean[] stacked = new boolean[views.length];
+        boolean[] exclusions = new boolean[views.length];
+        LinearLayout[] flow = new LinearLayout[views.length];
+        Svg.Scene scene = new Svg.Scene(views.length);
+        for (int i = 1; i < views.length; i++) {
+            if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
+            if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
+            if (reflow == null && tour != null && Native.wantsViewport() != 0 && forma.has(i, "wrap-flow"))
+                reflow = new Reflow(this, forma, tour, type, views);
+            if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
+                shared = new Shared(this, forma, views);
+            if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
+                    && !"meter".equals(forma.prop(i, "surface")))
+                gallery = new CanvasGallery(this, forma, tour, views);
+        }
+        int templateEnd = 0;
+        for (int i = 0; i < views.length; i++) {
+            if (i < templateEnd) continue;
+            int parent = Native.parent(i);
+            if (parent >= 0 && views[parent] instanceof Spinner) continue;
+            if (parent >= 0 && scene.owns(parent)) continue;
+            templateEnd = Native.listEnd(i);
+            int transcript = History.template(i);
+            if (transcript >= 0) templateEnd = Native.listEnd(transcript);
+            View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
+                    : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
+            if (view == null) view = type.row(i, forma);
+            if (view == null && shared != null) view = shared.create(i);
+            if (view == null && gallery != null) view = gallery.create(i);
+            if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
+                view = new TextFlow(this, i, forma);
+            if (view == null && reflow != null) {
+                view = reflow.create(i);
+                if (view instanceof Reflow.Deck) templateEnd = ((Reflow.Deck)view).end;
+            }
+            if (view == null) view = create(i);
+            if (view instanceof Surfaces.Paragraph) templateEnd = ((Surfaces.Paragraph)view).end;
+            if (tour != null) tour.prepare(i, view);
+            if (reflow != null) reflow.attach(i, view);
+            if (shared != null) shared.prepare(i, view);
+            if (view instanceof Shared.Tray) flow[i] = ((Shared.Tray)view).content;
+            if (view instanceof Reflow.Window) flow[i] = ((Reflow.Window)view).content;
+            if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
+            if (view instanceof Surfaces.Sections) flow[i] = ((Surfaces.Sections)view).content;
+            if (view instanceof LinearLayout) {
+                flow[i] = (LinearLayout) view;
+                if (stacked[i]) {
+                    FrameLayout layer = new FrameLayout(this);
+                    if (view instanceof Orientation.Panel) {
+                        Orientation.Panel panel = (Orientation.Panel)view;
+                        panel.overlay = layer;
+                        panel.addView(layer, MATCH_PARENT, MATCH_PARENT);
+                        flow[i] = new LinearLayout(this);
+                        flow[i].setOrientation(LinearLayout.VERTICAL);
+                        layer.addView(flow[i], MATCH_PARENT, MATCH_PARENT);
+                    } else {
+                        layer.addView(view, MATCH_PARENT, MATCH_PARENT);
+                        view = layer;
+                    }
+                }
+            }
+            views[i] = view;
+            type.attach(i, view, forma);
+            surfaces.attach(i, view);
+            if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
+            if (view instanceof TextView && Native.tabular(i) != 0)
+                ((TextView) view).setFontFeatureSettings("'tnum'");
+            int pad = dp(Native.padding(i));
+            int horizontal = dp(Native.paddingX(i));
+            int top = dp(Native.paddingTop(i));
+            if (horizontal > 0 || pad > 0 || top > 0) view.setPadding(horizontal, top, horizontal, pad);
+            if ((Native.minZero(i) & 1) != 0) view.setMinimumWidth(0);
+            if ((Native.minZero(i) & 2) != 0) view.setMinimumHeight(0);
+            if (view instanceof TextView && Native.fontSize(i) > 0)
+                ((TextView) view).setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
+            int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
+            if (view instanceof Charts.Shape) height = MATCH_PARENT;
+            if (Native.height(i) > 0) height = dp(Native.height(i));
+            // Dialogs and sheets attach to their own window when active.
+            if (view instanceof Orientation.Panel || view instanceof Surfaces.Popover) continue;
+            if (shared != null && forma.has(i, "portal")) continue;
+            if (parent < 0) {
+                int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
+                page.addView(view, width, height);
+            } else if (Native.absolute(i) != 0) {
+                if (views[parent] instanceof Orientation.Panel) {
+                    Orientation.Panel panel = (Orientation.Panel)views[parent];
+                    int gravity = forma.has(i, "bottom") ? Gravity.BOTTOM : Gravity.TOP;
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH_PARENT, height, gravity);
+                    lp.bottomMargin = dp(Math.round(Forma.number(forma.prop(i, "bottom"))));
+                    panel.overlay.addView(view, lp);
+                } else ((FrameLayout) views[parent]).addView(view, MATCH_PARENT, MATCH_PARENT);
+            } else if (views[parent] instanceof Charts.Rows) {
+                ((Charts.Rows) views[parent]).addRow(view, height);
+            } else {
+                LinearLayout container = flow[parent];
+                boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
+                int grow = Native.flex(i);
+                if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
+                        && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
+                boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
+                int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
+                if (!row && "flex-start".equals(forma.prop(i, "align-self"))) w = WRAP_CONTENT;
+                if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
+                if (row && Native.kind(i) == Native.BUTTON && Native.wantsViewport() == 0) {
+                    String percent = forma.prop(i, "width");
+                    if (percent.endsWith("%"))
+                        grow = Math.round(Forma.number(percent.substring(0, percent.length() - 1)));
+                }
+                if (row && grow > 0) w = 0;
+                if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
+                        || view instanceof MapView || view instanceof Orientation.Scroller
+                        || view instanceof History || view instanceof Shared.Photo || stacked[i])
+                        && grow > 0 && !row)
+                    height = 0;
+                if (Native.width(i) > 0) w = dp(Native.width(i));
+                if (row && !aligned && height == WRAP_CONTENT
+                        && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
+                if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
+                if (container instanceof RadioGroup) {
+                    container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT,
+                            Native.height(i) > 0 ? height : WRAP_CONTENT, 1));
+                } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
+                    container.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+                } else {
+                    int at = "row-reverse".equals(forma.prop(parent, "flex-direction")) ? 0 : -1;
+                    container.addView(view, at, new LinearLayout.LayoutParams(w, height, grow));
+                }
+            }
+        }
+        refresh();
+        if (saved != null) for (View view : views)
+            if (view instanceof MapView) ((MapView) view).restore(saved);
+        setContentView(page);
+        int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void up() {
+        if (surfaces.dismiss()) return;
+        if ((Native.dialog() >= 0 ? Native.dismiss() : Native.back()) != 0) refresh();
+    }
+
+    // Leave Android's normal task-level Back behavior in place at the root.
+    private void syncBack(boolean canBack) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (canBack && unregisterBack == null) {
+            var dispatcher = getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = this::up;
+            dispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            unregisterBack = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        } else if (!canBack && unregisterBack != null) {
+            unregisterBack.run();
+            unregisterBack = null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (Native.canBack() != 0) up();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        for (View view : views) if (view instanceof Player) ((Player) view).active(true);
+        motion.resume();
+        if (location != null) location.resume();
+        if (fences != null) fences.resume();
+        if (activities != null) activities.resume();
+        if (people != null) people.resume();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && activities != null) activities.reconcile();
+    }
+
+    @Override protected void onPause() {
+        for (View view : views) if (view instanceof Player) ((Player) view).active(false);
+        motion.pause();
+        if (location != null) location.pause();
+        if (fences != null) fences.pause();
+        if (activities != null) activities.pause();
+        if (people != null) people.pause();
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (location != null) location.save(state);
+        if (fences != null) fences.save(state);
+        if (activities != null) activities.save(state);
+        for (View view : views) if (view instanceof MapView) ((MapView) view).save(state);
+        if (people != null) people.save(state);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] names, int[] results) {
+        super.onRequestPermissionsResult(requestCode, names, results);
+        if (location != null && requestCode == LocationProvider.REQUEST) location.answered(names, results);
+        if (fences != null) fences.answered(requestCode);
+        if (activities != null && requestCode == Activities.REQUEST) activities.answered();
+        if (people != null && requestCode == People.REQUEST) people.answered(names);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (people != null) people.result(requestCode, resultCode, data);
+    }
+
+    @Override public void onDestroy() {
+        if (images != null) images.destroy();
+        if (streams != null) streams.destroy();
+        if (storm != null) storm.destroy();
+        for (View view : views) if (view instanceof MapView) ((MapView) view).destroy();
+        for (View view : views) if (view instanceof Player) ((Player) view).destroy();
+        if (location != null) location.destroy();
+        if (fences != null) fences.destroy();
+        if (activities != null) activities.destroy();
+        if (people != null) people.destroy();
+        if (messages != null) messages.destroy();
+        if (network != null) {
+            network.shutdownNow();
+            network = null;
+        }
+        syncBack(false);
+        orientation.destroy();
+        surfaces.dismiss();
+        if (tour != null) tour.destroy();
+        if (shared != null) shared.destroy();
+        motion.destroy();
+        super.onDestroy();
+    }
+
+    // readHost() is process-scoped and never opens a connection or persists an identifier.
+    private static final class ProcessIdentity {
+        static final byte[] JSON = ("\"" + java.util.UUID.randomUUID() + "\"").getBytes(StandardCharsets.UTF_8);
+    }
+
+    // The compiler provides the complete URL. Only response bytes cross JNI.
+    // A server cannot redirect a declared source to another endpoint.
+    byte[] download(String address) throws IOException {
+        if (modern && "local:processIdentity".equals(address)) return ProcessIdentity.JSON;
+        if (modern && Images.ROWS.equals(address)) return Images.rows(sockets);
+        URL url = new URL(address);
+        if (!"https".equals(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null)
+            return null;
+        HttpURLConnection connection = connections.open(url);
+        try {
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            if (connection.getResponseCode() / 100 != 2 || connection.getContentLengthLong() > Native.MAX_RESPONSE)
+                return null;
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                for (;;) {
+                    if (Thread.currentThread().isInterrupted()) return null;
+                    int n = input.read(chunk);
+                    if (n == -1) return body.toByteArray();
+                    if (n > Native.MAX_RESPONSE - body.size()) return null;
+                    body.write(chunk, 0, n);
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    // C owns request identity and rejects late replies. Only the activity's
+    // main thread reads and commits that state, including after a rotation.
+    private void syncRequests() {
+        for (int i = 0; i < tokens.length; i++) {
+            int token = Native.requestToken(i);
+            if (tokens[i] == token) continue;
+            tokens[i] = token;
+            if (jobs[i] != null) {
+                jobs[i].cancel(true);
+                jobs[i] = null;
+                network.purge();
+            }
+            if (token <= 0) continue;
+            int slot = i;
+            String url = decode(Native.requestUrl(slot));
+            jobs[i] = network.submit(() -> {
+                byte[] response;
+                try {
+                    response = download(url);
+                } catch (IOException | SecurityException e) {
+                    response = null;
+                }
+                byte[] bytes = response;
+                runOnUiThread(() -> {
+                    if (network != null && Native.respond(slot, token, bytes) != 0) refresh();
+                });
+            });
+        }
+    }
+
+    private void commit(int i, Material.Field field) {
+        if (refreshing || !field.edited) return;
+        field.edited = false;
+        byte[] value = field.getText().toString().getBytes(StandardCharsets.UTF_8);
+        if (Native.input(i, value) == 0 && value.length < 1024) {
+            field.edited = true; // An unbound field keeps the user's edit across refreshes.
+            return;
+        }
+        refresh();
+    }
+
+    private View create(int i) {
+        View special = tour == null ? null : tour.create(i);
+        if (special == null) special = surfaces.create(i);
+        if (special != null) return special;
+        TextView text;
+        switch (Native.kind(i)) {
+            case Native.COLUMN:
+            case Native.ROW:
+                View drawing = forma.element(i);
+                if (drawing != null) return drawing;
+                if ("image".equals(decode(Native.tag(i)))) {
+                    if (!modern) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
+                    if (images == null) images = new Images(this, sockets, forma, this::refresh);
+                    return images.new Photo(i);
+                }
+                if ("video".equals(decode(Native.tag(i)))) return new Player(this, i, media, this::refresh);
+                if ("exact-map".equals(decode(Native.tag(i)))) return new MapView(this, i, tiles, this::refresh);
+                if (forma.has(i, "clip-path")) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
+                if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
+                if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
+                if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
+                if ("scroll".equals(decode(Native.tag(i))) && forma.prop(i, "scroll-snap-type").startsWith("x "))
+                    return new Shared.Tray(this, true);
+                if (Native.parent(i) >= 0 && "scroll".equals(decode(Native.tag(i))))
+                    return new Orientation.Scroller(this);
+                if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
+                if ("progress".equals(decode(Native.tag(i)))) return material.progress();
+                if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
+                if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
+                boolean segments = "radiogroup".equals(decode(Native.role(i)));
+                LinearLayout box = segments ? new RadioGroup(this) : new LinearLayout(this);
+                if (segments) box.setMeasureWithLargestChildEnabled(true);
+                box.setOrientation(Native.kind(i) == Native.ROW
+                        ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                return box;
+            case Native.INPUT:
+                Material.Field field = material.new Field("none".equals(forma.prop(i, "appearance")));
+                surfaces.field(i, field);
+                if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+                if ("textarea".equals(decode(Native.tag(i)))) {
+                    field.setSingleLine(false);
+                    field.setGravity(Gravity.TOP | Gravity.START);
+                    field.setVerticalScrollBarEnabled(true);
+                }
+                boolean onCommit = Native.commitOnly(i) != 0;
+                field.setOnFocusChangeListener((v, focused) -> {
+                    if (!focused) commit(i, field);
+                    field.label(decode(Native.placeholder(i)));
+                });
+                field.setOnEditorActionListener((v, action, event) -> {
+                    commit(i, field);
+                    Native.clock();
+                    if (Native.submit(i) != 0) {
+                        refresh();
+                        return true;
+                    }
+                    return false; // Let Android move focus or dismiss the keyboard.
+                });
+                field.addTextChangedListener(new TextWatcher() {
+                    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                    public void afterTextChanged(Editable value) {
+                        if (refreshing) return;
+                        field.edited = true;
+                        if (!onCommit) commit(i, field);
+                    }
+                });
+                text = field;
+                break;
+            case Native.BUTTON:
+            case Native.TOGGLE:
+                if (Native.kind(i) == Native.BUTTON) {
+                    String labelId = decode(Native.labelId(i));
+                    if (Native.richButton(i) != 0 || !labelId.isEmpty()) {
+                        Material.RichButton button = material.new RichButton();
+                        if (!labelId.isEmpty()) button.inline(labelId);
+                        button.setOnClickListener(v -> {
+                            Native.clock();
+                            Native.press(i);
+                            refresh();
+                        });
+                        return button;
+                    }
+                    String role = decode(Native.role(i));
+                    text = "switch".equals(role) ? new Switch(this)
+                            : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
+                            : "radio".equals(role) ? material.new Segment()
+                            : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
+                                    decode(Native.text(i)).isEmpty(), Native.pressed(i));
+                } else if (Native.radio(i) != 0) text = material.new Radio();
+                else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
+                text.setOnClickListener(v -> {
+                    Native.clock();
+                    Native.press(i);
+                    refresh();
+                });
+                break;
+            case Native.TEXT:
+                text = new TextView(this);
+                text.setTextColor(material.ink);
+                text.setTextSize(16);
+                int level = Native.heading(i);
+                if (level > 0) {
+                    text.setAccessibilityHeading(true);
+                    int parent = Native.parent(i);
+                    if (parent >= 0 && views[parent] instanceof Material.TopBar)
+                        ((Material.TopBar) views[parent]).title(text);
+                    else {
+                        text.setTypeface(Typeface.DEFAULT_BOLD);
+                        text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
+                    }
+                }
+                material.style(text, decode(Native.font(i)), decode(Native.color(i)));
+                break;
+            default:
+                throw new IllegalStateException("Unsupported Exact node " + i);
+        }
+        return text;
+    }
+
+    // Each option belongs to its Spinner's adapter instead of the parent layout.
+    private void options(Spinner spinner, int i) {
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
+        for (int j = i + 1; j < views.length && Native.parent(j) == i; j++) {
+            if (Native.visible(j) == 0) continue;
+            choices.add(decode(Native.text(j)));
+            values.add(decode(Native.option(j)));
+        }
+        boolean changed = spinner.getAdapter() == null || spinner.getCount() != choices.size();
+        for (int j = 0; !changed && j < choices.size(); j++)
+            changed = !choices.get(j).equals(spinner.getItemAtPosition(j));
+        if (changed) {
+            var adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, choices);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            spinner.setAdapter(adapter);
+            spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+                @Override public void onItemSelected(AdapterView<?> parent, View item, int position, long id) {
+                    if (refreshing || position < 0 || position >= values.size()) return;
+                    String value = values.get(position);
+                    if (value.isEmpty() || value.equals(decode(Native.text(i)))) return;
+                    Native.clock();
+                    if (Native.input(i, value.getBytes(StandardCharsets.UTF_8)) != 0) refresh();
+                }
+            });
+        }
+        String selected = decode(Native.text(i));
+        int index = selected.isEmpty() ? -1 : values.indexOf(selected);
+        if (index >= 0 && spinner.getSelectedItemPosition() != index) spinner.setSelection(index);
+    }
+
+    private void timer() {
+        if (reflow == null) refresh();
+        else {
+            reflow.animate();
+            motion.schedule();
+        }
+    }
+
+    private void refresh() {
+        refreshing = true;
+        boolean canBack = Native.canBack() != 0;
+        syncBack(canBack);
+        boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
+        boolean[] hasChild = new boolean[views.length];
+        if (shared != null) shared.begin();
+        for (int i = 0; i < views.length; i++) {
+            View view = views[i];
+            if (view == null) continue;
+            boolean shown = Native.visible(i) != 0 && (shared == null || shared.shown(i));
+            view.setVisibility(shown ? View.VISIBLE : View.GONE);
+            // findViewWithTag also visits hidden views. Only expose live testIds.
+            String id = shown ? decode(Native.id(i)) : "";
+            if (shown && id.isEmpty()) id = decode(Native.domId(i));
+            view.setTag(id.isEmpty() ? null : id);
+            if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
+            if (!shown) motion.hide(i);
+            if (!shown && view instanceof Lists) ((Lists) view).unmount();
+            if (!shown && view instanceof History) ((History) view).unmount();
+            if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
+            if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
+            if (view instanceof Images.Photo) ((Images.Photo) view).update(shown);
+            if (!shown && reflow != null) reflow.hide(view);
+            if (!shown) continue;
+            int parent = Native.parent(i);
+            if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
+                    && !(view instanceof Surfaces.Popover)
+                    && !(views[parent] instanceof Charts.Rows)) {
+                int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
+                if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
+                if (hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
+                    gap = dp(8);
+                hasChild[parent] = true;
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
+                boolean row = !forma.prop(parent, "flex-direction").isEmpty() && views[parent] instanceof LinearLayout
+                        ? ((LinearLayout) views[parent]).getOrientation() == LinearLayout.HORIZONTAL
+                        : Native.kind(parent) == Native.ROW;
+                int top = dp(Native.marginTop(i)) + (row ? 0 : gap);
+                if (lp.getMarginStart() != (row ? gap : 0) || lp.topMargin != top) {
+                    lp.setMarginStart(row ? gap : 0);
+                    lp.topMargin = top;
+                    view.setLayoutParams(lp);
+                }
+            }
+            view.setEnabled(Native.disabled(i) == 0);
+            forma.apply(i, view);
+            if (shared != null) shared.update(i, view);
+            if (gallery != null) gallery.update(i, view);
+            if (view instanceof Svg.ClipBox) ((Svg.ClipBox) view).update(forma.prop(i, "clip-path"));
+            if (view instanceof TextFlow) view.requestLayout();
+            if (view instanceof Svg) ((Svg) view).update(forma);
+            else if (view instanceof Motion.Image || "box".equals(decode(Native.tag(i)))
+                    && !forma.prop(i, "transition").startsWith("filter "))
+                SvgEffects.style(view, forma.prop(i, "filter"));
+            if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
+            type.update(i, view, forma);
+            String label = decode(Native.label(i));
+            view.setContentDescription(label.isEmpty() ? null : label);
+            if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
+            if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
+            if (view instanceof Spinner) options((Spinner) view, i);
+            if (view instanceof Player) ((Player) view).update(forma);
+            if (view instanceof MapView) ((MapView) view).update(forma);
+            surfaces.update(i, view);
+            if (tour != null) tour.update(i, view);
+            if (reflow != null) reflow.update(i, view);
+            if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
+            if (view instanceof Lists) ((Lists) view).mount();
+            if (view instanceof History) ((History) view).mount();
+            if (view instanceof TextView && !(view instanceof Surfaces.Paragraph)) {
+                TextView text = (TextView) view;
+                String value = decode(Native.text(i));
+                if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
+                if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
+                // Keep the active IME span and cursor when the event echoes the edit.
+                boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
+                if (!editing && !TextUtils.equals(value, text.getText())) {
+                    text.setText(value);
+                    if (text instanceof EditText) ((EditText) text).setSelection(text.length());
+                }
+                if (text instanceof Material.Field) ((Material.Field) text).label(decode(Native.placeholder(i)));
+                if (text instanceof CompoundButton) ((CompoundButton) text).setChecked(Native.checked(i) != 0);
+                if (text instanceof Material.Segment) ((Material.Segment) text).update();
+                if (text instanceof Material.IconButton) ((Material.IconButton) text).update(Native.pressed(i));
+            }
+        }
+        refreshing = false;
+        orientation.sync(views);
+        motion.schedule();
+        int target = Native.takeFocusTarget();
+        if (target >= 0) {
+            views[target].setFocusableInTouchMode(true);
+            views[target].requestFocus();
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+        }
+        int screen = Native.takeFullscreen();
+        if (screen >= 0 && views[screen] instanceof Player) ((Player) views[screen]).fullscreen();
+        if (Native.takeFocus() != 0) {
+            views[0].setFocusableInTouchMode(true);
+            views[0].requestFocus();
+        }
+        if (network != null) syncRequests();
+        if (streams != null) streams.sync();
+        if (storm != null) storm.sync();
+        if (location != null) location.sync();
+        if (fences != null) fences.sync();
+        if (activities != null) activities.sync();
+        if (people != null) people.sync();
+        surfaces.sync();
+        if (shared != null) shared.finish();
+        if (gallery != null) gallery.capture();
+        if (messages != null) messages.sync();
+    }
+
+    void refreshRows() { refresh(); }
+
+    void scrollIntoView(String id, String key, boolean end) {
+        for (View view : views)
+            if (view instanceof History && id.equals(view.getTag())) ((History)view).scrollIntoView(key, end);
+            else if (view instanceof Lists && id.equals(view.getTag())) ((Lists)view).scrollIntoView(key);
+    }
+}

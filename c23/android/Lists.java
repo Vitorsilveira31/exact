@@ -1,0 +1,372 @@
+package dev.exact.c23;
+
+import android.content.Context;
+import android.util.SparseArray;
+import android.util.SparseIntArray;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static dev.exact.c23.Native.decode;
+
+// ScrollView owns touch tracking, fling and accessibility. The inner view
+// spans the whole list. Virtualized lists create just the rows intersecting
+// the viewport, using the C prefix offsets for both layout and seeking.
+final class Lists extends FrameLayout {
+    private final Forma forma;
+    private final int node;
+    private final Lists outer;
+    private final int owner;
+    private final boolean horizontal, virtual;
+    private final boolean observeEnd;
+    private boolean nearEnd;
+    private final Runnable arrival = this::reach;
+    private final float density;
+    private final SparseIntArray nested = new SparseIntArray();
+    final FrameLayout port;
+    final Rows rows;
+    private int count, extent, pending = -1;
+    private String declared = "";
+
+    Lists(Context context, Forma forma, int node) {
+        this(context, forma, node, null, -1);
+    }
+
+    private Lists(Context context, Forma forma, int node, Lists outer, int owner) {
+        super(context);
+        this.node = node;
+        this.forma = forma;
+        this.outer = outer;
+        this.owner = owner;
+        density = getResources().getDisplayMetrics().density;
+        horizontal = forma.prop(node, "overflow-x").equals("scroll");
+        virtual = forma.prop(node, "virtualized").equals("true");
+        observeEnd = (Native.eventMask(node) & Native.REACHEND) != 0;
+        rows = new Rows(context);
+        port = horizontal ? new HorizontalScrollView(context) : new Vertical(context);
+        port.setHorizontalScrollBarEnabled(horizontal && !forma.prop(node, "scrollbar-width").equals("none"));
+        port.setVerticalScrollBarEnabled(!horizontal);
+        port.addView(rows, horizontal ? WRAP_CONTENT : MATCH_PARENT, horizontal ? MATCH_PARENT : WRAP_CONTENT);
+        addView(port, MATCH_PARENT, MATCH_PARENT);
+        port.setOnScrollChangeListener((v, x, y, previousX, previousY) -> {
+            int offset = horizontal ? x : y;
+            if (outer != null) outer.nested.put(owner, offset);
+            if (virtual) rows.show(offset, false);
+            checkEnd(offset);
+        });
+        if (outer != null) pending = outer.nested.get(owner, -1);
+    }
+
+    // Let an inbox consume vertical gestures until it reaches the boundary.
+    private static final class Vertical extends ScrollView {
+        private float lastY;
+        Vertical(Context context) { super(context); }
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            float y = event.getY();
+            if (action == MotionEvent.ACTION_DOWN)
+                getParent().requestDisallowInterceptTouchEvent(true);
+            if (action == MotionEvent.ACTION_MOVE && !canScrollVertically(y < lastY ? 1 : -1))
+                getParent().requestDisallowInterceptTouchEvent(false);
+            lastY = y;
+            return super.dispatchTouchEvent(event);
+        }
+    }
+
+    private int dp(int value) { return Math.round(value * density); }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        // The page's ScrollView first probes its column without a height
+        // limit. Keep a flex list out of the intrinsic height, so the
+        // second pass can give it just the space below the header.
+        if (!horizontal && outer == null && MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED)
+            heightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY);
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
+    void mount() {
+        int n = Native.listCount(node);
+        if (count != n) {
+            nearEnd = false;
+            removeCallbacks(arrival);
+            rows.clear();
+            count = n;
+            extent = dp(Native.listOffset(node, n));
+            requestLayout();
+        }
+        String value = forma.prop(node, horizontal ? "scrollLeft" : "scrollTop");
+        if (!value.equals(declared)) {
+            declared = value;
+            pending = Math.max(0, Math.round(Forma.number(value) * density));
+            requestLayout();
+        }
+    }
+
+    void unmount() {
+        nearEnd = false;
+        removeCallbacks(arrival);
+        if (count == 0) return;
+        rows.clear();
+        count = extent = 0;
+        declared = "";
+        pending = 0;
+        nested.clear();
+    }
+
+    @Override protected void onLayout(boolean changed, int x, int y, int r, int b) {
+        super.onLayout(changed, x, y, r, b);
+        if (pending >= 0 && span() > 0) {
+            int offset = Math.min(pending, Math.max(0, extent - span()));
+            pending = -1;
+            rows.show(offset, false);
+            port.scrollTo(horizontal ? offset : 0, horizontal ? 0 : offset);
+        }
+        checkEnd(horizontal ? port.getScrollX() : port.getScrollY());
+    }
+
+    // The last row must intersect the viewport extended by the trailing
+    // reach margin. Only an arrival emits the event, never each fling tick.
+    private void checkEnd(int scroll) {
+        if (!observeEnd || count == 0 || span() <= 0) return;
+        String margins = forma.prop(node, "reach-margin").trim();
+        String end = margins.substring(margins.lastIndexOf(' ') + 1);
+        float extra = end.endsWith("%") ? span() * Forma.number(end.substring(0, end.length() - 1)) / 100
+                : density * Forma.number(end);
+        boolean inside = offset(count - 1) < scroll + span() + extra;
+        if (inside && !nearEnd) post(arrival);
+        if (!inside && nearEnd) removeCallbacks(arrival);
+        nearEnd = inside;
+    }
+
+    private void reach() {
+        if (!nearEnd || !isAttachedToWindow() || Native.visible(node) == 0) return;
+        Native.clock();
+        if (Native.event(node, Native.REACHEND, null) != 0) ((Main)getContext()).refreshRows();
+    }
+
+    private int span() { return horizontal ? port.getWidth() : port.getHeight(); }
+
+    private int offset(int row) { return dp(Native.listOffset(node, row)); }
+
+    void scrollIntoView(String key) {
+        for (int row = 0; row < count; row++) {
+            if (!key.equals(decode(Native.listKey(node, row)))) continue;
+            int here = horizontal ? port.getScrollX() : port.getScrollY();
+            pending = Math.min(offset(row), Math.max(here, offset(row + 1) - span()));
+            requestLayout();
+            return;
+        }
+    }
+
+    private int containing(int coordinate) {
+        int first = 0, last = count;
+        while (first < last) {
+            int mid = first + (last - first) / 2;
+            if (offset(mid + 1) <= coordinate) first = mid + 1;
+            else last = mid;
+        }
+        return first;
+    }
+
+    private boolean activate() {
+        return outer == null || outer.activate() && Native.listBind(outer.node, owner) != 0;
+    }
+
+    private void deactivate() {
+        Native.listBind(node, -1);
+        if (outer != null) outer.deactivate();
+    }
+
+    private void decorate(int i, View view) {
+        String tag = decode(Native.id(i));
+        if (!tag.isEmpty()) view.setTag(tag);
+        int side = dp(Native.paddingX(i));
+        view.setPadding(side, dp(Native.paddingTop(i)), side, dp(Native.padding(i)));
+        forma.apply(i, view);
+    }
+
+    private void text(int i, TextView label) {
+        label.setText(decode(Native.text(i)));
+        if (Native.fontSize(i) > 0)
+            label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
+    }
+
+    private void pressable(View view, int i, int row) {
+        if (Native.pressable(i) == 0 || Native.disabled(i) != 0) return;
+        view.setFocusable(true);
+        view.setOnClickListener(v -> {
+            if (!activate() || Native.listBind(node, row) == 0) return;
+            Native.clock();
+            int fired = Native.press(i);
+            deactivate();
+            if (fired != 0) ((Main)getContext()).refreshRows();
+        });
+    }
+
+    private void children(LinearLayout box, int parent, int end) {
+        boolean across = box.getOrientation() == LinearLayout.HORIZONTAL;
+        for (int i = parent + 1; i < end; i++) {
+            if (Native.parent(i) != parent || Native.visible(i) == 0) continue;
+            View child;
+            if (Native.kind(i) == Native.TEXT) {
+                TextView text = new TextView(getContext());
+                text(i, text);
+                child = text;
+            } else {
+                LinearLayout group = new LinearLayout(getContext());
+                group.setOrientation(Native.kind(i) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                children(group, i, end);
+                child = group;
+            }
+            decorate(i, child);
+            int w = Native.width(i) > 0 ? dp(Native.width(i)) : across ? WRAP_CONTENT : MATCH_PARENT;
+            int h = Native.height(i) > 0 ? dp(Native.height(i)) : Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+            if (box.getChildCount() != 0) {
+                if (across) lp.setMarginStart(dp(Native.gap(parent)));
+                else lp.topMargin = dp(Native.gap(parent));
+            }
+            box.addView(child, lp);
+        }
+    }
+
+    private View scroll(int i, int end, int row) {
+        boolean across = "scroll".equals(forma.prop(i, "overflow-x"));
+        FrameLayout scroller = across ? new HorizontalScrollView(getContext()) : new Vertical(getContext());
+        LinearLayout body = new LinearLayout(getContext());
+        body.setOrientation(LinearLayout.VERTICAL);
+        children(body, i, end);
+        scroller.addView(body, across ? WRAP_CONTENT : MATCH_PARENT, across ? MATCH_PARENT : WRAP_CONTENT);
+        int position = nested.get(row, 0);
+        if (position != 0) scroller.post(() -> scroller.scrollTo(across ? position : 0, across ? 0 : position));
+        scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> nested.put(row, across ? x : y));
+        return scroller;
+    }
+
+    private View item(int row) {
+        if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
+        int root = node + 1, end = Native.listEnd(node);
+        if (Native.kind(root) == Native.TEXT) {
+            TextView label = new TextView(getContext());
+            text(root, label);
+            decorate(root, label);
+            pressable(label, root, row);
+            return label;
+        }
+        // A card or message has one text child. Its text and decorated
+        // row can share one native view even in a large eager list.
+        if (end == root + 2 && Native.kind(root + 1) == Native.TEXT) {
+            TextView label = new TextView(getContext());
+            decorate(root, label);
+            text(root + 1, label);
+            forma.apply(root + 1, label);
+            int gravity = forma.prop(root, "justify-content").equals("flex-end")
+                    ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
+            label.setGravity(Gravity.START | gravity);
+            pressable(label, root, row);
+            return label;
+        }
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(Native.kind(root) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        decorate(root, box);
+        pressable(box, root, row);
+        String description = decode(Native.label(root));
+        if (!description.isEmpty()) box.setContentDescription(description);
+        for (int i = root + 1; i < end; i++) {
+            if (Native.parent(i) != root || Native.visible(i) == 0) continue;
+            View child;
+            if (Native.listEnd(i) > 0) {
+                Lists list = new Lists(getContext(), forma, i, this, row);
+                list.mount();
+                child = list;
+            } else if ("scroll".equals(decode(Native.tag(i)))) {
+                child = scroll(i, end, row);
+            } else if ("image".equals(decode(Native.tag(i))) && ((Main)getContext()).shared != null) {
+                Shared.Photo photo = ((Main)getContext()).shared.new Photo();
+                photo.update(i);
+                child = photo;
+            } else {
+                TextView label = new TextView(getContext());
+                text(i, label);
+                if ("center".equals(forma.prop(i, "align-items"))) label.setGravity(Gravity.CENTER_VERTICAL);
+                child = label;
+            }
+            decorate(i, child);
+            int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width,
+                    Native.height(i) > 0 ? dp(Native.height(i)) : WRAP_CONTENT);
+            if (box.getChildCount() > 0 && box.getOrientation() == LinearLayout.HORIZONTAL)
+                lp.setMarginStart(dp(Native.gap(root)));
+            box.addView(child, lp);
+        }
+        return box;
+    }
+
+    final class Rows extends ViewGroup {
+        private final SparseArray<View> mounted = new SparseArray<>();
+
+        Rows(Context context) { super(context); }
+
+        void clear() {
+            removeAllViews();
+            mounted.clear();
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = horizontal ? extent : MeasureSpec.getSize(widthSpec);
+            int height = horizontal ? MeasureSpec.getSize(heightSpec) : extent;
+            setMeasuredDimension(width, height);
+        }
+
+        @Override protected void onLayout(boolean changed, int x, int y, int r, int b) {
+            int scroll = horizontal ? port.getScrollX() : port.getScrollY();
+            show(pending >= 0 ? pending : scroll, true);
+        }
+
+        void show(int scroll, boolean layout) {
+            if (count == 0 || span() <= 0 || getWidth() <= 0 || getHeight() <= 0 || !activate()) return;
+            try {
+                int start = Math.max(0, Math.min(scroll, extent - span()));
+                int first = virtual ? containing(start) : 0;
+                int end = virtual ? Math.min(count, containing(start + span() - 1) + 1) : count;
+                for (int j = mounted.size() - 1; j >= 0; j--) {
+                    int row = mounted.keyAt(j);
+                    if (row < first || row >= end) {
+                        removeViewInLayout(mounted.valueAt(j));
+                        mounted.removeAt(j);
+                    }
+                }
+                for (int j = first; j < end; j++) {
+                    View child = mounted.get(j);
+                    if (child == null) {
+                        child = item(j);
+                        mounted.put(j, child);
+                        int itemWidth = horizontal ? dp(Native.width(node + 1)) : getWidth();
+                        int itemHeight = horizontal ? getHeight() : offset(j + 1) - offset(j);
+                        addViewInLayout(child, j - first, new ViewGroup.LayoutParams(itemWidth, itemHeight), true);
+                    } else if (!layout) continue;
+                    int width = horizontal ? child.getLayoutParams().width : getWidth();
+                    int height = horizontal ? getHeight() : child.getLayoutParams().height;
+                    child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+                    int startAt = offset(j);
+                    int left = horizontal ? startAt : 0;
+                    int top = horizontal ? 0 : startAt;
+                    child.layout(left, top, left + width, top + height);
+                }
+                invalidate();
+            } finally {
+                deactivate();
+            }
+        }
+    }
+}

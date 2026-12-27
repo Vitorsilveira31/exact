@@ -1,0 +1,45 @@
+# Exact 3 coverage
+
+The branch starts from expo/exact revision 99e8b898b2. There are 42
+top-level app.contract files under apps/. ChronoBounce, Plant Life and
+Vector Swarm front game surfaces and are outside this port. Nested test
+fixtures are separate from these 39 apps.
+
+**15 of 39** apps compile and construct a tree. The C tests exercise each
+of these directly from its original Contract.
+
+| App | Checks |
+| --- | --- |
+| hello | Text content and tree size |
+| forma-starter | Four controls and the action count |
+| apple-alerts | Confirmation, dismissal, cancel prevention and modal actions |
+| apple-appearance | Scheme changes, hover and pointer events |
+| apple-fields | Keyboard type, placeholders and placeholder colors |
+| apple-images | Asset, load and error events, repointing, cache and removal |
+| apple-list | Paging, delayed search, stale responses and closing search |
+| apple-navigation | Internal links, back, sheets, detents, chrome and safe area changes |
+| apple-tabs | Typed responses, product detail, tab history and cover |
+| apple-text | Line clamp, decoration, height and snapping |
+| apple-vectors | Stroke changes, disabled action and independent state |
+| process-identity | Local source, refresh and result handling |
+| product-tabs | Tab selection, reload and delete confirmation |
+| surface-meter | Taps, level, pinch physics, clamping and zoom rounding |
+| tier2-text | Styled text and changes of width |
+
+Passing a behavior check does not imply pixel equality. The native hosts
+use platform controls, metrics and symbols. The Web host uses DOM and
+the upstream CSS assets for alerts and modal routes. The meter draws
+the same solid rectangles directly without loading a GPU shader. Device
+permissions, online services and physical hardware need separate testing.
+
+## Remaining apps
+
+Run make -C c23 examples to get the first diagnostic for each source.
+The command exits nonzero while any in-scope example fails to launch.
+
+| First area requiring work | Apps |
+| --- | --- |
+| Input, gestures and layout | apple-gestures, duo-lab, sentry, sheet |
+| Host components and modules | badge, form-check, frame, koma, live-video, reading-room, shop, stocktake |
+| Navigation, components and imports | caltrain, navigation-forms, notes, sdui-demo, web-fixture |
+| Records, arrays, actions and sources | chat, fieldbook, files, local-chat, player, studio, surface-terminal |

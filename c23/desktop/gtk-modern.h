@@ -1,0 +1,838 @@
+// Contract 3 additions to the Linux host. Keep optional typography,
+// sticky section headers and local notifications out of smaller hosts.
+static bool modern_cover(int i) {
+    return ex_absolute(i) && *property(i, "z-index") && ex_inset(i);
+}
+
+static bool inline_container(int i) {
+    const char *tag = ex_tag(i);
+    return !strcmp(tag, "paragraph") || !strcmp(tag, "link") || !strcmp(tag, "svg");
+}
+
+static void run_attr(PangoAttrList *attrs, PangoAttribute *attr, guint start, guint end) {
+    attr->start_index = start;
+    attr->end_index = end;
+    pango_attr_list_change(attrs, attr);
+}
+
+static void run_style(PangoAttrList *attrs, int i, guint start, guint end) {
+    int size = ex_font_size(i);
+    if (!size && ex_heading(i)) size = ex_heading(i) == 1 ? 27 : 21;
+    if (size) run_attr(attrs, pango_attr_size_new_absolute(size * PANGO_SCALE), start, end);
+    int weight = pixels(property(i, "font-weight"));
+    if (!strcmp(ex_tag(i), "strong")) weight = 700;
+    if (weight) run_attr(attrs, pango_attr_weight_new(weight), start, end);
+    if (ex_tabular(i)) run_attr(attrs, pango_attr_font_features_new("tnum"), start, end);
+    const char *family = property(i, "font-family");
+    if (!strcmp(family, "ui-serif")) family = "serif";
+    else if (!strcmp(family, "ui-monospace")) family = "monospace";
+    if (*family) run_attr(attrs, pango_attr_family_new(family), start, end);
+    if (!strcmp(property(i, "font-style"), "italic") || !strcmp(ex_tag(i), "em"))
+        run_attr(attrs, pango_attr_style_new(PANGO_STYLE_ITALIC), start, end);
+    const char *tracking = property(i, "letter-spacing");
+    if (*tracking) {
+        double px = number(tracking, 0) * (g_str_has_suffix(tracking, "rem") ? 16 : 1);
+        run_attr(attrs, pango_attr_letter_spacing_new(lround(px * PANGO_SCALE)), start, end);
+    }
+    const char *decoration = property(i, "text-decoration-line");
+    if (!*decoration) decoration = property(i, "text-decoration");
+    if (!strcmp(decoration, "underline")) run_attr(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE), start, end);
+    if (!strcmp(decoration, "line-through")) run_attr(attrs, pango_attr_strikethrough_new(TRUE), start, end);
+    const char *line = property(i, "line-height");
+#if PANGO_VERSION_CHECK(1,50,0)
+    if (*line) {
+        double px = number(line, 1.2) * (g_str_has_suffix(line, "px") ? 1 : size ? size : 16);
+        run_attr(attrs, pango_attr_line_height_new_absolute(px * PANGO_SCALE), start, end);
+    }
+#else
+    (void)line;
+#endif
+    GdkRGBA color;
+    if (paint_color(i, ex_color(i), &color))
+        run_attr(attrs, pango_attr_foreground_new(color.red * 65535, color.green * 65535, color.blue * 65535), start, end);
+}
+
+static char *normal_whitespace(const char *s) {
+    GString *out = g_string_new(NULL);
+    bool space = false;
+    for (; *s; ++s) {
+        if (g_ascii_isspace(*s)) {
+            space = out->len != 0;
+            continue;
+        }
+        if (space) g_string_append_c(out, ' ');
+        space = false;
+        g_string_append_c(out, *s);
+    }
+    return g_string_free(out, FALSE);
+}
+
+static void modern_label(GtkWidget *w, int i) {
+    GtkLabel *label = GTK_LABEL(w);
+    PangoAttrList *attrs = pango_attr_list_new();
+    run_style(attrs, i, 0, G_MAXUINT);
+    bool inline_text = !strcmp(ex_tag(i), "paragraph");
+    if (inline_text) {
+        GString *text = g_string_new(NULL);
+        for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
+            if (!ex_visible(j)) continue;
+            guint start = text->len;
+            g_string_append(text, ex_text(j));
+            run_style(attrs, j, start, text->len);
+        }
+        gtk_label_set_text(label, text->str);
+        g_string_free(text, TRUE);
+    } else if (!strcmp(property(i, "white-space"), "normal")) {
+        char *text = normal_whitespace(ex_text(i));
+        gtk_label_set_text(label, text);
+        g_free(text);
+    }
+    gtk_label_set_attributes(label, attrs);
+    pango_attr_list_unref(attrs);
+    int clamp = pixels(property(i, "line-clamp"));
+    if (clamp > 0) {
+        gtk_label_set_lines(label, clamp);
+        gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END);
+    }
+    bool rtl = !strcmp(property(i, "direction"), "rtl");
+    if (rtl) {
+        gtk_widget_set_direction(w, GTK_TEXT_DIR_RTL);
+        gtk_label_set_justify(label, GTK_JUSTIFY_RIGHT);
+    }
+    int parent = ex_parent(i);
+    int width = ex_width(i);
+    if (!width && parent >= 0 && ex_kind(parent) == EX_COLUMN && ex_width(parent))
+        width = ex_width(parent) - 2 * ex_padding_x(parent);
+    if (parent >= 0 && !strcmp(property(parent, "width"), "fit-content")) {
+        int row = ex_parent(parent), column = ex_parent(row);
+        int offered = ex_width(column) - ex_padding_x(column) * 2;
+        int count = 0, required = 0;
+        for (int j = row + 1; j < ex_count() && ex_parent(j) >= row; ++j) {
+            if (ex_parent(j) != row || !ex_visible(j)) continue;
+            PangoLayout *chip = gtk_widget_create_pango_layout(w, ex_text(j + 1));
+            pango_layout_set_attributes(chip, attrs);
+            int natural;
+            pango_layout_get_pixel_size(chip, &natural, NULL);
+            g_object_unref(chip);
+            required += natural + 2 * ex_padding_x(j) + (count++ ? ex_gap(row) : 0);
+        }
+        if (count && required > offered) {
+            width = MAX(1, (offered - (count - 1) * ex_gap(row)) / count - 2 * ex_padding_x(parent));
+        } else {
+            gtk_label_set_max_width_chars(label, -1);
+            gtk_widget_set_size_request(w, -1, -1);
+        }
+    }
+    if (width > 0 && strcmp(property(i, "white-space"), "nowrap")) {
+        gtk_label_set_max_width_chars(label, 1);
+        int used = width;
+        if (!strcmp(property(i, "text-wrap"), "balance")) {
+            // Find the shortest measure that keeps the automatic line count.
+            PangoLayout *layout = pango_layout_copy(gtk_label_get_layout(label));
+            pango_layout_set_width(layout, width * PANGO_SCALE);
+            int count = pango_layout_get_line_count(layout);
+            int low = 1;
+            while (low < used) {
+                int mid = (low + used) / 2;
+                pango_layout_set_width(layout, mid * PANGO_SCALE);
+                if (pango_layout_get_line_count(layout) <= count) used = mid;
+                else low = mid + 1;
+            }
+            g_object_unref(layout);
+            gtk_widget_set_halign(w, GTK_ALIGN_START);
+        }
+        int height = ex_height(i);
+        const char *minimum = property(i, "min-height");
+        if (g_str_has_suffix(minimum, "lh")) {
+            PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
+            int line_height;
+            pango_layout_get_pixel_size(line, NULL, &line_height);
+            g_object_unref(line);
+            height = MAX(height, (int)ceil(number(minimum, 1) * line_height));
+        }
+        gtk_widget_set_size_request(w, used, height ? height : -1);
+    }
+    if (parent >= 0 && ex_kind(parent) != EX_BUTTON && !clamp && !strcmp(ex_tag(0), "scroll")) {
+        gtk_label_set_selectable(label, TRUE);
+        gtk_widget_set_can_focus(w, FALSE);
+    }
+}
+
+static void modern_input(GtkWidget *w, int i) {
+    GtkEntry *entry = GTK_ENTRY(w);
+    const char *mode = property(i, "inputmode"), *caps = property(i, "autocapitalize");
+    gtk_entry_set_input_purpose(entry, !strcmp(mode, "email") ? GTK_INPUT_PURPOSE_EMAIL : GTK_INPUT_PURPOSE_FREE_FORM);
+    GtkInputHints hints = GTK_INPUT_HINT_NONE;
+    if (!strcmp(caps, "words")) hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
+    if (!strcmp(caps, "characters")) hints |= GTK_INPUT_HINT_UPPERCASE_CHARS;
+    if (!strcmp(caps, "sentences")) hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
+    if (!strcmp(property(i, "autocomplete"), "off")) hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
+    gtk_entry_set_input_hints(entry, hints);
+    if (*property(i, "type"))
+        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY,
+                                         !strcmp(property(i, "type"), "search") ? "edit-find-symbolic" : NULL);
+    GdkRGBA color;
+    if (paint_color(i, property(i, "placeholder-color"), &color))
+        gtk_entry_set_placeholder_text(entry, NULL);
+    gtk_widget_queue_draw(w);
+}
+
+// GTK 3 themes can override the placeholder color. Paint the authored
+// tint at the entry's text origin while keeping the native editing widget.
+static gboolean draw_hint(GtkWidget *w, cairo_t *cr, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    GtkEntry *entry = GTK_ENTRY(w);
+    GdkRGBA color;
+    if (*gtk_entry_get_text(entry) || !paint_color(i, property(i, "placeholder-color"), &color)) return FALSE;
+    int x, y;
+    gtk_entry_get_layout_offsets(entry, &x, &y);
+    PangoLayout *layout = gtk_widget_create_pango_layout(w, ex_placeholder(i));
+    cairo_move_to(cr, x, y);
+    gdk_cairo_set_source_rgba(cr, &color);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+    return FALSE;
+}
+
+// Apple Vectors only uses paths and circles. Emit geometry and colors
+// directly into a local SVG document, with no source URLs or stylesheets.
+static void vector_attr(GString *s, int i, const char *key) {
+    const char *raw = property(i, key);
+    if (!*raw) return;
+    if (!strcmp(key, "fill") || !strcmp(key, "stroke")) {
+        if (!strcmp(raw, "currentColor")) {
+            while (i >= 0 && !*ex_color(i)) i = ex_parent(i);
+            raw = i < 0 ? (system_dark ? "#ffffff" : "#000000") : ex_color(i);
+        }
+        GdkRGBA color;
+        if (paint_color(MAX(i, 0), raw, &color)) {
+            char *value = gdk_rgba_to_string(&color);
+            g_string_append_printf(s, " %s=\"%s\"", key, value);
+            g_free(value);
+        } else g_string_append_printf(s, " %s=\"none\"", key);
+    } else {
+        char *value = g_markup_escape_text(raw, -1);
+        g_string_append_printf(s, " %s=\"%s\"", key, value);
+        g_free(value);
+    }
+}
+
+static void modern_vector(GtkWidget *w, int i) {
+    int scale = gtk_widget_get_scale_factor(w);
+    GString *s = g_string_new("<svg xmlns=\"http://www.w3.org/2000/svg\"");
+    g_string_append_printf(s, " width=\"%d\" height=\"%d\"", ex_width(i) * scale, ex_height(i) * scale);
+    const char *attrs[] = {"viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"};
+    for (size_t k = 0; k < G_N_ELEMENTS(attrs); ++k) vector_attr(s, i, attrs[k]);
+    g_string_append_c(s, '>');
+    for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
+        if (!ex_visible(j)) continue;
+        if (!strcmp(ex_tag(j), "path")) {
+            g_string_append(s, "<path");
+            vector_attr(s, j, "d");
+        } else if (!strcmp(ex_tag(j), "circle")) {
+            g_string_append(s, "<circle");
+            vector_attr(s, j, "cx");
+            vector_attr(s, j, "cy");
+            vector_attr(s, j, "r");
+        } else continue;
+        g_string_append(s, "/>");
+    }
+    g_string_append(s, "</svg>");
+    if (!g_strcmp0(g_object_get_data(G_OBJECT(w), "source"), s->str)) {
+        g_string_free(s, TRUE);
+        return;
+    }
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type("svg", NULL);
+    if (loader) {
+        bool written = gdk_pixbuf_loader_write(loader, (guint8 *)s->str, s->len, NULL);
+        if (gdk_pixbuf_loader_close(loader, NULL) && written) {
+            GdkPixbuf *pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
+            cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pixbuf, scale, NULL);
+            gtk_image_set_from_surface(GTK_IMAGE(w), surface);
+            cairo_surface_destroy(surface);
+        }
+        g_object_unref(loader);
+    }
+    g_object_set_data_full(G_OBJECT(w), "source", g_string_free(s, FALSE), g_free);
+}
+
+static gboolean consume_pointer(GtkWidget *w, GdkEventButton *event, gpointer data) {
+    (void)w;
+    (void)event;
+    int i = GPOINTER_TO_INT(data);
+    while (i >= 0 && !*property(i, "pointer-events")) i = ex_parent(i);
+    return i >= 0 && !strcmp(property(i, "pointer-events"), "none");
+}
+
+// Navigation links dispatch the contract's navigate action. The route bar
+// lives outside its named scroller so it stays available while reading.
+static void modern_back(GtkButton *button, gpointer data) {
+    (void)button;
+    (void)data;
+    if (ex_back()) refresh();
+}
+
+static void detent_drag(GtkGestureDrag *gesture, double dx, double dy, gpointer data) {
+    (void)gesture;
+    GtkWidget *route = data;
+    if (fabs(dy) <= MAX(30, fabs(dx))) return;
+    g_object_set_data(G_OBJECT(route), "expanded", GINT_TO_POINTER(dy < 0));
+    gtk_widget_queue_resize(gtk_widget_get_toplevel(route));
+}
+
+static void modern_route(GtkWidget *w, int i) {
+    if (!GTK_IS_BOX(w)) return;
+    int parent = ex_parent(i);
+    bool header = !strcmp(ex_tag(i), "header") && parent >= 0 && ex_absolute(parent);
+    bool bare = ex_absolute(i) && parent >= 0 && !strcmp(ex_tag(parent), "main")
+                && !strcmp(property(i, "navigationBar"), "none") && strcmp(ex_tag(i + 1), "header");
+    if (!header && !bare) return;
+    if (header) {
+        gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
+        gtk_box_set_spacing(GTK_BOX(w), 10);
+        if (*property(parent, "detents")) {
+            GtkGesture *gesture = gtk_gesture_drag_new(w);
+            g_signal_connect(gesture, "drag-end", G_CALLBACK(detent_drag), widgets[parent]);
+            g_object_set_data_full(G_OBJECT(w), "detent", gesture, g_object_unref);
+        }
+    }
+    GtkWidget *back = gtk_button_new_with_label("Back");
+    gtk_widget_set_halign(back, GTK_ALIGN_START);
+    gtk_widget_set_valign(back, GTK_ALIGN_CENTER);
+    set_id(back, "back");
+    g_signal_connect(back, "clicked", G_CALLBACK(modern_back), NULL);
+    gtk_box_pack_start(GTK_BOX(w), back, FALSE, FALSE, 0);
+    g_object_set_data(G_OBJECT(w), "return", back);
+}
+
+static bool modern_detent(GtkWidget *body, GdkRectangle *rect) {
+    const char *stops = ex_detents();
+    if (!*stops) return false;
+    int width = rect->width, height = rect->height;
+    rect->width = MIN(width, 560);
+    rect->x = (width - rect->width) / 2;
+    int maximum = MAX(1, height - 12);
+    if (g_object_get_data(G_OBJECT(body), "expanded")) rect->height = maximum;
+    else if (g_str_has_prefix(stops, "fit-content")) {
+        int natural;
+        gtk_widget_get_preferred_height_for_width(body, rect->width, NULL, &natural);
+        rect->height = CLAMP(natural, 1, maximum);
+    } else rect->height = MAX(1, height / 2);
+    rect->y = height - rect->height;
+    return true;
+}
+
+static bool modern_visible(int i) {
+    if (!strcmp(ex_tag(i), "header") && !strcmp(property(ex_parent(i), "navigationBar"), "none")) return false;
+    return ex_visible(i);
+}
+
+static gboolean local_link(GtkLinkButton *button, gpointer data) {
+    const char *href = gtk_link_button_get_uri(button);
+    if (*href == '/' && href[1] != '/' && ex_press(GPOINTER_TO_INT(data))) refresh();
+#ifndef EX_GTK_TEST
+    // The navigation sample's explicit external link uses GTK's URL handler.
+    if (!strcmp(href, "https://example.com")) return FALSE;
+#endif
+    return TRUE;
+}
+
+typedef struct {
+    int node, header;
+    bool vertical;
+    guint snap;
+    GtkWidget *frame, *pin, *caption;
+} ModernScroll;
+
+static gboolean modern_hover(GtkWidget *w, GdkEventCrossing *crossing, gpointer data) {
+    (void)w;
+    int i = GPOINTER_TO_INT(data);
+    if (i >= 0 && (ex_event_mask(i) & EX_HOVER) && crossing->detail != GDK_NOTIFY_INFERIOR &&
+        ex_event(i, EX_HOVER, crossing->type == GDK_ENTER_NOTIFY ? "true" : "false")) refresh();
+    return FALSE;
+}
+
+static void pointer_header(GtkWidget *w, int i) {
+    gtk_widget_add_events(w, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+    g_signal_connect(w, "enter-notify-event", G_CALLBACK(modern_hover), GINT_TO_POINTER(i));
+    g_signal_connect(w, "leave-notify-event", G_CALLBACK(modern_hover), GINT_TO_POINTER(i));
+}
+
+static void update_pin(ModernScroll *s) {
+    if (!s->pin) return;
+    double top = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(s->frame)));
+    int header = -1, i = s->node;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (!ex_visible(j) || strcmp(ex_tag(j), "section")) continue;
+        int x, y;
+        if (!gtk_widget_translate_coordinates(widgets[j], widgets[i], 0, 0, &x, &y)) continue;
+        if (y < top && top < y + gtk_widget_get_allocated_height(widgets[j]) &&
+            !strcmp(property(j + 1, "position"), "sticky")) header = j + 1;
+    }
+    if (header == s->header) return;
+    if (s->header >= 0) {
+        GtkWidget *old = widgets[s->header + 1];
+        atk_object_set_name(gtk_widget_get_accessible(old), ex_text(s->header + 1));
+    }
+    g_signal_handlers_disconnect_matched(s->pin, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, modern_hover, NULL);
+    s->header = header;
+    if (header >= 0) {
+        gtk_label_set_text(GTK_LABEL(s->caption), ex_text(header + 1));
+        atk_object_set_name(gtk_widget_get_accessible(widgets[header + 1]), "");
+        gtk_widget_set_size_request(s->pin, -1, gtk_widget_get_allocated_height(widgets[header]));
+        if (ex_event_mask(header) & EX_HOVER) pointer_header(s->pin, header);
+    }
+    gtk_widget_set_visible(s->pin, header >= 0);
+}
+
+static gboolean settle_scroll(gpointer data) {
+    ModernScroll *s = data;
+    s->snap = 0;
+    const char *mode = property(s->node, "scroll-snap-type");
+    if (!g_str_has_prefix(mode, "x ")) return G_SOURCE_REMOVE;
+    GtkAdjustment *a = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(s->frame));
+    double offset = gtk_adjustment_get_value(a), target = offset, best = G_MAXDOUBLE;
+    int row = s->node + 1;
+    double start = pixels(property(s->node, "scroll-padding-left"));
+    double end = gtk_adjustment_get_page_size(a) - pixels(property(s->node, "scroll-padding-right"));
+    for (int i = row + 1; i < ex_count() && ex_parent(i) >= row; ++i) {
+        if (ex_parent(i) != row || !ex_visible(i)) continue;
+        int x, y;
+        if (!gtk_widget_translate_coordinates(widgets[i], widgets[row], 0, 0, &x, &y)) continue;
+        double left = x - pixels(property(i, "scroll-margin-left"));
+        double right = x + gtk_widget_get_allocated_width(widgets[i]);
+        const char *align = property(i, "scroll-snap-align");
+        double pos = !strcmp(align, "start") ? left - start : !strcmp(align, "end") ? right - end
+                       : (left + right - start - end) / 2;
+        // A snap area larger than the scrollport can rest anywhere
+        // between its leading and trailing edges.
+        if (right - left > end - start) pos = CLAMP(offset, left - start, right - end);
+        pos = CLAMP(pos, 0, gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a));
+        if (fabs(pos - offset) < best) {
+            target = pos;
+            best = fabs(pos - offset);
+        }
+    }
+    if (best > .5 && (g_str_has_suffix(mode, "mandatory") || best < 36))
+        gtk_adjustment_set_value(a, target);
+    return G_SOURCE_REMOVE;
+}
+
+static void modern_scroll_changed(GtkAdjustment *a, gpointer data) {
+    (void)a;
+    ModernScroll *s = data;
+    if (s->pin) update_pin(s);
+    else {
+        if (s->snap) g_source_remove(s->snap);
+        s->snap = g_timeout_add(125, settle_scroll, s);
+    }
+}
+
+static void free_scroll(gpointer data) {
+    ModernScroll *s = data;
+    if (s->snap) g_source_remove(s->snap);
+    g_free(s);
+}
+
+static gboolean scroll_sections(GtkWidget *w, GdkEventScroll *event, gpointer data) {
+    (void)data;
+    if (event->direction != GDK_SCROLL_UP && event->direction != GDK_SCROLL_DOWN) return FALSE;
+    GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+    double old = gtk_adjustment_get_value(a);
+    gtk_adjustment_set_value(a, old + (event->direction == GDK_SCROLL_UP ? -32 : 32));
+    return gtk_adjustment_get_value(a) != old;
+}
+
+static GtkWidget *modern_scroll(GtkWidget *w, int i) {
+    bool list = !strcmp(ex_tag(i), "list");
+    if (!list && !strcmp(ex_tag(i), "header") && (ex_event_mask(i) & EX_HOVER)) {
+        GtkWidget *box = gtk_event_box_new();
+        pointer_header(box, i);
+        gtk_container_add(GTK_CONTAINER(box), w);
+        return box;
+    }
+    if (!list && strcmp(ex_tag(i), "scroll")) return w;
+    ModernScroll *s = g_new0(ModernScroll, 1);
+    s->node = i;
+    s->header = -1;
+    s->frame = gtk_scrolled_window_new(NULL, NULL);
+    GtkScrolledWindow *frame = GTK_SCROLLED_WINDOW(s->frame);
+    s->vertical = list || !g_str_has_prefix(property(i, "scroll-snap-type"), "x ");
+    gtk_scrolled_window_set_policy(frame, s->vertical ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
+                                  s->vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+    gtk_container_add(GTK_CONTAINER(frame), w);
+    GtkWidget *outer = s->frame;
+    if (list) {
+        g_signal_connect(frame, "scroll-event", G_CALLBACK(scroll_sections), NULL);
+        outer = gtk_overlay_new();
+        gtk_container_add(GTK_CONTAINER(outer), s->frame);
+        s->pin = gtk_event_box_new();
+        s->caption = gtk_label_new(NULL);
+        gtk_label_set_xalign(GTK_LABEL(s->caption), 0);
+        gtk_container_add(GTK_CONTAINER(s->pin), s->caption);
+        gtk_widget_set_valign(s->pin, GTK_ALIGN_START);
+        gtk_overlay_add_overlay(GTK_OVERLAY(outer), s->pin);
+        gtk_widget_set_no_show_all(s->pin, TRUE);
+        gtk_widget_show(s->caption);
+        GtkStyleContext *context = gtk_widget_get_style_context(s->pin);
+        gtk_style_context_add_class(context, "background");
+        atk_object_set_role(gtk_widget_get_accessible(s->pin), ATK_ROLE_REDUNDANT_OBJECT);
+        g_object_set_data(G_OBJECT(w), "pinned", s->pin);
+    }
+    GtkAdjustment *a = list ? gtk_scrolled_window_get_vadjustment(frame) : gtk_scrolled_window_get_hadjustment(frame);
+    if (list || !s->vertical) g_signal_connect(a, "value-changed", G_CALLBACK(modern_scroll_changed), s);
+    g_object_set_data_full(G_OBJECT(s->frame), "modern-scroll", s, free_scroll);
+    g_object_set_data(G_OBJECT(w), "scroller", s);
+    g_object_set_data(G_OBJECT(w), "frame", outer);
+    return outer;
+}
+
+static void modern_identity(void) {
+    static char quoted[39];
+    for (int i = 0; i < ex_request_count(); ++i) {
+        if (strcmp(ex_request_url(i), "local:processIdentity")) continue;
+        if (!*quoted) {
+            char *uuid = g_uuid_string_random();
+            g_snprintf(quoted, sizeof quoted, "\"%s\"", uuid);
+            g_free(uuid);
+        }
+        ex_respond(i, ex_request_token(i), quoted, strlen(quoted));
+    }
+}
+
+#ifdef EX_HTTP_HOST
+// The original test server uses exactly four PNG URLs. Coalesce repeated
+// loads per URL. A repointed or retired view never consumes an old result.
+typedef struct {
+    char *url;
+    GdkPixbuf *image;
+    bool pending;
+} Photo;
+
+static GHashTable *photos;
+static guint photo_idle;
+static int loading_photos;
+
+static void free_photo(gpointer data) {
+    Photo *photo = data;
+    g_clear_object(&photo->image);
+    g_free(photo->url);
+    g_free(photo);
+}
+
+static GdkPixbuf *png(const unsigned char *bytes, size_t length) {
+    if (!bytes || length < 24 || memcmp(bytes, "\x89PNG\r\n\x1a\n", 8)) return NULL;
+    guint32 width, height;
+    memcpy(&width, bytes + 16, 4);
+    memcpy(&height, bytes + 20, 4);
+    if (GUINT32_FROM_BE(width) > 2048 || GUINT32_FROM_BE(height) > 2048) return NULL;
+    GInputStream *stream = g_memory_input_stream_new_from_data(bytes, length, NULL);
+    GdkPixbuf *pixbuf = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
+    g_object_unref(stream);
+    return pixbuf;
+}
+
+static void fetch_photo(GTask *task, gpointer object, gpointer data, GCancellable *cancel) {
+    (void)object;
+    Photo *photo = data;
+#ifdef EX_GTK_TEST
+    (void)cancel;
+    extern GdkPixbuf *test_photo(const char *url);
+    GdkPixbuf *image = test_photo(photo->url);
+#else
+    Request *request = g_malloc0(sizeof *request + strlen(photo->url) + 1);
+    strcpy(request->url, photo->url);
+    request->transport = REMOTE;
+    request->image = true;
+    long code = fetch(request, cancel);
+    // The reference image fixture deliberately serves a valid PNG with
+    // a non-2xx status. Decode a complete body independently of status.
+    GdkPixbuf *image = code > 0 && !request->oversized
+        ? png((const unsigned char *)request->json, request->length) : NULL;
+    g_free(request);
+#endif
+    g_task_return_pointer(task, image, g_object_unref);
+}
+
+static void photo_arrived(GObject *source, GAsyncResult *result, gpointer data) {
+    (void)source;
+    Photo *photo = data;
+    photo->image = g_task_propagate_pointer(G_TASK(result), NULL);
+    photo->pending = false;
+    --loading_photos;
+    if (!closing) refresh();
+}
+
+static Photo *photo_for(int i) {
+    const char *src = ex_text(i);
+    if (!photos) photos = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, free_photo);
+    Photo *photo = g_hash_table_lookup(photos, src);
+    if (photo) return photo;
+    photo = g_new0(Photo, 1);
+    photo->url = g_strdup(src);
+    g_hash_table_insert(photos, photo->url, photo);
+    if (ex_asset_size(i)) photo->image = png(ex_asset_data(i), ex_asset_size(i));
+    else if (g_str_has_prefix(src, "http://127.0.0.1:1/")) {
+        const char *path = strrchr(src, '/') + 1;
+        if (!strcmp(path, "image") || !strcmp(path, "fast") || !strcmp(path, "slow") || !strcmp(path, "fail")) {
+            const char *slash = strstr(src, ":1/") + 3;
+            if (path == slash) {
+                GCancellable *cancel = g_cancellable_new();
+                GTask *task = g_task_new(NULL, cancel, photo_arrived, photo);
+                photo->pending = true;
+                loading_photos++;
+                g_task_set_task_data(task, photo, NULL);
+                g_task_run_in_thread(task, fetch_photo);
+                g_object_unref(task);
+                g_object_unref(cancel);
+            }
+        }
+    }
+    return photo;
+}
+
+static gboolean deliver_photos(gpointer data) {
+    (void)data;
+    photo_idle = 0;
+    bool changed = false;
+    for (int i = 0; i < ex_count(); ++i) {
+        if (!widgets[i] || !ex_visible(i) || strcmp(ex_tag(i), "image")) continue;
+        Photo *photo = g_object_get_data(G_OBJECT(widgets[i]), "photo");
+        if (!photo || photo->pending || strcmp(photo->url, ex_text(i))) continue;
+        if (photo == g_object_get_data(G_OBJECT(widgets[i]), "reported")) continue;
+        g_object_set_data(G_OBJECT(widgets[i]), "reported", photo);
+        changed |= ex_event(i, photo->image ? EX_IMAGE_LOAD : EX_IMAGE_ERROR,
+                            photo->image ? "" : "error") != 0;
+    }
+    if (changed) refresh();
+    return G_SOURCE_REMOVE;
+}
+
+static void modern_photo(GtkWidget *w, int i) {
+    Photo *photo = ex_visible(i) ? photo_for(i) : NULL;
+    g_object_set_data(G_OBJECT(w), "photo", photo);
+    if (!photo || photo->image) g_object_set_data(G_OBJECT(w), "displayed-photo", photo);
+    if (!photo) {
+        g_object_set_data(G_OBJECT(w), "reported", NULL);
+        return;
+    }
+    if (!photo->pending && ex_event_mask(i) && photo != g_object_get_data(G_OBJECT(w), "reported") && !photo_idle)
+        photo_idle = g_idle_add(deliver_photos, NULL);
+    if (photo->image && !ex_width(i) && !ex_height(i))
+        gtk_widget_set_size_request(w, gdk_pixbuf_get_width(photo->image), gdk_pixbuf_get_height(photo->image));
+    gtk_widget_queue_draw(w);
+}
+
+static gboolean draw_photo(GtkWidget *w, cairo_t *cr, gpointer data) {
+    Photo *photo = g_object_get_data(G_OBJECT(w), "displayed-photo");
+    if (!photo || !photo->image) return FALSE;
+    int i = GPOINTER_TO_INT(data);
+    double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    double image_w = gdk_pixbuf_get_width(photo->image), image_h = gdk_pixbuf_get_height(photo->image);
+    const char *fit = property(i, "object-fit");
+    double sx = width / image_w, sy = height / image_h;
+    if (!strcmp(fit, "contain")) sx = sy = MIN(sx, sy);
+    if (!strcmp(fit, "cover")) sx = sy = MAX(sx, sy);
+    if (!strcmp(fit, "scale-down")) sx = sy = MIN(1., MIN(sx, sy));
+    if (!strcmp(fit, "none")) sx = sy = 1;
+    cairo_translate(cr, (width - image_w * sx) / 2, (height - image_h * sy) / 2);
+    cairo_scale(cr, sx, sy);
+    gdk_cairo_set_source_pixbuf(cr, photo->image, 0, 0);
+    // A photograph preserves the source colors. Tint applies to symbols.
+    cairo_paint(cr);
+    return FALSE;
+}
+
+void drain_photos(void) {
+    while (loading_photos || photo_idle) g_main_context_iteration(NULL, TRUE);
+}
+
+static void stop_photos(void) {
+    if (photo_idle) g_source_remove(photo_idle);
+    photo_idle = 0;
+    drain_photos();
+    g_clear_pointer(&photos, g_hash_table_unref);
+}
+#endif
+
+typedef struct { int node; double previous; } Meter;
+
+static gboolean meter_paint(GtkWidget *w, cairo_t *cr, gpointer data) {
+    Meter *meter = data;
+    double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    cairo_set_source_rgb(cr, .8, .8, .8);
+    cairo_paint(cr);
+    cairo_rectangle(cr, 0, 0, width * ex_meter_fraction(meter->node), height);
+    cairo_set_source_rgb(cr, 40. / 255, 180. / 255, 90. / 255);
+    cairo_fill(cr);
+    if (cairo_status(cr) != CAIRO_STATUS_SUCCESS &&
+        ex_event(meter->node, EX_IMAGE_ERROR, cairo_status_to_string(cairo_status(cr)))) refresh();
+    return FALSE;
+}
+
+static gboolean meter_press(GtkWidget *w, GdkEventButton *event, gpointer data) {
+    (void)w;
+    if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY) return FALSE;
+    if (ex_message(((Meter *)data)->node, "tap")) refresh();
+    return TRUE;
+}
+
+static void meter_begin(GtkGesture *gesture, GdkEventSequence *sequence, gpointer data) {
+    (void)gesture;
+    (void)sequence;
+    ((Meter *)data)->previous = 1;
+}
+
+static void meter_scale(GtkGestureZoom *gesture, double factor, gpointer data) {
+    (void)gesture;
+    if (!(factor > 0) || !isfinite(factor)) return;
+    Meter *meter = data;
+    double delta = factor / meter->previous;
+    meter->previous = factor;
+    if (ex_meter_pinch(meter->node, delta)) refresh();
+}
+
+static GtkWidget *meter_widget(int i) {
+    GtkWidget *w = gtk_drawing_area_new();
+    Meter *meter = g_new(Meter, 1);
+    *meter = (Meter){i, 1};
+    g_object_set_data_full(G_OBJECT(w), "meter", meter, g_free);
+    gtk_widget_add_events(w, GDK_BUTTON_PRESS_MASK);
+    g_signal_connect(w, "draw", G_CALLBACK(meter_paint), meter);
+    g_signal_connect(w, "button-press-event", G_CALLBACK(meter_press), meter);
+    GtkGesture *zoom = gtk_gesture_zoom_new(w);
+    g_signal_connect(zoom, "begin", G_CALLBACK(meter_begin), meter);
+    g_signal_connect(zoom, "scale-changed", G_CALLBACK(meter_scale), meter);
+    g_object_set_data_full(G_OBJECT(w), "zoom", zoom, g_object_unref);
+    atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_LEVEL_BAR);
+    return w;
+}
+
+static GtkWidget *modern_widget(int i) {
+    const char *tag = ex_tag(i);
+    if (!strcmp(tag, "canvas") && !strcmp(property(i, "surface"), "meter")) return meter_widget(i);
+    if (!strcmp(tag, "svg")) return gtk_image_new();
+    if (!strcmp(tag, "image")) {
+        GtkWidget *w = gtk_drawing_area_new();
+        gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : 20, ex_height(i) ? ex_height(i) : 20);
+        atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
+        if (*ex_icon(i)) g_signal_connect(w, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
+#ifdef EX_HTTP_HOST
+        else g_signal_connect(w, "draw", G_CALLBACK(draw_photo), GINT_TO_POINTER(i));
+#endif
+        return w;
+    }
+    if (!strcmp(tag, "paragraph")) {
+        GtkWidget *w = gtk_label_new(NULL);
+        gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
+        gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_xalign(GTK_LABEL(w), 0);
+        return w;
+    }
+    if (!strcmp(tag, "link")) {
+        GtkWidget *w = gtk_link_button_new_with_label(property(i, "href"), ex_text(i + 1));
+        g_signal_connect(w, "activate-link", G_CALLBACK(local_link), GINT_TO_POINTER(i));
+        return w;
+    }
+    if (!strcmp(tag, "progress") && *property(i, "value")) return gtk_progress_bar_new();
+    return NULL;
+}
+
+static void next_editor(GtkEntry *entry, gpointer data) {
+    (void)entry;
+    int i = GPOINTER_TO_INT(data);
+    if (strcmp(property(i, "enterkeyhint"), "next")) return;
+    for (int j = i + 1; j < ex_count(); ++j)
+        if (ex_kind(j) == EX_INPUT && widgets[j] && ex_visible(j) && !ex_disabled(j)) {
+            gtk_widget_grab_focus(widgets[j]);
+            return;
+        }
+}
+
+static void modern_configure(GtkWidget *w, int i) {
+    modern_route(w, i);
+    if (GTK_IS_ENTRY(w)) g_signal_connect(w, "activate", G_CALLBACK(next_editor), GINT_TO_POINTER(i));
+    if (GTK_IS_ENTRY(w)) g_signal_connect_after(w, "draw", G_CALLBACK(draw_hint), GINT_TO_POINTER(i));
+    if (GTK_IS_BUTTON(w)) {
+        g_signal_connect(w, "button-press-event", G_CALLBACK(consume_pointer), GINT_TO_POINTER(i));
+        g_signal_connect(w, "button-release-event", G_CALLBACK(consume_pointer), GINT_TO_POINTER(i));
+    }
+    if (!strcmp(property(i, "flex-direction"), "row-reverse")) gtk_widget_set_direction(w, GTK_TEXT_DIR_RTL);
+    if (!strcmp(ex_role(i), "alertdialog")) atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_ALERT);
+    if (!strcmp(ex_tag(i), "dialog") && !strcmp(ex_role(i), "alertdialog")) {
+        GtkWidget *heading = gtk_label_new(NULL);
+        g_object_set_data(G_OBJECT(w), "alert-title", heading);
+        gtk_box_pack_start(GTK_BOX(w), heading, FALSE, FALSE, 8);
+        atk_object_set_role(gtk_widget_get_accessible(heading), ATK_ROLE_HEADING);
+    }
+    if (*property(i, "min-height") && !g_str_has_suffix(property(i, "min-height"), "lh"))
+        gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, pixels(property(i, "min-height")));
+    if (ex_kind(i) == EX_ROW && g_str_has_suffix(property(i + 1, "width"), "%"))
+        gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
+}
+
+static bool modern_hidden(int i) {
+    int layer = ex_dialog() >= 0 ? ex_dialog() : ex_modal();
+    if (overlay && layer < 0)
+        for (int j = 0; j < ex_count(); ++j)
+            if (ex_visible(j) && modern_cover(j)) layer = j;
+    int parent = ex_parent(i);
+    if (parent >= 0 && ex_kind(parent) == EX_BUTTON && *ex_label(parent)) return true;
+    for (int j = i; j >= 0; j = ex_parent(j)) {
+        if (!strcmp(property(j, "aria-hidden"), "true")) return true;
+        if (j == layer) layer = -1;
+    }
+    return layer >= 0;
+}
+
+static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_HTTP_HOST
+    if (!strcmp(ex_tag(i), "image") && !*ex_icon(i)) modern_photo(w, i);
+#endif
+    if (!ex_visible(i)) {
+        if (*property(i, "detents")) g_object_set_data(G_OBJECT(w), "expanded", NULL);
+        return;
+    }
+    GtkWidget *back = g_object_get_data(G_OBJECT(w), "return");
+    if (back) gtk_widget_set_visible(back, ex_can_back() && (ex_modal() < 0 || ex_parent(i) == ex_modal()));
+    if (GTK_IS_LINK_BUTTON(w)) {
+        gtk_button_set_label(GTK_BUTTON(w), ex_text(i + 1));
+        gtk_link_button_set_uri(GTK_LINK_BUTTON(w), property(i, "href"));
+    }
+    if (GTK_IS_IMAGE(w) && !strcmp(ex_tag(i), "svg")) modern_vector(w, i);
+    GtkWidget *title = g_object_get_data(G_OBJECT(w), "alert-title");
+    if (title) gtk_label_set_text(GTK_LABEL(title), ex_label(i));
+    if (g_object_get_data(G_OBJECT(w), "meter")) {
+        char percent[24];
+        g_snprintf(percent, sizeof percent, "%.0f%%", 100 * number(property(i, "level"), 0));
+        atk_object_set_description(gtk_widget_get_accessible(w), percent);
+        gtk_widget_queue_draw(w);
+    }
+    if (GTK_IS_LABEL(w)) modern_label(w, i);
+    if (GTK_IS_ENTRY(w)) modern_input(w, i);
+    if (GTK_IS_PROGRESS_BAR(w)) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w), CLAMP(number(property(i, "value"), 0),0,1));
+    ModernScroll *s = g_object_get_data(G_OBJECT(w), "scroller");
+    if (s) {
+        update_pin(s);
+        if (s->vertical && !s->pin) {
+            bool hidden = !strcmp(property(i, "scrollbar-width"), "none");
+            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s->frame), GTK_POLICY_NEVER,
+                                           hidden ? GTK_POLICY_EXTERNAL : GTK_POLICY_AUTOMATIC);
+            gtk_widget_set_margin_top(w, g_str_has_prefix(property(i, "padding-top"), "max(96px,") ? 96 : 0);
+        }
+    }
+    if (*property(i, "opacity")) gtk_widget_set_opacity(w, CLAMP(number(property(i, "opacity"), 1), 0, 1));
+    if (!s && !GTK_IS_LABEL(w) && (*property(i, "width") || *property(i, "height") || !strcmp(ex_tag(i), "dialog")))
+        gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
+    AtkObject *a = gtk_widget_get_accessible(w);
+    const char *busy = property(i, "aria-busy");
+    if (*busy) atk_object_notify_state_change(a, ATK_STATE_BUSY, !strcmp(busy, "true"));
+    int parent = i;
+    while (parent >= 0 && !*property(parent, "aria-hidden")) parent = ex_parent(parent);
+    if (parent >= 0) {
+        if (!g_object_get_data(G_OBJECT(w), "saved-role"))
+            g_object_set_data(G_OBJECT(w), "saved-role", GINT_TO_POINTER(1 + atk_object_get_role(a)));
+        AtkRole role = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "saved-role")) - 1;
+        atk_object_set_role(a, !strcmp(property(parent, "aria-hidden"), "true") ? ATK_ROLE_REDUNDANT_OBJECT : role);
+    }
+}

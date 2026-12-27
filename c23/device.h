@@ -1,0 +1,82 @@
+#ifdef EX_VIEWPORT
+int ex_wants_viewport(void) { return 1; }
+int ex_viewport(int width, int height, int reduced, int pointer) {
+    if (overflow || width <= 0 || height <= 0 || width > 32768 || height > 32768 || pointer < 0 ||
+        pointer > 2)
+        return 0;
+    pending = model;
+    pending.viewport = (Viewport){width, height, !!reduced, pointer};
+    return commit();
+}
+#else
+int ex_wants_viewport(void) { return 0; }
+int ex_viewport(int width, int height, int reduced, int pointer) {
+    (void)width;
+    (void)height;
+    (void)reduced;
+    (void)pointer;
+    return 0;
+}
+#endif
+#ifdef EX_FACES
+int ex_face_weight(int j) {return j>=0 && j<EX_FACES?faces[j].weight:0;}
+int ex_face_italic(int j) {return j>=0 && j<EX_FACES?faces[j].italic:0;}
+int ex_face_count(void) { return EX_FACES; }
+const char *ex_face_name(int j) { return j >= 0 && j < EX_FACES ? faces[j].family : ""; }
+int ex_face_size(int j) { return j >= 0 && j < EX_FACES ? faces[j].size : 0; }
+const unsigned char *ex_face_data(int j) { return j >= 0 && j < EX_FACES ? faces[j].data : NULL; }
+#else
+int ex_face_weight(int j) {(void)j;return 0;}
+int ex_face_italic(int j) {(void)j;return 0;}
+int ex_face_count(void) { return 0; }
+const char *ex_face_name(int j) {
+    (void)j;
+    return "";
+}
+int ex_face_size(int j) {
+    (void)j;
+    return 0;
+}
+const unsigned char *ex_face_data(int j) {
+    (void)j;
+    return NULL;
+}
+#endif
+int ex_inset(int i) { return valid(i) && nodes[i].inset; }
+int ex_event_mask(int i) { return valid(i) ? nodes[i].mask : 0; }
+#ifdef EX_GESTURES
+static int device_event(int i, int kind, const char *key, const DeviceEvent *e) {
+    if (!ex_visible(i) || ex_disabled(i) || !(ex_event_mask(i) & kind)) return 0;
+#ifdef EX_PRESENTATION
+    if (!active_node(i)) return 0;
+#endif
+    pending = model;
+    if (!gesture(i, kind, key, e)) return 0;
+    return commit();
+}
+int ex_pointer(int i, int kind, double x, double y) {
+    if (kind != EX_DOWN && kind != EX_MOVE && kind != EX_UP && kind != EX_CANCEL && kind != EX_PAN) return 0;
+    if (!(x >= -1e6 && x <= 1e6 && y >= -1e6 && y <= 1e6)) return 0;
+    return device_event(i, kind, "", &(DeviceEvent){.offsetX = x, .offsetY = y});
+}
+int ex_key(int i, const char *key, int shift) {
+    if (!key) return 0;
+    for (int j = 0; j < CAP; ++j)
+        if (!key[j]) return device_event(i, EX_KEY, key, &(DeviceEvent){.shiftKey = !!shift});
+    return 0;
+}
+#else
+int ex_pointer(int i, int kind, double x, double y) {
+    (void)i;
+    (void)kind;
+    (void)x;
+    (void)y;
+    return 0;
+}
+int ex_key(int i, const char *key, int shift) {
+    (void)i;
+    (void)key;
+    (void)shift;
+    return 0;
+}
+#endif

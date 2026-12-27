@@ -1,0 +1,243 @@
+// Bounded JSON documents. Responses live outside the action snapshot.
+// Strings are unescaped in place, and children are linked in input order.
+enum { JSON_BYTES = 65536, JSON_VALUES = 1024, JSON_DEPTH = 32 };
+enum { J_NULL, J_STRING, J_NUMBER, J_BOOL, J_OBJECT, J_ARRAY };
+typedef struct Json Json;
+struct Json {
+    int kind, count;
+    const char *key, *text;
+    double number;
+    Json *first, *next;
+};
+typedef struct {
+    char bytes[JSON_BYTES], *p;
+    int used;
+    Json values[JSON_VALUES];
+} Document;
+
+static bool utf8_valid(const char *s, int n) {
+    for (int i = 0; i < n; ++i) {
+        unsigned c = (unsigned char)s[i];
+        if (!c) return false;
+        if (c < 128) continue;
+        if (c < 194 || c >= 245) return false;
+        int need = c < 224 ? 1 : c < 240 ? 2 : 3;
+        if (i + need >= n) return false;
+        unsigned b = (unsigned char)s[i + 1];
+        if ((c == 224 && b < 160) || (c == 237 && b >= 160) ||
+            (c == 240 && b < 144) || (c == 244 && b >= 144))
+            return false;
+        while (need--) if ((s[++i] & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+static void json_space(Document *d) {
+    while (*d->p == ' ' || *d->p == '\n' || *d->p == '\t' || *d->p == '\r') ++d->p;
+}
+static int json_code(Document *d) {
+    int value = 0;
+    for (int i = 0; i < 4; ++i) {
+        int digit = nav_hex(*d->p);
+        if (digit < 0) return -1;
+        ++d->p;
+        value = value * 16 + digit;
+    }
+    return value;
+}
+static char *json_string(Document *d) {
+    if (*d->p != '"') return NULL;
+    char *start = ++d->p, *out = start;
+    while (*d->p != '"') {
+        if ((unsigned char)*d->p < 32) return NULL;
+        if (*d->p != '\\') { *out++ = *d->p++; continue; }
+        ++d->p;
+        if (!*d->p) return NULL;
+        char c = *d->p++;
+        if (c == 'u') {
+            int u = json_code(d);
+            if (u <= 0 || (u >= 0xdc00 && u <= 0xdfff)) return NULL;
+            if (u >= 0xd800 && u <= 0xdbff) {
+                if (d->p[0] != '\\' || d->p[1] != 'u') return NULL;
+                d->p += 2;
+                int v = json_code(d);
+                if (v < 0xdc00 || v > 0xdfff) return NULL;
+                u = 0x10000 + ((u - 0xd800) << 10) + (v - 0xdc00);
+            }
+            if (u < 128) *out++ = (char)u;
+            else {
+                int count = u < 2048 ? 2 : u < 65536 ? 3 : 4;
+                for (int i = count - 1; i > 0; --i) {
+                    out[i] = (char)(128 | (u & 63));
+                    u >>= 6;
+                }
+                out[0] = (char)((count == 2 ? 192 : count == 3 ? 224 : 240) | u);
+                out += count;
+            }
+        } else {
+            const char *esc = "\"\\/bfnrt";
+            int k = 0;
+            while (esc[k] && esc[k] != c) ++k;
+            if (!esc[k]) return NULL;
+            *out++ = "\"\\/\b\f\n\r\t"[k];
+        }
+    }
+    ++d->p;
+    *out = 0;
+    return start;
+}
+static bool json_digit(char c) { return c >= '0' && c <= '9'; }
+static bool json_number(Document *d, double *result) {
+    char *p = d->p;
+    bool negative = *p == '-';
+    if (negative) ++p;
+    if (!json_digit(*p)) return false;
+    double n = 0;
+    if (*p == '0') ++p;
+    else while (json_digit(*p)) n = n * 10 + (*p++ - '0');
+    if (*p == '.') {
+        ++p;
+        if (!json_digit(*p)) return false;
+        double unit = .1;
+        while (json_digit(*p)) {
+            n += (*p++ - '0') * unit;
+            unit *= .1;
+        }
+    }
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        bool down = *p == '-';
+        if (down || *p == '+') ++p;
+        if (!json_digit(*p)) return false;
+        int exp = 0;
+        while (json_digit(*p)) {
+            exp = exp * 10 + (*p++ - '0');
+            if (exp > 324) return false;
+        }
+        while (exp--) n = down ? n / 10 : n * 10;
+    }
+    if (!(n <= 1.7976931348623157e308)) return false;
+    *result = negative ? -n : n;
+    d->p = p;
+    return true;
+}
+static Json *json_value(Document *d, int depth) {
+    if (depth > JSON_DEPTH || d->used == JSON_VALUES) return NULL;
+    json_space(d);
+    Json *v = &d->values[d->used++];
+    *v = (Json){0};
+    if (*d->p == '"') {
+        v->kind = J_STRING;
+        if (!(v->text = json_string(d))) return NULL;
+    } else if (*d->p == '[' || *d->p == '{') {
+        bool object = *d->p++ == '{';
+        char close = object ? '}' : ']';
+        v->kind = object ? J_OBJECT : J_ARRAY;
+        json_space(d);
+        Json **tail = &v->first;
+        if (*d->p != close) for (;;) {
+            const char *key = NULL;
+            if (object) {
+                if (!(key = json_string(d))) return NULL;
+                json_space(d);
+                if (*d->p != ':') return NULL;
+                ++d->p;
+            }
+            Json *child = json_value(d, depth+1);
+            if (!child) return NULL;
+            child->key = key;
+            *tail = child;
+            tail = &child->next;
+            ++v->count;
+            json_space(d);
+            if (*d->p != ',') break;
+            ++d->p;
+            json_space(d);
+        }
+        if (*d->p != close) return NULL;
+        ++d->p;
+    } else if (*d->p == 't' || *d->p == 'f' || *d->p == 'n') {
+        v->kind = *d->p == 'n' ? J_NULL : J_BOOL;
+        v->number = *d->p == 't';
+        const char *word = v->number ? "true" : v->kind == J_NULL ? "null" : "false";
+        while (*word) {
+            if (*word++ != *d->p) return NULL;
+            ++d->p;
+        }
+    } else {
+        v->kind = J_NUMBER;
+        if (!json_number(d, &v->number)) return NULL;
+    }
+    return v;
+}
+static const Json *json_read(Document *d, const char *bytes, int length) {
+    if (!bytes || length < 1 || length >= JSON_BYTES || !utf8_valid(bytes, length)) return NULL;
+    for (int j = 0; j < length; ++j) d->bytes[j] = bytes[j];
+    d->bytes[length] = 0;
+    d->p = d->bytes;
+    d->used = 0;
+    Json *root = json_value(d, 0);
+    if (!root) return NULL;
+    json_space(d);
+    return *d->p ? NULL : root;
+}
+static const Json *json_member(const Json *obj, const char *field) {
+    if (obj && obj->kind == J_OBJECT)
+        for (const Json *c = obj->first; c; c = c->next)
+            if (equal(c->key, field)) return c->kind == J_NULL ? NULL : c;
+    return NULL;
+}
+[[maybe_unused]] static const Json *json_item(const Json *list, int index) {
+    if (!list || list->kind != J_ARRAY || index < 0 || index >= list->count) return NULL;
+    const Json *child = list->first;
+    while (index--) child = child->next;
+    return child;
+}
+[[maybe_unused]] static const Json *json_at(const Json *v,int index) {
+    if(v && index<0) index+=v->count;
+    return json_item(v,index);
+}
+[[maybe_unused]] static int json_count(const Json *list) { return list ? list->count : 0; }
+[[maybe_unused]] static const char *json_text(const Json *v) { return v && v->text ? v->text : ""; }
+[[maybe_unused]] static double json_num(const Json *v) { return v ? v->number : 0; }
+
+#ifndef EX_JSON_READER
+[[maybe_unused]] static const List *json_list(List *out, const Json *list) {
+    const char *items[EX_ROWS + 1] = {0};
+    int count = 0;
+    for (const Json *v = list ? list->first : NULL; v && count < EX_ROWS; v = v->next)
+        items[count++] = json_text(v);
+    return literal_list(out, items);
+}
+
+// Checking the declared projection before publishing a response keeps absent
+// required fields distinct from a present zero, false or empty string.
+typedef struct Schema Schema;
+struct Schema {
+    const char *name;
+    int kind, optional, array;
+    const Schema *members;
+};
+static bool json_shape(const Json *obj, const Schema *fields) {
+    if (!obj || obj->kind != J_OBJECT) return false;
+    for (const Schema *f = fields; f->name; ++f) {
+        const Json *v = json_member(obj, f->name);
+        if (!v && f->optional) continue;
+        if (!v) return false;
+        if (f->array) {
+            if (v->kind != J_ARRAY || (!f->members && v->count > EX_ROWS)) return false;
+            v = v->first;
+        }
+        for (; v; v = f->array ? v->next : NULL) {
+            if (v->kind != f->kind) return false;
+            if (f->members && !json_shape(v, f->members)) return false;
+            if (v->kind == J_STRING) {
+                int max = f->array ? (int)sizeof ((List *)0)->item[0] : CAP;
+                int bytes = 0;
+                while (v->text[bytes])
+                    if (++bytes >= max) return false;
+            }
+        }
+    }
+    return true;
+}
+#endif

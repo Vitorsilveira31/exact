@@ -1,5 +1,7 @@
 # Exact
 
+This branch adds an experimental [C23 compiler and platform hosts](c23/README.md) for the Exact 3 examples.
+
 **Exact is an agent-native, high-performance way to build apps for every platform.**
 
 Paste this into your coding agent to try it:

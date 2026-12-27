@@ -1,0 +1,45 @@
+// Results in this subset contain numbers, booleans and immutable labels.
+// Repair links when the model is copied, before any member is read.
+typedef struct {
+    Json record, cells[5];
+    const Json *external;
+    Region region;
+    char id[128], message[CAP];
+    int failed, pending;
+    int count;
+} Result;
+[[maybe_unused]] static const Json *result_view(Result *r) {
+    if(r->external) return r->external;
+    if (!r->count) return NULL;
+    if (r->message[0]) r->cells[r->count - 1].text = r->message;
+    if (r->id[0]) r->cells[0] = (Json){.kind = J_STRING, .key = "id", .text = r->id};
+    r->record = r->count == 5 ? region_view(&r->region, r->cells) : provider_object(r->cells, r->count);
+    return &r->record;
+}
+[[maybe_unused]] static void result_sent(Result *r, bool sent) {
+    r->cells[0] = (Json){.kind = J_BOOL, .key = "sent", .number = sent};
+    r->count = 1;
+}
+[[maybe_unused]] static void result_executor(Result *r) {
+#ifdef __wasm__
+    const char *label = "Wasm";
+#else
+    const char *label = "Native";
+#endif
+    r->cells[0] = (Json){.kind = J_STRING, .key = "label", .text = label};
+    r->count = 1;
+}
+[[maybe_unused]] static const Json *probe_constants(const char *label, double multiplier) {
+    static Result constants;
+    constants.cells[0] = (Json){.kind = J_STRING, .key = "label", .text = label};
+    constants.cells[1] = (Json){.kind = J_NUMBER, .key = "multiplier", .number = multiplier};
+    constants.count = 2;
+    return result_view(&constants);
+}
+[[maybe_unused]] static void result_probe(Result *r, const char *label, double input,
+                                          double multiplier) {
+    r->cells[0] = (Json){.kind = J_STRING, .key = "label", .text = label};
+    r->cells[1] = (Json){.kind = J_NUMBER, .key = "input", .number = input};
+    r->cells[2] = (Json){.kind = J_NUMBER, .key = "output", .number = number(input * multiplier)};
+    r->count = 3;
+}

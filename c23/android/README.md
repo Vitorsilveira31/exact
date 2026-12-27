@@ -1,0 +1,58 @@
+# Android
+
+The Activity creates Android views for the compiled Contract. Taps and edits
+run the C23 actions through JNI on the UI thread. One process owns one document.
+An `input` handler runs on each edit. A `change` handler runs on the editor
+action or loss of focus. Rotating the device recreates the views and keeps
+the committed C state. Process death resets it. Rows and columns use
+LinearLayout inside a vertical ScrollView. FrameLayout holds overlaid
+route panels. The C runtime selects the visible panel and current visit.
+The default app comes from the original `apps/hello/app.contract`.
+
+On Linux or macOS, install a JDK (17 or 21), Make, zip, a host C23 compiler,
+and the Android SDK with these packages. Run from the repository root.
+
+```sh
+sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "platform-tools"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+make -C c23 android
+adb install -r c23/build/android/arm64-v8a/exact.apk
+adb shell am start -n dev.exact.c23/.Main
+```
+
+Set `ANDROID_HOME` to the SDK directory before running these commands.
+
+## Exact 3 examples
+
+Pass `APP=../apps/apple-vectors/app.contract` to Make for Apple Vectors.
+The Android adapter uses platform text measurement, inline spans, native
+selection, labeled tabs, text fields, overlays and scroll views. Dialog
+cancellation respects the Contract's `preventDefault()`. Android provides
+its own fonts, controls, keyboard dismissal, drawing and symbol artwork.
+The Product Tabs example has no local screen for its relative returns link.
+
+Process Identity generates a random UUID on first read in the current app
+process. It keeps no identifier on disk and needs no network permission.
+Apple Tabs uses its declared HTTPS source. The Apple Images fixture reads
+its embedded PNG and restricts plain HTTP to the original loopback origin
+`127.0.0.1:1` with five paths for the rows and images. A stock installation
+without the fixture server will display the error state for remote images.
+Decoded images with the same URL share a request and an in-memory cache.
+Changing the source or removing all consumers cancels pending work.
+The [widget tests](tests/README.md) supply both apps with synthetic replies.
+
+Surface Meter draws directly into an Android Canvas. Pointer-down messages
+and incremental two-finger distances go to C. The displayed fill follows
+the zoom, while the accessibility value reports the unscaled input level.
+
+Apple List defers its search until 300 ms after the latest edit. Dismissing
+the field cancels an outstanding timer. Android mounts only the rows in
+the visible part of the list and asks C to handle the edge when the last
+row enters the visible area extended by half a viewport.
+
+## Verification
+
+[Run the widget tests](tests/README.md) with the original example Contracts.
+The offline suite includes simulated HTTP replies, native vector and bitmap
+rendering, interactive controls, navigation, text reflow and multi-touch
+input. It does not establish pixel parity on an Android device.

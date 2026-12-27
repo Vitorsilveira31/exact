@@ -1,0 +1,223 @@
+// Declarations for projections of JSON sources. Record types are numbered in
+// declaration order. Optional and array modifiers retain their element type.
+enum { MAX_SHAPES = 128, MAX_FIELDS = 96, MAX_REQUESTS = 32 };
+typedef struct {
+    char *name, *fields[MAX_FIELDS];
+    Type types[MAX_FIELDS];
+    int count, rows, period;
+} Shape;
+typedef struct {
+    char *name, *url, *pointer, *params[MAX_ARGS];
+    Type types[MAX_ARGS], result;
+    int count;
+} SourceDecl;
+typedef struct {
+    char *name, *prepare;
+    SourceDecl *source;
+    int completion;
+} ResourceDecl;
+static bool remote_mutations;
+static int array_sites;
+static Shape shapes[MAX_SHAPES];
+static SourceDecl sources[MAX_REQUESTS];
+static ResourceDecl resources[MAX_REQUESTS];
+static int shape_count, source_count, resource_count;
+
+static Type record_type(void) {
+    char *id = name();
+    for (int i = 0; i < shape_count; ++i)
+        if (eq(shapes[i].name, id)) return (Type)(RECORD + i);
+    fail("unknown shape '%s'", id);
+}
+static void shape_decl(bool object) {
+    if (shape_count == MAX_SHAPES) fail("too many shapes");
+    Shape *s = &shapes[shape_count];
+    s->name = name();
+    for (int i = 0; i < shape_count; ++i)
+        if (eq(s->name, shapes[i].name)) fail("duplicate shape");
+    if (object) {need("=");need("{");}
+    bool inline_type = object && !end();
+    int level = inline_type ? indent : block(0);
+    while (indent == level && !(object && *p=='}')) {
+        if (s->count == MAX_FIELDS) fail("too many shape members");
+        char *key = name();
+        for (int i = 0; i < s->count; ++i)
+            if (eq(key, s->fields[i])) fail("duplicate member '%s'", key);
+        s->fields[s->count] = key;
+        need(":");
+        s->types[s->count++] = type();
+        if (object) {
+            if(take("?")) s->types[s->count-1]|=OPTIONAL;
+            if(!take(",") && inline_type)break;
+        }
+        if (!inline_type)next();
+        else space();
+    }
+    if (object) {need("}");next();}
+    ++shape_count;
+}
+static char *list_buffer(void);
+static Expr project(Type t, char *code) {
+    if (t == LIST) code = format("json_list(%s,%s)", list_buffer(), code);
+    if (t == STRING) code = format("json_text(%s)", code);
+    if (t == NUMBER) code = format("json_num(%s)", code);
+    if (t == BOOL) code = format("(json_num(%s)!=0)", code);
+    return (Expr){t, code};
+}
+static Expr record_member(Expr obj) {
+    char *key = name();
+    Shape *s = &shapes[obj.type - RECORD];
+    for (int i = 0; i < s->count; ++i)
+        if (eq(key, s->fields[i]))
+            return project(s->types[i], format("json_member(%s,\"%s\")", obj.code, key));
+    fail("unknown member %s.%s", s->name, key);
+}
+static Expr match_option(void) {
+    Expr what = expression(0);
+    if (!(what.type & OPTIONAL)) fail("expected an optional value");
+    need("{");
+    need("case");
+    need("some");
+    need("(");
+    char *id = name();
+    need(")");
+    need("=>");
+    int saved = bound;
+    bind(id, project((Type)(what.type & ~OPTIONAL), what.code), false);
+    Expr yes = expression(0);
+    bound = saved;
+    need(",");
+    need("case");
+    need("none");
+    need("=>");
+    char *no = (yes.type & ARRAY) && take("[]") ? "NULL" : as(expression(0), yes.type);
+    need("}");
+    return (Expr){yes.type, format("(%s?%s:%s)", what.code, yes.code, no)};
+}
+static void source_decl(void) {
+    if (source_count == MAX_REQUESTS) fail("too many sources");
+    SourceDecl *s = &sources[source_count++];
+    s->name = name();
+    need("(");
+    if (!take(")")) {
+        do {
+            if (s->count == MAX_ARGS) fail("too many source arguments");
+            int i = s->count++;
+            s->params[i] = name();
+            need(":");
+            s->types[i] = type();
+            if (s->types[i] != STRING && s->types[i] != NUMBER) fail("expected a URL scalar");
+        } while (take(","));
+        need(")");
+    }
+    if (!take("->")) {need("as");need("shape");}
+    s->result = type();
+    if ((s->result & ~ARRAY)<RECORD) fail("expected a record result");
+    int level = block(0);
+    need("url");
+    space();
+    bool loopback=!strncmp(p,"\"http://127.0.0.1:",sizeof "\"http://127.0.0.1:"-1);
+    if (loopback) {
+        const char *port=p+sizeof "\"http://127.0.0.1:"-1;
+        if (!digit(*port) || port[strspn(port,"0123456789")]!='/')
+            fail("expected a numeric loopback port and local path");
+    } else if (strncmp(p, "\"https://", 9)) fail("only HTTPS or loopback sources supported");
+    const char *authority = p + (loopback?8:9);
+    int len = strcspn(authority, "/?\"");
+    if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
+    s->url = string();
+    s->pointer = "\"\"";
+    next();
+    if (indent == level && take("pointer")) {
+        s->pointer = string();
+        next();
+    }
+    if (indent > 0) fail("unsupported source directive");
+}
+static int resource_index(char *id) {
+    for (int i = 0; i < resource_count; ++i)
+        if (eq(id, resources[i].name)) return i;
+    fail("unknown resource '%s'", id);
+}
+static Expr resource_status(char *key) {
+    int i = resource_index(name());
+    need(")");
+    if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
+    return (Expr){BOOL, eq(key, "current") ? format("(source_value(&resources[%d])!=NULL)", i)
+                                             : format("source_failed(&resources[%d])", i)};
+}
+#include "compile-providers.h"
+static void resource_decl(void) {
+    if (resource_count == MAX_REQUESTS) fail("too many resources");
+    int i = resource_count++;
+    ResourceDecl *r = &resources[i];
+    r->name = name();
+    need("=");
+    char *id = name();
+    for (int j = 0; j < source_count; ++j)
+        if (eq(sources[j].name, id)) r->source = &sources[j];
+    SourceDecl *s = r->source;
+    if (!s && eq(id,"readHost")) {
+        static SourceDecl identity={.name="readHost",.result=STRING,.pointer="\"\"",
+                                    .url="\"local:processIdentity\""};
+        s=r->source=&identity;
+    }
+    if (!s) {
+        --resource_count;
+        provider_decl(r->name, id);
+        return;
+    }
+    need("(");
+    char *args = "";
+    for (int k = 0; k < s->count; ++k) {
+        if (k) need(",");
+        char *value = as(expression(0), s->types[k]);
+        if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
+        args = format("%s{\"%s\",%s},", args, s->params[k], value);
+    }
+    need(")");
+    char *active = take("when") ? as(expression(0), BOOL) : "1";
+    need("as");
+    need("shape");
+    if (type() != s->result) fail("incorrect response type for '%s'", id);
+    if (take("else")) { need("empty"); need("("); need(")"); }
+    r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
+                        i, active, s->url, args, i);
+    bind(r->name,project(s->result,format("source_value(&resources[%d])",i)),false);
+    next();
+}
+
+static void emit_sources(void) {
+    if (!resource_count) return;
+    bool remote=false;
+    for(int i=0;i<resource_count;++i)
+        if(resources[i].source->result!=STRING)remote=true;
+    if (remote_mutations) {
+        puts("#define EX_REMOTE_MUTATIONS 1");
+        printf("static const int completion[%d]={", resource_count);
+        for (int i=0; i<resource_count; ++i) printf("%d,",resources[i].completion);
+        puts("};");
+    }
+    puts(remote?"#define EX_HTTP_SOURCES 1":"#define EX_LOCAL_ONLY 1");
+    printf("#define EX_SOURCES %d\nstatic Resource resources[EX_SOURCES];\nstatic int sequence;\n", resource_count);
+    for (int i = 0; i < shape_count; ++i) {
+        Shape *s = &shapes[i];
+        printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);
+        for (int j = 0; j < s->count; ++j) {
+            Type t = s->types[j];
+            int base = t & ~(ARRAY | OPTIONAL);
+            const char *kind = base == STRING || base == LIST ? "J_STRING" :
+                               base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
+            printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL),
+                   base == LIST || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
+        }
+        puts("{0}};");
+    }
+    puts("static const Source sources[EX_SOURCES]={");
+    for (int i = 0; i < resource_count; ++i) {
+        SourceDecl *s = resources[i].source;
+        if(s->result==STRING){puts("{\"\",NULL,0},");continue;}
+        printf("{%s,shape%d,%d},\n", s->pointer, (s->result & ~ARRAY) - RECORD, !!(s->result & ARRAY));
+    }
+    puts("};");
+}

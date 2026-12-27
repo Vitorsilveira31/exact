@@ -1,0 +1,143 @@
+import { binding, describe } from './props.js';
+import { sources } from './requests.js';
+import { attachMeter } from './meter.js';
+import { attachList, timers } from './lists.js';
+import { navigation, setupSheet } from './navigation.js';
+
+const bytes = Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
+const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes);
+const { read, write } = binding(ex);
+const ns = 'http://www.w3.org/2000/svg';
+const items = [];
+ex.ex_init();
+const updateRequests = SOURCE && sources(ex, read, refresh);
+const updateTimers = TIMERS && timers(ex, refresh);
+let dialog;
+const routes = ROUTED && navigation(ex, items, read, write, refresh);
+
+function icon(name) {
+  const svg = document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('width','1em');
+  svg.setAttribute('height','1em');
+  svg.setAttribute('aria-hidden','true');
+  const path = document.createElementNS(ns,'path');
+  const filled = name.endsWith('.fill') || name.endsWith('-fill');
+  path.setAttribute('fill',filled ? 'currentColor' : 'none');
+  path.setAttribute('stroke',filled ? 'none' : 'currentColor');
+  path.setAttribute('stroke-width','2');
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('stroke-linejoin','round');
+  path.setAttribute('d', SYMBOLS[name]);
+  svg.append(path);
+  return svg;
+}
+
+for (let i = 0; i < ex.ex_count(); ++i) {
+  const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i));
+  const { name, attrs, stops } = describe(ex, read, i);
+  const parent = items[ex.ex_parent(i)]?.el || document.body;
+  const glyph = tag !== 'image' && read(ex.ex_icon(i));
+  const sheet = SHEETS && attrs.navigationpresentation === 'modal';
+  const el = sheet ? document.createElement('dialog') :
+    tag === 'image' && name === 'svg' ? icon(read(ex.ex_icon(i)) || read(ex.ex_text(i))) :
+    ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name);
+  if (glyph) el.append(icon(glyph));
+  if (tag === 'image' && attrs['aria-label']) el.removeAttribute('aria-hidden');
+  if (sheet) setupSheet(el, i, stops, routes.back);
+  if (kind === 3 || (name !== 'canvas' && ex.ex_pressable(i))) el.addEventListener('click', e => {
+    if (name === 'a') {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+      e.preventDefault();
+    }
+    e.stopPropagation();
+    if (ex.ex_press(i)) refresh();
+  });
+  if (name === 'input') el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input', () => {
+    const ptr = write(el.value);
+    if (ptr && ex.ex_input(i, ptr)) refresh();
+  });
+  if (ex.ex_event_mask(i) & 4096) {
+    for (const event of ['pointerenter','pointerleave']) el.addEventListener(event, () => {
+      if (ex.ex_event(i,4096,write(String(event === 'pointerenter')))) refresh();
+    });
+  }
+  if (DIALOGS && name === 'dialog') el.addEventListener('cancel', e => {
+    e.preventDefault();
+    if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
+  });
+  parent.append(el);
+  const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
+  const end = LISTS && ex.ex_list_end(i);
+  const list = end && attachList(ex, i, el, read, write, refresh);
+  items[i] = { el, glyph, draw, list };
+  if (end) i = end-1;
+}
+
+function updateImage(i, item) {
+  const source = ex.ex_visible(i) && read(ex.ex_text(i));
+  if (source === item.source) return;
+  if (item.url) URL.revokeObjectURL(item.url);
+  item.url = null;
+  const img = document.createElement('img');
+  item.el.replaceWith(img);
+  item.el = img;
+  item.old = null;
+  item.source = source;
+  if (!source) return;
+  const done = (kind, reason) => {
+    if (item.el === img && ex.ex_event(i,kind,write(reason))) refresh();
+  };
+  img.onload = () => done(16384,'');
+  img.onerror = () => done(32768,'error');
+  img.referrerPolicy = 'no-referrer';
+  const size = ex.ex_asset_size(i);
+  if (size) {
+    const data = new Uint8Array(ex.memory.buffer, ex.ex_asset_data(i), size);
+    item.url = URL.createObjectURL(new Blob([data],{type:'image/png'}));
+    img.src = item.url;
+  } else if (/^https:\/\//i.test(source) || /^http:\/\/127\.0\.0\.1:1\//.test(source)) {
+    img.src = source;
+  } else queueMicrotask(img.onerror);
+}
+
+function refresh() {
+  for (let i=0; i<items.length; ++i) {
+    const item = items[i];
+    if (!item) continue;
+    if (PHOTOS && item.el.localName === 'img') updateImage(i, item);
+    const { el, glyph, old } = item;
+    const node = describe(ex, read, i);
+    const { name, style, attrs, text } = node;
+    if (!ex.ex_visible(i) && name !== 'dialog') {
+      style.display = 'none';
+      // An unbound list slot may carry the first item's generated identifier.
+      delete attrs['data-testid'];
+    }
+    if (old) {
+      for (const key in old.style) if (!(key in style)) el.style.removeProperty(key);
+      for (const key in old.attrs) if (!(key in attrs)) el.removeAttribute(key);
+    }
+    for (const key in style) if (style[key] !== old?.style[key]) el.style.setProperty(key, style[key]);
+    for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
+    if (name === 'input') {
+      const value = read(ex.ex_text(i));
+      if (value !== item.value) el.value = item.value = value;
+    } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
+    item.old = node;
+    if (METER && item.draw) item.draw();
+    if (LISTS && item.list) item.list();
+  }
+  if (DIALOGS) {
+    const next = items[ex.ex_dialog()]?.el;
+    if (dialog !== next) {
+      dialog?.close();
+      dialog = next;
+      dialog?.showModal();
+    }
+  }
+  if (ROUTED) routes.update();
+  if (SOURCE) updateRequests();
+  if (TIMERS) updateTimers();
+}
+refresh();

@@ -1,0 +1,355 @@
+// Private to exact.c. A route entry owns its URL and fragment. Copying the
+// model therefore also snapshots every tab without rebasing any pointers.
+typedef struct {
+    const char *name, *pattern;
+    int parent, tab;
+} Route;
+typedef struct {
+    const Route *routes;
+    const int *roots;
+    int count, tabs, tabbed;
+} RouteTable;
+typedef struct {
+    int id;
+    const char *name, *tab, *pattern;
+    char url[CAP], fragment[CAP], location[CAP];
+} Visit;
+typedef struct {
+    const char *name;
+    int count;
+    Visit entries[EX_ROWS];
+} NavStack;
+typedef struct {
+    int selected, next;
+} Navigation;
+enum { NAV_PUSH, NAV_REPLACE, NAV_SELECT, NAV_OPEN, NAV_BACK, NAV_GO };
+
+static Visit *nav_last(NavStack *s) { return &s->entries[s->count - 1]; }
+[[maybe_unused]] static const Visit *nav_top(const NavStack *s) { return &s->entries[s->count - 1]; }
+
+[[maybe_unused]] static const Visit *nav_recent(const NavStack *s, const char *name) {
+    for (int j = s->count - 1; j >= 0; --j)
+        if (equal(s->entries[j].name,name)) return &s->entries[j];
+    // Supplies valid strings even when the matching template is hidden.
+    return nav_top(s);
+}
+
+static int nav_write(char *buf, int at, int c) {
+    if (at >= CAP - 1) {
+        overflow = 1;
+        return at;
+    }
+    buf[at] = (char)c;
+    buf[at + 1] = 0;
+    return at + 1;
+}
+static int nav_encode(char *buf, int at, unsigned char c) {
+    const char *hex = "0123456789ABCDEF";
+    at = nav_write(buf, at, '%');
+    at = nav_write(buf, at, hex[c >> 4]);
+    return nav_write(buf, at, hex[c & 15]);
+}
+
+static void nav_arrive(Visit *entry, const char *fragment) {
+    copy_text(entry->fragment, fragment);
+    if (*fragment) {
+        char suffix[CAP];
+        join(suffix, "#", fragment);
+        join(entry->location, entry->url, suffix);
+    } else
+        copy_text(entry->location, entry->url);
+}
+
+// A fragment participates in the displayed location but not visit identity.
+static void nav_url(Visit *entry, const char *s) {
+    int size = 0;
+    while (*s && (unsigned char)*s <= 32)
+        ++s;
+    while (s[size] && size < CAP)
+        ++size;
+    if (size == CAP) {
+        overflow = 1;
+        return;
+    }
+    while (size && (unsigned char)s[size - 1] <= 32)
+        --size;
+    int n = 0, frag = 0;
+    bool query = false, hash = false;
+    char fragment[CAP] = {0};
+    if (*s != '/' && *s != '\\') n = nav_write(entry->url, n, '/');
+    for (int i = 0; i < size; ++i) {
+        unsigned char c = s[i];
+        if (c == '\t' || c == '\r' || c == '\n') continue;
+        if (!hash && c == '#') {
+            hash = true;
+            continue;
+        }
+        if (!hash && c == '?') query = true;
+        if (!hash && !query && c == '\\') c = '/';
+        bool encode = c <= 32 || c >= 127 || c == '"' || c == '<' || c == '>' ||
+                      (c == 96 && (!query || hash)) || (c == 39 && query && !hash);
+        if (hash)
+            frag = encode ? nav_encode(fragment, frag, c) : nav_write(fragment, frag, c);
+        else
+            n = encode ? nav_encode(entry->url, n, c) : nav_write(entry->url, n, c);
+    }
+    nav_arrive(entry, fragment);
+}
+
+static int nav_segment(const char *p) {
+    int n = 0;
+    while (p[n] && p[n] != '/' && p[n] != '?')
+        ++n;
+    return n;
+}
+static bool nav_equals(const char *a, int n, const char *b, int m) {
+    if (n != m) return false;
+    for (int i = 0; i < n; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+static int nav_match(RouteTable table, const char *url) {
+    int fallback = -1;
+    for (int i = 0; i < table.count; ++i) {
+        const char *p = table.routes[i].pattern, *s = url;
+        if (!*p) {
+            fallback = i;
+            continue;
+        }
+        while (*p == '/' && *s == '/') {
+            ++p;
+            ++s;
+            int a = nav_segment(p), b = nav_segment(s);
+            if (*p == ':' ? !b : !nav_equals(p, a, s, b)) break;
+            p += a;
+            s += b;
+            if (!*p && (!*s || *s == '?')) return i;
+        }
+    }
+    return fallback;
+}
+
+static int nav_hex(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+static const char *nav_decode(char *dest, const char *s, int n, bool form) {
+    int at = 0;
+    dest[0] = 0;
+    for (int i = 0; i < n; ++i) {
+        unsigned char c = s[i];
+        if (form && c == '+')
+            c = ' ';
+        else if (c == '%' && i + 2 < n && nav_hex(s[i + 1]) >= 0 && nav_hex(s[i + 2]) >= 0) {
+            c = (unsigned char)(nav_hex(s[i + 1]) * 16 + nav_hex(s[i + 2]));
+            i += 2;
+        }
+        if (!c) {
+            overflow = 1;
+            return "";
+        }
+        at = nav_write(dest, at, c);
+    }
+    return dest;
+}
+static const char *nav_param(char *dst, const Visit *e, const char *name, bool decode) {
+    const char *p = e->pattern, *s = e->url;
+    int len = 0;
+    while (name[len])
+        ++len;
+    while (p && *p == '/' && *s == '/') {
+        ++p;
+        ++s;
+        int a = nav_segment(p), b = nav_segment(s);
+        if (*p == ':' && nav_equals(p + 1, a - 1, name, len)) {
+            if (decode) return nav_decode(dst, s, b, false);
+            for (int i = 0; i < b; ++i)
+                dst[i] = s[i];
+            dst[b] = 0;
+            return dst;
+        }
+        p += a;
+        s += b;
+    }
+    return "";
+}
+static void nav_ancestor(Visit *out, const Route *r, const Visit *leaf) {
+    int at = 0;
+    for (const char *p = r->pattern; *p;) {
+        if (*p == ':' && p > r->pattern && p[-1] == '/') {
+            char key[CAP], value[CAP];
+            int k = 0;
+            ++p;
+            while (*p && *p != '/')
+                k = nav_write(key, k, *p++);
+            key[k] = 0;
+            const char *s = nav_param(value, leaf, key, false);
+            while (*s)
+                at = nav_write(out->url, at, *s++);
+        } else
+            at = nav_write(out->url, at, *p++);
+    }
+    out->name = r->name;
+    out->pattern = r->pattern;
+    out->tab = leaf->tab;
+    nav_arrive(out, "");
+}
+
+static int nav_id(Navigation *nav) {
+    if (nav->next == 2147483647) {
+        overflow = 1;
+        return 0;
+    }
+    return nav->next++;
+}
+[[maybe_unused]] static void nav_initial(RouteTable table, Navigation *nav, NavStack *tabs) {
+    for (int i = 0; i < table.tabs; ++i) {
+        const Route *r = &table.routes[table.roots[i]];
+        NavStack *s = &tabs[i];
+        s->name = r->name;
+        s->count = 1;
+        Visit *e = &s->entries[0];
+        e->id = nav_id(nav);
+        e->name = e->tab = r->name;
+        e->pattern = r->pattern;
+        nav_url(e, r->pattern);
+        if (equal(e->url, "/")) nav->selected = i;
+    }
+}
+
+static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index, Visit *leaf) {
+    int chain[EX_ROWS], count = 0, tab = table.routes[index].tab;
+    for (int pos = index; pos >= 0; pos = table.routes[pos].parent) {
+        if (count == EX_ROWS) {
+            overflow = 1;
+            return 0;
+        }
+        chain[count++] = pos;
+    }
+    if (table.tabbed && chain[count - 1] != table.roots[tab]) {
+        if (count == EX_ROWS) {
+            overflow = 1;
+            return 0;
+        }
+        chain[count++] = table.roots[tab];
+    }
+    nav->selected = tab;
+    NavStack *s = &tabs[tab];
+    leaf->tab = s->name;
+    for (int i = 0; i < count; ++i) {
+        Visit page = {0};
+        if (i == count - 1)
+            page = *leaf;
+        else
+            nav_ancestor(&page, &table.routes[chain[count - 1 - i]], leaf);
+        Visit *old = &s->entries[i];
+        if (i < s->count && equal(old->url, page.url)) {
+            page.id = old->id;
+            if (i < count - 1) nav_arrive(&page, old->fragment);
+        } else
+            page.id = nav_id(nav);
+        *old = page;
+    }
+    s->count = count;
+    return 1;
+}
+
+[[maybe_unused]] static int nav_apply(RouteTable table, Navigation *nav, NavStack *tabs, int op,
+                                      const char *arg) {
+    NavStack *s = &tabs[nav->selected];
+    if (op == NAV_SELECT) {
+        for (int i = 0; i < table.tabs; ++i)
+            if (equal(tabs[i].name, arg)) {
+                if (nav->selected == i) s->count = 1;
+                nav->selected = i;
+                return 1;
+            }
+        return 0;
+    }
+    if (op == NAV_BACK) {
+        if (s->count == 1) return 0;
+        --s->count;
+        return 1;
+    }
+    Visit page = {0};
+    nav_url(&page, arg);
+    int index = nav_match(table, page.url);
+    if (index < 0 || overflow) return 0;
+    page.name = table.routes[index].name;
+    page.pattern = table.routes[index].pattern;
+    page.tab = s->name;
+    if (op == NAV_OPEN) return nav_open(table, nav, tabs, index, &page);
+    Visit *top = nav_last(s);
+    if (op == NAV_REPLACE || equal(top->url, page.url)) {
+        page.id = top->id;
+        *top = page;
+        return 1;
+    }
+    if (op == NAV_GO) {
+        for (int i = s->count - 2; i >= 0; --i) {
+            Visit *e = &s->entries[i];
+            if (!equal(e->url, page.url)) continue;
+            s->count = i + 1;
+            if (*page.fragment) nav_arrive(e, page.fragment);
+            return 1;
+        }
+        for (int i = 0; i < table.tabs; ++i) {
+            Visit *e = nav_last(&tabs[i]);
+            if (!equal(e->url, page.url)) continue;
+            nav->selected = i;
+            if (*page.fragment) nav_arrive(e, page.fragment);
+            return 1;
+        }
+    }
+    if (s->count == EX_ROWS) {
+        overflow = 1;
+        return 0;
+    }
+    page.id = nav_id(nav);
+    s->entries[s->count++] = page;
+    return 1;
+}
+
+[[maybe_unused]] static const List *nav_urls(List *out, const NavStack *s) {
+    out->count = 0;
+    for (int i = 0; i < s->count; ++i) {
+        const char *u = s->entries[i].url;
+        char *dest = out->item[out->count++];
+        int j = 0;
+        while (u[j] && j < 255) {
+            dest[j] = u[j];
+            ++j;
+        }
+        dest[j] = 0;
+        if (u[j]) overflow = 1;
+    }
+    return out;
+}
+
+[[maybe_unused]] static const Visit *nav_previous(const NavStack *stack,int id){
+    for(int j=1;j<stack->count;++j)
+        if(stack->entries[j].id==id)return &stack->entries[j-1];
+    return NULL;
+}
+[[maybe_unused]] static const char *nav_path(char *out,RouteTable table,const char *name,const char *param){
+    for(int i=0;i<table.count;++i)if(equal(table.routes[i].name,name)){
+        int n=0;
+        const char *p=table.routes[i].pattern;
+        while(*p) {
+            if(*p!=':'){n=nav_write(out,n,*p++);continue;}
+            if(!param){overflow=1;return "";}
+            while(*p && *p!='/')++p;
+            while(*param){
+                unsigned char c=*param++;
+                bool plain=(c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+                           c=='-'||c=='_'||c=='.'||c=='~';
+                n=plain?nav_write(out,n,c):nav_encode(out,n,c);
+            }
+            param=NULL;
+        }
+        out[n]=0;return out;
+    }
+    overflow=1;return "";
+}

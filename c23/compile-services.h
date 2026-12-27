@@ -1,0 +1,209 @@
+// Typed fields and call arguments for the contacts and calendar interfaces.
+// Providers receive object literals and return ordinary JSON projections.
+static bool contacts_import, calendar_import;
+static Type info_type, page_type, selection_type, people_status, calendar_status, calendar_list,
+    event_page, event_type, editor_type;
+static void import_contacts(void) {
+    contacts_import = true;
+    people_status = imported_shape((Shape){.name = "ContactsStatus",
+                                           .fields = {"available", "state", "access"},
+                                           .types = {BOOL, STRING, STRING},
+                                           .count = 3});
+    info_type = imported_shape((Shape){.name = "ContactInfo",
+                                       .fields = {"name", "email", "id"},
+                                       .types = {LIST | OPTIONAL, LIST | OPTIONAL, STRING | OPTIONAL},
+                                       .count = 3});
+    page_type = imported_shape((Shape){.name = "ContactPage",
+                                       .fields = {"contacts", "next"},
+                                       .types = {info_type | ARRAY, STRING | OPTIONAL},
+                                       .count = 2});
+    selection_type = imported_shape((Shape){
+        .name = "ContactSelection", .fields = {"contacts"}, .types = {info_type | ARRAY}, .count = 1});
+}
+static void import_calendar(void) {
+    calendar_import = true;
+    calendar_status = imported_shape((Shape){.name = "CalendarStatus",
+                                             .fields = {"available", "state", "access", "editor"},
+                                             .types = {BOOL, STRING, STRING, BOOL},
+                                             .count = 4});
+    Type calendar = imported_shape((Shape){
+        .name = "CalendarInfo", .fields = {"id", "title"}, .types = {STRING, STRING}, .count = 2});
+    calendar_list = imported_shape((Shape){
+        .name = "CalendarList", .fields = {"calendars"}, .types = {calendar | ARRAY}, .count = 1});
+    Type apple = imported_shape((Shape){.name = "AppleCalendarEvent"});
+    event_type = imported_shape((Shape){
+        .name = "CalendarEvent",
+        .fields = {"id", "uid", "calendarId", "title", "description", "start", "timeZone", "duration",
+                   "showWithoutTime", "location", "url", "status", "freeBusyStatus", "recurrenceId",
+                   "utcStart", "utcEnd", "apple"},
+        .types = {STRING | OPTIONAL, STRING | OPTIONAL, STRING | OPTIONAL, STRING, STRING | OPTIONAL,
+                  STRING, STRING | OPTIONAL, STRING, BOOL, STRING | OPTIONAL, STRING | OPTIONAL, STRING,
+                  STRING, STRING | OPTIONAL, NUMBER | OPTIONAL, NUMBER | OPTIONAL, apple | OPTIONAL},
+        .count = 17});
+    event_page = imported_shape((Shape){.name = "EventPage",
+                                        .fields = {"events", "next"},
+                                        .types = {event_type | ARRAY, STRING | OPTIONAL},
+                                        .count = 2});
+    editor_type = imported_shape(
+        (Shape){.name = "EventEditorResult", .fields = {"action"}, .types = {STRING}, .count = 1});
+}
+static int builder_count;
+static char *object_call(char *entries, int count) {
+    if (count > 24 || builder_count == 256) fail("record constructor capacity exceeded");
+    return format("build_object(&objects[%d],(Json[]){%s{0}},%d)", builder_count++, entries, count);
+}
+static char *field_init(const char *key, Type t) {
+    bool optional = t & OPTIONAL;
+    if (optional) {
+        if (take("none")) return format("{.key=\"%s\",.kind=J_NULL},", key);
+        if(!take("some")) {
+            if((t&~OPTIONAL)<RECORD) fail("expected optional scalar literal");
+            return format("nested_object(\"%s\",%s),",key,as(expression(0),t));
+        }
+        need("(");
+        t = (Type)(t & ~OPTIONAL);
+    }
+    char *v = as(expression(0), t);
+    if (optional) need(")");
+    if (t == NUMBER || t == BOOL)
+        return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
+    if (t == STRING) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
+    if (t >= RECORD && !(t & ARRAY)) return format("nested_object(\"%s\",%s),", key, v);
+    fail("unsupported record field '%s'", key);
+}
+static Expr construct_record(Type t) {
+    Shape *s = &shapes[t - RECORD];
+    bool seen[MAX_FIELDS] = {0};
+    char *entries = "";
+    for (int j = 0; j < s->count; ++j) {
+        if (j) need(",");
+        char *key = name();
+        int k = 0;
+        while (k < s->count && !eq(key, s->fields[k]))
+            ++k;
+        if (k == s->count || seen[k]) fail("unknown or duplicate field '%s'", key);
+        seen[k] = true;
+        need("=");
+        entries = format("%s%s", entries, field_init(key, s->types[k]));
+    }
+    need(")");
+    return (Expr){t, object_call(entries, s->count)};
+}
+static struct {
+    char *name, *args;
+    int mutation;
+} services[32];
+static int service_count;
+static Type service_type(const char *id, bool action) {
+    if (contacts_import) {
+        if (action && eq(id, "selectContacts")) return selection_type;
+        if (!action && eq(id, "contactsStatus")) return people_status;
+        if (!action && eq(id, "queryContacts")) return page_type;
+    }
+    if (calendar_import) {
+        if (action && eq(id, "saveEvent")) return event_type;
+        if (action && eq(id, "showEventEditor")) return editor_type;
+        if (action && eq(id, "requestFullCalendarAccess")) return calendar_status;
+        if (!action && eq(id, "calendarStatus")) return calendar_status;
+        if (!action && eq(id, "calendars")) return calendar_list;
+        if (!action && eq(id, "calendarEvents")) return event_page;
+    }
+    return NUMBER;
+}
+static int service_call(char *id, int mutation) {
+    if (service_count == 32) fail("too many service sites");
+    int slot = service_count++;
+    services[slot].name = id;
+    services[slot].mutation = mutation;
+    char *entries = "";
+    int count = 0;
+    if (eq(id, "queryContacts") || eq(id, "selectContacts")) {
+        need("properties");
+        need("=");
+        char *list = as(expression(0), LIST);
+        entries = format("strings_field(\"properties\",&objects[%d],%s),", builder_count++, list);
+        if (builder_count >= 256) fail("too many record constructors");
+        count = 1;
+        if (take(",")) {
+            need("multiple");
+            need("=");
+            entries = format("%s%s", entries, field_init("multiple", BOOL));
+            ++count;
+        }
+    } else if (eq(id, "saveEvent") || eq(id, "showEventEditor")) {
+        need("event");
+        need("=");
+        entries = field_init("event", event_type);
+        count = 1;
+    } else if (eq(id, "calendarEvents")) {
+        for (int j = 0; j < 2; ++j) {
+            if (j) need(",");
+            char *key = j ? "end" : "start";
+            need(key);
+            need("=");
+            space();
+            char *begin = p;
+            while (digit(*p))
+                ++p;
+            if (begin == p || p - begin > 15) fail("expected integral epoch in milliseconds");
+            entries = format("%s{.kind=J_NUMBER,.key=\"%s\",.number=%.*s.0},", entries, key,
+                             (int)(p - begin), begin);
+        }
+        count = 2;
+    }
+    services[slot].args = object_call(entries, count);
+    return slot;
+}
+static void emit_services(void) {
+    if (builder_count) printf("static ObjectStorage objects[%d];\n", builder_count);
+    if (!service_count) return;
+    printf("#define EX_CONTACTS 1\n#define EX_SERVICES %d\nstatic Service services[EX_SERVICES];\n",
+           service_count);
+    for (int j = 0; j < service_count; ++j)
+        if (services[j].mutation >= 0) {
+            puts("#define EX_SERVICE_RESULTS 1");
+            break;
+        }
+}
+static void init_services(void) {
+    for (int j = 0; j < service_count; ++j) {
+        printf("service_init(&services[%d],\"%s\",%d);\n", j, services[j].name, services[j].mutation);
+        if (services[j].mutation < 0)
+            printf("service_start(&model.calls[%d],%s);\n", j, services[j].args);
+    }
+}
+static char *row_maps[256];
+static int row_map_count;
+// Scalar maps immediately joined to a string never materialize a list.
+static Expr map_join(Expr list) {
+    if (row_map_count == 256) fail("too many string maps");
+    need("(");
+    bool wrapped = take("(");
+    char *key = name();
+    if (wrapped) need(")");
+    need("=>");
+    int before = bound;
+    bind(key, (Expr){(Type)(list.type & ~ARRAY), "row"}, false);
+    char *value = as(expression(0), STRING);
+    bound = before;
+    need(")");
+    need(".");
+    need("join");
+    need("(");
+    char *sep = as(expression(0), STRING);
+    need(")");
+    int i = row_map_count++;
+    row_maps[i] = value;
+    return (Expr){STRING, format("map_join%d(%s,%s)", i, list.code, sep)};
+}
+static void emit_maps(void) {
+    for (int i = 0; i < row_map_count; ++i) {
+        printf("static const char *map_join%d(const Json *list,const char *sep){static char "
+               "out[JSON_BYTES*2];\n",
+               i);
+        puts("int n=0; for(const Json *row=list?list->first:NULL;row;row=row->next){"
+             "if(row!=list->first)n=append_text(out,sizeof out,n,sep);");
+        printf("n=append_text(out,sizeof out,n,%s);if(overflow)break;}out[n]=0;return out;}\n",
+               row_maps[i]);
+    }
+}

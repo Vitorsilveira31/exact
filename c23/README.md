@@ -1,0 +1,62 @@
+# Run Exact 3 examples with C23
+
+The experiment compiles one original [app.contract](../apps) into a C header
+and links the UI, state and actions with a native host or WebAssembly.
+Use the Make targets below. The upstream Exact CLI still builds Rust.
+These targets run without Cargo or rustc.
+
+## Build an app
+
+Run from the repository root with GNU Make 4.3 or later and GCC 14 or
+Clang 19. Paths passed in APP are relative to c23/ or absolute. Omit APP
+for Hello. Finish one build before selecting another app in this checkout.
+
+~~~sh
+make -C c23 headless APP=../apps/apple-navigation/app.contract
+c23/build/exact
+make -C c23 web APP=../apps/apple-navigation/app.contract
+make -C c23 linux APP=../apps/apple-navigation/app.contract
+c23/build/exact-linux
+make -C c23 android APP=../apps/apple-navigation/app.contract
+~~~
+
+* Web uses Clang with wasm32, wasm-ld and Bun. Open
+  c23/build/web/index.html after building. It is a
+  standalone document. Hello ships static HTML. Interactive documents
+  embed C23/Wasm and the browser adapter.
+* [Linux](desktop/README.md) uses GTK 3, pkg-config and libcurl for HTTP
+  examples. A GTK display or Xvfb is required.
+* [Android](android/README.md) uses JDK 17 or 21, SDK platform 35,
+  build tools 35.0.0 and NDK r28c. Set ANDROID_HOME and ANDROID_NDK_HOME.
+  The debug APK is in c23/build/android/arm64-v8a/exact.apk. The samples
+  share the package dev.exact.c23, so installing another replaces it.
+* The windows, macos and ios targets are experimental and unverified
+  for these Exact 3 examples.
+
+## Test and measure
+
+~~~sh
+make -C c23 test
+bun install --frozen-lockfile
+CHROMIUM_PATH=/usr/bin/chromium make -C c23 test-web
+xvfb-run -a make -C c23 test-linux
+make -C c23 examples
+~~~
+
+The first three test targets run the supported cases from the Makefile.
+See [Android widget tests](android/tests/README.md) for Robolectric with the C
+library loaded through JNI. Tests use controlled responses for sample
+addresses such as products.example and list.example. These domains do not
+provide live data. The image fixture also uses reserved loopback port 1.
+
+The examples target checks every top-level application except the three
+game HUDs and returns a failure until every entry launches. A launch only
+checks initial rendering. Inspect [coverage](COVERAGE.md) for the distinction
+between launch, behavior and visual comparison.
+
+To measure a clean build, use a new checkout with dependencies installed.
+Measure wall time and both the entire build directory and deployed files.
+The standalone Web output is index.html. The intermediate Wasm and compiler
+belong to the build directory. For native builds, measure the executable or
+APK separately. No speed or size advantage over the upstream build has been
+established across the full set of apps.

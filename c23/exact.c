@@ -1,0 +1,601 @@
+// The compiler assigns one destination to each string operation. The
+// native and browser builds use the same runtime without a heap or libc.
+#include "exact.h"
+#include <stddef.h>
+
+#define EX_CONFIG
+#include <app.h>
+#undef EX_CONFIG
+#if defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+enum { CAP = 4096 };
+#else
+enum { CAP = 1024 };
+#endif
+typedef struct { int delay, done;
+#if defined(EX_LIVE_LIST) || defined(EX_MODERN)
+char key[CAP];
+int token;
+#endif
+} Timer;
+typedef struct { const char *key, *value; } Style;
+typedef struct { const char *name, *key, *value; int percent; } Frame;
+typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
+typedef struct { const char *name, *light, *dark; } Token;
+typedef struct { int token, axis; const char *variant, *light, *dark; } Override;
+typedef struct {
+    int parent, kind, padding, gap, flex, heading;
+    const char *text, *label, *placeholder, *id;
+    int disabled, checked, visible, start, width, toggle, commit, full_width, top;
+    const char *button_style, *label_id, *role, *name, *icon;
+    int radio, pressed;
+    int height, full_height, font_size, margin_top, min_zero;
+    const char *tag, *dom_id, *option;
+    int absolute, relative, selected;
+    int rich, list_rows, tabular, padding_x;
+    const char *font, *color;
+    const Style *styles;
+    int style_count, layer, asset_size, svg, pressable, mask, inset;
+    const unsigned char *asset;
+    const char *controls, *nav_key, *nav_back;
+} Node;
+
+#ifdef __wasm__
+void *memcpy(void *restrict dst, const void *restrict src, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+        ((char *)dst)[i] = ((const char *)src)[i];
+    return dst;
+}
+void *memset(void *dst, int c, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+        ((char *)dst)[i] = (char)c;
+    return dst;
+}
+static char input[CAP];
+char *ex_buffer(void) { return input; }
+#endif
+
+static int overflow;
+static double clock_ms;
+[[maybe_unused]] static double number(double n) {
+    if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
+        overflow = 1;
+        return 0;
+    }
+    return n;
+}
+[[maybe_unused]] static int equal(const char *a, const char *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+static char *join(char *dst, const char *a, const char *b) {
+    int n = 0;
+    while (*a && n < CAP - 1)
+        dst[n++] = *a++;
+    while (*b && n < CAP - 1)
+        dst[n++] = *b++;
+    dst[n] = 0;
+    if (*a || *b) overflow = 1;
+    return dst;
+}
+[[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }
+static char *integer_text(char *dst, int n) {
+    char digits[10];
+    unsigned u = n < 0 ? 0u - (unsigned)n : (unsigned)n;
+    int i = 0, j = 0;
+    do {
+        digits[i++] = '0' + u % 10;
+        u /= 10;
+    } while (u);
+    if (n < 0) dst[j++] = '-';
+    while (i)
+        dst[j++] = digits[--i];
+    dst[j] = 0;
+    return dst;
+}
+
+[[maybe_unused]] static char *decimal(char *dst, double value) {
+    // OS event timestamps are integral milliseconds beyond signed int.
+    if(value>2147483647. && value<=9007199254740991. && (long long)value==value) {
+        char digits[16];
+        int k=0;
+        for(long long n=(long long)value;n;n/=10) digits[k++]='0'+n%10;
+        for(int j=0;j<k;++j) dst[j]=digits[k-1-j];
+        dst[k]=0;
+        return dst;
+    }
+    double v = number(value);
+    int integer = (int)v;
+    if (integer == v) return integer_text(dst, integer);
+    double fraction = v - integer;
+    if (fraction < 0) fraction = -fraction;
+    int tail = (int)(fraction * 1000000000.0 + 0.5);
+    if (tail == 1000000000) return integer_text(dst, (int)number(integer + (v < 0 ? -1.0 : 1.0)));
+    if (!tail) return integer_text(dst, integer);
+    int n = 0;
+    if (!integer && v < 0) dst[n++] = '-';
+    integer_text(dst + n, integer);
+    while (dst[n]) ++n;
+    dst[n++] = '.';
+    for (int place = 100000000; place; place /= 10)
+        dst[n++] = (char)('0' + (tail / place) % 10);
+    while (dst[n-1] == '0') --n;
+    dst[n] = 0;
+    return dst;
+}
+[[maybe_unused]] static double nearest(double n) {
+    n = number(n);
+    int whole = (int)n;
+    return whole + (n - whole >= .5 ? 1.0 : n - whole < -.5 ? -1.0 : 0.0);
+}
+[[maybe_unused]] static double modulo(double a, double b) {
+    if (!b || a / b > 9.0e18 || a / b < -9.0e18) {
+        overflow = 1;
+        return 0;
+    }
+    return a - (long long)(a / b) * b;
+}
+
+// Like Exact's web host, count UTF-16 code units, including surrogate pairs.
+[[maybe_unused]] static int units(const char *s) {
+    int n = 0;
+    for (; *s; ++s) {
+        unsigned char c = *s;
+        if ((c & 0xc0) != 0x80) n += 1 + (c >= 0xf0);
+    }
+    return n;
+}
+static int whitespace(unsigned u) {
+    return (u >= 9 && u <= 13) || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) ||
+           u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff;
+}
+[[maybe_unused]] static const char *trim(char *dst, const char *s) {
+    int n = 0, keep = 0;
+    while (*s) {
+        const char *start = s;
+        unsigned u = (unsigned char)*s++;
+        if (u >= 0xc0) {
+            u &= u < 0xe0 ? 31 : u < 0xf0 ? 15 : 7;
+            while ((*s & 0xc0) == 0x80)
+                u = u * 64 + (*s++ & 63);
+        }
+        int space = whitespace(u);
+        if (!space || n)
+            while (start < s && n < CAP - 1)
+                dst[n++] = *start++;
+        if (!space) keep = n;
+    }
+    dst[keep] = 0;
+    return dst;
+}
+[[maybe_unused]] static int search(const char *s, const char *part, int mode) {
+    for (;;) {
+        const char *a = s, *b = part;
+        while (*b && *a == *b) {
+            ++a;
+            ++b;
+        }
+        if (!*b && (mode != 2 || !*a)) return 1;
+        if (!*s || mode == 1) return 0;
+        ++s;
+    }
+}
+
+// UTF-8 otherwise sorts in code point order. In UTF-16 all astral values
+// sort between the BMP ranges ending at D7FF and starting at E000.
+static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byte + 16 : byte; }
+[[maybe_unused]] static int compare(const char *a, const char *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return order(*a) - order(*b);
+}
+[[maybe_unused]] static double choose(double a, double b, int minimum) { return (a < b) == minimum ? a : b; }
+// Lists have a fixed upper bound so an edit never has to create a widget.
+// Store values inline. A later edit to the input that supplied a row cannot
+// change an item that was already added.
+typedef struct {
+    int count;
+    char item[EX_ROWS][256];
+} List;
+[[maybe_unused]] static const List *literal_list(List *dst, const char **values) {
+    dst->count = 0;
+    while (*values) {
+        const char *s = *values++;
+        char *item = dst->item[dst->count++];
+        int i = 0;
+        while (*s && i < 255)
+            item[i++] = *s++;
+        item[i] = 0;
+        if (*s) overflow = 1;
+    }
+    return dst;
+}
+static void append_list(List *dst, const List *src, int start, int end) {
+    for (int i = start; i < end; ++i) {
+        if (dst->count >= EX_ROWS) {
+            overflow = 1;
+            return;
+        }
+        int j = 0;
+        char *d = dst->item[dst->count++];
+        const char *s = src->item[i];
+        do {
+            d[j] = s[j];
+        } while (s[j++]);
+    }
+}
+[[maybe_unused]] static const List *concat_list(List *dst, const List *a, const List *b) {
+    dst->count = 0;
+    append_list(dst, a, 0, a->count);
+    append_list(dst, b, 0, b->count);
+    return dst;
+}
+static int offset(int v, int n) {
+    if (v < 0) return v < -n ? 0 : v + n;
+    return v > n ? n : v;
+}
+[[maybe_unused]] static const List *slice_list(List *dst, const List *src, int start, int end) {
+    dst->count = 0;
+    append_list(dst, src, offset(start, src->count), offset(end, src->count));
+    return dst;
+}
+#include "navigation.h"
+#include "sources.h"
+#include "providers.h"
+#include "fences.h"
+#include "results.h"
+#include "activities.h"
+#include "storm.h"
+#include "services.h"
+#include "record-arrays.h"
+#include "platform.h"
+#include "capture.h"
+#include "layout.h"
+typedef struct { const char *family; const unsigned char *data; int size,weight,italic; } Face;
+#include "coins.h"
+#include "live-store.h"
+#include "live-socket.h"
+#include "shared.h"
+#include "cards.h"
+#include "feed.h"
+#include "geometry.h"
+#include "reflow.h"
+[[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
+[[maybe_unused]] static int dialog_target(const char *id) {
+    for(int i=0;i<ex_count();++i)
+        if(equal(ex_tag(i),"dialog") && equal(ex_dom_id(i),id) && ex_visible(ex_parent(i))) return i+1;
+    return 0;
+}
+#ifdef EX_METER
+// apps/surface-meter publishes the zoom to one decimal place, but draws
+// with the original unrounded f32. Midpoints use ties to even.
+static const Json *meter_record(float zoom) {
+    static Json field, record;
+    double scaled = (double)zoom * 10;
+    int n = (int)scaled;
+    if (scaled - n > .5 || (scaled - n == .5 && (n & 1))) ++n;
+    field = (Json){.kind=J_NUMBER, .key="zoom", .number=n / 10.0};
+    record = provider_object(&field, 1);
+    return &record;
+}
+static float meter_arg;
+static const char *meter_level(char *dst,double value) {
+    meter_arg = (float)value;
+    return decimal(dst,value);
+}
+#endif
+#if defined(EX_MODERN) && !defined(EX_LIVE_LIST)
+[[maybe_unused]] static void task_key(Timer *timer, const char *key) {
+    static int generation;
+    if (!timer->token || !equal(key, timer->key)) {
+        copy_text(timer->key, key);
+        timer->done = 0;
+        if (generation == 2147483647) generation = 0;
+        timer->token = ++generation;
+    }
+}
+#endif
+#include <app.h>
+
+void ex_init(void) {
+    clock_ms=0;
+    overflow = 0;
+#ifdef EX_LIVE_LIST
+    store_reset();
+#endif
+    model = (struct Model){0};
+    initial();
+    render();
+    if (overflow) {
+        nodes[0] = (Node){.parent = -1,
+                          .kind = EX_TEXT,
+                          .visible = 1,
+                          .text = "Exact: invalid arithmetic or oversized text at startup"};
+    }
+}
+int ex_ready(void) { return !overflow; }
+int ex_modern(void) {
+#ifdef EX_MODERN
+    return 1;
+#else
+    return 0;
+#endif
+}
+int ex_count(void) { return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]); }
+static int valid(int i) { return i >= 0 && i < ex_count(); }
+#include "forma.h"
+#ifdef EX_FRAMES
+int ex_frame_count(void) { return EX_FRAMES; }
+int ex_frame_percent(int j) { return j>=0 && j<EX_FRAMES ? frames[j].percent : -1; }
+const char *ex_frame_name(int j) { return j>=0 && j<EX_FRAMES ? frames[j].name : ""; }
+const char *ex_frame_key(int j) { return j>=0 && j<EX_FRAMES ? frames[j].key : ""; }
+const char *ex_frame_value(int j) { return j>=0 && j<EX_FRAMES ? frames[j].value : ""; }
+#else
+int ex_frame_count(void) { return 0; }
+int ex_frame_percent(int j) { (void)j; return -1; }
+const char *ex_frame_name(int j) { (void)j; return ""; }
+const char *ex_frame_key(int j) { (void)j; return ""; }
+const char *ex_frame_value(int j) { (void)j; return ""; }
+#endif
+int ex_parent(int i) { return valid(i) ? nodes[i].parent : -1; }
+int ex_kind(int i) { return valid(i) ? nodes[i].kind : -1; }
+int ex_svg(int i) { return valid(i) && nodes[i].svg; }
+int ex_pressable(int i) { return valid(i) && nodes[i].pressable; }
+int ex_commit_only(int i) { return valid(i) && nodes[i].commit; }
+int ex_start(int i) { return valid(i) && nodes[i].start; }
+int ex_width(int i) { return valid(i) ? nodes[i].width : 0; }
+int ex_height(int i) { return valid(i) ? nodes[i].height : 0; }
+int ex_full_height(int i) { return valid(i) && nodes[i].full_height; }
+int ex_font_size(int i) { return valid(i) ? nodes[i].font_size : 0; }
+const char *ex_font(int i) { return valid(i) && nodes[i].font ? nodes[i].font : ""; }
+const char *ex_color(int i) { return valid(i) && nodes[i].color ? nodes[i].color : ""; }
+int ex_tabular(int i) { return valid(i) && nodes[i].tabular; }
+int ex_rich_button(int i) { return valid(i) && nodes[i].rich; }
+int ex_list_rows(int i) { return valid(i) && nodes[i].list_rows; }
+int ex_padding_x(int i) { return valid(i) ? nodes[i].padding_x : 0; }
+int ex_margin_top(int i) { return valid(i) ? nodes[i].margin_top : 0; }
+int ex_min_zero(int i) { return valid(i) ? nodes[i].min_zero : 0; }
+const char *ex_tag(int i) { return valid(i) && nodes[i].tag ? nodes[i].tag : ""; }
+int ex_absolute(int i) { return valid(i) && nodes[i].absolute; }
+int ex_relative(int i) { return valid(i) && nodes[i].relative; }
+int ex_selected(int i) { return valid(i) && nodes[i].selected; }
+const char *ex_controls(int i) { return valid(i) && nodes[i].controls ? nodes[i].controls : ""; }
+const char *ex_nav_key(int i) { return valid(i) && nodes[i].nav_key ? nodes[i].nav_key : ""; }
+const char *ex_nav_back(int i) { return valid(i) && nodes[i].nav_back ? nodes[i].nav_back : ""; }
+const char *ex_dom_id(int i) { return valid(i) && nodes[i].dom_id ? nodes[i].dom_id : ""; }
+const char *ex_option(int i) { return valid(i) && nodes[i].option ? nodes[i].option : ""; }
+int ex_switch(int i) { return valid(i) && nodes[i].toggle; }
+int ex_radio(int i) { return valid(i) && nodes[i].radio; }
+const char *ex_role(int i) { return valid(i) && nodes[i].role ? nodes[i].role : ""; }
+const char *ex_name(int i) { return valid(i) && nodes[i].name ? nodes[i].name : ""; }
+const char *ex_icon(int i) { return valid(i) && nodes[i].icon ? nodes[i].icon : ""; }
+int ex_pressed(int i) { return valid(i) ? nodes[i].pressed - 1 : -1; }
+int ex_explicit_style(int i) { return valid(i) && nodes[i].button_style; }
+const char *ex_button_style(int i) {
+    if (ex_explicit_style(i)) return nodes[i].button_style;
+    return *ex_icon(i) && !*ex_text(i) ? "plain" : "bordered";
+}
+const char *ex_label_id(int i) { return valid(i) && nodes[i].label_id ? nodes[i].label_id : ""; }
+int ex_gap(int i) { return valid(i) ? nodes[i].gap : 0; }
+int ex_padding_top(int i) { return valid(i) ? nodes[i].top : 0; }
+int ex_full_width(int i) { return valid(i) && nodes[i].full_width; }
+int ex_padding(int i) { return valid(i) ? nodes[i].padding : 0; }
+int ex_flex(int i) { return valid(i) ? nodes[i].flex : 0; }
+int ex_heading(int i) { return valid(i) ? nodes[i].heading : 0; }
+int ex_disabled(int i) { return !valid(i) || nodes[i].disabled; }
+int ex_checked(int i) { return valid(i) && nodes[i].checked; }
+const char *ex_text(int i) { return valid(i) && nodes[i].text ? nodes[i].text : ""; }
+const char *ex_label(int i) { return valid(i) && nodes[i].label ? nodes[i].label : ""; }
+const char *ex_placeholder(int i) {
+    return valid(i) && nodes[i].placeholder ? nodes[i].placeholder : "";
+}
+const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
+int ex_visible(int i) { return valid(i) && nodes[i].visible; }
+
+static int commit(void);
+#ifndef EX_STORM
+const char *ex_request_method(int i) { (void)i; return "GET"; }
+int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
+    return ex_respond(i,token,bytes,status==200?length:0);
+}
+#endif
+#ifdef EX_STORM
+#include "storm-http.h"
+#elif defined(EX_SOURCES)
+int ex_request_count(void) { return EX_SOURCES; }
+int ex_request_token(int i) {
+    return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
+}
+const char *ex_request_url(int i) { return ex_request_token(i) ? resources[i].url : ""; }
+int ex_respond(int i, int token, const char *bytes, int length) {
+    if (token <= 0 || token != ex_request_token(i)) return 0;
+    Resource *r = &resources[i];
+    r->token = 0;
+    r->value = source_read(r, sources[i], bytes, length);
+    r->failed = !r->value;
+#ifdef EX_REMOTE_MUTATIONS
+    int action = completion[i];
+    if (action) {
+        model.replies[action - 1] = (Result){.external=r->value,.failed=r->failed};
+        pending = model;
+        complete_action(action);
+        return commit();
+    }
+#endif
+    render();
+    if (overflow) {
+        // A bad response must leave the retry UI usable.
+        r->value = NULL;
+        r->failed = true;
+        overflow = 0;
+        render();
+    }
+    return 1;
+}
+#ifdef __wasm__
+static char response[JSON_BYTES];
+char *ex_response_buffer(void) { return response; }
+#endif
+#else
+int ex_request_count(void) { return 0; }
+int ex_request_token(int i) { (void)i; return 0; }
+const char *ex_request_url(int i) { (void)i; return ""; }
+int ex_respond(int i, int token, const char *bytes, int length) {
+    (void)i; (void)token; (void)bytes; (void)length;
+    return 0;
+}
+#ifdef __wasm__
+#if defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
+#else
+char *ex_response_buffer(void) { return NULL; }
+#endif
+#endif
+#endif
+
+int ex_timer_token(int j) {
+#if defined(EX_TIMERS) && (defined(EX_LIVE_LIST) || defined(EX_MODERN))
+    return ex_timer_delay(j) > 0 ? model.timers[j].token : 0;
+#else
+    (void)j;
+    return 0;
+#endif
+}
+static int commit(void) {
+    previous = model;
+    model = pending;
+#ifdef EX_LIVE_LIST
+    if(model.completed) {
+        int n=model.completed;
+        model.completed=0;
+        pending=model;
+        complete_action(n);
+        model=pending;
+    }
+#endif
+    render();
+    if (!overflow) return 1;
+    model = previous;
+    overflow = 0;
+    render();
+    return 0;
+}
+#include "presentation.h"
+#include "provider-events.h"
+#include "device.h"
+#include "video.h"
+#include "store-events.h"
+#include "row-templates.h"
+#include "exclusions.h"
+#include "fence-events.h"
+#include "live-events.h"
+#include "service-events.h"
+#include "effects.h"
+#include "component-events.h"
+#include "capture-events.h"
+#include "stream.h"
+const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
+int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
+#ifdef EX_TIMERS
+int ex_timer_count(void) { return EX_TIMERS; }
+int ex_timer_delay(int j) { return !overflow && j >= 0 && j < EX_TIMERS ? model.timers[j].delay : -1; }
+int ex_timer_fire(int j) {
+    if (ex_timer_delay(j) <= 0) return 0;
+    pending = model;
+    fire_timer(j);
+    return commit();
+}
+#else
+int ex_timer_count(void) { return 0; }
+int ex_timer_delay(int j) { (void)j; return -1; }
+int ex_timer_fire(int j) { (void)j; return 0; }
+#endif
+
+static int event(int i, const char *value) {
+#ifdef EX_PRESENTATION
+    if (!active_node(i)) return 0;
+#endif
+    if (overflow || !ex_visible(i) || ex_disabled(i)) return 0;
+    pending = model;
+    if (!dispatch(i, value)) return 0;
+    return commit();
+}
+#ifdef EX_ROUTES
+static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
+int ex_can_back(void) { return !overflow && (ex_dialog() >= 0 || selected_stack()->count > 1); }
+int ex_back(void) {
+    if (ex_dialog() >= 0) return ex_dismiss();
+    if (!ex_can_back()) return 0;
+    pending = model;
+    dispatch(-1, "");
+    return commit();
+}
+const char *ex_location(void) {
+    if (overflow) return "";
+    return nav_top(selected_stack())->location;
+}
+int ex_go(const char *path) {
+    if (overflow || !path || !*path) return 0;
+    pending = model;
+    if (!dispatch(-2, path) && !overflow) return 0;
+    return commit();
+}
+#else
+int ex_can_back(void) { return ex_dialog() >= 0; }
+int ex_back(void) { return ex_dismiss(); }
+const char *ex_location(void) { return ""; }
+int ex_go(const char *path) { (void)path; return 0; }
+#endif
+const char *ex_detents(void) {
+    int i=ex_modal();
+    return i>=0 ? property(i,"detents") : "";
+}
+int ex_press(int i) {
+    if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE && !ex_pressable(i)) return 0;
+#ifdef EX_PRESENTATION
+    if (*property(i, "commandfor")) return dialog_command(i);
+#endif
+    return event(i, "");
+}
+static int text_event(int i, const char *s) {
+    if (!s) return 0;
+    for (int j = 0; j < CAP; ++j)
+        if (!s[j]) return event(i, s);
+    return 0;
+}
+int ex_input(int i, const char *s) { return (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select")) && text_event(i,s); }
+static bool is_meter(int i) {
+#ifdef EX_METER
+    return ex_visible(i) && equal(ex_tag(i), "canvas");
+#else
+    (void)i;
+    return false;
+#endif
+}
+double ex_meter_fraction(int i) {
+    if (!is_meter(i)) return 0;
+#ifdef EX_METER
+    float width = meter_arg * model.zoom;
+    return width > 1 ? 1 : width < 0 ? 0 : width;
+#else
+    return 0;
+#endif
+}
+int ex_meter_pinch(int i, double scale) {
+    if (!is_meter(i) || !(scale > 0 && scale <= 3.4e38)) return 0;
+#ifdef EX_METER
+    float zoom = model.zoom * (float)scale;
+    pending = model;
+    pending.zoom = zoom > 8 ? 8 : zoom < 1 ? 1 : zoom;
+    return commit();
+#else
+    return 0;
+#endif
+}
+int ex_message(int i, const char *s) {
+    return (equal(ex_tag(i), "exact-swatch") || is_meter(i)) && text_event(i, s);
+}

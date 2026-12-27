@@ -1,0 +1,140 @@
+// A template owns a contiguous slice of the static node table. The host
+// can build the entire eager list or only the rows in the visible range.
+// Binding doesn't run actions, start resources or touch sibling lists.
+#ifdef EX_LISTS
+int ex_list_end(int i) { return valid(i) ? template_end[i] : 0; }
+static RecordWindow *window_at(int i) {
+    if (ex_list_end(i))
+        for (int j = 0; j < EX_LISTS; ++j)
+            if (windows[j].node == i) return &windows[j];
+    return NULL;
+}
+int ex_list_count(int i) {
+    RecordWindow *w = window_at(i);
+    return w ? json_count(w->list) : 0;
+}
+int ex_list_bind(int i, int row) {
+    RecordWindow *w = window_at(i);
+    if (!w || row < -1 || row >= json_count(w->list)) return 0;
+    card_at(w, row);
+    render_rows(i + 1, template_end[i]);
+    if (!overflow) return 1;
+    overflow = 0;
+    card_at(w, -1);
+    render_rows(i + 1, template_end[i]);
+    return 0;
+}
+static int style_pixels(int i, const char *key) {
+    const char *s = property(i, key);
+    int px = 0;
+    while (*s >= '0' && *s <= '9' && px < 4096)
+        px = px * 10 + *s++ - '0';
+    return equal(s, "px") ? px : 0;
+}
+// This projection has fixed border-box siblings on both axes. Access
+// their computed dimensions so an edit to the Contract can change sizes.
+static int row_extent(int i) {
+    int root = i + 1;
+    if (equal(property(i, "overflow-x"), "scroll"))
+        return ex_width(root) + style_pixels(root, "margin-right");
+    if (ex_height(root)) return ex_height(root);
+    int px = ex_padding_top(root) + style_pixels(root, "padding-bottom") +
+             style_pixels(root, "border-bottom-width");
+    for (int j = root + 1; j < ex_list_end(i); ++j)
+        if (ex_visible(j) && ex_parent(j) == root) px += ex_height(j);
+    return px;
+}
+int ex_list_offset(int i, int row) {
+    RecordWindow *w = window_at(i);
+    if (!w || row < 0 || row > json_count(w->list)) return -1;
+    if (!row) return 0;
+    if (w->period == -4) return row * ex_height(i+1);
+    if (w->period == -3) return row*76;
+    if (w->period == -2) return row*28;
+    if (w->period < 0) return row*96; // Estimate until the host measures wrapped text.
+    // The input widths repeat after five cards. Both classifications
+    // of feed posts repeat after lcm(5,7) posts. Cache a single period.
+    int period = w->period;
+    if (period > json_count(w->list)) period = json_count(w->list);
+    if (!w->measured) {
+        int saved[EX_LISTS];
+        for (int k = 0; k < EX_LISTS; ++k)
+            saved[k] = windows[k].row;
+        w->prefix[0] = 0;
+        bool ok = true;
+        for (int j = 0; j < period; ++j) {
+            if (!ex_list_bind(i, j)) {
+                ok = false;
+                break;
+            }
+            w->prefix[j + 1] = w->prefix[j] + row_extent(i);
+        }
+        for (int k = 0; k < EX_LISTS; ++k) {
+            int node = windows[k].node;
+            if (node >= i && node < template_end[i] && (node == i || saved[k] >= 0))
+                if (!ex_list_bind(node, saved[k])) ok = false;
+        }
+        if (!ok) return -1;
+        w->measured = 1;
+    }
+    long long px = (long long)w->prefix[period] * (row / period) + w->prefix[row % period];
+    return px <= 2147483647 ? (int)px : -1;
+}
+#else
+int ex_list_end(int i) {
+    (void)i;
+    return 0;
+}
+int ex_list_count(int i) {
+    (void)i;
+    return 0;
+}
+int ex_list_bind(int i, int row) {
+    (void)i;
+    (void)row;
+    return 0;
+}
+int ex_list_offset(int i, int row) {
+    (void)i;
+    (void)row;
+    return -1;
+}
+#endif
+
+int ex_list_version(int i) {
+#ifdef EX_LIVE_LIST
+    if(window_at(i))return live_page.version;
+#endif
+#ifdef EX_HISTORY
+    RecordWindow *w=window_at(i);
+    if(w && w->period==-1) return transcript.version;
+#endif
+    return ex_list_count(i);
+}
+const char *ex_list_key(int i,int row){
+    static char key[24];
+    if(row<0 || row>=ex_list_count(i)) return "";
+#ifdef EX_SHARED
+    return album[row].id;
+#endif
+#ifdef EX_LIVE_LIST
+    return live_page.ids[row];
+#endif
+#ifdef EX_HISTORY
+    RecordWindow *w=window_at(i);
+    if(w && w->period==-1) return history_key(key,row);
+#endif
+    return integer_text(key,row);
+}
+int ex_scroll(int i,double x,double y){
+#ifdef EX_LIVE_LIST
+    if(!ex_visible(i) || !window_at(i))return 0;
+#elif defined(EX_REFLOW)
+    if(!ex_visible(i) || !equal(ex_tag(i),"scroll") || !(y>=0 && y<1e8))return 0;
+#endif
+#if defined(EX_LIVE_LIST) || defined(EX_REFLOW)
+    pending=model;scroll_action(i,x,y);return commit();
+#else
+    (void)i;(void)x;(void)y;return 0;
+#endif
+}

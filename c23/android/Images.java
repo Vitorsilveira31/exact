@@ -1,0 +1,236 @@
+package dev.exact.c23;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.util.LruCache;
+import android.widget.ImageView;
+
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+import static dev.exact.c23.Native.decode;
+
+// The fixture's plain HTTP origin is fixed at build time. It doesn't grant the
+// JSON response permission to connect to an arbitrary host, port or path.
+final class Images {
+    private static final String ORIGIN = "http://127.0.0.1:1";
+    static final String ROWS = ORIGIN + "/rows";
+    private static final int MAX_IMAGE = 4 * 1024 * 1024;
+    private static final int LOAD = 16384, ERROR = 32768;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(20));
+    private final HashMap<String, Read> active = new HashMap<>();
+    private final LruCache<String, Bitmap> decoded = new LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap image) { return image.getAllocationByteCount(); }
+    };
+    private final Context context;
+    private final Streams.Factory sockets;
+    private final Forma forma;
+    private final Runnable refresh;
+    private boolean destroyed;
+
+    Images(Context context, Streams.Factory sockets, Forma forma, Runnable refresh) {
+        this.context = context;
+        this.sockets = sockets;
+        this.forma = forma;
+        this.refresh = refresh;
+        workers.allowCoreThreadTimeOut(true);
+    }
+
+    void destroy() {
+        destroyed = true;
+        for (Read read : active.values()) read.cancel();
+        active.clear();
+        decoded.evictAll();
+        workers.shutdownNow();
+        main.removeCallbacksAndMessages(null);
+    }
+
+    private static byte[] get(Socket endpoint, String path, int limit, Read image) throws IOException {
+        endpoint.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 1), 5000);
+        endpoint.setSoTimeout(10000);
+        String request = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:1\r\nConnection: close\r\nAccept: "
+                + (image == null ? "application/json" : "image/*") + "\r\n\r\n";
+        var out = endpoint.getOutputStream();
+        out.write(request.getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        InputStream in = new BufferedInputStream(endpoint.getInputStream());
+        int status = Streams.status(in);
+        if (status != 200) throw new IOException("HTTP " + status);
+        var headers = Streams.headers(in);
+        if (image != null)
+            image.store = !headers.getOrDefault("cache-control", "").toLowerCase(java.util.Locale.ROOT)
+                    .contains("no-store");
+        byte[] body;
+        try {
+            body = Storm.body(in, headers, limit);
+        } catch (NumberFormatException e) {
+            throw new IOException("Bad response", e);
+        }
+        if (body.length > limit) throw new IOException("Response too large");
+        return body;
+    }
+
+    static byte[] rows(Streams.Factory factory) throws IOException {
+        try (Socket socket = factory.create()) {
+            return get(socket, "/rows", Native.MAX_RESPONSE, null);
+        }
+    }
+
+    private static Bitmap bitmap(byte[] bytes) throws IOException {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth > 8192 || opts.outHeight > 8192)
+            throw new IOException("Unsupported image size");
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = 1;
+        while ((long)(opts.outWidth / opts.inSampleSize) * (opts.outHeight / opts.inSampleSize) > 2_000_000)
+            opts.inSampleSize *= 2;
+        Bitmap result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        if (result == null) throw new IOException("Image decode failed");
+        // Preserve the intrinsic size in logical pixels after downsampling.
+        result.setDensity(DisplayMetrics.DENSITY_DEFAULT / opts.inSampleSize);
+        return result;
+    }
+
+    private final class Read implements Runnable {
+        final String key;
+        final byte[] asset;
+        final ArrayList<Photo> waiting = new ArrayList<>();
+        volatile Socket socket;
+        Future<?> future;
+        boolean store = true;
+
+        Read(String key, byte[] asset) {
+            this.key = key;
+            this.asset = asset;
+        }
+
+        void cancel() {
+            future.cancel(true);
+            Socket current = socket;
+            if (current != null) try { current.close(); } catch (IOException ignored) {}
+        }
+
+        private Bitmap fetch() throws IOException {
+            if (asset != null) return bitmap(asset);
+            if (!(key.equals(ORIGIN + "/fast") || key.equals(ORIGIN + "/fail")
+                    || key.equals(ORIGIN + "/slow") || key.equals(ORIGIN + "/image")))
+                throw new IOException("Unsupported image source");
+            try (Socket endpoint = sockets.create()) {
+                socket = endpoint;
+                if (Thread.currentThread().isInterrupted()) throw new IOException("Cancelled");
+                return bitmap(get(endpoint, key.substring(ORIGIN.length()), MAX_IMAGE, this));
+            }
+        }
+
+        @Override public void run() {
+            try {
+                Bitmap data = fetch();
+                main.post(() -> finish(data, ""));
+            } catch (IOException | SecurityException e) {
+                String message = e.getMessage();
+                String reason = message != null && message.matches("HTTP [0-9]{3}") ? message : "Image unavailable";
+                main.post(() -> finish(null, reason));
+            }
+        }
+
+        private void finish(Bitmap data, String reason) {
+            if (destroyed || active.get(key) != this) return;
+            active.remove(key);
+            if (data != null && store) decoded.put(key, data);
+            for (Photo view : waiting) {
+                view.pending = null;
+                view.complete(data, reason);
+            }
+        }
+    }
+
+    final class Photo extends ImageView {
+        final int node;
+        private String address = "";
+        private Read pending;
+        private int generation;
+
+        Photo(int node) {
+            super(context);
+            this.node = node;
+        }
+
+        void update(boolean shown) {
+            if (shown) {
+                String tint = forma.prop(node, "-exact-tint-color");
+                if (!decode(Native.icon(node)).isEmpty()) tint = decode(Native.color(node));
+                setImageTintList(tint.isEmpty() ? null : ColorStateList.valueOf(forma.color(node, tint)));
+                switch (forma.prop(node, "object-fit")) {
+                    case "cover": setScaleType(ScaleType.CENTER_CROP); break;
+                    case "contain": setScaleType(ScaleType.FIT_CENTER); break;
+                    case "none": setScaleType(ScaleType.CENTER); break;
+                    case "scale-down": setScaleType(ScaleType.CENTER_INSIDE); break;
+                    default: setScaleType(ScaleType.FIT_XY); break;
+                }
+            }
+            String key = shown ? decode(Native.text(node)) : "";
+            if (key.equals(address)) return;
+            address = key;
+            generation++;
+            if (pending != null) {
+                pending.waiting.remove(this);
+                if (pending.waiting.isEmpty()) {
+                    active.remove(pending.key);
+                    pending.cancel();
+                    workers.purge();
+                }
+                pending = null;
+            }
+            setImageDrawable(null);
+            if (key.isEmpty()) return;
+            if ("symbol:sf/star.fill".equals(key)) {
+                setImageResource(android.R.drawable.btn_star_big_on);
+                return;
+            }
+            Bitmap cached = decoded.get(key);
+            if (cached != null) {
+                complete(cached, "");
+                return;
+            }
+            pending = active.get(key);
+            if (pending == null) {
+                pending = new Read(key, Native.asset(node));
+                active.put(key, pending);
+                pending.future = workers.submit(pending);
+            }
+            pending.waiting.add(this);
+        }
+
+        void complete(Bitmap data, String reason) {
+            if (data != null) setImageBitmap(data);
+            int event = data == null ? ERROR : LOAD;
+            if ((Native.eventMask(node) & event) == 0) return;
+            int current = generation;
+            main.post(() -> {
+                if (destroyed || current != generation || Native.visible(node) == 0) return;
+                Native.clock();
+                if (Native.event(node, event, reason.getBytes(StandardCharsets.UTF_8)) != 0) refresh.run();
+            });
+        }
+    }
+}
