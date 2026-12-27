@@ -514,9 +514,9 @@ typedef struct {
     int count;
 } Action;
 static Action actions[MAX_LINES];
-static int action_count;
+static int action_count, first_action;
 static Action *find_action(char *id) {
-    for (int i = 0; i < action_count; ++i)
+    for (int i = first_action; i < action_count; ++i)
         if (eq(actions[i].name, id)) return &actions[i];
     return NULL;
 }
@@ -531,6 +531,26 @@ static char *assign(char *lhs, Expr rhs) {
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
     return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
+}
+static void state_decl(void) {
+    if (states==MAX_LINES) fail("too many state fields");
+    char *id = name();
+    bool typed = take(":");
+    Type t = typed ? type() : NUMBER;
+    need("=");
+    Expr e = expression(0);
+    if (typed) as(e, t);
+    if (e.type > LIST) fail("unsupported state type");
+    char *key = format("s%d", states);
+    field[states] = format("%s %s%s;",
+                           e.type == STRING ? "char"
+                           : e.type == LIST ? "List"
+                                            : ctype_name(e.type),
+                           key, e.type == STRING ? "[CAP]" : "");
+    char *target = format("model.%s", key);
+    init[states++] = assign(target, e);
+    bind(id, (Expr){e.type, e.type == LIST ? format("&%s", target) : target}, true);
+    next();
 }
 static void body(int parent) {
     enter();
@@ -621,6 +641,7 @@ static void action(int level) {
     char *id = name();
     if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
     int saved = bound;
+    if(action_count==MAX_LINES) fail("too many actions");
     Action *a = &actions[action_count];
     a->name = id;
     char *args = "";
@@ -812,23 +833,7 @@ static void parse(void) {
         bool state = take("state");
         if (!state) fail("unsupported component member near %.40s", p);
         if (action_count || declared) fail("declare states, derives and actions in order");
-        char *id = name();
-        bool typed = take(":");
-        Type t = typed ? type() : NUMBER;
-        need("=");
-        Expr e = expression(0);
-        if (typed) as(e, t);
-        if (e.type > LIST) fail("unsupported state type");
-        char *key = format("s%d", states);
-        field[states] = format("%s %s%s;",
-                               e.type == STRING ? "char"
-                               : e.type == LIST ? "List"
-                                                : ctype_name(e.type),
-                               key, e.type == STRING ? "[CAP]" : "");
-        char *target = format("model.%s", key);
-        init[states++] = assign(target, e);
-        bind(id, (Expr){e.type, e.type == LIST ? format("&%s", target) : target}, true);
-        next();
+        state_decl();
     }
     fail("expected view");
 }
@@ -895,6 +900,8 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.svg) printf("nodes[%d].svg=1;\n",i);
+        if (n.call && n.event==PRESS) printf("nodes[%d].pressable=1;\n",i);
         if (n.asset)
             printf("nodes[%d].asset=image%d;nodes[%d].asset_size=sizeof image%d;\n",i,n.asset,i,n.asset);
         if (loop.rows && n.parent>=loop.first)
@@ -951,6 +958,11 @@ static void generate(void) {
         if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
+        if(n.state_end) {
+            printf("if(!nodes[%d].visible) {\n",i);
+            for(int state=n.state_first;state<n.state_end;++state) puts(init[state]);
+            puts("}");
+        }
         if (loop.rows && i==loop.first+loop.size-1) {
             puts("}}");
             i+=(loop.rows-1)*loop.size;

@@ -97,12 +97,15 @@ public final class Main extends Activity {
         // row or column. A hidden panel takes no space in the active page.
         boolean[] stacked = new boolean[views.length];
         LinearLayout[] flow = new LinearLayout[views.length];
+        Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++)
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
         for (int i = 0; i < views.length; i++) {
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
-            View view = create(i);
+            if (parent >= 0 && scene.owns(parent)) continue;
+            View view = scene.create(this, i, this::refresh);
+            if (view == null) view = create(i);
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
@@ -303,6 +306,7 @@ public final class Main extends Activity {
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
+                if (!forma.prop(i, "clip-path").isEmpty()) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
                 if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
@@ -442,6 +446,10 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (view instanceof Svg) ((Svg) view).update();
+            else if (view instanceof Motion.Image || "box".equals(decode(Native.tag(i)))
+                    && !forma.prop(i, "transition").startsWith("filter "))
+                SvgEffects.style(view, forma.prop(i, "filter"));
             motion.update(i, view, forma);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);

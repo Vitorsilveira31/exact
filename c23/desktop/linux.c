@@ -14,6 +14,7 @@ static int presented = -1;
 static void refresh(void);
 #ifdef EX_MOTION_HOST
 #include "gtk-motion.h"
+#include "gtk-svg.h"
 #endif
 
 #ifdef EX_LISTEN_HOST
@@ -458,11 +459,15 @@ static void refresh(void) {
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
-        if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
-        if (!strcmp(ex_tag(i), "svg")) update_svg(w);
 #ifdef EX_MOTION_HOST
-        if (motion_node(i)) motion_update(w);
+        if (g_object_get_data(G_OBJECT(w), "drawing")) update_drawing(w);
+        else if (motion_node(i)) motion_update(w);
+        else
 #endif
+        {
+            if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
+            if (!strcmp(ex_tag(i), "svg")) update_svg(w);
+        }
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
@@ -524,6 +529,8 @@ static void refresh(void) {
         g_free(caption);
         gtk_widget_set_sensitive(w, !ex_disabled(i));
         gtk_widget_set_visible(w, ex_visible(i));
+        if (GTK_IS_FLOW_BOX_CHILD(gtk_widget_get_parent(w)))
+            gtk_widget_set_visible(gtk_widget_get_parent(w), ex_visible(i));
         GtkWidget *frame = g_object_get_data(G_OBJECT(w), "frame");
         if (frame) gtk_widget_set_visible(frame, ex_visible(i));
     }
@@ -752,6 +759,10 @@ static GtkWidget *make_widget(int i) {
     case EX_ROW:
     case EX_COLUMN: {
 #ifdef EX_MOTION_HOST
+        if (drawing_node(i)) {
+            w = drawing_widget(i);
+            break;
+        }
         if (motion_node(i)) {
             w = motion_widget(i);
             break;
@@ -764,7 +775,7 @@ static GtkWidget *make_widget(int i) {
         if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")) {
             w = gtk_flow_box_new();
 #ifdef EX_MOTION_HOST
-            if (motion_node(i + 1)) {
+            if (motion_node(i + 1) || ex_svg(i + 1)) {
                 gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(w), TRUE);
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
             }
@@ -1009,10 +1020,14 @@ int main(int argc, char **argv) {
         if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
         int parent = ex_parent(i);
 #ifdef EX_MOTION_HOST
-        if (parent >= 0 && motion_node(parent)) continue;
+        if (parent >= 0 && (!widgets[parent] || GTK_IS_DRAWING_AREA(widgets[parent]))) continue;
 #endif
         widgets[i] = make_widget(i);
         GtkWidget *item = layout_widget(i, widgets[i]);
+#ifdef EX_MOTION_HOST
+        if (ex_svg(i) && !ex_height(i) && drawing_height(i))
+            gtk_widget_set_size_request(item, ex_width(i), drawing_height(i));
+#endif
         if (parent < 0)
             gtk_container_add(GTK_CONTAINER(scroll), item);
         else if (is_layer(i))

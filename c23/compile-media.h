@@ -31,7 +31,8 @@ static int asset_decl(void) {
     fclose(input);
     bool gif = size >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6));
     bool webp = size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
-    if (!gif && !webp) fail("expected a GIF or WebP image");
+    bool png = size >= 8 && !memcmp(data,"\211PNG\r\n\032\n",8);
+    if (!gif && !webp && !png) fail("expected a GIF, WebP or PNG image");
     assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
     media_size += (int)size;
     return asset_count;

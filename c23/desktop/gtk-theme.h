@@ -117,6 +117,10 @@ static void add_gradient(GString *css, int i) {
     g_free(to);
 }
 
+#ifdef EX_MOTION_HOST
+static bool paused_color(int i, const char *key, GdkRGBA *out);
+#endif
+
 static void apply_theme(GtkWidget *w, int i) {
     GString *css = g_string_new(NULL);
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
@@ -132,6 +136,10 @@ static void apply_theme(GtkWidget *w, int i) {
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);
     if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
+#ifdef EX_MOTION_HOST
+    if (paused_color(i, "color", &color)) add_color(css, "color", &color);
+    if (paused_color(i, "background-color", &color)) add_color(css, "background-color", &color);
+#endif
     if (paint_color(i, property(i, "border-color"), &color)) add_color(css, "border-color", &color);
     int width = pixels(property(i, "border-width")), radius = pixels(property(i, "border-radius"));
     int bottom = pixels(property(i, "border-bottom-width"));

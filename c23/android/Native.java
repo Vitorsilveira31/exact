@@ -30,6 +30,8 @@ final class Native {
     static native int timerCount();
     static native int timerDelay(int index);
     static native int timerFire(int index);
+    static native int svg(int node);
+    static native int pressable(int node);
     static native int canBack();
     static native int back();
     static native int dialog();

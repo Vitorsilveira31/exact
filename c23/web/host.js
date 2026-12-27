@@ -45,6 +45,7 @@ function mount(ex) {
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
   const schedule = EXACT_TIMERS && timers(ex, refresh);
   const images = EXACT_IMAGES && new Map();
+  const definitions = EXACT_SVG && new Map();
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
@@ -57,7 +58,8 @@ function mount(ex) {
     const tag = read(ex.ex_tag(i));
     const base = inline ? 'span' : ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
-    const svg = EXACT_SVG && ['svg', 'circle', 'polyline'].includes(tag);
+    const svg = EXACT_SVG && ex.ex_svg(i);
+    const scope = svg && (items[parent]?.scope || new Map());
     const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
       : EXACT_IMAGES && tag === 'image' ? new Image()
       : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view', 'box'].includes(tag) ? base : tag);
@@ -85,6 +87,34 @@ function mount(ex) {
       el.style.position = 'relative';
     } else if (svg || tag === 'view') {
       if (tag === 'svg') el.style.overflow = 'hidden';
+      if (svg) {
+        const id = read(ex.ex_dom_id(i));
+        if (id) {
+          // Each instance of a component can define the same paint server.
+          // Resolve local references first, then sprites from another SVG.
+          el.id = 'exact-svg-' + i;
+          el.dataset.exactId = id;
+          scope.set(id, el.id);
+          if (!definitions.has(id)) definitions.set(id, el.id);
+        }
+        if (tag === 'text' || tag === 'tspan') {
+          content = document.createTextNode('');
+          el.append(content);
+        }
+        if (ex.ex_pressable(i)) {
+          el.dataset.exactOn = 'press';
+          el.tabIndex = 0;
+          el.addEventListener('keydown', e => {
+            if (e.target !== el || (e.key !== 'Enter' && (e.key !== ' ' || role === 'link'))) return;
+            e.preventDefault();
+            el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          });
+          el.addEventListener('click', e => {
+            e.stopPropagation();
+            if (ex.ex_press(i)) refresh();
+          });
+        }
+      }
     } else if (EXACT_MODULES && tag === 'exact-swatch') {
       el.style.display = 'block';
       el.dataset.nativeviewmodulename = tag;
@@ -237,14 +267,14 @@ function mount(ex) {
     }
     const branch = EXACT_LIST && owner.hasAttribute('data-exact-list') ? listItem(el, owner) : el;
     owner.append(branch);
-    items.push({ el, branch, content, kind, role, inline: rich || inline, display: el.style.display });
+    items.push({ el, branch, content, kind, role, scope, inline: rich || inline, display: el.style.display });
   }
 
   function refresh(returning = false) {
     let header;
     items.forEach(({ el, branch, content, kind, role }, i) => {
       const visible = !!ex.ex_visible(i);
-      if (EXACT_DESIGN) paint(items[i], i, items[ex.ex_parent(i)]);
+      if (EXACT_DESIGN) paint(items[i], i, items[ex.ex_parent(i)], definitions);
       if (EXACT_TABS && role === 'tabpanel') {
         el.inert = !visible;
         el.style.visibility = visible ? '' : 'hidden';
@@ -280,8 +310,10 @@ function mount(ex) {
       }
       const id = read(ex.ex_id(i));
       const domId = read(ex.ex_dom_id(i));
-      if (domId) el.id = domId;
-      else el.removeAttribute('id');
+      if (!items[i].scope) {
+        if (domId) el.id = domId;
+        else el.removeAttribute('id');
+      }
       if (id) el.dataset.testid = id;
       else delete el.dataset.testid;
       const label = read(ex.ex_label(i));
@@ -292,7 +324,7 @@ function mount(ex) {
       if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
       if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
       const value = read(ex.ex_text(i));
-      if (kind === text || kind === button) {
+      if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
         if (content && content.textContent !== value) content.textContent = value;
       } else if (kind === input) {
         if (el.value !== value) el.value = value;
@@ -382,10 +414,13 @@ function design(ex, read) {
     const name = read(ex.ex_token_name(j));
     tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
   }
-  function css(value) {
+  function css(value, scope, definitions) {
     // These paint expressions take local values only. A dynamic value
     // must not turn into an implicit network load through a CSS URL.
-    if (/[\\'"]|\/\*|(?:url|src|image-set|image)\s*\(/i.test(value)) return '';
+    const local = /url\(#([\w.-]+)\)/g;
+    if (/[\\'"]|\/\*|(?:url|src|image-set|image)\s*\(/i.test(scope ? value.replace(local, '') : value)) return '';
+    if (scope) value = value.replace(local, (_, name) =>
+      'url(#' + (scope.get(name) || definitions.get(name) || name) + ')');
     return value.replace(/[a-zA-Z_-][\w.-]*/g, key =>
       tokens.has(key) ? 'var(' + tokens.get(key) + ')' : key.startsWith('-exact-') ? 'var(-' + key + ')' : key);
   }
@@ -402,8 +437,8 @@ function design(ex, read) {
       style.setProperty('--exact-accent-said', 'var(--exact-accent-design)');
     }
   }
-  return (item, i, parent) => {
-    const { el } = item;
+  return (item, i, parent, definitions) => {
+    const { el, scope } = item;
     const root = document.documentElement.style;
     let boundary = !parent;
     for (let j = 0; j < ex.ex_style_count(i); ++j) {
@@ -419,7 +454,12 @@ function design(ex, read) {
       else if (key === 'hatch') el.dataset.hatch = value;
       else if (EXACT_WINDOWED && key === 'virtualized') el.dataset.virtualized = value;
       else if (EXACT_WINDOWED && key === 'estimated-item-height') el.dataset.estimateditemheight = value;
-      else if (['viewBox', 'cx', 'cy', 'r', 'points', 'pathLength'].includes(key)) el.setAttribute(key, value);
+      else if (scope && key === 'href') {
+        const name = value.slice(1);
+        if (/^#[\w.-]+$/.test(value)) el.setAttribute(key, '#' + (scope.get(name) || definitions.get(name) || name));
+      } else if (scope && key === 'display') item.display = value;
+      else if (scope && key === 'rotate') el.style.rotate = /^-?[\d.]+$/.test(value) ? value + 'deg' : value;
+      else if (scope && svgAttribute(el.localName, key, value)) el.setAttribute(key, value);
       else {
         if (key === 'opacity') el.dataset.exactOpacity = '';
         if (key === 'filter') el.style.isolation = 'isolate';
@@ -427,7 +467,7 @@ function design(ex, read) {
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
-        el.style.setProperty(key, css(value));
+        el.style.setProperty(key, css(value, scope, definitions));
       }
     }
     if (boundary) palette(parent ? el.style : root, i);
@@ -437,6 +477,23 @@ function design(ex, read) {
     item.color = color || parent?.color;
     if (color || (boundary && item.color)) el.style.color = css(item.color);
   };
+}
+
+// Coordinates, filter parameters and the SVG transform grammar are XML
+// attributes. Paint, CSS transforms and animation use the style declaration.
+function svgAttribute(tag, key, value) {
+  if (key === 'transform') return !/(?:deg|rad|turn|px|%)/.test(value);
+  if (key === 'scale') return tag === 'feDisplacementMap';
+  return ['viewBox', 'preserveAspectRatio', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'z',
+    'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr', 'd', 'dx',
+    'dy', 'points', 'pathLength', 'offset', 'spreadMethod', 'gradientTransform',
+    'gradientUnits', 'clipPathUnits', 'maskContentUnits', 'maskUnits', 'patternUnits',
+    'patternTransform', 'markerWidth', 'markerHeight', 'markerUnits', 'refX', 'refY',
+    'orient', 'type', 'values', 'stdDeviation', 'operator', 'in', 'in2', 'result',
+    'mode', 'order', 'kernelMatrix', 'tableValues', 'radius', 'baseFrequency', 'seed',
+    'diffuseConstant', 'surfaceScale', 'specularConstant', 'specularExponent',
+    'azimuth', 'elevation', 'amplitude', 'exponent', 'intercept', 'slope', 'k2',
+    'k3', 'xChannelSelector', 'yChannelSelector', 'numOctaves'].includes(key);
 }
 
 // Mirror packages/geolocation/web: checking permission must never prompt.

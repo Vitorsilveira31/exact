@@ -85,6 +85,13 @@ to see the twelve loading rows. The fixture timer runs after the first
 frame callback. Image delays and filter edges may differ across decoders
 and graphics backends.
 
+`APP=../apps/svg-gallery/app.contract` draws all ten pages with Android
+Canvas and Path. Page 6 tests taps on fills, strokes and groups. Tapping
+the disc selects it through the decorative foreground. SVG viewports cache
+their pixels until the document changes. Text shaping, turbulence and
+lighting filters are approximations. The web-only foreignObject content
+is skipped on Android.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -129,6 +136,6 @@ Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
 IDs, offline Weather Now responses, theme changes, orientation locks,
-simulated location permissions, listener controls, SVG charts, animation
+simulated location permissions, listener controls, SVG charts and tiles, animation
 and the Material specimens.
 These checks do not establish pixel parity.

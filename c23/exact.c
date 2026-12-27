@@ -22,7 +22,7 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
-    int style_count, layer, asset_size;
+    int style_count, layer, asset_size, svg, pressable;
     const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
 } Node;
@@ -259,6 +259,8 @@ const char *ex_frame_value(int j) { (void)j; return ""; }
 #endif
 int ex_parent(int i) { return valid(i) ? nodes[i].parent : -1; }
 int ex_kind(int i) { return valid(i) ? nodes[i].kind : -1; }
+int ex_svg(int i) { return valid(i) && nodes[i].svg; }
+int ex_pressable(int i) { return valid(i) && nodes[i].pressable; }
 int ex_commit_only(int i) { return valid(i) && nodes[i].commit; }
 int ex_start(int i) { return valid(i) && nodes[i].start; }
 int ex_width(int i) { return valid(i) ? nodes[i].width : 0; }
@@ -414,7 +416,7 @@ const char *ex_location(void) { return ""; }
 int ex_go(const char *path) { (void)path; return 0; }
 #endif
 int ex_press(int i) {
-    if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE) return 0;
+    if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE && !ex_pressable(i)) return 0;
 #ifdef EX_PRESENTATION
     if (*property(i, "commandfor")) return dialog_command(i);
 #endif

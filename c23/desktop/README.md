@@ -77,6 +77,21 @@ and loop counts. Cairo animates a tile and its moving child, including
 a filtered SVG circle. Filter support covers blur, grayscale and
 drop shadow on those solid shapes. GTK clips content at tile bounds.
 
+SVG Gallery (`APP=../apps/svg-gallery/app.contract`) also uses the
+system GdkPixbuf SVG loader (`librsvg2-common` on Debian). Modern
+versions of this shared system library contain Rust. Building the C23
+host requires no Rust toolchain or Rust code from Exact. The SVG Gallery
+build uses the embedded image flag because page 9 includes a PNG.
+
+Try buttons 1 through 10. On page 6 click the disc, its background,
+a bar and the line. The label updates even under the translucent veil.
+GTK creates a separate SVG document for each tile, resolves local
+gradients and imports symbols from the visible page. It samples paused
+keyframes at their authored offsets. Native rendering omits the HTML
+inside `foreignObject`. Text, blending, filter color spaces and rounding
+may differ between SVG loaders. The GTK hit test handles the gallery's
+untransformed rectangles, circles, groups and polyline strokes.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -190,7 +205,8 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
 
 The Motion Gallery test samples GIF and WebP frames, keyframes and
 filters at controlled times. It also checks the real timer, frame clock
-and page buttons.
+and page buttons. The SVG test samples all ten pages and sends pointer
+events to the interactive elements on page 6.
 
 ```sh
 (
@@ -198,11 +214,14 @@ and page buttons.
   cd c23
   make build/contract
   mkdir -p build/gtk
-  build/contract ../apps/motion-gallery/app.contract > build/gtk/app.h
-  cc -std=c23 -DEX_GTK_TEST -DEX_MOTION_HOST -I. -Ibuild/gtk \
-    desktop/linux.c desktop/linux-test.c exact.c \
-    $(pkg-config --cflags --libs gtk+-3.0 libwebpdemux) -lm -o build/gtk/motion
-  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/motion motion-gallery
+  for name in motion-gallery svg-gallery
+  do
+    build/contract "../apps/$name/app.contract" > build/gtk/app.h
+    cc -std=c23 -DEX_GTK_TEST -DEX_MOTION_HOST -I. -Ibuild/gtk \
+      desktop/linux.c desktop/linux-test.c exact.c \
+      $(pkg-config --cflags --libs gtk+-3.0 libwebpdemux) -lm -o "build/gtk/$name"
+    G_DEBUG=fatal-warnings xvfb-run -a "build/gtk/$name" "$name"
+  done
 )
 ```
 

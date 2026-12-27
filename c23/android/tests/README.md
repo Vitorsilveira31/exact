@@ -16,7 +16,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 40 Contracts come directly from this checkout, including the 24 Material
+All 41 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -37,6 +37,9 @@ and Tick while animations are running.
 Motion Gallery uses Robolectric's native graphics backend to decode the
 original GIF and WebP files. The test exercises both pages, timing,
 geometry and filter changes.
+SVG Gallery uses the same backend to paint all ten pages. The test checks
+dimensions, sample pixels, mask holes, and dispatches touch events to the
+disc, background, bars and line on page 6.
 
 ```sh
 make build/contract
@@ -48,7 +51,7 @@ javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" 
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -57,7 +60,7 @@ run_widget_test() {
     esac
     dir="$out/$1"
     graphics=LEGACY
-    if test "$1" = motion-gallery; then graphics=NATIVE; fi
+    if test "$1" = motion-gallery || test "$1" = svg-gallery; then graphics=NATIVE; fi
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -69,7 +72,7 @@ run_widget_test() {
 }
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
-            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery \
+            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery svg-gallery \
             material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \

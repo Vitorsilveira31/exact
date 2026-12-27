@@ -60,6 +60,9 @@ EX_API(ex_asset_size) int ex_asset_size(int i);
 EX_API(ex_timer_count) int ex_timer_count(void);
 EX_API(ex_timer_delay) int ex_timer_delay(int j);
 EX_API(ex_timer_fire) int ex_timer_fire(int j);
+// SVG viewports and their descendants are EX_COLUMN nodes.
+EX_API(ex_svg) int ex_svg(int i);
+EX_API(ex_pressable) int ex_pressable(int i);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

@@ -47,7 +47,7 @@ for (let j = 0; j < ex.ex_frame_count(); ++j) {
   if (!/^[\w-]+$/.test(name) || !/^[\w-]+$/.test(key) || !/^[\w., ()%#+-]+$/.test(value) ||
       /(?:url|src|image)\s*\(/i.test(value)) throw Error('Unsupported animation property');
   if (/^-?[\d.]+$/.test(value)) {
-    if (['cx', 'cy', 'r'].includes(key)) value += 'px';
+    if (['x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height'].includes(key)) value += 'px';
     if (key === 'rotate') value += 'deg';
   }
   if (!frames.has(name)) frames.set(name, new Map());
@@ -143,6 +143,7 @@ if (screens) elements += '<html data-exact-scroll-locked><dialog open><button co
   '<main data-exact-scrim><div navigationpresentation data-exact-covered data-exact-dialog tabindex aria-modal inert ' +
   'data-exact-sheet-geometry data-exact-sheet-step data-exact-under-sheet data-exact-sheet-stacked>';
 if (tags.has('svg')) elements += '<svg viewBox><circle cx cy r fill stroke>';
+if (tags.has('defs')) elements += '<g data-exact-id data-exact-on><use href><text><tspan><foreignObject>';
 if (tags.has('polyline')) elements += '<polyline pathLength points><circle data-exact-opacity>';
 if (windowed) elements += '<div data-virtualized data-estimateditemheight><div data-listitemkey data-view aria-posinset aria-setsize>';
 if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulename data-exact-on data-nativeviewprops><div data-hatch>';

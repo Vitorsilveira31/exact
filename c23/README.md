@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **12 of 60 application entry
+C for the selected screen and its actions. **13 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,11 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [SVG Gallery](../apps/svg-gallery/app.contract) compiles all ten stages
+  and routes presses to the shapes and groups on stage six. The browser
+  handles SVG paint and hit testing. Native effects and text metrics can
+  differ. On Linux the GTK SVG image loader can use the system librsvg
+  plugin, which contains Rust code. The build does not compile Rust.
 * [Motion Gallery](../apps/motion-gallery/app.contract) uses the six
   original GIF and WebP files across seven image elements. The compiler
   embeds each file once. The two pages share the same state machine and
@@ -99,7 +104,7 @@ a fallback.
 
 ## Coverage
 
-* A root component and stateless local components with props and slots,
+* A root component and local components with scalar state and actions with props and slots,
   typed scalar state, small string lists, pure functions,
   derived values, actions with parameters, local bindings, conditionals,
   templates and a subset of string operations. Numbers support fractions in the signed 32-bit
@@ -151,7 +156,8 @@ exercise permission changes, stale positions, echo, delayed replies,
 disconnects and the message history limit without opening a socket. The chart test checks the 48
 points in each row and which series move on Tick. The motion test
 checks the embedded files against the originals, one-shot timer behavior,
-class overrides and the 36 animated bars on the second page.
+class overrides and the 36 animated bars on the second page. SVG tests
+check the stage controls, style attributes and per-component state.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

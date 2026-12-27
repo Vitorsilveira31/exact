@@ -59,6 +59,8 @@ static double ease(const char *curve, double p) {
     double x1 = .25, y1 = .1, x2 = .25, y2 = 1;
     if (!strcmp(curve, "ease-out")) {
         x1 = y1 = 0; x2 = .58;
+    } else if (!strcmp(curve, "ease-in")) {
+        x1 = .42; y1 = 0; x2 = 1;
     } else if (!strcmp(curve, "ease-in-out")) {
         x1 = .42; y1 = 0; x2 = .58;
     } else if (g_str_has_prefix(curve, "cubic-bezier(")) {

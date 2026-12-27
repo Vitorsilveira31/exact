@@ -834,6 +834,98 @@ static unsigned paint(const char *id, int x, int y) {
     return pixel(find(window, id), x, y);
 }
 
+static bool press_at(const char *id, double x, double y) {
+    GtkWidget *w = find(window, id);
+    CHECK(GTK_IS_DRAWING_AREA(w));
+    if (!w) return false;
+    GdkEventButton event = {
+        .type = GDK_BUTTON_PRESS, .window = gtk_widget_get_window(w), .send_event = TRUE,
+        .x = x, .y = y, .button = 1
+    };
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(w, "button-press-event", &event, &handled);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    return handled;
+}
+
+static void gallery_page(int page) {
+    char id[32];
+    g_snprintf(id, sizeof id, "page-%d", page);
+    tap(id);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(pixel(find(window, "gallery"), 1, 1) == 0xffffff);
+    CHECK(paint(id, 6, 12) == 0xe2e8f0);
+}
+
+static void check_svg_gallery(void) {
+    const unsigned tile = 0xf8fafc;
+    gallery_page(1);
+    GtkWidget *first = find(window, "fx-shapes"), *ratio = find(window, "fx-ratio");
+    CHECK(first && ratio);
+    if (!first || !ratio) return;
+    CHECK(gtk_widget_get_allocated_width(first) == 120 && gtk_widget_get_allocated_height(first) == 80);
+    CHECK(gtk_widget_get_allocated_height(ratio) == 60);
+    CHECK(pixel(first, 22, 20) == 0x0ea5e9 && pixel(first, 84, 22) == 0xa855f7);
+    CHECK(paint("fx-icon", 60, 40) == 0xe11d48);
+    CHECK(paint("fx-style", 60, 23) == tile && paint("fx-style", 96, 23) == 0x0891b2);
+    CHECK(paint("fx-style", 60, 54) == tile);
+    CHECK(paint("fx-nested", 84, 40) == 0xeab308);
+    gallery_page(2);
+    CHECK(!find(window, "fx-shapes"));
+    CHECK(paint("fx-color", 24, 20) == 0x8a5498);
+    CHECK(paint("fx-boxcolor", 10, 10) == 0x0d602c);
+    CHECK(paint("fx-spin", 40, 16) == 0x0ea5e9);
+    gallery_page(3);
+    CHECK(paint("fx-use", 21, 23) == 0xf59e0b && paint("fx-use", 60, 23) == 0x10b981);
+    CHECK(paint("fx-sprite", 60, 40) == 0xa855f7);
+    CHECK(paint("fx-badge-#f43f5e", 40, 40) != paint("fx-badge-#14b8a6", 40, 40));
+    CHECK(paint("fx-order", 88, 40) == 0x22c55e);
+    gallery_page(4);
+    CHECK(paint("fx-bbox", 94, 44) == 0xa855f7 && paint("fx-bbox", 82, 24) == tile);
+    CHECK(paint("fx-rules", 106, 48) == tile);
+    CHECK(paint("fx-polygon-small", 30, 8) == 0xef4444 && paint("fx-polygon-small", 2, 38) == tile);
+    CHECK(paint("fx-ellipse-percent", 60, 40) == 0x2563eb && paint("fx-ellipse-percent", 1, 1) == tile);
+    gallery_page(5);
+    bool title = false;
+    GtkWidget *axis = find(window, "fx-axis");
+    for (int y = 14; y < 30 && !title; ++y)
+        for (int x = 30; x < 90 && !title; ++x)
+            title = pixel(axis, x, y) != tile;
+    CHECK(title);
+    gallery_page(6);
+    text("picked-label", "none");
+    CHECK(press_at("fx-hit", 60, 40));
+    text("picked-label", "disc");
+    CHECK(paint("fx-hit", 60, 24) == 0x16a34a);
+    CHECK(press_at("fx-hit", 5, 5));
+    text("picked-label", "back");
+    CHECK(press_at("fx-bars", 60, 40));
+    text("picked-label", "bars");
+    CHECK(paint("fx-bars", 60, 40) == 0xf59e0b);
+    CHECK(press_at("fx-bars", 60, 20));
+    text("picked-label", "line");
+    CHECK(!press_at("fx-bars", 3, 2));
+    text("picked-label", "line");
+    gallery_page(7);
+    CHECK(paint("fx-arrows", 35, 40) == 0xffffff);
+    CHECK(paint("fx-arrows", 35, 18) == 0x0f172a);
+    gallery_page(8);
+    CHECK(paint("fx-mask-lum", 34, 40) == tile && paint("fx-mask-lum", 54, 40) == 0x2563eb);
+    CHECK(paint("web-foreign", 60, 40) == 0xe0f2fe);
+    gallery_page(9);
+    unsigned red = paint("fx-huge-region", 34, 38);
+    CHECK((red == 0xef4444 || red == 0xef4545) && paint("fx-huge-region", 90, 40) == tile);
+    CHECK(paint("fx-image-filter", 32, 27) == 0xc0392b);
+    CHECK(paint("fx-image-filter", 86, 27) != paint("fx-image-filter", 32, 27));
+    unsigned gray = paint("fx-box-filter", 21, 40);
+    CHECK((gray >> 16) == (gray & 255) && (gray & 255) == ((gray >> 8) & 255));
+    gallery_page(10);
+    CHECK(paint("fx-geometry", 60, 16) == 0x2563eb && paint("fx-geometry", 90, 56) == 0xa855f7);
+    CHECK(paint("fx-mix", 22, 22) != 0x2563eb && paint("fx-mix", 22, 22) != tile);
+    gallery_page(1);
+    CHECK(pixel(first, 22, 20) == 0x0ea5e9);
+}
+
 static void check_motion(void) {
     static const char *tiles[] = {
         "fx-gif", "fx-once", "fx-zero", "fx-large", "fx-webp", "fx-alpha", "fx-round",
@@ -962,6 +1054,8 @@ static gboolean drive(gpointer data) {
         check_listener();
 #endif
 #ifdef EX_MOTION_HOST
+    } else if (!strcmp(fixture, "svg-gallery")) {
+        check_svg_gallery();
     } else if (!strcmp(fixture, "motion-gallery")) {
         check_motion();
 #endif
@@ -1074,7 +1168,7 @@ static gboolean drive(gpointer data) {
 
 int test_window(GtkWidget *w, const char *fixture) {
     window = w;
-    if (g_str_has_prefix(fixture, "theme-fixture"))
+    if (g_str_has_prefix(fixture, "theme-fixture") || !strcmp(fixture, "svg-gallery"))
         g_object_set(gtk_settings_get_default(), "gtk-enable-animations", FALSE, NULL);
 #ifdef EX_MOTION_HOST
     if (!strcmp(fixture, "motion-gallery")) motion_clock(0);

@@ -417,12 +417,14 @@ static GtkWidget *motion_widget(int i) {
 // measures the rows and owns wrapping, focus and accessibility.
 static void pack_tiles(GtkWidget *w, GtkAllocation *box, gpointer data) {
     int row = GPOINTER_TO_INT(data);
-    int x = 0, y = 0, gap = ex_gap(row);
+    int left = pixels(property(row, "padding-left")), right = pixels(property(row, "padding-right"));
+    int x = left, y = 0, gap = ex_gap(row);
     int width = ex_width(row + 1), height = ex_height(row + 1);
     GList *children = gtk_container_get_children(GTK_CONTAINER(w));
     for (GList *child = children; child; child = child->next) {
-        if (x && x + width > box->width) {
-            x = 0;
+        if (!gtk_widget_get_visible(child->data)) continue;
+        if (x > left && x + width + right > box->width) {
+            x = left;
             y += height + gap;
         }
         GtkAllocation tile = {x, y, width, height};

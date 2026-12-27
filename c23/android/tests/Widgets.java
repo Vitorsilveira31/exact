@@ -1,6 +1,7 @@
 package dev.exact.c23;
 
 import android.app.Dialog;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.drawable.AnimatedImageDrawable;
@@ -11,6 +12,7 @@ import android.location.LocationManager;
 import android.location.LocationRequest;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -89,6 +91,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "svg-gallery":
+                    svgGallery(root);
+                    break;
                 case "motion-gallery":
                     motion(root);
                     break;
@@ -190,6 +195,77 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static Bitmap render(View view) {
+        assertTrue(String.valueOf(view.getTag()), view.getWidth() > 0 && view.getHeight() > 0);
+        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        view.draw(new Canvas(bitmap));
+        return bitmap;
+    }
+
+    private static int pixel(View view, int x, int y) {
+        return render(view).getPixel(dp(view, x), dp(view, y));
+    }
+
+    private static void svgTap(View root, String tag, int x, int y, String expected) {
+        Svg view = root.findViewWithTag("fx-" + tag);
+        long time = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent e = MotionEvent.obtain(time, time, action, dp(root, x), dp(root, y), 0);
+            assertTrue(view.dispatchTouchEvent(e));
+            e.recycle();
+        }
+        assertEquals(expected, ((TextView) root.findViewWithTag("picked-label")).getText());
+    }
+
+    private static void svgGallery(View root) {
+        int[] counts = {9,3,9,8,3,3,2,5,14,2};
+        ViewGroup tiles = (ViewGroup) ((ViewGroup) root).getChildAt(1);
+        java.util.ArrayList<String> empty = new java.util.ArrayList<>();
+        for (int stage = 1; stage <= counts.length; stage++) {
+            tap(root, "page-" + stage);
+            layout(root);
+            int count = 0;
+            for (int i = 0; i < tiles.getChildCount(); i++) {
+                View tile = tiles.getChildAt(i);
+                if (tile.getVisibility() != View.VISIBLE) continue;
+                count++;
+                if (tile instanceof TextView) continue;
+                String name = String.valueOf(tile.getTag());
+                assertEquals(name, dp(root, 120), tile.getWidth());
+                assertEquals(name, dp(root, name.equals("fx-ratio") ? 60 : 80), tile.getHeight());
+                Bitmap bitmap = render(tile);
+                int ink = 0;
+                for (int y = 0; y < tile.getHeight(); y++) for (int x = 0; x < tile.getWidth(); x++) {
+                    int value = bitmap.getPixel(x, y);
+                    if (value != 0xfff8fafc && Color.alpha(value) > 0) ink++;
+                }
+                if (ink < 10) empty.add(name);
+            }
+            assertEquals("Visible tiles on page " + stage, counts[stage-1], count);
+            if (stage == 1) {
+                assertEquals(0xff0ea5e9, pixel(root.findViewWithTag("fx-shapes"), 15, 15));
+                assertEquals(0xffe11d48, pixel(root.findViewWithTag("fx-icon"), 60, 40));
+            }
+            if (stage == 6) {
+                assertEquals("none", ((TextView) root.findViewWithTag("picked-label")).getText());
+                svgTap(root, "hit", 60, 40, "disc");
+                assertEquals(0xff16a34a, pixel(root.findViewWithTag("fx-hit"), 60, 24));
+                svgTap(root, "hit", 8, 8, "back");
+                svgTap(root, "bars", 25, 38, "bars");
+                assertEquals(0xfff59e0b, pixel(root.findViewWithTag("fx-bars"), 25, 38));
+                svgTap(root, "bars", 60, 20, "line");
+            }
+            if (stage == 8) {
+                assertEquals(0xfff8fafc, pixel(root.findViewWithTag("fx-mask-lum"), 34, 40));
+                assertEquals(0xff2563eb, pixel(root.findViewWithTag("fx-mask-lum"), 50, 40));
+            }
+            if (stage == 10) assertEquals(0xff2563eb, pixel(root.findViewWithTag("fx-geometry"), 60, 16));
+        }
+        assertTrue("Blank tiles " + empty, empty.isEmpty());
+        tap(root, "page-1");
+        assertNotNull(root.findViewWithTag("fx-shapes"));
     }
 
     private static View ink(View root, String id) {

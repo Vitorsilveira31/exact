@@ -9,11 +9,11 @@ typedef struct {
     bool absolute, relative, inset;
     bool rich, tabular, list_rows;
     char *font, *color;
-    int padding_x, asset;
+    int padding_x, asset, state_first, state_end;
     char *class_name;
     struct { char *key, *value; } styles[64];
     int style_count;
-    bool is_heading, message;
+    bool is_heading, message, svg, svg_child;
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -45,6 +45,7 @@ static void insets(Node *n) {
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
+#include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "color-scheme", "-exact-mode", "background-color", "background-image", "border-style",
@@ -53,15 +54,15 @@ static bool style_attr(Node *n, char *key) {
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
-        "animation", "opacity", "object-fit", "transform-origin", NULL
+        "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path", NULL
     };
     bool length_value = eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
-                        eq(key,"border-bottom-width");
-    bool svg_number = eq(key, "cx") || eq(key, "cy") || eq(key, "r");
+                        eq(key,"border-bottom-width") || eq(key,"margin-left");
+    bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
-    if (!length_value && !svg_number && !names[k]) return false;
+    if (!length_value && !geometry && !names[k]) return false;
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
         eq(key,"wakelock") || eq(key,"navigationPresentation")) presentation = true;
     for (int j = 0; j < n->style_count; ++j)
@@ -328,7 +329,7 @@ static void check_attrs(Node *n) {
     }
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && !(n->svg && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
@@ -456,6 +457,14 @@ static void component(int parent, int level, char *visible, char *id) {
         slot = NULL;
         if (call.fill.indent >= 0) fail("component '%s' has no slot", id);
     }
+    int outer_action=first_action;
+    first_action=action_count;
+    int initial_state=states;
+    while (indent==member && take("state")) {
+        if (in_repeat) fail("large record lists require stateless rows");
+        state_decl();
+    }
+    int after_states=states;
     while (indent == member && take("derive")) {
         char *key = name();
         need("=");
@@ -463,9 +472,18 @@ static void component(int parent, int level, char *visible, char *id) {
         bind(key, value, false);
         next();
     }
+    while (indent==member && take("action")) action(member);
     if (indent != member) fail("expected view in '%s'", id);
     need("view");
+    int before=count;
     view(parent, block(member), visible);
+    if (before==count) fail("empty component");
+    if (after_states>initial_state) {
+        nodes[before].state_first=initial_state;
+        nodes[before].state_end=after_states;
+    }
+    for (int j=first_action;j<action_count;++j) actions[j].name="";
+    first_action=outer_action;
     if (indent > 0) fail("unexpected content after component view");
     slot = call.outer;
     bound = call.bound;
@@ -646,13 +664,23 @@ static void view(int parent, int level, char *visible) {
         n->visible = visible;
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
-        if (eq(tag,"image")) {
+        n->svg_child=parent>=0 && nodes[parent].svg && !eq(nodes[parent].tag,"foreignObject");
+        if (n->svg_child || eq(tag,"svg")) {
+            if (!svg_element(tag)) fail("unsupported SVG element '%s'",tag);
+            n->svg=true;
+            n->tag=tag;
+            n->kind=EX_COLUMN;
+            if (eq(tag,"text") || eq(tag,"tspan")) {
+                space();
+                if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
+            }
+        } else if (eq(tag,"image")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
             n->asset=asset_decl();
             n->text=string();
         } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
-            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag,"polyline") || eq(tag, "exact-swatch") ||
+            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") ||
             eq(tag, "view") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;
             n->tag = tag;

@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.Interpolator;
 import android.widget.ImageView;
+import android.widget.TextView;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -83,6 +84,7 @@ final class Motion {
 
     static Interpolator easing(String name) {
         if (name.equals("ease")) return bezier(.25f, .1f, .25f, 1);
+        if (name.equals("ease-in")) return bezier(.42f, 0, 1, 1);
         if (name.equals("ease-out")) return bezier(0, 0, .58f, 1);
         if (name.equals("ease-in-out")) return bezier(.42f, 0, .58f, 1);
         if (name.startsWith("cubic-bezier(") && name.endsWith(")")) {
@@ -96,7 +98,7 @@ final class Motion {
         return t -> t;
     }
 
-    private static int millis(String value) {
+    static int millis(String value) {
         if (value.endsWith("ms")) return Math.round(number(value.substring(0, value.length() - 2)));
         if (value.endsWith("s")) return Math.round(number(value.substring(0, value.length() - 1)) * 1000);
         return 0;
@@ -116,6 +118,7 @@ final class Motion {
                     break;
                 case "rotate": rotate = number(value); break;
                 case "scale": scale = number(value); break;
+                case "color":
                 case "background-color": color = Color.parseColor(value); break;
                 case "animation-timing-function": timing = easing(value); break;
             }
@@ -245,8 +248,12 @@ final class Motion {
                 float scale = mix(start.scale, end.scale, t);
                 view.setScaleX(scale);
                 view.setScaleY(scale);
-                if (start.color != null && end.color != null && view.getBackground() instanceof Forma.Surface)
-                    ((Forma.Surface) view.getBackground()).setColor(tint(start.color, end.color, t));
+                if (start.color != null && end.color != null) {
+                    int color = tint(start.color, end.color, t);
+                    if (view instanceof TextView) ((TextView) view).setTextColor(color);
+                    else if (view.getBackground() instanceof Forma.Surface)
+                        ((Forma.Surface) view.getBackground()).setColor(color);
+                }
             }
             return !paused && (infinite || time < duration);
         }
@@ -290,7 +297,7 @@ final class Motion {
     void update(int node, View view, Forma forma) {
         String transition = forma.prop(node, "transition");
         boolean filter = transition.startsWith("filter ");
-        if (!filter && view instanceof Charts.Shape) return;
+        if ((!filter && view instanceof Charts.Shape) || view instanceof Svg) return;
         String declaration = filter ? transition : forma.prop(node, "animation");
         if (declaration.isEmpty() || declaration.equals("none")) {
             hide(node);
@@ -308,6 +315,8 @@ final class Motion {
                 view.setPivotY(0);
             }
             if (!filter && track.sample(0)) running.add(track);
+        } else if (track.paused) {
+            track.sample(0);
         }
         if (filter) {
             track.transition(forma.prop(node, "filter"));

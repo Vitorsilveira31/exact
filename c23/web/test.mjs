@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const reference = process.env.EXACT_REFERENCE;
@@ -22,6 +22,7 @@ const samples = [
   ['listen-fixture', 'apps/listen-fixture/app.contract'],
   ['sparkline', 'apps/sparkline/app.contract'],
   ['motion-gallery', 'apps/motion-gallery/app.contract'],
+  ['svg-gallery', 'apps/svg-gallery/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -133,7 +134,8 @@ async function exercise(dir, sample, width, scheme, variant) {
     // the toolbar finish its hover transition without changing its phase.
     const frozen = sample === 'sparkline';
     const motion = sample === 'motion-gallery';
-    if (frozen || motion) await id(frozen ? 'freeze' : 'page-1').evaluate(el => Promise.all(
+    const svg = sample === 'svg-gallery';
+    if (frozen || motion || svg) await id(frozen ? 'freeze' : 'page-1').evaluate(el => Promise.all(
       el.parentElement.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))));
     if (motion) await page.evaluate(async () => {
       const running = [];
@@ -148,7 +150,7 @@ async function exercise(dir, sample, width, scheme, variant) {
       for (const a of running) a.currentTime = 300;
     });
     const frame = await page.screenshot({
-      animations: frozen || motion ? 'allow' : 'disabled', caret: 'hide',
+      animations: frozen || motion || svg ? 'allow' : 'disabled', caret: 'hide',
       // Decoders run on independent clocks. Check the bytes and decoding of
       // each GIF/WebP below and compare the rest at the same animation time.
       mask: motion ? [page.locator('img:visible')] : [],
@@ -465,6 +467,34 @@ async function exercise(dir, sample, width, scheme, variant) {
       await capture();
       await id('page-1').click();
       await id('fx-gif').waitFor();
+    } else if (sample === 'svg-gallery') {
+      const targets = ['shapes', 'color', 'gradients', 'plot', 'runs', 'hit',
+        'arrows', 'mask-lum', 'blur', 'geometry'];
+      for (const [i, target] of targets.entries()) {
+        if (i) await id('page-' + (i + 1)).click();
+        await id('fx-' + target).waitFor();
+        if (target === 'hit') {
+          assert.equal(await id('picked-label').innerText(), 'none');
+          await id('fx-hit').locator('circle').press('Enter');
+          assert.equal(await id('picked-label').innerText(), 'disc');
+          await id('fx-bars').locator('g').press('Space');
+          assert.equal(await id('picked-label').innerText(), 'bars');
+          for (const [tile, x, y, label] of [['hit', 60, 40, 'disc'], ['hit', 5, 5, 'back'],
+            ['bars', 24, 65, 'bars'], ['bars', 60, 20, 'line']]) {
+            await id('fx-' + tile).click({ position: { x, y } });
+            assert.equal(await id('picked-label').innerText(), label);
+          }
+          assert(await id('fx-bars').locator('polyline').evaluate(el => el === document.activeElement));
+          await id('fx-bars').evaluate(el => Promise.all(
+            el.parentElement.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))));
+        }
+        if (target === 'blur') {
+          const images = id('fx-image-filter').locator('img');
+          assert.equal(await images.count(), 4);
+          await images.evaluateAll(list => Promise.all(list.map(el => el.decode())));
+        }
+        if (i + 1 < targets.length) await capture();
+      }
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -574,11 +604,8 @@ try {
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
         if (sample === 'listen-fixture') copyFileSync('../apps/listen-fixture/app.ts', resolve(stage, 'app.ts'));
-        if (sample === 'motion-gallery') {
-          mkdirSync(resolve(stage, 'assets'), { recursive: true });
-          for (const name of ['spin.gif', 'once.gif', 'zero.gif', 'large.gif', 'twice.webp', 'pulse.webp'])
-            copyFileSync('../apps/motion-gallery/assets/' + name, resolve(stage, 'assets', name));
-        }
+        if (sample === 'motion-gallery' || sample === 'svg-gallery')
+          cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
         const design = '../' + path.replace(/\.contract$/, '.forma');
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
         // The real Forma Host roster includes an Apple-only module. The
