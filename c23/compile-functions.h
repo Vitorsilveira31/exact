@@ -319,6 +319,44 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
 static Expr project_items(Expr source, bool filter) {
     return sequence_callback(source,filter,false);
 }
+// Contract's parser lowers these methods to filter/first, map/includes
+// and a bounded concatenation. Keep the receiver and item single-use.
+static bool scalar_method(Expr *x) {
+    if (x->type!=LIST && x->type!=NUMBERS && x->type!=BOOLS) return false;
+    Type item=x->type==LIST ? STRING : x->type==NUMBERS ? NUMBER : BOOL;
+    bool every=take("every");
+    if (every || take("some")) {
+        Expr tests=project_items(*x,false);
+        if (tests.type!=BOOLS) fail("a list predicate must return bool");
+        *x=(Expr){BOOL,format("(number_index(%s,%d,1)%s0)",tests.code,!every,every?"<":">=")};
+        return true;
+    }
+    if (take("find")) {
+        Expr matches=project_items(*x,true);
+        if (builder_count==256) fail("too many array projections");
+        char *slot=format("&objects[%d].root",builder_count++);
+        *x=(Expr){OPTIONAL|item,item==STRING ? format("list_at(%s,%s,0)",slot,matches.code)
+                                                : format("number_at(%s,%s,0,%d)",slot,matches.code,item==BOOL)};
+        return true;
+    }
+    bool append=take("append"), toggle=!append && take("toggle");
+    if (!append && !toggle && !take("prepend")) return false;
+    need("(");
+    Expr arg=expression(0);
+    int cap=INT_MAX;
+    if (!append && take(",")) {
+        space();
+        if (!digit(*p)) fail("expected a positive integer literal for the list capacity");
+        double n=strtod(number_literal(),NULL);
+        if (n<1 || (n<0x1p52 && (long long)n!=n)) fail("invalid list capacity");
+        if (n<INT_MAX) cap=(int)n;
+    }
+    need(")");
+    if (item==STRING)
+        x->code=format("edit_list(%s,%s,%s,%d,%d,%d)",list_buffer(),x->code,as(arg,item),cap,append,toggle);
+    else x->code=format("edit_numbers(%s,%s,%d,%d,%d)",x->code,as(arg,item),cap,append,toggle);
+    return true;
+}
 static Expr typed_empty(Expr x, Type expected) {
     if (x.type==LIST && !strncmp(x.code,"literal_list(",13) && strstr(x.code,"(const char *[]){0})")) {
         if ((expected&ARRAY) && !(expected&OPTIONAL)) return (Expr){expected,"&empty_records"};

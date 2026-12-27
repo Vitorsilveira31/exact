@@ -318,6 +318,40 @@ static void editor_keys(EditorRows *rows,Numbers values,bool *fresh) {
     }
     return -1;
 }
+// Fuse a capped prepend/toggle with its slice. Even a full list can
+// accept a new front item when the last one is discarded in that step.
+[[maybe_unused]] static const List *edit_list(List *out,const List *xs,const char *item,
+                                               int cap,bool append,bool toggle) {
+    int capacity=(int)(sizeof out->item/sizeof out->item[0]);
+    bool remove=toggle && list_index(xs,item)>=0;
+    out->count=0;
+    if (!append && !remove) append_text(out->item[out->count++],sizeof out->item[0],0,item);
+    for (int i=0;i<xs->count && out->count<cap;++i) {
+        if (remove && equal(xs->item[i],item)) continue;
+        append_list(out,xs,i,i+1);
+    }
+    if (append) {
+        if (out->count==capacity) overflow=1;
+        else append_text(out->item[out->count++],sizeof out->item[0],0,item);
+    }
+    return out;
+}
+[[maybe_unused]] static Numbers edit_numbers(Numbers xs,double item,int cap,bool append,bool toggle) {
+    int capacity=(int)(sizeof xs.items/sizeof xs.items[0]);
+    bool remove=toggle && number_index(xs,item,true)>=0;
+    Numbers out={0};
+    if (!append && !remove) out.items[out.count++]=item;
+    for (int i=0;i<xs.count && out.count<cap;++i) {
+        if (remove && xs.items[i]==item) continue;
+        if (out.count==capacity) { overflow=1; return out; }
+        out.items[out.count++]=xs.items[i];
+    }
+    if (append) {
+        if (out.count==capacity) overflow=1;
+        else out.items[out.count++]=item;
+    }
+    return out;
+}
 [[maybe_unused]] static const Json *number_at(Json *slot, Numbers list, double position, bool boolean) {
     int index = list_position(position);
     if (index < 0) index += list.count;

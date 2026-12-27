@@ -672,7 +672,13 @@ static Expr atom(void) {
         if (x.type==STACK && !strncmp(p,".filter",7)) break;
         if (!take(".")) break;
         if (vocabulary(x.type)) x.type = STRING;
-        if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");
+        if (x.type & OPTIONAL) {
+            bool some=take("isSome");
+            if (!some && !take("isNone")) fail("unwrap this optional value before reading a member");
+            need("(");need(")");
+            x=(Expr){BOOL,format("(%s%sNULL)",x.code,some?"!=":"==")};
+            continue;
+        }
         if (x.type == RANGE) {
             if (take("length")) {
                 x=(Expr){NUMBER,format("range_count(%s)",x.code)};
@@ -688,6 +694,7 @@ static Expr atom(void) {
             }
             x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
         }
+        if (scalar_method(&x)) continue;
         if ((matrix_type(x.type) || x.type==NUMBER_CUBE || x.type==NUMBER_OPTIONS) && take("length")) {
             x=(Expr){NUMBER,format("json_count(%s)",x.code)};
         } else if (matrix_type(x.type) && take("map")) {
