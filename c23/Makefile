@@ -152,6 +152,7 @@ test-compiler: build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/imports.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/variants.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/disabled_look.py build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/derive_limits.py build/contract
 	mkdir -p build/persist
 	build/contract tests/persist/app.contract > build/persist/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/persist exact.c tests/persist.c -o build/persist/check -lm

@@ -480,6 +480,7 @@ static Expr transform(Expr list,bool sort) {
     return (Expr){BOOL,output};
 }
 #include "compile-languages.h"
+#include "compile-disabled-look.h"
 #include "compile-functions.h"
 static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
@@ -488,7 +489,6 @@ static char *list_buffer(void) {
 static char *single_lists[256];
 static int literal_lengths[256];
 static int singleton_count;
-#include "compile-disabled-look.h"
 static bool empty_literal(Expr item) {
     return item.type==LIST && !strncmp(item.code,"literal_list(",13) && strstr(item.code,"(const char *[]){0})");
 }
@@ -646,6 +646,10 @@ static Expr atom(void) {
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");
         if (x.type == RANGE) {
+            if (take("length")) {
+                x=(Expr){NUMBER,format("range_count(%s)",x.code)};
+                continue;
+            }
             if (take("map")) {
                 x = map_numbers(x);
                 continue;
@@ -746,7 +750,7 @@ static Expr atom(void) {
                 x=project_items(x,true);
             } else {
                 need("length");
-                x=(Expr){NUMBER,format("(%s).count",x.code)};
+                x=(Expr){NUMBER,numeric_length(x)};
             }
         } else if (sheet_app && (x.type==WORDS || (x.type&ARRAY)) && take("every")) {
             x=sequence_op(x,false,true);
@@ -1085,6 +1089,7 @@ static char *assign(char *lhs, Expr rhs) {
         return format("%s=%s(%s_storage,model.%s,%s);", lhs, save, key, key, rhs.code);
     }
     if (rhs.type == NUMBER) return format("%s=slot_number(%s);", lhs, rhs.code);
+    if (rhs.type == RANGE) return format("%s=range_count(%s);", lhs, rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
     return string_type(rhs.type) ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
@@ -1185,7 +1190,7 @@ static Binding *resolve(char *id) {
         numeric_map = NULL;
         Expr e = look_expression(&root_look_reads[i], true);
         numeric_map = saved_map;
-        if (e.type == RANGE) e.code = format("range_size(%s)", e.code);
+        if (e.type == RANGE) e.code = format("range_count(%s)", e.code);
         if (!end()) fail("unexpected syntax near %.40s", p);
         char *key = format("d%d", derives);
         derived_values[derives] = (Expr){e.type, key};

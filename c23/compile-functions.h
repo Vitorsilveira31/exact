@@ -3,10 +3,18 @@
 typedef struct NumericMap {
     struct NumericMap *outer;
     int first, count;
+    bool track_loads, loads;
     Binding *captures[32];
     char *params, *args, *item, *first_capture, *direct_lookup;
 } NumericMap;
-static bool selection_index;
+static bool selection_index, component_derive;
+static Expr component_argument(Expr value, Type t) {
+    if (t==NUMBERS && value.type==RANGE) {
+        lazy_ranges=true;
+        return value;
+    }
+    return typed_argument(value,t);
+}
 static NumericMap *numeric_map;
 static char *numeric_helpers[512];
 static int numeric_count;
@@ -28,6 +36,12 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
         map->args = format("%s,%s", map->args, arg.code);
     }
     char *code=format("c%d",i);
+    // Charge the read inside the callback, including short-circuiting and
+    // conditional expressions. Capture by value alone would charge it once.
+    if (map->track_loads && look_bindings[binding-bindings].name==binding->name) {
+        code=format("(load_derive(&calls),%s)",code);
+        map->loads=true;
+    }
     if (!i) map->first_capture=code;
     return (Expr){binding->value.type,code};
 }
@@ -60,10 +74,10 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
     const char *size=range?"record_range(xs)":records?"json_count(xs)":strings?"xs->count":"xs.count";
     add_numeric_helper(format(
         "static const Json *records%d(%s xs%s){static RecordMap storage;"
-        "int n=%s;record_begin(&storage);%s"
+        "int n=%s;record_begin(&storage);%s%s"
         "for(int i=0;i<n && !overflow;++i%s){record_push(&storage,%s);}"
         "return overflow?NULL:&storage.root;}",
-        id,param,map->params,size,records?"const Json *row=xs?xs->first:NULL;":"",
+        id,param,map->params,size,map->loads?"int calls=1;":"",records?"const Json *row=xs?xs->first:NULL;":"",
         records?",row=row->next":"",value.code));
     // Empty inputs must not force captured expressions.
     if (map->count) {
@@ -85,6 +99,32 @@ static void bind_iteration(char *item, Expr input, char *index, char *offset) {
     if (index) bind(index,(Expr){NUMBER,offset},false);
     scope=outer;
 }
+// A numeric range projection can be consumed as a list or just measured.
+// A length read still evaluates the callback and observes any refusal, but
+// it never stores the rows. Other consumers keep the concrete list bound.
+static struct { char *materialized, *length; } range_maps[512];
+static char *numeric_length(Expr x) {
+    for (int i=0;i<numeric_count;++i)
+        if (range_maps[i].materialized==x.code) return range_maps[i].length;
+    return format("(%s).count",x.code);
+}
+static Expr range_projection(Expr source, Expr value, NumericMap *map) {
+    int k=numeric_count;
+    add_numeric_helper(format(
+        "[[maybe_unused]] static Numbers output%d;"
+        "[[maybe_unused]] static int extent%d;"
+        "[[maybe_unused]] static int project%d(Numbers *out,int n%s){%s"
+        "for(int i=0;i<n && !overflow;++i){double item=%s;if(out)out->items[i]=item;}"
+        "return n;}",
+        k,k,k,map->params,map->loads?"int calls=1;":"",value.code));
+    // Evaluate the input once. An empty range must not force captures.
+    range_maps[k].length=format("(range_input(&extent%d,range_count(%s),NULL)?project%d(NULL,extent%d%s):0)",
+                                 k,source.code,k,k,map->args);
+    char *list=format("((void)(range_input(&extent%d,range_size(%s),&output%d)&&"
+                      "project%d(&output%d,extent%d%s)),output%d)",k,source.code,k,k,k,k,map->args,k);
+    range_maps[k].materialized=list;
+    return (Expr){NUMBERS,list};
+}
 static Expr map_numbers(Expr source) {
     need("(");
     bool indexed = take("(");
@@ -96,7 +136,8 @@ static Expr map_numbers(Expr source) {
     }
     need("=>");
     bool range = source.type == RANGE;
-    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
+    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args="",
+                      .track_loads=range && component_derive};
     numeric_map = &map;
     bind_iteration(item,(Expr){NUMBER,range ? "((double)i)" : "xs.items[i]"},index,"((double)i)");
     Expr value = expression(0);
@@ -107,6 +148,7 @@ static Expr map_numbers(Expr source) {
     if (((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
     char *input = range ? "double count" : "Numbers xs";
     if (value.type == NUMBER) {
+        if (map.track_loads) return range_projection(source,value,&map);
         char *init = range ? "Numbers xs = number_range(count);" : "";
         add_numeric_helper(format(
             "static Numbers project%d(%s%s){%s"
@@ -132,10 +174,10 @@ static Expr map_numbers(Expr source) {
     char *count = range ? "join_count(count)" : "xs.count";
     add_numeric_helper(format(
         "static const char *project%d(char *out,%s,const char *sep%s){"
-        "int n=%s,at=0;for(int i=0;i<n && !overflow;++i){"
+        "int n=%s,at=0;%sfor(int i=0;i<n && !overflow;++i){"
         "if(i) for(const char *s=sep;*s;++s) at=nav_write(out,at,*s);"
         "for(const char *s=%s;*s;++s) at=nav_write(out,at,*s);}"
-        "out[at]=0;return out;}", k, input, map.params, count, body));
+        "out[at]=0;return out;}", k, input, map.params, count, map.loads?"int calls=1;":"", body));
     return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map.args)};
 }
 

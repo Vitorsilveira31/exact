@@ -60,7 +60,7 @@ static void state_decl(void) {
         return;
     }
     if (vocabulary(e.type)) e.type = STRING;
-    if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
+    if (e.type > LIST && e.type!=NUMBERS && e.type!=RANGE) fail("unsupported state type");
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"
                            : e.type == LIST ? "List"

@@ -49,6 +49,23 @@ typedef struct {
 // Invalid ranges in a display binding unset that text alone. In state,
 // derives and actions they still refuse the entire turn.
 static bool rendering_text, refused_text;
+// A range can remain a count until an operation needs its elements.
+[[maybe_unused]] static int range_count(double n) {
+    if (n >= 0 && n <= 65536 && (int)n == n) return (int)n;
+    if (rendering_text) refused_text = true;
+    else overflow = 1;
+    return 0;
+}
+// Repeated reads can be unsequenced operands of a single C expression.
+// A helper call sequences each write to this projection's input.
+[[maybe_unused]] static int range_input(int *extent, int n, Numbers *out) {
+    *extent=n;
+    if (out) out->count=n;
+    return n;
+}
+[[maybe_unused]] static void load_derive(int *calls) {
+    if (++*calls > 65536) overflow = 1;
+}
 [[maybe_unused]] static int range_size(double n) {
     if (rendering_text && !(n >= 0 && n <= 65536 && (int)n == n)) {
         refused_text = true;

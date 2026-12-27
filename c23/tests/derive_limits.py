@@ -1,0 +1,57 @@
+"""Check range sizes and callback loads against contract/cli/tests/it/shared_derives.rs."""
+
+import os
+from pathlib import Path
+import shlex
+from subprocess import check_output, run
+import sys
+from tempfile import TemporaryDirectory
+
+
+def main(compiler):
+    root = Path(__file__).resolve().parent.parent
+    cc = shlex.split(os.environ.get("HOSTCC", "cc"))
+    flags = shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra"))
+    original = root.parent / "contract/corpus/derive-form/call-limit.contract"
+    with TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        source = tmp / "app.contract"
+        program = tmp / "check"
+
+        def check(contract, expected):
+            source.write_text(contract)
+            (tmp / "app.h").write_bytes(check_output([compiler, "--web", source]))
+            run([*cc, *flags, "-I", tmp, root / "exact.c", root / "headless.c",
+                 "-o", program, "-lm"], check=True)
+            result = run([program], text=True, capture_output=True)
+            if expected is None:
+                assert result.returncode == 1 and not result.stdout, result
+            else:
+                assert result.returncode == 0, result
+                assert result.stdout.strip() == f"text [last] {expected}", result
+
+        # Loading the mapped derive costs one call. Only callbacks which
+        # read the captured derive spend further calls.
+        contract = original.read_text()
+        check(contract, None)
+        check(contract.replace("65536", "65535"), 65535)
+        check(contract.replace("1 + next", "x + 1"), 65536)
+        check(contract.replace("1 + next", "x < 65535 ? next : 0"), 65536)
+        check(contract.replace("1 + next", "next + next").replace("65536", "32768"), None)
+        check(contract.replace("65536", "5").replace("values.length", "values.length + values.length"), 10)
+        check(contract.replace("65536", "3").replace("values.length", 'values.join(",")'), "3,3,3")
+        check("""component App:
+  state n = 40000
+  view:
+    Child(values=range(n))
+component Child(values: number[]):
+  derive count = values.length
+  derive after = values.length + 1
+  view:
+    text `${count + values.length}/${count + count}/${count + after}` testId="last"
+""", "80000/80000/80001")
+    print("Large range props and callback load limits passed")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())
