@@ -4,7 +4,9 @@ export function wallTime(ex,write,elapsed,refresh) {
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   let epoch,last,stop;
   function sample() {
-    const base=Math.round(Date.now()-elapsed());
+    // Reporter measurements use performance.now() from the document
+    // origin. Keep their epoch aligned with the reporting handshake.
+    const base=SENTRY ? Math.floor(performance.timeOrigin) : Math.round(Date.now()-elapsed());
     if (epoch===undefined || Math.abs(base-epoch)>1) epoch=base;
     const format=Intl.DateTimeFormat().resolvedOptions();
     const place=new Intl.Locale(format.locale);

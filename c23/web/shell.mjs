@@ -16,7 +16,8 @@ const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 const title = app.name || app.app?.name || '';
 const wasm = readFileSync('build/app.wasm');
-const ex=bootWeb(wasm);
+const compiled=new WebAssembly.Module(wasm);
+const ex=bootWeb(compiled);
 const { read } = binding(ex);
 ex.ex_init();
 const indices = Array.from({ length: ex.ex_count() }, (_, i) => i);
@@ -189,8 +190,8 @@ if (grouped) css += `
   & [role=listitem] svg{width:1.415rem;height:1.17625rem;margin-right:.5225rem;flex-shrink:0;color:AccentColor}
   & [role=listitem] svg[data-accessory]{width:.82em;height:.82em;margin:0;color:GrayText}
 }`.replace(/\s+/g,' ');
-const offsets=flags.includes('#define EX_UTC_OFFSETS 1');
-let resize=offsets ? '\n'+offsetSource+'\n' : '';
+const offsets=offsetSource(compiled);
+let resize=offsets ? '\n'+offsets+'\n' : '';
 if (ex.ex_wall) {
   resize+='\nfunction watchWallTime(platformSample){\n'
     +'const platformChanged=platformSample,r=document.body,hidden=false;\n'
@@ -361,7 +362,7 @@ if (ex.ex_build_page) {
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
-    UTC_OFFSETS: offsets, WALL_TIME: !!ex.ex_wall, COLOR_SCHEME: !!ex.ex_viewport_dark,
+    UTC_OFFSETS: !!offsets, WALL_TIME: !!ex.ex_wall, COLOR_SCHEME: !!ex.ex_viewport_dark,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     WATCH_SEGMENTS: segments, WATCH_POSTURE: posture, WATCH_DENSITY: density,
     PERMISSION_SITES: permission.length ? permission : null,

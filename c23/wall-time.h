@@ -51,11 +51,17 @@ static bool read_wall(WallTime *wall,const char *data,int length) {
 #endif
 
 #ifdef EX_UTC_OFFSETS
+#ifdef EX_DYNAMIC_ZONES
+#include "zone-names.h"
+#endif
 // The browser's time zone database covers dates and zones beyond the
 // current sample, including historical offsets with fractional minutes.
 __attribute__((import_module("exact"),import_name("utcOffsetAt")))
 extern double host_utc_offset(double ms,const char *zone);
 static const Json *utc_offset_at(Json *result,double ms,const char *zone) {
+#ifdef EX_DYNAMIC_ZONES
+    if (!zone || !known_zone(zone)) return NULL;
+#endif
     double minutes=host_utc_offset(ms,zone);
     if (!(minutes>=-1440 && minutes<=1440)) return NULL;
     *result=(Json){.kind=J_NUMBER,.number=minutes};

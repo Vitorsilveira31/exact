@@ -53,7 +53,7 @@ static Type provider_result(void) {
     return provider_shape_result();
 }
 static bool activities_used, clock_used, time_value;
-static bool viewport_contrast;
+static bool viewport_contrast,wall_details,dynamic_zones;
 static bool utc_offsets,viewport_scheme,wall_source[MAX_PROVIDERS];
 static Type browser_clock(void) {
     static Type inferred;
@@ -63,6 +63,7 @@ static Type browser_clock(void) {
         .types={NUMBER,NUMBER,NUMBER,NUMBER,STRING,STRING,STRING,STRING,STRING}};
     need(")");
     if (end()) {
+        wall_details=true;
         if (!inferred) {
             if (shape_count==MAX_SHAPES) fail("too many shapes");
             shapes[shape_count]=fields;
@@ -76,6 +77,7 @@ static Type browser_clock(void) {
         int k=0;
         while (k<fields.count && !eq(shape->fields[j],fields.fields[k])) ++k;
         if (k==fields.count) fail("exactTime() has no field %s",shape->fields[j]);
+        if (!eq(shape->fields[j],"epochAtZero")) wall_details=true;
         if (shape->types[j]!=fields.types[k]) fail("wrong exactTime() field type for %s",shape->fields[j]);
     }
     return type;

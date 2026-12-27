@@ -1,3 +1,5 @@
+#include "zone-names.h"
+
 // A generated numeric map receives its free variables as arguments, so
 // callbacks can use action locals as well as state and derived values.
 typedef struct NumericMap {
@@ -566,6 +568,11 @@ static Expr call(char *id) {
         need(",");
         char *zone=as(expression(0),STRING);
         need(")");
+        char literal[CAP];
+        if (decoded_bytes(zone,literal)) {
+            if (!known_zone(literal))
+                return (Expr){NUMBER|OPTIONAL,format("((void)(%s),(const Json *)NULL)",ms)};
+        } else dynamic_zones=true;
         if (builder_count>=256) fail("too many calendar values");
         utc_offsets=true;
         return (Expr){NUMBER|OPTIONAL,format("utc_offset_at(&objects[%d].root,%s,%s)",builder_count++,ms,zone)};

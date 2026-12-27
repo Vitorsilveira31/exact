@@ -251,13 +251,16 @@ static void generate(void) {
     }
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
-    bool wall=web_target && clock_used && !reporter && !caltrain;
+    // The reporting handshake already supplies the epoch. A second
+    // projection that needs more fields uses the full browser clock.
+    bool wall=web_target && clock_used && (!reporter || wall_details) && !caltrain;
     if (wall) {
         puts("#define EX_WALL_TIME 1");
         for (int i=0;i<provider_count;++i)
             if (wall_source[i]) provider_reads[i]="wall_record(&model.wall)";
     }
     if (utc_offsets) puts("#define EX_UTC_OFFSETS 1");
+    if (dynamic_zones) puts("#define EX_DYNAMIC_ZONES 1");
     if (viewport_contrast) puts("#define EX_CONTRAST 1");
     if (viewport_scheme) puts("#define EX_COLOR_SCHEME 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
