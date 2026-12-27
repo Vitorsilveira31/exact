@@ -170,6 +170,14 @@ track IDs to C. Save playlist opens a second picker and writes a UTF-8
 M3U8 using only the original filenames. Export requires distinct, plain
 filenames. Keep the playlist in the same directory as its tracks.
 
+SDUI Demo uses the bundled local showcase. C maintains the feed,
+counter, fallback, mortgage values and quiz. Android retains the
+scratchpad across feed revisions and draws the chart, math and diagram
+with native views. The feed headings are the original demo strings.
+No server is launched. The artifact route shows the Contract's closed
+preview without creating a browser. This host implements the bundled
+widgets only and cannot execute arbitrary remote widget documents.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

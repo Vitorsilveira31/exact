@@ -80,7 +80,7 @@ run_widget_test() {
         graphics=NATIVE
         extra=:$ZXING
     fi
-    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo) graphics=NATIVE ;; esac
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
@@ -99,7 +99,7 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
-            local-chat chat player; do
+            local-chat chat player sdui-demo; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -125,6 +125,9 @@ Player uses a simulated picker, three synthetic track descriptors and
 mock MediaPlayer callbacks. It checks transport controls, keyboard seeks,
 bookmarks, track order, video sizing and an in-memory M3U8 export. Actual
 device codecs and audio output remain untested.
+SDUI Demo exercises the feed sections, scratchpad, fallback, three mortgage
+sliders, chart scrubbing, quiz, diagram and closed artifact preview.
+The test draws the chart and pipeline into Android bitmaps.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

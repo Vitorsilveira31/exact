@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_SDUI_HOST
+#include "gtk-sdui-test.h"
+#endif
 #ifdef EX_PLAYER_HOST
 #include "gtk-player-test.h"
 #endif
@@ -584,6 +587,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_PLAYER_HOST
     else if (!strcmp(fixture, "player")) check_player();
+#endif
+#ifdef EX_SDUI_HOST
+    else if (!strcmp(fixture, "sdui-demo")) check_sdui();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

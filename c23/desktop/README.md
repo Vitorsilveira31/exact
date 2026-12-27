@@ -67,6 +67,7 @@ The checks cover the following interactions.
 | `local-chat` | Model catalogue, review, request body, streamed UTF-8, cancellation, history, exports and leave confirmation |
 | `chat` | Cancel and retry, three inline image formats, virtual lists, Markdown, starred notes, shortcuts and search matches |
 | `player` | Local selection, playlist order, playback controls, seeking, video display, drag, keyboard and export |
+| `sdui-demo` | Feed updates, scratchpad preservation, mortgage chart, quiz, formula, diagram and artifact preview |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -273,3 +274,17 @@ and Control+E to expand a video. Drag a Move grip, activate it to show
 step buttons or press Control+Up or Control+Down while it has focus.
 The tests generate silence and black frames in a temporary directory,
 use a fake audio sink and intercept the open and save dialogs.
+
+## SDUI Showcase
+
+The bundled sample runs locally. Its feed actions update the revision
+and counter in the C session. The GTK scratchpad keeps its draft and
+local count across those updates. Drag the mortgage sliders and move
+the pointer across the chart to inspect balances. Complete the quiz
+to emit its local score event or restart. GTK renders the sample math
+and diagram from the bundled JSON. The artifact page keeps the
+Contract's preview and closed sandbox state.
+
+This covers the showcase's supplied screens and actions. General X3RS
+streaming, arbitrary X3WD programs and interactive web artifacts are
+outside this GTK adapter.

@@ -1,12 +1,18 @@
 // Contract 3 additions to the Linux host. Keep optional typography,
 // sticky section headers and local notifications out of smaller hosts.
 #include "gtk-document.h"
+#ifdef EX_SDUI_HOST
+#include "gtk-sdui.h"
+#endif
 
 static bool modern_cover(int i) {
     return ex_absolute(i) && *property(i, "z-index") && ex_inset(i);
 }
 
 static bool inline_container(int i) {
+#ifdef EX_SDUI_HOST
+    if (demo_surface(i)) return true;
+#endif
     const char *tag = ex_tag(i);
     return !strcmp(tag, "paragraph") || (!strcmp(tag, "link") && ex_kind(i + 1) == EX_TEXT) || !strcmp(tag, "svg");
 }
@@ -737,6 +743,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_SDUI_HOST
+    if (demo_surface(i)) return demo_widget(i);
+#endif
 #ifdef EX_PLAYER_HOST
     GtkWidget *player = player_widget(i);
     if (player) return player;
@@ -887,6 +896,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_SDUI_HOST
+    if (ex_visible(i)) demo_update(w, i);
+#endif
 #ifdef EX_PLAYER_HOST
     player_update(w, i);
 #endif

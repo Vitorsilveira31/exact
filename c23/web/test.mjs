@@ -22,12 +22,13 @@ import { tryNotes, mockNotes } from './test-notes.mjs';
 import { tryChat, mockChat } from './test-chat.mjs';
 import { tryHistory, mockHistory } from './test-history.mjs';
 import { tryPlayer, mockPlayer } from './test-player.mjs';
+import { trySdui } from './test-sdui.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
-  'web-fixture','notes','local-chat','chat','player'];
+  'web-fixture','notes','local-chat','chat','player','sdui-demo'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -54,6 +55,9 @@ async function exercise(sample, directory, width, scheme, variant) {
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
   page.on('pageerror', err => { console.log(err.message); errors.push(err.message); });
+  if (sample==='sdui-demo') page.on('console', m=>{
+    if (m.type()==='error') { console.error(m.text()); errors.push(m.text()); }
+  });
   if (sample === 'apple-images') {
     // Chromium rejects port 1 before Playwright can intercept a request.
     // Rewrite just this fixture's local addresses to the intercepted origin.
@@ -68,6 +72,10 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (sample==='sdui-demo' && variant==='c23' && url.href!==origin+'/') {
+      errors.push('Unexpected request to '+url.origin);
+      return route.abort();
+    }
     if (notes && url.origin==='https://notes.example') return notes.request(route,url);
     if (reports && url.href===reports.url) return reports.request(route);
     if (inventory && url.origin===origin && url.pathname.startsWith('/api/')) return inventory.request(route,url);
@@ -136,6 +144,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (notes) await id('row-2').waitFor();
     if (sample==='chat') await id('retry').waitFor();
     if (sample==='player') await page.getByRole('button',{name:'Choose tracks…'}).waitFor();
+    if (sample==='sdui-demo') await id('x3rs-meta').filter({hasText:'X3RS binary frame'}).waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
       await page.getByText('Remote image: error').waitFor();
@@ -184,6 +193,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryHistory(page,id,capture);
     } else if (sample==='player') {
       await tryPlayer(page,id,capture);
+    } else if (sample==='sdui-demo') {
+      await trySdui(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

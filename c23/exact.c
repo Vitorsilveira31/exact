@@ -335,6 +335,7 @@ static const char *meter_level(char *dst,double value) {
 #endif
 #include "chat-history.h"
 #include "playlist.h"
+#include "sdui.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -431,6 +432,9 @@ void ex_init(void) {
     for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
 #endif
     clock_ms=0;
+#ifdef EX_SDUI
+    demo_init();
+#endif
     overflow = 0;
 #ifdef EX_SAMPLE_DATA
     for (int i=0; i<EX_SOURCES; ++i) {

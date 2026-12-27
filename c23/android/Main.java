@@ -80,6 +80,7 @@ public final class Main extends Activity {
     private Fixture fixture;
     LocalChat chat;
     Playlist playlist;
+    private boolean sdui;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
     private boolean[] metadata;
@@ -110,7 +111,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || chat != null || playlist != null
+                if ((forms != null || chat != null || playlist != null || sdui
                         || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
@@ -168,6 +169,7 @@ public final class Main extends Activity {
         views = new View[Native.count()];
         if (Native.localChat() || Native.chatHistory()) chat = new LocalChat(this, sockets, views, forma);
         if (Native.playlist()) playlist = new Playlist(this, views, forma);
+        sdui = Native.sdui();
         if (chat != null || playlist != null) documentSave = new DocumentSave(this);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
@@ -211,6 +213,7 @@ public final class Main extends Activity {
             }
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
+            if (parent >= 0 && views[parent] instanceof Sdui) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             templateEnd = Native.listEnd(i);
             int transcript = History.template(i);
@@ -614,6 +617,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (sdui) {
+            View panel = Sdui.mount(this,i);
+            if (panel != null) return panel;
+        }
         if ((chat != null || playlist != null) && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
         if (playlist != null && "audio".equals(decode(Native.tag(i)))) return new Player(this,i,media,this::refresh);
         if (fixture != null) {
@@ -669,7 +676,7 @@ public final class Main extends Activity {
                     return new Orientation.Scroller(this);
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
                 if ("progress".equals(decode(Native.tag(i)))) return material.progress();
-                if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
+                if (!sdui && "header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
                 if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));
                 LinearLayout box = segments ? new RadioGroup(this) : new LinearLayout(this);
@@ -873,6 +880,7 @@ public final class Main extends Activity {
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
             if (playlist != null) playlist.layout(i,view);
+            if (view instanceof Sdui) ((Sdui)view).sync();
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (forms != null) forms.update(i, view);

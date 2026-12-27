@@ -11,7 +11,7 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && sources(ex, read, refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -101,7 +101,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
-  items[i] = { el, glyph, draw, list, preview };
+  const anchor=SDUI && (tag==='remote-surface' || tag==='widget-surface') && document.createComment(tag);
+  items[i] = { el, glyph, draw, list, preview, anchor };
   if (end) i = end-1;
 }
 
@@ -151,6 +152,12 @@ function refresh() {
     if (PHOTOS && name==='img') updateImage(i,item,attrs);
     const { el, glyph, old } = item;
     if (GESTURES) motion.row(el, i);
+    // The original SurfaceHost observes connection changes. Keep a live
+    // feed mounted between sections and detach it when leaving the route.
+    if (SDUI && item.anchor) {
+      if (!ex.ex_visible(i) && el.isConnected) el.replaceWith(item.anchor);
+      else if (ex.ex_visible(i) && !el.isConnected) item.anchor.replaceWith(el);
+    }
     if (!ex.ex_visible(i) && name !== 'dialog') {
       style.display = 'none';
       // An unbound list slot may carry the first item's generated identifier.
@@ -192,7 +199,7 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER) updateRequests();
+  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI) updateRequests();
   if (LOCAL_CHAT) chat.update();
   if (CHAT_HISTORY) conversation.update();
   if (PLAYER) player.update();
@@ -205,6 +212,7 @@ function refresh() {
   if (PANES) panes.commands();
 }
 refresh();
+if (SDUI) (await import('./sdui.js')).showcase(ex,read);
 if (GROUPED) {
   for (const list of document.querySelectorAll('[data-exact-list-style="inset-grouped"]')) {
     list.setAttribute('role','group');

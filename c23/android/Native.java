@@ -16,6 +16,12 @@ final class Native {
     static native boolean localChat();
     static native boolean chatHistory();
     static native boolean playlist();
+    static native boolean sdui();
+    static native byte[] demoText(int index);
+    static native double demoValue(int index);
+    static native byte[] demoData(int index);
+    static native boolean demoAction(int kind);
+    static native boolean demoSlider(int index, double value);
     static native byte[] takeFocusId();
     static native int openDocument(byte[] data);
     static native int shortcut(int node, String key, int modifiers);

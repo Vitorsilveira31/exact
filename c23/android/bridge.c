@@ -344,6 +344,34 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_sdui(JNIEnv *, jclass) {
+#ifdef EX_SDUI
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_demoText(JNIEnv *env, jclass, jint index) {
+    return utf8(env, ex_demo_text(index));
+}
+
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_demoValue(JNIEnv *, jclass, jint index) {
+    return ex_demo_value(index);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_demoData(JNIEnv *env, jclass, jint index) {
+    return copy_data(env, ex_demo_size(index), ex_demo_data(index));
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_demoAction(JNIEnv *, jclass, jint kind) {
+    return ex_demo_action(kind) != 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_demoSlider(JNIEnv *, jclass, jint index, jdouble value) {
+    return ex_demo_slider(index, value) != 0;
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceToken(JNIEnv *, jclass) {
     return ex_fence_token();
 }

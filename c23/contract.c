@@ -1133,6 +1133,7 @@ static void generate(void) {
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");
     if (player) puts("#define EX_PLAYER 1");
+    if (remote_section) puts("#define EX_SDUI 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
@@ -1292,6 +1293,8 @@ static void generate(void) {
         }
         if(i<derives) puts(derive[i]);
     }
+    if (remote_section)
+        printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
     emit_timer_conditions();
     if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
     if (template_count && resource_count)

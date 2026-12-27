@@ -222,6 +222,13 @@ EX_API(ex_report_finish) int ex_report_finish(int i, int token, int ok);
 EX_API(ex_service_reply) int ex_service_reply(int i,int token,const char *bytes,int length);
 EX_API(ex_service_refresh) int ex_service_refresh(int i);
 EX_API(ex_modern) int ex_modern(void);
+// Serialized showcase frames and local widget controls.
+EX_API(ex_demo_data) const unsigned char *ex_demo_data(int i);
+EX_API(ex_demo_size) int ex_demo_size(int i);
+EX_API(ex_demo_action) int ex_demo_action(int kind);
+EX_API(ex_demo_slider) int ex_demo_slider(int i,double value);
+EX_API(ex_demo_text) const char *ex_demo_text(int i);
+EX_API(ex_demo_value) double ex_demo_value(int i);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

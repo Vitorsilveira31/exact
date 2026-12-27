@@ -31,6 +31,8 @@ const flags = readFileSync('build/app.h','utf8');
 const chat = flags.includes('#define EX_LOCAL_CHAT 1');
 const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const player = flags.includes('#define EX_PLAYER 1');
+const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
+const artifact = sdui && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -99,6 +101,7 @@ if (chat || history || player || grouped || indices.some(i => tag(i) === 'svg' |
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
+if (sdui) css += sdui.demoCss;
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
@@ -106,18 +109,21 @@ if (dynamic) {
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
-    SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    SDUI:!!sdui, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
+    plugins:sdui?[sdui.demoPlugin]:[],
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history || player) {
+  if (history || player || sdui) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; ${player?'media-src blob:; ':''}base-uri 'none'; form-action 'none'">`;
+    const frame=sdui ? `'sha256-${artifact}'` : '';
+    const resources=sdui ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
+    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:; ${resources}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';
 } else {

@@ -125,3 +125,21 @@ in memory until the app restarts. Apple List reads the four original pages
 and returns the same search fixture for every nonempty search. Apple Tabs
 uses the Canvas tote response from the original Linux connected test.
 Omit SAMPLE_DATA for the upstream network behavior and normal host tests.
+
+## SDUI showcase
+
+The experimental build runs the original sdui-demo Contract offline. The
+screen revision, fallback toggle and counter run in C. The Web adapter
+uses the original surface, diagram and chart modules with the original
+demo client and CSS. No pushes or remote server actions are sent. Strings
+about Rust and HTTP in the original UI describe the upstream demo.
+
+The serialized widget and screen fixtures in sdui-data.h were captured
+once from the public reference payload builders in sdui/server/src/demo.rs
+at 99e8b898b2. They contain the two X3WD widgets, six initial X3RS
+skeletons, diagram and math payload, and the manifest digest. No reference
+compiler or server is required to build or launch this app. On Web the
+pendulum simulation runs in a sandboxed frame on request. This offline
+copy omits the network probe. The native adapters show the preview and
+support the specific showcase interactions implemented in C. They do
+not implement a general remote SDUI engine.

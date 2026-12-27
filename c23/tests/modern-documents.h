@@ -126,3 +126,34 @@ static void player(void) {
     press("stop-at-end");
     CHECK(ex_video_event(audio,EX_ENDED,0,"") && text("Finished")>=0);
 }
+static void sdui_demo(void) {
+    CHECK(find("demo-remote-feed")>=0 && strstr(ex_demo_text(0),"Overview Feed"));
+    CHECK(ex_demo_size(0)>100 && !memcmp(ex_demo_data(0),"X3RS",4));
+    CHECK(!ex_demo_data(6) && !ex_demo_size(-1));
+    CHECK(ex_demo_value(7)==1 && ex_demo_value(8)==0 && !*ex_demo_text(4));
+    CHECK(ex_demo_action(1) && ex_demo_action(2));
+    CHECK(ex_demo_value(7)==3 && ex_demo_value(8)==1 && strstr(ex_demo_text(1),"v3"));
+    CHECK(ex_demo_action(3) && strstr(ex_demo_text(4),"FutureChartV9"));
+    press("section-finance");
+    CHECK(strstr(ex_demo_text(0),"Finance") && strstr(ex_demo_text(2),"finance, clicks=1"));
+    press("section-study");
+    CHECK(strstr(ex_demo_text(1),"Section: study"));
+    press("nav-widgets");
+    CHECK(find("demo-widget-quiz")>=0 && find("demo-widget-mortgage")>=0 && find("demo-remote-feed")==-1);
+    for(int i=1;i<=2;++i) CHECK(ex_demo_size(i)>0 && !memcmp(ex_demo_data(i),"X3WD",4));
+    CHECK(ex_demo_size(3)>0 && strstr((const char *)ex_demo_data(3),"mathWireBytes"));
+    CHECK(ex_demo_value(3)>2528 && ex_demo_value(3)<2529);
+    CHECK(ex_demo_slider(2,20) && ex_demo_value(3)>2982 && ex_demo_value(3)<2983);
+    CHECK(!ex_demo_slider(0,1) && !ex_demo_slider(1,70));
+    CHECK(!ex_demo_action(7) && strstr(ex_demo_text(5),"wire profile"));
+    CHECK(ex_demo_action(4) && ex_demo_action(5) && ex_demo_action(4));
+    CHECK(ex_demo_value(6)==3 && !ex_demo_action(4));
+    CHECK(ex_demo_action(7) && strstr(ex_demo_text(9),"submit_quiz_score"));
+    CHECK(ex_demo_action(6) && ex_demo_value(6)==0 && ex_demo_value(5)==0);
+    press("nav-artifacts");
+    CHECK(find("demo-artifact-preview")>=0 && strstr((const char *)ex_demo_data(4),"artifact_checkpoint"));
+    CHECK(!strstr((const char *)ex_demo_data(4),"fetch("));
+    CHECK(ex_go("/unknown") && find("not-found")>=0);
+    press("not-found-home");
+    CHECK(find("demo-remote-feed")>=0);
+}

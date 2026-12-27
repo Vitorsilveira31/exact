@@ -183,6 +183,9 @@ public final class Widgets {
                 case "player":
                     playlist.exercise(activity.get(), root);
                     break;
+                case "sdui-demo":
+                    SduiFixture.exercise(root);
+                    break;
                 case "live-video":
                     viewer.exercise(root, requests);
                     break;

@@ -20,6 +20,7 @@ typedef struct {
     int completion, after;
     unsigned refresh;
 } ResourceDecl;
+static char *remote_name, *remote_section, *remote_active;
 static bool remote_mutations, local_chat, chat_history, player;
 static int array_sites, selections;
 static Shape shapes[MAX_SHAPES];
@@ -131,7 +132,20 @@ static void source_decl(void) {
         } while (take(","));
         need(")");
     }
-    if (!take("->")) {need("as");need("shape");}
+    if (!take("->")) {
+        need("as");
+        if (take("remote")) {
+            need("X3RS");
+            if (s->count!=1 || s->types[0]!=STRING || remote_name)
+                fail("expected one X3RS showcase source");
+            remote_name=s->name;
+            block(0); need("url");
+            need("\"https://sdui-demo.example/api/screen?section={section}\"");
+            next(); --source_count;
+            return;
+        }
+        need("shape");
+    }
     s->result = type();
     if (take("?")) s->result |= OPTIONAL;
     if ((s->result & ~(ARRAY | OPTIONAL))<RECORD) fail("expected a record result");
@@ -198,6 +212,14 @@ static void resource_decl(void) {
         static SourceDecl identity={.name="readHost",.result=STRING,.pointer="\"\"",
                                     .url="\"local:processIdentity\""};
         s=r->source=&identity;
+    }
+    if (!s && remote_name && eq(remote_name,id)) {
+        need("(");remote_section=as(expression(0),STRING);need(")");
+        need("when");remote_active=as(expression(0),BOOL);
+        need("as");need("remote");need("X3RS");
+        need("else");need("empty");need("(");need(")");need("keep");
+        next();--resource_count;
+        return;
     }
     if (!s) {
         --resource_count;
