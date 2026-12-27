@@ -1100,6 +1100,10 @@ typedef struct {
     char *name, *params[MAX_ARGS];
     Type types[MAX_ARGS];
     int count;
+    bool web_reachable;
+    int focus_line;
+    const char *focus_path;
+    struct ActionLink *calls;
 } Action;
 static Action actions[MAX_LINES];
 static int action_count, first_action;
@@ -1451,6 +1455,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    if (web_target && focus_used) check_web_focus();
     if (property_path) {
         path = entry_path;
         puts("#ifndef EX_TEST\n#error --test-properties requires EX_TEST\n#endif");

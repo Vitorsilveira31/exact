@@ -172,7 +172,10 @@ static char *scroll_command(void) {
     scroll_commands=effects_used=true;
     return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",object_call(entries,count));
 }
-static char *platform_action(void) {
+typedef struct { const char *id; int action, line; } ModalCommand;
+static ModalCommand modal_commands[MAX_LINES];
+static int modal_count;
+static char *platform_action(int action) {
     if (take("playSound")) return timed_command("playSound");
     if (take("stopSounds")) return timed_command("stopSounds");
     if (take("sendMIDI")) return timed_command("sendMIDI");
@@ -271,6 +274,10 @@ static char *platform_action(void) {
         need("(");
         char *id = as(expression(0), STRING);
         need(")");
+        if (web_target && action>=0) {
+            if (modal_count==MAX_LINES) fail("too many dialog commands");
+            modal_commands[modal_count++]=(ModalCommand){id,action,line};
+        }
         return format("pending.dialog=dialog_target(%s);", id);
     } else
         return NULL;

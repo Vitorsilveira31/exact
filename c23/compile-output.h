@@ -91,7 +91,94 @@ static bool credential_url(int index) {
     return false;
 }
 
+// A constant component prop can occur inside a template. Accept only
+// literal bytes and their concatenations, never a state or a row variable.
+static bool dialog_piece(const char **code,char *text,int *used,int depth) {
+    if (depth>MAX_DEPTH) return false;
+    const char *s=*code;
+    if (!strncmp(s,"join(buf[",9)) {
+        s+=9;
+        if (!digit(*s)) return false;
+        while (digit(*s)) ++s;
+        if (*s++!=']' || *s++!=',' || !dialog_piece(&s,text,used,depth+1) ||
+            *s++!=',' || !dialog_piece(&s,text,used,depth+1) || *s++!=')') return false;
+    } else {
+        if (*s++!='"') return false;
+        while (*s=='\\') {
+            ++s;
+            unsigned byte=0;
+            for (int i=0;i<3;++i) {
+                if (*s<'0' || *s>'7') return false;
+                byte=byte*8+(*s++-'0');
+            }
+            if (!byte || *used>=CAP-1) return false;
+            text[(*used)++]=(char)byte;
+        }
+        if (*s++!='"') return false;
+    }
+    *code=s;
+    return true;
+}
+static bool dialog_literal(const char *code,char *text) {
+    int used=0;
+    if (!code || !dialog_piece(&code,text,&used,0) || *code || !used) return false;
+    text[used]=0;
+    return true;
+}
+
+// Only a bound handler makes a showModal target a static requirement.
+// Repeated rows have scoped dialog ids. Mounted references are resolved
+// after the browser has committed the current layout instead.
+static void check_dialog_copies(void) {
+    const Json *mounted=json_member(manifest,"web_mounted_references");
+    if (mounted && mounted->kind==J_BOOL && mounted->number) return;
+    for (int j=0;j<modal_count;++j) {
+        ModalCommand cmd=modal_commands[j];
+        char target[CAP],id[CAP];
+        if (!dialog_literal(cmd.id,target)) continue;
+        for (int i=0;i<count;++i) {
+            const Node *source=&nodes[i];
+            if (source->press_action!=cmd.action+1 || source->repeated) continue;
+            bool own=false,other=false;
+            for (int k=0;k<count;++k) {
+                const Node *dialog=&nodes[k];
+                if (!dialog->tag || !eq(dialog->tag,"dialog") || dialog->repeated ||
+                    !dialog_literal(dialog->dom_id,id) || !eq(id,target)) continue;
+                if (dialog->instance==source->instance) own=true;
+                else other=true;
+            }
+            if (own && other) {
+                line=cmd.line;
+                fail("error[web.static-required] browser Command showModal target \"%s\" "
+                     "is shared by more than one dialog copy. Give each copy a distinct id.",target);
+            }
+        }
+    }
+}
+
+// web/src/routes.rs requires visit history for local state across tabs.
+// Only bindings in the view make an action reachable. Restrict the check
+// to passive layouts and leave live session readers on their own path.
+static bool passive_tab_state(void) {
+    if (tab_count<2 || !states || panel_count || task_count || resource_count || mutation_count ||
+        provider_count || viewport_used || clock_used || language_count || canvas_used || split_width ||
+        navigate_call || back_call || effects_used || scheme_used || (stack_read && depth_read)) return false;
+    for (int i=0;i<states;++i) if (saved_stacks[i]) return false;
+    for (int i=0;i<count;++i) {
+        const Node *n=&nodes[i];
+        if ((n->kind!=EX_COLUMN && n->kind!=EX_ROW && n->kind!=EX_TEXT) ||
+            n->call || n->mask || n->release_mask || n->mount ||
+            n->change || n->submit || n->focused || n->blurred || n->on_cancel || n->on_close ||
+            n->drop || n->gesture || n->loaded || n->delete_call || style_value(n,"href") ||
+            style_value(n,"document") || style_value(n,"scrollTop") || style_value(n,"scrollLeft")) return false;
+    }
+    return true;
+}
+
 static void generate(void) {
+    if (web_target && passive_tab_state())
+        fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
+    if (web_target && modal_count) check_dialog_copies();
     if (web_target) check_suggestions();
     if (web_target && address_reads) for (int i=0;i<count;++i) {
         const Node *n=&nodes[i];

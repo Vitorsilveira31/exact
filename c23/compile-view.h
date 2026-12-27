@@ -30,10 +30,10 @@ static void retain_rows(int parent, int root, int first, int count, char **keys)
     ++row_sets_used;
 }
 typedef struct {
-    int alternate, instance;
+    int alternate, instance, press_action;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
     char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
-    bool radio;
+    bool radio, repeated;
     int height, full_height, font_size, margin_top, min_zero;
     char *tag, *dom_id, *option;
     char *layer, *nav_key, *nav_back, *controls, *selected;
@@ -70,7 +70,7 @@ static bool presentation, wheel_events, pointer_events, key_events, window_unloa
 // independent node storage, scratch buffers and styles.
 typedef struct { int first, size, rows, buffers; } Repeat;
 static Repeat repeats[MAX_NODES];
-static bool in_repeat, text_fragment;
+static bool in_repeat, text_fragment, in_row;
 typedef struct { char *sequence; int end, period, slot; } Template;
 static Template templates[MAX_NODES];
 static int template_count;
@@ -624,7 +624,7 @@ static bool native_caption(Node *n,int child) {
 
 static void view(int parent, int level, char *visible) {
     enter();
-    for (int swipe=-1; indent == level; finish_swipe(swipe),swipe=-1) {
+    for (int swipe=-1, outer_row=in_row; indent == level; finish_swipe(swipe),swipe=-1,in_row=outer_row) {
         if (shop_app && take("with style")) {
             need("(");need("color");need("=");char *color=as(expression(0),STRING);need(")");
             int first=count;view(parent,block(level),visible);
@@ -656,6 +656,7 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (take("for")) {
+            in_row=true;
             char *item = name();
             char *index = take(",") ? name() : NULL;
             need("in");
@@ -1176,7 +1177,7 @@ static void view(int parent, int level, char *visible) {
         Node *n = &nodes[index];
         n->parent = parent;
         n->visible = visible;
-        n->instance=instance;
+        n->instance=instance; n->repeated=in_row;
         const char *container=parent>=0 && nodes[parent].tag ? nodes[parent].tag : "";
         bool suggestion=eq(container,"datalist");
         if (suggestion && !eq(tag,"option")) fail("a datalist holds options");

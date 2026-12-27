@@ -215,6 +215,86 @@ class Imports(unittest.TestCase):
         (self.root / "labels.web.contract").unlink()
         self.assertIn(b'"host"', header(app, "--web"))
 
+    def test_dialog_copy_targets(self):
+        fixture = c23.parent / "web/tests/fixtures/dialog-conditional-copy.contract"
+        source = fixture.read_text()
+        second = '      if second:\n        Pane(prefix="shared", side="second")\n'
+        self.assertIn(second, source)
+        message = ('web.static-required] browser Command showModal target "{}" '
+                   'is shared by more than one dialog copy. Give each copy a distinct id.')
+        variants = (
+            (source, "shared-confirmation"),
+            (source.replace('if second:', 'else:'), "shared-confirmation"),
+            (source.replace('`${prefix}-confirmation`', '"confirm"'), "confirm"),
+            (source.replace('prefix="shared"', r'prefix="sh\u0061red"', 1), "shared-confirmation"),
+        )
+        for text, name in variants:
+            with self.subTest(name=name):
+                self.assertEqual(self.generate(text, "--web", refusal=message.format(name)), b"")
+        self.generate(source.replace(second, ""), "--web")
+        self.generate(source.replace('prefix="shared"', 'prefix="other"', 1), "--web")
+        self.generate(source.replace(' press=confirm', ''), "--web")
+        self.generate(source.replace('    showModal(`${prefix}-confirmation`)\n', ''), "--web")
+        row = '      for i in [1, 2] key=i:\n        Pane(prefix="shared", side=`item-${i}`)\n'
+        self.generate(source.replace(second, "").replace(
+            '      if first:\n        Pane(prefix="shared", side="first")\n', row), "--web")
+        self.generate(source, "--target", "linux")
+        (self.root / "app.json").write_text('{"web_mounted_references":true}')
+        self.generate(source, "--web")
+
+    def test_web_passive_route_state(self):
+        source = (c23.parent / "web/tests/fixtures/covered-gates.contract").read_text()
+        refusal = "web.static-required: Routed state needs visit-owned history and retirement lowering"
+        self.generate(source, "--target", "web", refusal=refusal)
+        self.generate(source.replace("count", "total"), "--web", refusal=refusal)
+        # A declared action has no handler until a reachable view binds it.
+        gate = ('                if count == 0:\n'
+                '                  for id in [0] key=id:\n'
+                '                    button press=increment:\n'
+                '                      text `${id}`\n')
+        self.generate(source + gate, "--web")
+        pages = source.replace('"/"', '"/" render=build').replace('"/other"', '"/other" render=build')
+        pages = pages.replace("  notfound", "  notfound render=build")
+        self.generate(pages, "--web", refusal=refusal)
+        depth = pages.replace("      for tab", '      text `${depth(nav)}`\n      for tab')
+        self.generate(depth, "--web", refusal=refusal)
+        self.generate(pages.replace('  tab other "/other" render=build\n', ''), "--web")
+        menu = pages.replace('column testId="rows"', 'column contextmenu=increment testId="rows"')
+        self.generate(menu, "--web")
+        stateless = pages.split("  state")[0] + "  view:" + pages.split("  view:")[1]
+        self.generate(stateless.replace('`${count}`', '"fixed"'), "--web")
+        for row in ('link "Other" href="/other"', 'text `${depth(nav)} ${stack(nav).length}`'):
+            self.generate(pages.replace('      for tab', '      ' + row + '\n      for tab'), "--web")
+        saved = pages.replace("  state count", "  state previous = nav\n  state count")
+        self.generate(saved.replace("top(nav)", "top(previous)"), "--web")
+        self.generate(source, "--target", "linux")
+
+    def test_web_focus_requires_element(self):
+        source = (c23.parent / "web/tests/fixtures/active/active.contract").read_text()
+        diagnostic = "app.contract:3: [web.static-required] browser Command focus needs one element id"
+        self.generate(source, "--target", "web", refusal=diagnostic)
+        self.generate(source.replace("  view:", "  action next:\n    tap()\n  view:")
+                      .replace("press=tap", "press=next"), "--web", refusal=diagnostic)
+
+        # A Web command is lowered only when reachable from a handler.
+        self.generate(source.replace(" press=tap", ""), "--web")
+        self.generate(source.replace("  view:", "  action skipped:\n    tap()\n  view:")
+                      .replace(" press=tap", ""), "--web")
+        self.generate(source.replace("focus()", 'focus("go")').replace("press=tap", 'id="go" press=tap'), "--web")
+        self.generate(source.replace("focus()", "blur()"), "--web")
+        self.assertIn(b"request_focus(NULL);", self.generate(source, "--target", "linux"))
+
+        callback = source.replace('button "Go" press=tap', 'Trigger(event=tap)') + (
+            "\ncomponent Trigger(event: action()):\n  action invoke:\n    event()\n"
+            '  view:\n    button "Go" press=invoke\n')
+        self.generate(callback, "--web", refusal=diagnostic)
+        self.generate(callback.replace(" press=invoke", ""), "--web")
+
+        (self.root / "active.contract").write_text(source)
+        imported = 'use Active from "./active.contract"\ncomponent App:\n  view:\n    Active()\n'
+        self.generate(imported, "--web", refusal=diagnostic.replace("app.contract", "active.contract"))
+        self.generate(imported.replace("Active()", 'text "Idle"'), "--web")
+
 
 if __name__ == "__main__":
     unittest.main()

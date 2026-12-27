@@ -36,7 +36,7 @@ static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
-static bool tabbed, fragment_read;
+static bool tabbed, fragment_read, stack_read, depth_read;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
 
@@ -400,7 +400,11 @@ static Expr route_call(char *id) {
     }
     need(")");
     if (eq(id, "top")) return (Expr){ENTRY, format("nav_top(%s)", stack)};
-    if (eq(id, "stack")) return (Expr){STACK, stack};
+    if (eq(id, "stack")) {
+        stack_read=true;
+        return (Expr){STACK, stack};
+    }
+    depth_read=true;
     return (Expr){NUMBER, format("%s->count", stack)};
 }
 

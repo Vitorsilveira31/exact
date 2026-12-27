@@ -114,7 +114,7 @@ static void body(int parent) {
             continue;
         }
         if(take("match")){match_statement(level);continue;}
-        char *platform=platform_action();
+        char *platform=platform_action(action_count-1);
         if(platform) emit(platform);
         else if (local_chat && take("setRangeText")) {
             need("("); need("\"draft\""); need(",");
@@ -150,6 +150,10 @@ static void body(int parent) {
             ++presentation_commands;
             need("(");
             if (take(")")) {
+                if (web_target && !current_action->focus_line) {
+                    current_action->focus_line=line;
+                    current_action->focus_path=path;
+                }
                 focus_used=true;
                 emit("request_focus(NULL);");
             } else {
@@ -243,6 +247,7 @@ static void body(int parent) {
                     ActionCall call=callback_call(callback->value);
                     action_arguments(&call,false);
                     if(call.count!=call.action->count) fail("wrong argument count for '%s'",id);
+                    action_link(current_action,call.action);
                     emit(format("act%td(%s);",call.action-actions,call.args));
                 } else emit(forward(id,true));
                 next();continue;
@@ -376,16 +381,19 @@ static void action(int level) {
     for (int i = 0; i < a->count; ++i)
         emit(format("(void)a%d;", i));
     emit("if(overflow)return;");
+    current_action=a;
     if (duo && eq(id,"navigate")) {
         block(level);while(indent>level)skip_line();
         emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");
     } else if (!shop_app || !shop_handler(id,level))body(level);
+    current_action=NULL;
     emit("}");
     bound = saved;
 }
 
 enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT };
 static const char *event_payload;
+static int press_action;
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -399,6 +407,7 @@ static char *action_invocation(int event, bool direct) {
     if (!a) fail("unknown action '%s'", id);
     if (take("(")) action_arguments(&call,direct);
     if (!direct) return callback_value(call).code;
+    action_link(NULL,a);
     int n=call.count;
     event_payload=a->count>n ? a->params[a->count-1] : NULL;
     char *args=call.args;
@@ -462,10 +471,12 @@ static char *action_invocation(int event, bool direct) {
         ++n;
     }
     if (n != a->count) fail("wrong argument count for '%s'", id);
+    if (event==PRESS) press_action=(int)(a-actions)+1;
     if (property_path) return format("pending.property_action=%td; act%td(%s);", a-actions+1, a-actions, args);
     return format("act%td(%s);", a - actions, args);
 }
 
 static char *handler(int event) {
+    press_action=0;
     return action_invocation(event, true);
 }

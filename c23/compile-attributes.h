@@ -1041,6 +1041,7 @@ static void attrs(Node *n) {
             }
             bool range=n->tag && eq(n->tag,"range") && n->event==INPUT;
             n->call = handler(range?RANGE_INPUT:n->event);
+            n->press_action=press_action;
         }
     }
     n->is_heading = heading;

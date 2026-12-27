@@ -26,11 +26,31 @@ static void action_arguments(ActionCall *call, bool direct) {
     need(")");
 }
 
+// Only a Web handler's reachable commands are lowered. Keep the action
+// references, including callbacks passed across component boundaries.
+static Action *current_action;
+static struct ActionLink {
+    Action *target;
+    struct ActionLink *next;
+} action_links[MAX_LINES];
+static int link_count;
+static void action_link(Action *from,Action *to) {
+    if (!web_target) return;
+    if (!from) {
+        to->web_reachable=true;
+        return;
+    }
+    // Each call in an action body occupies one statement.
+    if (link_count==MAX_LINES) fail("too many action calls");
+    action_links[link_count]=(struct ActionLink){to,from->calls};
+    from->calls=&action_links[link_count++];
+}
+
 // Resolve calls before leaving the component that declared the actions.
 // A macro keeps arguments evaluated against the same action snapshot.
 static struct {
     char *name;
-    Action *callee;
+    Action *caller, *callee;
     int count;
     Expr args[MAX_ARGS];
 } forwards[MAX_LINES];
@@ -39,6 +59,7 @@ static char *forward(char *id, bool arguments) {
     int n = forward_count++;
     if (n >= MAX_LINES) fail("too many action references");
     forwards[n].name = id;
+    forwards[n].caller = current_action;
     char *args = "";
     if (arguments && !take(")")) {
         do {
@@ -62,6 +83,27 @@ static void resolve_calls(int first) {
         for (int k = 0; k < a->count; ++k)
             as(forwards[j].args[k], a->types[k]);
         forwards[j].callee = a;
+        action_link(forwards[j].caller,a);
+    }
+}
+static void check_web_focus(void) {
+    resolve_calls(0);
+    Action *work[MAX_LINES];
+    int pending=0;
+    for (int j=0;j<action_count;++j)
+        if (actions[j].web_reachable) work[pending++]=&actions[j];
+    while (pending) {
+        Action *a=work[--pending];
+        if (a->focus_line) {
+            path=a->focus_path;
+            line=a->focus_line;
+            fail("[web.static-required] browser Command focus needs one element id");
+        }
+        for (struct ActionLink *call=a->calls;call;call=call->next) {
+            if (call->target->web_reachable) continue;
+            call->target->web_reachable=true;
+            work[pending++]=call->target;
+        }
     }
 }
 static void emit_calls(void) {
