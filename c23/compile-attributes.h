@@ -118,6 +118,7 @@ static bool style_attr(Node *n, char *key) {
         n->styles[j].value="\"flex-start\"";
     } else {
         Expr x = n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
+        if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
         else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);

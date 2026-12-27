@@ -104,6 +104,73 @@ static char *timed_command(const char *kind) {
     timed_commands=effects_used=true;
     return format("emit_effect(&pending.effects,\"%s\",%s);",kind,object_call(entries,count));
 }
+// One positional argument addresses an element. A second addresses a
+// row, even when its key is false or zero. Keep absent options distinct.
+static bool scroll_commands;
+typedef struct {char *id; int line; bool nested;} ScrollTarget;
+static ScrollTarget scroll_targets[256];
+static int scroll_count;
+static char *data_string(const char *,int);
+static char *scroll_command(void) {
+    const char *keys[]={"key","block","inline","behavior","row","offset"};
+    const char *allowed[]={"start","center","end","nearest","auto","instant","smooth"};
+    char *fields[6]={0};
+    need("(");
+    space();
+    bool literal_id=*p=='"', nested=false;
+    char *id=as(expression(0),STRING);
+    char *entries=format("{.key=\"id\",.kind=J_STRING,.text=%s},",id);
+    int count=1;
+    while (take(",")) {
+        space();
+        char *arg=p, *option=alpha(*p) ? name() : NULL;
+        int i=0;
+        space();
+        if (option && *p=='=' && p[1]!='=') {
+            ++p;
+            for (i=1;i<6 && !eq(keys[i],option);++i) {}
+            if (i==6 || fields[i]) fail("unexpected or duplicate scrollIntoView option '%s'",option);
+        } else {
+            if (count!=1) fail("expected a named scrollIntoView option");
+            p=arg;
+        }
+        if (i==0 || i==4) {
+            space();
+            if (i==4) {
+                char *start=p;
+                nested=*p=='"' || *p=='`' || digit(*p) || take("true") || take("false");
+                p=start;
+            }
+            Expr key=expression(0);
+            if (string_type(key.type))
+                fields[i]=format("{.key=\"%s\",.kind=J_STRING,.text=%s},",keys[i],key.code);
+            else if (key.type==NUMBER || key.type==BOOL)
+                fields[i]=format("{.key=\"%s\",.kind=%s,.number=%s},",keys[i],
+                                 key.type==NUMBER?"J_NUMBER":"J_BOOL",key.code);
+            else fail("expected a scalar row key");
+        } else if (i==5) {
+            fields[i]=field_init("offset",NUMBER);
+        } else {
+            char *value=string();
+            int end=i==3 ? 7 : 4;
+            int j=i==3 ? 4 : 0;
+            while (j<end && !eq(value,data_string(allowed[j],(int)strlen(allowed[j])))) ++j;
+            if (j==end) fail("invalid scrollIntoView %s",keys[i]);
+            fields[i]=format("{.key=\"%s\",.kind=J_STRING,.text=%s},",keys[i],value);
+        }
+        ++count;
+    }
+    need(")");
+    if (!fields[0] && (fields[4] || fields[5])) fail("scrollIntoView row and offset require a row key");
+    if (fields[0] && literal_id && *id=='"') {
+        if (scroll_count==256) fail("too many scrollIntoView targets");
+        scroll_targets[scroll_count++]=(ScrollTarget){id,line,nested};
+    }
+    for (int i=0;i<6;++i)
+        if (fields[i]) entries=format("%s%s",entries,fields[i]);
+    scroll_commands=effects_used=true;
+    return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",object_call(entries,count));
+}
 static char *platform_action(void) {
     if (take("playSound")) return timed_command("playSound");
     if (take("stopSounds")) return timed_command("stopSounds");
@@ -138,21 +205,7 @@ static char *platform_action(void) {
         need(")");
         return format("emit_effect(&pending.effects,\"fastSeek\",%s);",object_call(format("%s%s",id,seconds),2));
     }
-    if (take("scrollIntoView")) {
-        effects_used=true;
-        need("(");char *id=field_init("id",STRING);
-        need(",");
-        Expr k=expression(0);
-        if (k.type!=NUMBER && k.type!=STRING)fail("expected a string or numeric key");
-        char *key=k.type==NUMBER?format("{.key=\"key\",.kind=J_NUMBER,.number=%s},",k.code):
-                                format("{.key=\"key\",.kind=J_STRING,.text=%s},",k.code);
-        need(",");need("block");need("=");char *block=field_init("block",STRING);
-        char *offset="";
-        if(take(",")){need("offset");need("=");offset=field_init("offset",NUMBER);}
-        need(")");
-        char *args=object_call(format("%s%s%s%s",id,key,block,offset),*offset?4:3);
-        return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",args);
-    }
+    if (take("scrollIntoView")) return scroll_command();
     if (take("saveFile")) {
         effects_used=true;
         need("(");
@@ -205,23 +258,6 @@ static char *platform_action(void) {
         kind = "openURL";
     else if (take("share"))
         kind = "share";
-    else if (take("scrollIntoView")) {
-        effects_used=true;
-        need("(");
-        const char *keys[]={"id","key","block","behavior"};
-        char *fields="";
-        for(int j=0;j<4;++j){
-            if(j==3 && !take(",")) {
-                fields=format("%s{.key=\"behavior\",.kind=J_STRING,.text=\"auto\"},",fields);
-                break;
-            }
-            if(j && j!=3)need(",");
-            if(j>=2){need(keys[j]);need("=");}
-            fields=format("%s%s",fields,field_init(keys[j],STRING));
-        }
-        need(")");
-        return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",object_call(fields,4));
-    }
     else if (take("showModal")) {
         show_modal = true;
         need("(");

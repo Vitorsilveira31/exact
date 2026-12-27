@@ -174,6 +174,10 @@ test-compiler: build/contract
 	build/contract ../semantics/corpus/actions/commands.contract > build/commands/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/commands exact.c tests/commands.c -lm -o build/commands/check
 	build/commands/check
+	mkdir -p build/scroll
+	build/contract ../semantics/corpus/actions/scroll-into-view.contract > build/scroll/app.h
+	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/scroll exact.c tests/scroll-into-view.c -o build/scroll/check -lm
+	build/scroll/check
 	mkdir -p build/http-post
 	set -e; for fixture in branches app resource; do \
 		build/contract --web ../apps/web-fixture/requests/$$fixture.contract > build/http-post/app.h; \
@@ -227,6 +231,7 @@ test-web:
 	$(BUN) tests/reach.mjs
 	$(BUN) tests/long-list.mjs
 	$(BUN) tests/commands.mjs
+	$(BUN) tests/scroll-into-view.mjs
 	$(BUN) tests/timed-commands.mjs
 	$(BUN) tests/location-values.mjs
 	$(BUN) tests/expr.mjs

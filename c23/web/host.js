@@ -333,7 +333,7 @@ function refresh() {
   if (CAPTURE) capture();
   if (SENTRY) report();
   if (PANES) panes.commands();
-  if (CONTROL_COMMANDS) deliverCommands(ex,read,document);
+  if (CONTROL_COMMANDS) deliverCommands(ex,read,document,items);
   else {
     if (WINDOW_FOCUS && ex.ex_take_focus()) window.focus();
     if (FOCUS_TARGET) {

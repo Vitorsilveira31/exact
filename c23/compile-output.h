@@ -15,7 +15,24 @@ static void emit_row_match(RowSet *r) {
     printf("},%d,fields,sizeof fields/sizeof *fields/%d); }\n",r->count,r->count);
 }
 #include "compile-cldr.h"
+// Forward references are legal. Only check a literal target after all
+// views have expanded. Dynamic IDs are resolved by the host at delivery.
+static bool scroll_target(ScrollTarget target) {
+    for (int i=0;i<count;++i) {
+        Node *n=&nodes[i];
+        if (!n->virtualized || !n->dom_id || !n->tag || !eq(n->tag,"list")) continue;
+        if (*n->dom_id=='"' && !eq(n->dom_id,target.id)) continue;
+        if (!target.nested) return true;
+        for (int j=i;j>=0;j=nodes[j].parent) if (nodes[j].row_key) return true;
+    }
+    return false;
+}
 static void generate(void) {
+    for (int i=0;i<scroll_count;++i) if (!scroll_target(scroll_targets[i])) {
+        line=scroll_targets[i].line;
+        fail("keyed scrollIntoView requires a list with that id and virtualized=true%s",
+             scroll_targets[i].nested?" inside a row":"");
+    }
     if (target && eq(target, "linux")) {
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
         if (!*title) title = json_text(json_member(manifest, "name"));
@@ -98,8 +115,9 @@ static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
     // Dedicated document and media hosts have their own focus consumers.
     // Preserve the order of controls alongside the other host commands.
-    bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) &&
-        !duo && !local_chat && !chat_history && !player && !files_app && !sheet_app && !input_shape && !caltrain);
+    bool generic_host=!duo && !local_chat && !chat_history && !player && !files_app &&
+        !sheet_app && !input_shape && !caltrain;
+    bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) && generic_host);
     if (linked) effects_used=true;
     if (effects_used) puts("#define EX_EFFECTS 1");
     if (selections) printf("static MessageSelection selected[%d];\n",selections);
@@ -168,7 +186,7 @@ static void generate(void) {
         puts(field[i]);
     }
     puts("} model, pending, previous;");
-    if (linked || timed_commands) puts("#define EX_CONTROL_COMMANDS 1");
+    if (linked || timed_commands || (scroll_commands && generic_host)) puts("#define EX_CONTROL_COMMANDS 1");
     if (linked) {
         puts("static void control_effect(const char *kind,const char *key,const char *value){"
              "Json arg={.key=key,.kind=J_STRING,.text=value};"

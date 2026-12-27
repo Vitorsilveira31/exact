@@ -179,5 +179,34 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
       if (end && ex.ex_event(index,1024,write(''))) refresh();
     }
   }
+  if (virtual && CONTROL_COMMANDS) draw.reveal=({key,block,behavior,offset})=>{
+    // A projected key is an expression, not necessarily the row index.
+    // Resolve it against the current data, even outside the mounted band.
+    const wanted=String(key), count=ex.ex_list_count(index);
+    let n=0;
+    try {
+      for (;n<count;n++) {
+        if (!ex.ex_list_bind(index,n)) return;
+        if (ex.ex_visible(index+1) && read(ex.ex_row_key(index+1))===wanted) break;
+      }
+    } finally { ex.ex_list_bind(index,-1); }
+    if (n===count) return;
+    const inner=ex.ex_height(index)>0;
+    function place() {
+      measure(count);
+      const y=inner ? host.scrollTop : -parent.getBoundingClientRect().top;
+      const start=prefix[n], end=prefix[n+1]-(inner ? host.clientHeight : innerHeight);
+      const nearest=Math.max(Math.min(start,end),Math.min(y,Math.max(start,end)));
+      const target=block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?nearest:start;
+      const top=target+(offset??0);
+      (inner ? host : window).scrollTo({top:inner ? top : scrollY+top-y,behavior:behavior??'auto'});
+      draw();
+    }
+    const before=heights[n];
+    place();
+    // Newly measured rows may differ from the estimate. Settle an
+    // immediate placement before delivering the next host command.
+    if (behavior!=='smooth' && !offset && before!==heights[n] && ex.ex_list_count(index)===count) place();
+  };
   return draw;
 }

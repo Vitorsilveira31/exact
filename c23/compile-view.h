@@ -37,7 +37,7 @@ typedef struct {
     char *tag, *dom_id, *option;
     char *layer, *nav_key, *nav_back, *controls, *selected;
     bool absolute, relative, inset;
-    bool rich, tabular, list_rows;
+    bool rich, tabular, list_rows, virtualized;
     char *font, *color;
     int padding_x, asset;
     Mount *mount;
