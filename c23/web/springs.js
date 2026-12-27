@@ -44,29 +44,39 @@ function curve(stiffness,damping,mass) {
 
 // Only top-level commas separate properties. Preserve other CSS functions
 // (notably cubic-bezier and steps) beside a spring.
+// motion/src/transition.rs accepts a property name, never a second easing.
+const properties=[
+  'all','none','border-color','filter','transform','d','translate','scale','rotate','opacity',
+  'height','stroke-dashoffset','r','color','background-color','fill','stroke','cx','cy','x','y',
+  'rx','ry','border-top-color','border-right-color','border-bottom-color','border-left-color',
+  'box-shadow','font-weight','font-stretch','font-variation-settings',
+];
 function springRow(row) {
   if (!/-exact-spring\(/i.test(row)) return row;
-  const match=/-exact-spring\(([^()]*)\)/i.exec(row);
+  const match=/(?:^|[ \t\n\f\r])-exact-spring\(([^()]*)\)(?=$|[ \t\n\f\r])/i.exec(row);
   if (!match) throw Error('Invalid spring');
   const args=match[1].trim() ? match[1].split(',').map(x=>x.trim()) : ['100','10','1'];
   if (args.length!==3 || !args.every(x=>/^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?$/i.test(x)))
     throw Error('Expected stiffness, damping and mass');
   const times=[];
   let property='';
-  for (const word of row.replace(match[0],' ').trim().split(/\s+/)) {
+  for (const word of row.replace(match[0],' ').split(/[ \t\n\f\r]+/)) {
     if (!word) continue;
     if (/^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?m?s$/i.test(word)) times.push(word);
-    else if (!property && /^[a-z-]+$/i.test(word)) property=word;
+    else if (!property && /^[a-z-]+$/i.test(word) && properties.includes(word.toLowerCase()))
+      property=word.toLowerCase();
     else throw Error('Invalid spring transition');
   }
   if (times.length>2 || (times.length && parseFloat(times[0])!==0) ||
       (times[1] && !(Number.isFinite(parseFloat(times[1])) && parseFloat(times[1])>=0)))
     throw Error('A spring derives its duration and requires a nonnegative delay');
-  return [property,curve(...args.map(Number)),times[1]].filter(Boolean).join(' ');
+  const css=curve(...args.map(Number));
+  return property==='none' ? 'none' : [property,css,times[1]].filter(Boolean).join(' ');
 }
 
 let cache;
 export function transitionCss(value) {
+  value=value.replace(/(^|[, \t\n\f\r])-exact-tint-color(?=$|[, \t\n\f\r])/gi,'$1color');
   if (!/-exact-spring\(/i.test(value)) return value;
   if (cache?.has(value)) return cache.get(value);
   const rows=[];
@@ -82,6 +92,8 @@ export function transitionCss(value) {
   }
   rows.push(value.slice(start).trim());
   if (depth || rows.length>8 || rows.some(x=>!x)) throw Error('Invalid transition list');
+  if (rows.length>1 && rows.some(row=>/(?:^|[ \t\n\f\r])none(?=$|[ \t\n\f\r])/i.test(row)))
+    throw Error('Expected none as the only transition property');
   const css=rows.map(springRow).join(',');
   cache??=new Map();
   if (cache.size===16) cache.delete(cache.keys().next().value);

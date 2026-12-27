@@ -7,17 +7,49 @@ export function matchesRowKey(ex,read,i,key) {
     read(ex.ex_row_key(i))===String(key);
 }
 
+// A repeated id is meaningful only when the command identifies one live
+// element in this app. The platform adapters may supply just a document.
+function target(ex,read,doc,items,{id,key,row}) {
+  if (!id) return;
+  let hit;
+  if (!items && key===undefined) hit={el:doc.getElementById(id)};
+  for (let i=0;items && i<items.length;i++) {
+    const item=items[i];
+    if (!item || item.covered || item.el.isConnected===false) continue;
+    if (item.el.id===id && ex.ex_visible(i) && !item.el.closest?.('[data-route-frame][inert]') &&
+        (row===undefined || matchesRowKey(ex,read,i,row))) {
+      if (hit) return;
+      hit={el:item.el,list:item.list,i};
+    }
+    // Virtual rows are mounted inside the list, outside the item table.
+    if (item.list && key===undefined && ex.ex_visible(i)) {
+      for (const el of item.el.querySelectorAll?.('[id]')??[]) {
+        if (el.id!==id || el.closest?.('[data-route-frame][inert]')) continue;
+        if (hit) return;
+        hit={el};
+      }
+    }
+  }
+  if (!hit?.el) return;
+  for (let node=hit.el;node;node=node.parentElement) {
+    if (node.isConnected===false || node.hasAttribute?.('inert') || node.getAttribute?.('aria-hidden')==='true') return;
+    if (node===doc.body) break;
+  }
+  return hit;
+}
+
+export function focusTarget(ex,read,doc,items,id) {
+  target(ex,read,doc,items,{id})?.el.focus?.();
+}
+
 // A keyed command is consumed by the list. Do not fall back to scrolling
 // the container itself when the requested row has gone away.
 function scroll(ex,read,doc,items,{id,key,block,inline,behavior,row,offset}) {
-  if (key===undefined) {
-    doc.getElementById(id)?.scrollIntoView({block,inline,behavior});
-    return;
-  }
-  const i=items.findIndex((item,i)=>item?.el.id===id && ex.ex_visible(i) &&
-    read(ex.ex_tag(i))==='list' && (row===undefined || matchesRowKey(ex,read,i,row)));
-  if (i<0) return;
-  const {el,list}=items[i];
+  const found=target(ex,read,doc,items,{id,key,row});
+  if (!found) return;
+  const {el,list,i}=found;
+  if (key===undefined) return el.scrollIntoView({block,inline,behavior});
+  if (i===undefined || read(ex.ex_tag(i))!=='list') return;
   if (list?.reveal) return list.reveal({key,block,inline,behavior,offset});
   for (let j=0;j<ex.ex_style_count(i);++j) {
     if (read(ex.ex_style_key(i,j))!=='virtualized' || read(ex.ex_style_value(i,j))!=='true') continue;
@@ -33,13 +65,13 @@ function scroll(ex,read,doc,items,{id,key,block,inline,behavior,row,offset}) {
 
 // Run local presentation commands only after the new view is mounted.
 // Pop before synchronous focus/blur listeners can re-enter the host.
-export function deliverCommands(ex,read,doc,items=[]) {
+export function deliverCommands(ex,read,doc,items) {
   for (let kind; (kind=read(ex.ex_effect_kind()));) {
     const args=JSON.parse(read(ex.ex_effect_args()));
     ex.ex_effect_pop();
     if (kind==='focus') {
       if (args.id===undefined) doc.defaultView?.focus();
-      else doc.getElementById(args.id)?.focus?.();
+      else focusTarget(ex,read,doc,items,args.id);
     } else if (kind==='blur') {
       const active=doc.activeElement;
       if (active && active!==doc.body && doc.body.contains(active) &&

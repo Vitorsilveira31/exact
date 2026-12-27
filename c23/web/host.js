@@ -1,6 +1,6 @@
 import { binding, describe } from './props.js';
 import { segmentedViewport } from './segments.js';
-import { deliverCommands } from './commands.js';
+import { deliverCommands, focusTarget } from './commands.js';
 import { sources } from './requests.js';
 import { attachMeter } from './meter.js';
 import { attachList, timers } from './lists.js';
@@ -422,7 +422,7 @@ function refresh() {
     if (WINDOW_FOCUS && ex.ex_take_focus()) window.focus();
     if (FOCUS_TARGET) {
       const id=read(ex.ex_take_focus_id());
-      if (id) document.getElementById(id)?.focus();
+      if (id) focusTarget(ex,read,document,items,id);
     }
   }
 }
