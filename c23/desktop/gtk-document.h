@@ -59,10 +59,14 @@ static int column_width(int i) {
     return ex_width(i) - (content_column(i) ? 0 : 2 * ex_padding_x(i));
 }
 
+static bool document_layout(void) {
+    return widgets && widgets[0] && g_object_get_data(G_OBJECT(widgets[0]), "document-state");
+}
+
 static bool document_text(int i) {
-    return !strcmp(ex_tag(0), "scroll") && ex_font_size(i) > 0 && !ex_height(i) &&
-           !*property(i, "line-height") && !*property(i, "min-height") &&
-           !*property(i, "line-clamp");
+    bool sized_text = !strcmp(ex_tag(0), "scroll") && ex_font_size(i) > 0;
+    return (document_layout() || sized_text) && !ex_height(i) && !*property(i, "line-height") &&
+           !*property(i, "min-height") && !*property(i, "line-clamp");
 }
 
 // The GTK 3 X11 renderer rounds coverage differently at rounded edges.
@@ -121,33 +125,26 @@ static void configure_document(GtkWidget *w, int i) {
         g_object_set_data(G_OBJECT(w), "content-column", body);
     }
     bool nav = !strcmp(tag, "nav");
-    bool document = g_object_get_data(G_OBJECT(widgets[0]), "document-state") != NULL;
+    bool document = document_layout();
     if (!document && nav && !strcmp(ex_tag(parent), "header")) {
         GtkWidget *root = widgets[0];
         g_object_set_data_full(G_OBJECT(root), "document-state", g_new0(DocumentState, 1), free_document);
-        gtk_window_set_default_size(GTK_WINDOW(gtk_widget_get_toplevel(root)), 1020, 760);
-        if (GTK_IS_BOX(root)) {
-            gtk_container_set_border_width(GTK_CONTAINER(root), 16);
-            gtk_box_set_spacing(GTK_BOX(root), 12);
-        }
         document = true;
     }
     if (!document) return;
+    // Marking a navigation landmark does not change the declared flow,
+    // spacing or the initial window size.
     AtkObject *a = gtk_widget_get_accessible(w);
     if (GTK_IS_BOX(w)) {
-        if (nav || !strcmp(tag, "tr")) {
+        if (nav) atk_object_set_role(a, ATK_ROLE_LANDMARK);
+        else if (!strcmp(tag, "tr")) {
             gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
-            gtk_box_set_spacing(GTK_BOX(w), 10);
-            if (nav) atk_object_set_role(a, ATK_ROLE_LANDMARK);
-            else {
-                gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
-                atk_object_set_role(a, ATK_ROLE_TABLE_ROW);
-            }
+            gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
+            atk_object_set_role(a, ATK_ROLE_TABLE_ROW);
         } else if (!strcmp(tag, "table")) atk_object_set_role(a, ATK_ROLE_TABLE);
         else if (!strcmp(tag, "th")) atk_object_set_role(a, ATK_ROLE_TABLE_COLUMN_HEADER);
         else if (!strcmp(tag, "td")) atk_object_set_role(a, ATK_ROLE_TABLE_CELL);
         else if (!strcmp(tag, "article")) atk_object_set_role(a, ATK_ROLE_ARTICLE);
-        if (!nav && !ex_gap(i)) gtk_box_set_spacing(GTK_BOX(w), 10);
     }
     if (GTK_IS_LABEL(w) && ex_kind(parent) != EX_BUTTON) {
         gtk_label_set_selectable(GTK_LABEL(w), TRUE);
@@ -165,6 +162,68 @@ static void configure_document(GtkWidget *w, int i) {
     pango_attr_list_insert(attrs, pango_attr_family_new("monospace"));
 }
 
+#ifdef EX_SVG_ASSET_HOST
+#include <gmodule.h>
+
+// Keep the SVG in logical coordinates until the final paint, like a
+// GTK 4 drawing area. A monitor change can reuse the same recording.
+// Fall back to the installed pixbuf loader on systems without librsvg.
+static cairo_surface_t *record_svg(const unsigned char *bytes, int size, cairo_rectangle_t bounds) {
+    static GModule *lib;
+    static GObject *(*parse)(const guint8 *, gsize, GError **);
+    static gboolean (*render)(GObject *, cairo_t *, const cairo_rectangle_t *, GError **);
+    if (!lib) {
+        lib = g_module_open("librsvg-2.so.2", G_MODULE_BIND_LOCAL);
+        gpointer read, draw;
+        if (!lib || !g_module_symbol(lib, "rsvg_handle_new_from_data", &read) ||
+            !g_module_symbol(lib, "rsvg_handle_render_document", &draw)) return NULL;
+        memcpy(&parse, &read, sizeof read);
+        memcpy(&render, &draw, sizeof draw);
+    }
+    if (!render) return NULL;
+    GObject *image = parse(bytes, size, NULL);
+    if (!image) return NULL;
+    cairo_surface_t *surface = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, &bounds);
+    cairo_t *painter = cairo_create(surface);
+    bool ok = render(image, painter, &bounds, NULL) && cairo_status(painter) == CAIRO_STATUS_SUCCESS;
+    cairo_destroy(painter);
+    g_object_unref(image);
+    if (ok) return surface;
+    cairo_surface_destroy(surface);
+    return NULL;
+}
+
+static void release_svg(gpointer surface) {
+    cairo_surface_destroy(surface);
+}
+
+static bool draw_svg_asset(GtkWidget *w, cairo_t *cr, int i) {
+    const unsigned char *asset = ex_asset_data(i);
+    int width = ex_width(i), height = ex_height(i), size = ex_asset_size(i);
+    if (!asset || size < 5 || memcmp(asset, "<svg ", 5) || width <= 0 || height <= 0) return false;
+    cairo_surface_t *surface = g_object_get_data(G_OBJECT(w), "svg-surface");
+    cairo_rectangle_t area;
+    if (!surface || asset != g_object_get_data(G_OBJECT(w), "svg-source") ||
+        !cairo_recording_surface_get_extents(surface, &area) || area.width != width || area.height != height) {
+        surface = record_svg(asset, size, (cairo_rectangle_t){0, 0, width, height});
+        if (!surface) return false;
+        g_object_set_data(G_OBJECT(w), "svg-source", (gpointer)asset);
+        g_object_set_data_full(G_OBJECT(w), "svg-surface", surface, release_svg);
+    }
+    // Rasterize in an image surface to avoid X11's different edge coverage.
+    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    if (!layer) return false;
+    cairo_t *paint = cairo_create(layer);
+    cairo_set_source_surface(paint, surface, 0, 0);
+    cairo_paint(paint);
+    cairo_destroy(paint);
+    cairo_set_source_surface(cr, layer, 0, 0);
+    cairo_paint(cr);
+    cairo_surface_destroy(layer);
+    return true;
+}
+#endif
+
 static GdkPixbuf *document_image(GtkWidget *w, int i) {
     const unsigned char *asset = ex_asset_data(i);
     if (!asset || ex_asset_size(i) <= 0) return NULL;
@@ -181,6 +240,9 @@ static GdkPixbuf *document_image(GtkWidget *w, int i) {
 static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
     int i = GPOINTER_TO_INT(data);
     if (!ex_visible(i)) return FALSE;
+#ifdef EX_SVG_ASSET_HOST
+    if (draw_svg_asset(w, cr, i)) return TRUE;
+#endif
     GdkPixbuf *picture = document_image(w, i);
     if (!picture) return FALSE;
 #ifdef EX_CALTRAIN_HOST

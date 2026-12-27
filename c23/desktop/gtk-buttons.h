@@ -235,3 +235,15 @@ static void update_button(GtkWidget *w, int i, const char *text) {
     else if (GTK_IS_TOGGLE_BUTTON(w))
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), ex_pressed(i) == 1);
 }
+
+// GtkButton normally takes its accessible name from its single label.
+// A rich button can draw several labels, including a row's subtitle.
+static char *button_name(int i) {
+    GString *name = g_string_new(NULL);
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_kind(j) != EX_TEXT || !ex_visible(j) || !*ex_text(j)) continue;
+        if (name->len) g_string_append_c(name, ' ');
+        g_string_append(name, ex_text(j));
+    }
+    return g_string_free(name, FALSE);
+}

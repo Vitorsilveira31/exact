@@ -228,18 +228,6 @@ static void update_options(GtkComboBoxText *combo, int i) {
     g_free(selected);
 }
 
-// GtkButton normally takes its accessible name from its single label.
-// A rich button can draw several labels, including a row's subtitle.
-static char *button_name(int i) {
-    GString *name = g_string_new(NULL);
-    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
-        if (ex_kind(j) != EX_TEXT || !ex_visible(j) || !*ex_text(j)) continue;
-        if (name->len) g_string_append_c(name, ' ');
-        g_string_append(name, ex_text(j));
-    }
-    return g_string_free(name, FALSE);
-}
-
 #ifdef EX_MODERN_HOST
 #include "gtk-adapters.h"
 #include "gtk-modern.h"
@@ -468,7 +456,11 @@ static void refresh(void) {
 #endif
             if (!strcmp(ex_tag(i), "header")) {
                 GtkStyleContext *context = gtk_widget_get_style_context(w);
-                if (*ex_nav_key(ex_parent(i)) && !*property(ex_parent(i), "navigationBar"))
+                bool bar = *ex_nav_key(ex_parent(i)) && !*property(ex_parent(i), "navigationBar");
+#ifdef EX_MODERN_HOST
+                if (document_layout()) bar = false;
+#endif
+                if (bar)
                     gtk_style_context_add_class(context, "route-header");
                 else
                     gtk_style_context_remove_class(context, "route-header");
@@ -1219,9 +1211,16 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_size_request(w, 16 * number(property(i, "max-width"), 26), -1);
     }
 #endif
+    int width = ex_width(i);
+#ifdef EX_MODERN_HOST
+    // A document paints its fixed image in the available width. Clip it
+    // at the viewport edge without stretching adjacent paragraphs.
+    if (width && ex_height(i) && document_layout() && !strcmp(ex_tag(i), "image") && ex_asset_size(i) > 0)
+        width = 0;
+#endif
     if (ex_width(i) || ex_height(i))
-        gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
-    if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
+        gtk_widget_set_size_request(w, width ? width : -1, ex_height(i) ? ex_height(i) : -1);
+    if (width) gtk_widget_set_halign(w, GTK_ALIGN_START);
     if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
 #ifdef EX_MODERN_HOST
     // An opaque page keeps alpha blending stable inside a scrolling viewport.

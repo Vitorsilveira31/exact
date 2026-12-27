@@ -82,6 +82,7 @@ build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/shee
 	elif grep -q '^#define EX_CANVAS ' build/app.h; then http="$$http -DEX_CANVAS_HOST $$(pkg-config --cflags --libs fontconfig)"; \
 	elif grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
 	elif grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
+	if grep -q '^#define EX_SVG_ASSETS ' build/app.h; then http="$$http -DEX_SVG_ASSET_HOST $$(pkg-config --cflags --libs gmodule-2.0)"; fi; \
 	if grep -q '^#define EX_STOCK ' build/app.h; then http="$$http -DEX_STOCK_HOST $$(pkg-config --cflags --libs gmodule-2.0 gio-unix-2.0)"; fi; \
 	if grep -q '^#define EX_FRAME ' build/app.h; then http="$$http -DEX_FRAME_HOST $$(pkg-config --cflags --libs gmodule-2.0 gio-unix-2.0)"; fi; \
 	if grep -q '^#define EX_KOMA ' build/app.h; then http="$$http -DEX_KOMA_HOST"; fi; \
@@ -257,6 +258,7 @@ test-linux: test-linux-persist
 			extra="$$extra -DEX_HTTP_HOST"; deps="$$deps libcurl"; fi; \
 		if grep -q '^#define EX_PERSIST ' "$$dir/app.h"; then extra="$$extra -DEX_PERSIST_HOST"; fi; \
 		if grep -q '^#define EX_LISTS ' "$$dir/app.h"; then extra="$$extra -DEX_LIST_HOST"; fi; \
+		if grep -q '^#define EX_SVG_ASSETS ' "$$dir/app.h"; then extra="$$extra -DEX_SVG_ASSET_HOST"; deps="$$deps gmodule-2.0"; fi; \
 		if grep -q '^#define EX_STOCK ' "$$dir/app.h"; then extra="$$extra -DEX_STOCK_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \
 		if grep -q '^#define EX_FRAME ' "$$dir/app.h"; then extra="$$extra -DEX_FRAME_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \
 		if grep -q '^#define EX_KOMA ' "$$dir/app.h"; then extra="$$extra -DEX_KOMA_HOST"; fi; \

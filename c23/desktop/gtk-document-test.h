@@ -6,6 +6,13 @@ static void check_document(void) {
     CHECK(hero && !g_strcmp0(gtk_window_get_title(GTK_WINDOW(window)), "Foldroom: a fixture shop"));
     if (!hero) return;
     CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(hero)), "Three folded objects on a shelf"));
+    GtkWidget *home = find(window, "nav-home"), *docs = find(window, "nav-docs");
+    int dx, dy;
+    CHECK(home && docs && gtk_widget_translate_coordinates(docs, home, 0, 0, &dx, &dy) &&
+          dx == 0 && dy == gtk_widget_get_allocated_height(home));
+    GtkWidget *port = gtk_widget_get_ancestor(hero, GTK_TYPE_VIEWPORT);
+    CHECK(port && gtk_widget_get_allocated_width(hero) == gtk_widget_get_allocated_width(port));
+    CHECK(gtk_widget_get_allocated_height(hero) == 480);
     CHECK(pixel(hero, 12, 12) == 0xefe9da);
     tap("nav-docs");
     modern_idle(80);

@@ -8,7 +8,7 @@ typedef struct {
 static AssetDecl assets[MAX_ASSETS];
 static unsigned char media[MAX_MEDIA];
 static int asset_count, media_size;
-static bool has_images;
+static bool has_images, has_svg_assets;
 static int asset_decl(int kind) {
     space();
     char *q = p;
@@ -39,6 +39,7 @@ static int asset_decl(int kind) {
     bool svg=size>=5 && !memcmp(data,"<svg ",5);
     if(kind==2 ? !mp4 : kind==1 ? !sfnt : (!gif && !webp && !png && !jpeg && !svg)) fail("unexpected asset format");
     if (gif || webp || png || jpeg || svg) has_images = true;
+    if (svg) has_svg_assets = true;
     assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
     media_size += (int)size;
     return asset_count;
@@ -104,6 +105,7 @@ static void emit_assets(void) {
     }
     if (!asset_count) return;
     if (has_images && !canvas_used) puts("#define EX_IMAGES 1");
+    if (has_svg_assets) puts("#define EX_SVG_ASSETS 1");
     printf("#define EX_ASSETS %d\n", asset_count);
     for (int i = 0; i < asset_count; ++i) {
         const AssetDecl *a = &assets[i];
