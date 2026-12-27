@@ -97,7 +97,7 @@ static bool style_attr(Node *n, char *key) {
         n->start=1;
         n->styles[j].value="\"flex-start\"";
     } else {
-        Expr x=atom();
+        Expr x = n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) {
             if (digit(*x.code)) n->styles[j].value=format("\"%s\"",x.code);
@@ -268,7 +268,7 @@ static void attrs(Node *n) {
         }
         if (eq(k,"style")) {
             need("=");need("[");n->class_name=name();
-            if (take("(")) {n->class_arg=as(expression(0),BOOL);need(")");}
+            if (take("(")) {n->class_arg=as(look_expression(&n->class_reads, true),BOOL);need(")");}
             need("]");continue;
         }
         if (n->tag && ((eq(n->tag,"item-label") && eq(k,"code")) ||
@@ -477,7 +477,7 @@ static void attrs(Node *n) {
         else if (eq(k, "font"))
             n->font = as(atom(), STRING);
         else if (eq(k, "color"))
-            n->color = as(atom(), STRING);
+            n->color = as(n->kind == EX_BUTTON ? look_expression(&n->paint_reads, false) : atom(), STRING);
         else if (eq(k, "font-variant-numeric")) {
             need("\"tabular-nums\"");
             n->tabular = true;
@@ -625,7 +625,7 @@ static void attrs(Node *n) {
         else if (eq(k, "placeholder"))
             n->placeholder = as(atom(), STRING);
         else if (eq(k, "disabled"))
-            n->disabled = as(expression(0), BOOL);
+            n->disabled = as(look_expression(&n->disabled_reads, true), BOOL);
         else if (eq(k, "checked"))
             n->checked = as(atom(), BOOL);
         else if (eq(k, "aria-checked"))
@@ -834,6 +834,7 @@ static void apply_class(Node *n) {
         n->offsets|=base->offsets;
     }
     if(!n->top)n->top=base->top;
+    bool paints_flag = !n->color && base->color && strstr(base->color,"class_flag");
     if(!n->color)n->color=specialize_style(base->color,n->class_arg);
     if(!n->gap && !n->dimensions[4]) n->gap=base->gap;
     if(!n->padding && !n->dimensions[3])n->padding=base->padding;
@@ -848,12 +849,23 @@ static void apply_class(Node *n) {
             if (n->style_count==64) fail("too many class properties");
             int k=n->style_count++;
             n->styles[k].key=base->styles[j].key;
+            if (paint_key(base->styles[j].key) && strstr(base->styles[j].value,"class_flag")) paints_flag = true;
             n->styles[k].value=specialize_style(base->styles[j].value,n->class_arg);
         }
     }
+    if (!paints_flag) n->class_reads = 0;
+}
+static void disabled_look(Node *n) {
+    if (!web_target || n->kind != EX_BUTTON || !n->disabled_reads) return;
+    for (int k = 0; k < n->style_count; ++k)
+        if (eq(n->styles[k].key, "opacity")) return;
+    // The browser's default :disabled dimming lives in a lower CSS layer.
+    if (paints_disabled(n->paint_reads, n->disabled_reads) || paints_disabled(n->class_reads, n->disabled_reads))
+        put_style(n, "opacity", "\"1\"");
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    disabled_look(n);
     bool heading = n->is_heading, toggle = n->toggle;
     if (!duo && ((n->inset && !n->absolute) || (n->absolute && !n->inset && !n->offsets)))
         fail("absolute position requires inset or offsets");

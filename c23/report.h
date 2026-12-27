@@ -65,13 +65,18 @@ const char *ex_report_envelope(int i, int token, const char *id, double now_ms) 
     json_quote(w, display ? "transaction" : feedback ? "feedback" : "event");
     json_raw(w, "}\n{\"event_id\":");
     json_quote(w, id);
-    json_raw(w, ",\"environment\":\"development\",\"release\":\"dev.exact.sentrysample@local\","
-                "\"platform\":\"native\",\"timestamp\":");
+    json_raw(w, ",\"environment\":\"development\",\"release\":\"dev.exact.sentrysample@local\",");
+#ifdef __wasm__
+    json_raw(w, "\"platform\":\"javascript\",\"timestamp\":");
+#else
+    json_raw(w, "\"platform\":\"native\",\"timestamp\":");
+#endif
     report_time(w, now_ms);
     if (display) {
         display_item(w, id, params);
     } else if (feedback) {
-        json_raw(w, ",\"type\":\"feedback\",\"contexts\":{\"feedback\":{\"associated_event_id\":");
+        json_raw(w, ",\"type\":\"feedback\",\"level\":\"info\",\"tags\":{\"example\":\"checkout\"},"
+                    "\"contexts\":{\"feedback\":{\"source\":\"custom\",\"associated_event_id\":");
         json_quote(w, original);
         json_raw(w, ",\"message\":");
         json_quote(w, json_text(json_member(params, "message")));
@@ -79,13 +84,14 @@ const char *ex_report_envelope(int i, int token, const char *id, double now_ms) 
     } else if (message) {
         json_raw(w, ",\"level\":\"info\",\"message\":\"Checkout opened\",\"tags\":{\"example\":\"checkout\"}");
     } else {
-        json_raw(w, ",\"exception\":{\"values\":[{\"type\":\"CheckoutError\",\"value\":\"The coupon has expired.\"}]},"
+        json_raw(w, ",\"exception\":{\"values\":[{\"type\":\"CheckoutError\",\"value\":\"The coupon has expired.\","
+                    "\"mechanism\":{\"type\":\"generic\",\"handled\":true}}]},"
                     "\"level\":\"error\",\"user\":{\"id\":\"demo-customer\"},"
                     "\"tags\":{\"example\":\"checkout\",\"screen\":\"checkout\"},"
                     "\"fingerprint\":[\"{{ default }}\",\"coupon-expired\"],"
-                    "\"contexts\":{\"coupon\":{\"reason\":\"expired\",\"applied\":false,\"attempt\":1},"
+                    "\"contexts\":{\"error\":{\"code\":42},\"coupon\":{\"reason\":\"expired\",\"applied\":false,\"attempt\":1},"
                     "\"flags\":{\"values\":[{\"flag\":\"new-coupon-flow\",\"result\":true}]}},"
-                    "\"breadcrumbs\":[{\"category\":\"checkout.coupon\",\"message\":\"Apply coupon\"}]");
+                    "\"breadcrumbs\":[{\"category\":\"ui.action\",\"level\":\"info\",\"message\":\"Apply coupon\"}]");
     }
     json_raw(w, "}\n");
     envelope[w->n] = 0;

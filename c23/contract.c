@@ -457,6 +457,7 @@ static char *list_buffer(void) {
 static char *single_lists[256];
 static int literal_lengths[256];
 static int singleton_count;
+#include "compile-disabled-look.h"
 static Expr primary(void) {
     if (take("match")) return match_expression();
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
@@ -530,7 +531,15 @@ static Expr primary(void) {
     }
     Type tagged = enum_type(id);
     if (tagged) return make_variant(tagged);
-    if (take("(")) return call(id);
+    if (take("(")) {
+        // Status projections consume their resource's name directly.
+        if (record_look && (eq(id,"failed") || eq(id,"pending") || eq(id,"current") || eq(id,"failure"))) {
+            char *saved = p;
+            read_look(lookup(name()));
+            p = saved;
+        }
+        return call(id);
+    }
     if (router && eq(id, router)) {
         need(".");
         if (take("tab")) return (Expr){STRING, "model.tabs[model.nav.selected].name"};
@@ -539,6 +548,7 @@ static Expr primary(void) {
     }
     Binding *b = resolve(id);
     if (!b) fail("unknown name '%s'", id);
+    read_look(b);
     return b->value;
 }
 static Expr atom(void) {
@@ -1051,7 +1061,7 @@ static Binding *resolve(char *id) {
         if (!d->id)continue;
         if (!eq(d->id, id)) continue;
         if (resolved[i].name) {
-            bind(id,resolved[i].value,false);
+            bind_derive(resolved[i].name, resolved[i].value, root_look_reads[i]);
             return &bindings[bound-1];
         }
         if (d->active) fail("cycle through derive '%s'", id);
@@ -1060,12 +1070,12 @@ static Binding *resolve(char *id) {
         char *saved_p = p;
         p = d->rhs;
         line = d->line;
-        Expr e = expression(0);
+        Expr e = look_expression(&root_look_reads[i], true);
         if (!end()) fail("unexpected syntax near %.40s", p);
         char *key = format("d%d", derives);
         derived_values[derives] = (Expr){e.type, key};
         derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, e.code);
-        bind(id, (Expr){e.type, key}, false);
+        bind_derive(d->id, (Expr){e.type, key}, root_look_reads[i]);
         resolved[i]=bindings[bound-1];
         p = saved_p;
         line = saved_line;
@@ -1313,5 +1323,6 @@ int main(int argc, char **argv) {
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
     generate();
+    free(look_reads);
     return fflush(stdout) || ferror(stdout) ? 1 : 0;
 }

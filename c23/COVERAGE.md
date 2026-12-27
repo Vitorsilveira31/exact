@@ -87,10 +87,10 @@ All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
 compares a fresh C23 screenshot with a fresh screenshot of the static
 Web build from the Exact 3 Rust publisher. It covers 42 states at
 390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
-Additional comparisons matched all four pairs for Surface Meter, eight
-for Apple Navigation and four for Apple Text. That brings the total to
-100 pairs across 17 apps. The other 22 apps
-lack a complete visual comparison. This comparison covers neither native
+Additional comparisons matched four pairs for Surface Meter, eight for
+Apple Navigation, four for Apple Text, six for Apple Gestures and six
+for Sentry. That brings the total to 112 pairs across 19 apps.
+The other 20 apps lack a complete visual comparison. This covers neither native
 platforms nor other browser configurations.
 
 | Original app | Identical PNG pairs |
@@ -144,8 +144,21 @@ The wrapper supplies the document base CSS from `web/src/output.rs`.
 
 ~~~sh
 EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
-  bun web/test.mjs apple-navigation apple-text
+  bun web/test.mjs apple-navigation apple-text apple-gestures sentry
 ~~~
+
+Apple Gestures needs the upstream Web motion module. The test swipes the
+card open and closed, pans and pinches the photo, opens the drawer and
+reorders rows in one list and across columns. The comparison uses wheel
+input for the browser scroller. The standalone C23 test also exercises
+drag handoff from the sheet to its contents.
+
+Sentry uses an intercepted loopback receiver. The test records the UUID
+inputs used for the SDK receipts and supplies those inputs to C23 so
+the visible event IDs can be compared without editing the screenshots.
+Both Web versions keep the receipt after a 503. The transport differs.
+C23 sends display measurements in a transaction. The Rust Web example's
+SDK sends spans and extra telemetry.
 
 For Surface Meter, publish the original Rust example under
 `$EXACT_REFERENCE/surface-meter`. Choose a Chromium build with WebGPU
@@ -163,6 +176,31 @@ then resizes the viewport for the second capture at each width.
 The C23 surface draws directly to a canvas. The Rust reference uses a
 WebGPU worker. The separate Surface Terminal reference failed to start
 a Rust thread in this browser, so it has no matched pairs.
+
+## Remaining Web references
+
+The Rust Web publisher refused 16 examples in the configurations tested.
+These failures concern the reference build. The C23 behavior checks run
+for every app in the table.
+
+| Examples | What stopped publication |
+| --- | --- |
+| apple-fields, apple-images | Dynamic text/search type, tint on an image without an eligible mask |
+| frame, badge, live-video | No Web provider for the camera, cropper or video module |
+| reading-room, form-check | The embedded browser provider has no Web target |
+| koma, player | Display capture and playlist operations need runtime support |
+| chat, files | Mutable Markdown content |
+| fieldbook, sheet | The publisher could not specialize the draft or calculation functions |
+| local-chat | Streaming NDJSON posts depend on a native provider |
+| caltrain, duo-lab | Runtime station arguments and unsupported system bar controls |
+
+Four more references published. The Surface Terminal startup failure is
+described above. Navigation Forms did not open the discard dialog after
+browser Back in the Rust run. Product Tabs has an animated native
+progress indicator. SDUI Demo requires its companion server to attach
+the demo client and serve data.
+
+## Screenshot method
 
 Each pair is saved in build/screens under its app and viewport. The
 test checks the frame count and compares the entire PNG without masks

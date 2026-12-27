@@ -1,0 +1,73 @@
+// contract/lower/src/disabled_look.rs. A custom button may draw its own
+// disabled state. Compare the free names of its paint and disabled bindings,
+// following derives on one side at a time. Two different derives of the
+// same state do not, on their own, opt out of the default dimming.
+typedef struct {
+    const char *name;
+    int through, next;
+    unsigned visited;
+} LookRead;
+static LookRead *look_reads;
+static int look_capacity, look_count;
+static struct { const char *name; int through; } look_bindings[MAX_LINES];
+static int root_look_reads[MAX_LINES];
+static int *record_look, look_scope;
+
+static void read_look(const Binding *b) {
+    if (!record_look || !b) return;
+    int slot = (int)(b - bindings);
+    // A callback parameter or a match arm is local to this expression.
+    // A lazily resolved derive is external, even if just added to bindings.
+    bool derived = look_bindings[slot].name == b->name;
+    if (slot >= look_scope && !derived) return;
+    if (look_count + 1 >= look_capacity) {
+        look_capacity = look_capacity ? look_capacity * 2 : 128;
+        look_reads = realloc(look_reads, (size_t)look_capacity * sizeof *look_reads);
+        if (!look_reads) fail("out of memory tracking disabled button styles");
+    }
+    int head = ++look_count;
+    look_reads[head] = (LookRead){b->name, derived ? look_bindings[slot].through : 0, *record_look, 0};
+    *record_look = head;
+}
+static Expr look_expression(int *out, bool full) {
+    int *saved = record_look, outer = look_scope;
+    record_look = web_target ? out : NULL;
+    look_scope = bound;
+    Expr e = full ? expression(0) : atom();
+    record_look = saved;
+    look_scope = outer;
+    return e;
+}
+static void bind_derive(char *key, Expr value, int through) {
+    bind(key, value, false);
+    look_bindings[bound-1].name = key;
+    look_bindings[bound-1].through = through;
+}
+static bool reaches_name(int head, const char *name, unsigned pass) {
+    for (int j = head; j; j = look_reads[j].next) {
+        LookRead *read = &look_reads[j];
+        if (read->visited == pass) return false;
+        read->visited = pass;
+        if (read->name == name || reaches_name(read->through, name, pass)) return true;
+    }
+    return false;
+}
+static bool shares_read(int direct, int other) {
+    static unsigned pass;
+    for (int j = direct; j; j = look_reads[j].next)
+        if (reaches_name(other, look_reads[j].name, ++pass)) return true;
+    return false;
+}
+static bool paints_disabled(int paint, int disabled) {
+    return shares_read(paint, disabled) || shares_read(disabled, paint);
+}
+static bool paint_key(const char *key) {
+    static const char *keys[] = {
+        "color", "background", "background-color", "background-image", "filter",
+        "border", "border-top", "border-right", "border-bottom", "border-left",
+        "border-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", NULL
+    };
+    for (int j = 0; keys[j]; ++j)
+        if (eq(key, keys[j])) return true;
+    return false;
+}

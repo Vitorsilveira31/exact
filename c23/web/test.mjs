@@ -65,7 +65,7 @@ const browser = await chromium.launch({
   args,
 });
 
-async function exercise(sample, directory, width, scheme, variant, identities) {
+async function exercise(sample, directory, width, scheme, variant, identities, reportIds) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   // Duo includes a full-size local photo and thousands of controls. On a
@@ -93,7 +93,7 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
   if (sample==='files') await mockFiles(page);
   if (sample==='sheet') await mockSheet(page);
   if (sample === 'live-video') await mockVideo(page);
-  const reports=sample==='sentry' && mockReports();
+  const reports=sample==='sentry' && await mockReports(page, variant, reportIds);
   const notes=sample==='notes' && mockNotes();
   const requests = [];
   let answer;
@@ -123,7 +123,7 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
     if (sample==='shop' && variant==='reference' && url.origin==='https://shop.example')
       return shopResponse(route,url);
     if (notes && url.origin==='https://notes.example') return notes.request(route,url);
-    if (reports && url.href===reports.url) return reports.request(route);
+    if (reports && reports.matches(url)) return reports.request(route);
     if (inventory && url.origin===origin && url.pathname.startsWith('/api/')) return inventory.request(route,url);
     if (url.origin === 'https://list.example' && sample === 'apple-list') {
       const headers = { 'access-control-allow-origin':'*' };
@@ -502,9 +502,13 @@ try {
       for (const [width, scheme] of [[390,'light'],[1024,'dark']]) {
         const identities = sample==='process-identity' && reference
           ? [crypto.randomUUID(), crypto.randomUUID()] : null;
-        const actual = await exercise(sample,dir,width,scheme,'c23',identities);
+        // The SDK draws extra trace IDs. Record the UUID inputs used for
+        // receipts without depending on its internal allocation order.
+        const reportIds = sample==='sentry' && reference ? [] : null;
+        const reports = reportIds && await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities,reportIds);
+        const actual = await exercise(sample,dir,width,scheme,'c23',identities,reportIds);
         if (reference) {
-          const expected = await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
+          const expected = reports ?? await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
           if (parity) assert.equal(expected.length,parityFrames[sample],sample+' frame count at '+width);
           assert.equal(actual.length,expected.length);
           for (let i=0;i<actual.length;i++) assert(actual[i].equals(expected[i]), sample+' frame '+i+' differs at '+width);

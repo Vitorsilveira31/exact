@@ -12,6 +12,7 @@ typedef struct {
     char *font, *color;
     int padding_x, asset, state_first, state_end;
     char *class_name,*class_arg;
+    int disabled_reads, paint_reads, class_reads;
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
@@ -337,8 +338,9 @@ static void component(int parent, int level, char *visible, char *id) {
     while (indent == member && take("derive")) {
         char *key = name();
         need("=");
-        Expr value = expression(0);
-        bind(key, value, false);
+        int reads = 0;
+        Expr value = look_expression(&reads, true);
+        bind_derive(key, value, reads);
         next();
     }
     while (indent==member && take("action")) action(member);
