@@ -106,8 +106,14 @@ page and uses the pointer on the C23 page.
 Reference runs start Chromium with `--disable-partial-raster` for both
 pages. Reusing previously painted tiles can round the edges of native
 controls differently even between runs of the same build. Regular Web
-tests and the shipped pages keep the browser defaults. Against the
-archived Rust screenshots with the original browser settings, 82 of
-84 pairs matched. Two pixels on the rounded search field in Shop
-differed by one color level at each width. The archived comparison
-also covered the process identifier with a mask.
+tests and the shipped pages keep the browser defaults.
+
+A separate check with partial rasterization enabled also matched all
+84 fresh pairs. That check ran in batches and waited for Shop's search
+reply and visible image requests to settle. The catalog includes image
+URLs but no product photos, so the comparison covers the fallback.
+
+Against the archived Rust screenshots with the original browser settings,
+82 of 84 pairs matched. Two pixels on the rounded search field in Shop
+differed by one color level at each width. The archived comparison also
+covered the process identifier with a mask.
