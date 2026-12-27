@@ -109,3 +109,19 @@ an in-page panel. The inspector on Web and Android is local to the app.
 Live Video accepts an MJPEG feed from the original loopback address,
 http://127.0.0.1:8090/frames. Input stays local to the viewer. The
 relay control follows the unavailable path from the macOS provider.
+
+## Offline sample data
+
+Use the opt-in build setting for Notes, Apple List and Apple Tabs.
+
+~~~sh
+make -C c23 web APP=../apps/notes/app.contract SAMPLE_DATA=1
+make -C c23 test-samples
+~~~
+
+These builds resolve the original .example URLs inside the C runtime.
+Notes uses the JSON fixtures in apps/notes/data and keeps renamed titles
+in memory until the app restarts. Apple List reads the four original pages
+and returns the same search fixture for every nonempty search. Apple Tabs
+uses the Canvas tote response from the original Linux connected test.
+Omit SAMPLE_DATA for the upstream network behavior and normal host tests.

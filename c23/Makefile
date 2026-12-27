@@ -136,3 +136,12 @@ examples: build/contract
 			passed=$$((passed + 1)); \
 		fi; \
 	done; echo "$$passed/$$total entry points launched"; test "$$passed" -eq "$$total"
+
+.PHONY: test-samples
+test-samples: build/contract
+	@set -e; for name in notes apple-list apple-tabs; do \
+		dir=build/samples/$$name; mkdir -p "$$dir"; \
+		SAMPLE_DATA=1 build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c tests/samples.c -o "$$dir/check" -lm; \
+		"$$dir/check" "$$name"; \
+	done

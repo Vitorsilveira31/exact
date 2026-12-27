@@ -9,6 +9,7 @@ typedef struct {
 } Shape;
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
+    const char *url_literal;
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound;
     int count;
@@ -147,6 +148,7 @@ static void source_decl(void) {
     int len = strcspn(authority, "/?\"");
     if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
     if (eq(p,"\"http://127.0.0.1:11434/api/chat\"")) local_chat=true;
+    s->url_literal = p;
     s->url = string();
     s->pointer = "\"\"";
     next();
@@ -226,6 +228,58 @@ static void resource_decl(void) {
     next();
 }
 
+// Only opt in for these exact examples and their original declarations.
+// Changing an endpoint or compiling another app retains the normal transport.
+static bool sample_app(const char *name) {
+    const char *file = format("%s/app.contract",name);
+    size_t n = strlen(path), tail = strlen(file);
+    return n >= tail && (n == tail || path[n-tail-1] == '/') && eq(path+n-tail,file);
+}
+
+static bool sample_source(int index, const char *name, const char *url, bool patch) {
+    SourceDecl *s = &sources[index];
+    return eq(s->name,name) && s->post == patch && s->patch == patch &&
+           s->url_literal && eq(s->url_literal,format("\"%s\"",url));
+}
+
+static int read_bundle_file(char *, int, const char *);
+static void sample_json(const char *symbol, const char *name) {
+    static char bytes[65536];
+    int n = read_bundle_file(bytes,sizeof bytes,format("data/%s.json",name));
+    printf("static const char %s[] = \"",symbol);
+    for (int i=0; i<n; ++i) {
+        if (i && i%32 == 0) puts("\""), putchar('"');
+        printf("\\%03o",(unsigned char)bytes[i]);
+    }
+    puts("\";");
+}
+
+static bool emit_samples(void) {
+    const char *flag = getenv("SAMPLE_DATA");
+    if (!flag || !eq(flag,"1")) return false;
+    if (sample_app("notes") && source_count == 3 && resource_count == 3 &&
+        sample_source(0,"allNotes","https://notes.example/notes",false) &&
+        sample_source(1,"oneNote","https://notes.example/notes/{id}",false) &&
+        sample_source(2,"rename","https://notes.example/notes/{id}",true)) {
+        puts("#define EX_SAMPLE_NOTES 1");
+        sample_json("sample_notes","notes");
+        sample_json("sample_first","note-1");
+        sample_json("sample_second","note-2");
+    } else if (sample_app("apple-list") && source_count == 2 && resource_count == 3 &&
+               sample_source(0,"page","https://list.example/rows/{n}",false) &&
+               sample_source(1,"search","https://list.example/search/{text}",false)) {
+        puts("#define EX_SAMPLE_LIST 1");
+        for (int i=1; i<=4; ++i) sample_json(format("sample_page%d",i),format("page-%d",i));
+        sample_json("sample_search","search");
+    } else if (sample_app("apple-tabs") && source_count == 1 && resource_count == 1 &&
+               sample_source(0,"products","https://products.example/items",false)) {
+        // The /items response in host/linux/trials/gtk/desktop_test.py, connected().
+        puts("#define EX_SAMPLE_TABS 1");
+    } else return false;
+    puts("#define EX_SAMPLE_DATA 1");
+    return true;
+}
+
 static void emit_sources(void) {
     if (!resource_count) return;
     bool remote=false;
@@ -245,6 +299,7 @@ static void emit_sources(void) {
         for (int i=0; i<resource_count; ++i) printf("%d,",resources[i].completion);
         puts("};");
     }
+    if (emit_samples()) remote = false;
     puts(remote?"#define EX_HTTP_SOURCES 1":"#define EX_LOCAL_ONLY 1");
     printf("#define EX_SOURCES %d\nstatic Resource resources[EX_SOURCES];\nstatic int sequence;\n", resource_count);
     for (int i = 0; i < shape_count; ++i) {

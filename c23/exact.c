@@ -337,12 +337,107 @@ static const Json *chat_transcript(const Json *, int);
 
 static const char *property(int i, const char *key);
 #include "terminal.h"
+#ifdef EX_SAMPLE_DATA
+static int sample_bytes(const char *s) {
+    int n=0;
+    while (s && s[n]) ++n;
+    return n;
+}
+
+#ifdef EX_SAMPLE_NOTES
+// Only the two titles can change. Re-encode the original records on
+// demand, preserving numeric identifiers and all other response fields.
+static char sample_titles[2][CAP];
+static bool sample_edited[2];
+static const char *sample_reply(int slot, const char *url) {
+    int index=equal(url,"https://notes.example/notes/1") ? 0 :
+              equal(url,"https://notes.example/notes/2") ? 1 : -1;
+    if (index < 0 && !equal(url,"https://notes.example/notes")) return NULL;
+    Document *doc=&resources[slot].doc;
+    if (equal(ex_request_method(slot),"PATCH")) {
+        const char *body=ex_request_body(slot);
+        const Json *update=json_read(doc,body,sample_bytes(body));
+        const Json *title=json_member(update,"title");
+        if (index<0 || !title || title->kind!=J_STRING || sample_bytes(title->text)>=CAP ||
+            !equal(json_text(json_member(update,"id")),index==0?"1":"2")) return NULL;
+        copy_text(sample_titles[index],title->text);
+        sample_edited[index]=true;
+    }
+    const char *original=index<0 ? sample_notes : index==0 ? sample_first : sample_second;
+    if (!sample_edited[0] && !sample_edited[1]) return original;
+    const Json *input=json_read(doc,original,sample_bytes(original));
+    if (!input) return NULL;
+    for (const Json *note=index<0 ? input->first : input; note; note=note->next) {
+        double id=json_num(json_member(note,"id"));
+        int n=id==1 ? 0 : id==2 ? 1 : -1;
+        if (n<0 || !sample_edited[n]) continue;
+        for (Json *field=note->first; field; field=field->next)
+            if (equal(field->key,"title")) field->text=sample_titles[n];
+    }
+    static char reply[16*CAP];
+    return encoded(reply,sizeof reply,input);
+}
+#elif defined(EX_SAMPLE_LIST)
+static const char *sample_reply(int slot, const char *url) {
+    (void)slot;
+    if (equal(url,"https://list.example/rows/1")) return sample_page1;
+    if (equal(url,"https://list.example/rows/2")) return sample_page2;
+    if (equal(url,"https://list.example/rows/3")) return sample_page3;
+    if (equal(url,"https://list.example/rows/4")) return sample_page4;
+    const char *prefix="https://list.example/search/";
+    while (*prefix && *prefix==*url) { ++prefix; ++url; }
+    return !*prefix && *url ? sample_search : NULL;
+}
+#else
+static const char *sample_reply(int slot, const char *url) {
+    (void)slot;
+    return equal(url,"https://products.example/items") ? "[{\"id\":1,\"title\":\"Canvas tote\"}]" : NULL;
+}
+#endif
+
+// Finish each published request through the same decoder as a host
+// response. A mutation can publish a subsequent list refresh. Drain it
+// here rather than reentering the delivery loop from the nested commit.
+static void sample_deliver(void) {
+    static bool busy;
+    if (busy || overflow) return;
+    busy=true;
+    // A PATCH can refresh the list once. A changed contract that keeps
+    // queueing requests must not spin indefinitely or fall back to HTTP.
+    for (int pass=0; pass<2 && !overflow; ++pass) {
+        bool delivered=false;
+        for (int i=0; i<EX_SOURCES; ++i) {
+            int token=ex_request_token(i);
+            if (token<=0) continue;
+            const char *body=sample_reply(i,ex_request_url(i));
+            ex_respond(i,token,body,sample_bytes(body));
+            delivered=true;
+        }
+        if (!delivered) break;
+    }
+    for (int i=0; i<EX_SOURCES; ++i)
+        if (ex_request_token(i)>0) overflow=1;
+    busy=false;
+}
+#endif
+
 void ex_init(void) {
 #ifdef EX_TERMINAL
     for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
 #endif
     clock_ms=0;
     overflow = 0;
+#ifdef EX_SAMPLE_DATA
+    for (int i=0; i<EX_SOURCES; ++i) {
+        resources[i].url[0]=resources[i].desired[0]=0;
+        resources[i].token=0;
+        resources[i].changed=resources[i].failed=false;
+        resources[i].value=NULL;
+    }
+#ifdef EX_SAMPLE_NOTES
+    sample_edited[0]=sample_edited[1]=false;
+#endif
+#endif
 #ifdef EX_LIVE_LIST
     store_reset();
 #endif
@@ -352,6 +447,9 @@ void ex_init(void) {
         ((unsigned char *)&model)[j] = 0;
     initial();
     render();
+#ifdef EX_SAMPLE_DATA
+    sample_deliver();
+#endif
     if (overflow) {
         nodes[0] = (Node){.parent = -1,
                           .kind = EX_TEXT,
@@ -558,6 +656,9 @@ static int commit(void) {
     }
 #endif
     render();
+#ifdef EX_SAMPLE_DATA
+    sample_deliver();
+#endif
     if (!overflow) return 1;
     model = previous;
     overflow = 0;
