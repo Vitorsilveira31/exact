@@ -1,5 +1,4 @@
 // Only --test-oracle may resolve undeclared data sources in difftest fixtures.
-static bool test_oracle;
 static int oracle_count, oracle_forwards;
 static const char *oracle_bindings[MAX_PROVIDERS], *oracle_forward[MAX_PROVIDERS];
 static int oracle_index(const char *binding) {

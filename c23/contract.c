@@ -1385,8 +1385,17 @@ static void parse(void) {
                 resolve(decls[j].id);
         if (take("provide")) { provide(level); continue; }
         if (take("view")) {
+            // Action declarations after the view still supply parameter
+            // types to its curried handlers. Resolve them before binding.
+            Position start=position();
+            skip_line();
+            while (indent>level) skip_line();
+            while (indent==level && take("action")) action(level);
+            Position after=position();
+            restore(start);
             resolve_provided();
             view(-1, block(level), "1");
+            if (indent==level) restore(after);
             if (scheme_used) {
                 Node *root=&nodes[0];
                 if (root->style_count==64) fail("too many styles");

@@ -73,6 +73,7 @@ INLINE = {
     "timers": ("after-refused change-before-press change-refused frame reconnect refused-fire-keeps-time "
                "remove-before-press rename-before-press timer-and-tap wait-frame wait-frame-every "
                "wait-idle wait-idle-order wait-same-time wait-scrollend wait-split-seeks wait-update"),
+    "trace": "tasks",
     "views": "button-without-press press-on-child text-positional",
 }
 
@@ -89,7 +90,7 @@ ORACLE = {
     "options": "first-match",
     "properties": "land",
     "records": "observation-paths",
-    "resources": "gate gate-status-count-first gate-status-more-first nonfinite-args pending-failed",
+    "resources": "gate gate-status-count-first gate-status-more-first module module-unanswered nonfinite-args pending-failed",
     "routes": "refused-continuation",
     "rows": "each-basic keyed-reorder row-slot-write-nonfinite row-state",
     "shell": "boot-answer refused-answer",

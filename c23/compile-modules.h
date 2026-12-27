@@ -129,6 +129,18 @@ static void module_import(void) {
         exports=location;
         location_permission=imported_shape((Shape){.name="GeolocationPermission",
             .fields={"state"},.types={STRING},.count=1});
+    } else if (test_oracle && take("\"@fixture/location\"")) {
+        // semantics/fixtures/location/exact.json supplies a synchronous
+        // prompt status and no position until permission is granted.
+        static const char *const fixture[]={"geolocationStatus","GeolocationStatus",
+            "GeolocationCoordinates","GeolocationPosition","watchPosition",NULL};
+        exports=fixture;
+        fixture_location=true;
+        geo_type=imported_shape((Shape){.name="GeolocationStatus",.fields={"available","state"},
+                                        .types={BOOL,STRING},.count=2});
+        Type coords=imported_shape((Shape){.name="GeolocationCoordinates",.fields={"latitude"},
+                                          .types={NUMBER},.count=1});
+        imported_shape((Shape){.name="GeolocationPosition",.fields={"coords"},.types={coords},.count=1});
     } else if (take("\"@exact/geolocation\"")) {
         exports = geo;
         geo_import = true;

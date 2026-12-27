@@ -1,5 +1,6 @@
 // Native providers are selected by their declared source signatures.
 // Each port defines its input types and the record fields it supplies.
+static bool test_oracle, fixture_location;
 static bool geo_import, geo_used, listen_used, focus_used;
 enum { MAX_PROVIDERS=160 };
 static char *provider_reads[MAX_PROVIDERS];
@@ -350,7 +351,14 @@ static void provider_decl(char *binding, char *id) {
         }
         viewport_used=true;
         provider_reads[i]="viewport_record(&model.viewport)";
-    } else if (geo_import && eq(id, "geolocationStatus")) {
+    } else if (fixture_location && eq(id,"watchPosition")) {
+        result=provider_result();
+        provider_shape(result,"GeolocationPosition",1);
+        provider_reads[i]="NULL";
+        pending_reads[i]="1";
+        failed_reads[i]="0";
+    } else if ((geo_import || fixture_location) && eq(id, "geolocationStatus")) {
+        pending_reads[i]=failed_reads[i]="0";
         result = provider_result();
         if (result != geo_type) fail("expected GeolocationStatus");
         geo_used = true;

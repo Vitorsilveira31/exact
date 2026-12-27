@@ -17,7 +17,7 @@ static void action_arguments(ActionCall *call, bool direct) {
         int n=call->count;
         if (n==call->action->count) fail("too many arguments to '%s'",call->action->name);
         Type t=call->action->types[n];
-        char *arg=as(expression(0),t);
+        char *arg=typed_argument(expression(0),t).code;
         // Validate only values crossing the host event boundary.
         if (direct && t==NUMBER) arg=format("slot_number(%s)",arg);
         call->args=format("%s%s%s",call->args,n?",":"",arg);
