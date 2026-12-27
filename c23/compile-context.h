@@ -25,9 +25,13 @@ static void resolve_provided(void) {
     for (int j=provided_start;j<provided_count;++j) {
         p=provided[j].rhs;
         space();
-        Action *a=find_action(p);
-        if (a) provided[j].value=callback_value((ActionCall){a,0,""});
-        else {
+        char *start=p;
+        Action *a=alpha(*p) ? find_action(name()) : NULL;
+        p=start;
+        if (a) {
+            provided[j].value=(Expr){CALLBACK,action_invocation(PRESS,false)};
+            if (!end()) fail("invalid callback provider %s",provided[j].key);
+        } else {
             provided[j].value=expression(0);
             if (!end()) fail("invalid provider %s",provided[j].key);
         }

@@ -21,7 +21,7 @@ CORPUS = C23.parent / "semantics/corpus"
 # so losing a fixture or its tests fails the check.
 SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params record-param swap",
-    "actions/calls": "chain child-same record record-locals sequence shadow",
+    "actions/calls": "chain child-same inject record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
                    "deep-derive derive-fn derive-view-shadow fill-state-when fn-binders init-order nested nonfinite-prop-action "
                    "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
@@ -47,7 +47,7 @@ SHARED = {
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators uppercase",
     "views": "labelled-controls nested-regions testid-dynamic when-else",
-    "text": ("calendar-add calendar-diff combining compare concat controls encode length parse-number replace-all search "
+    "text": ("calendar-add calendar-diff combining compare concat controls controls-raw encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
 
@@ -112,7 +112,7 @@ def check_group(group, directory, compiler, cc, rust=None):
     for folder, names in group.items():
         for stem in names.split():
             fixture = CORPUS / folder / f"{stem}.contract"
-            source = fixture.read_text(encoding="utf-8")
+            source = fixture.read_bytes().decode("utf-8")
             starts = list(re.finditer(r"^test ", source, re.MULTILINE))
             expects = len(re.findall(r"^  expect ", source, re.MULTILINE))
             if not starts or not expects:

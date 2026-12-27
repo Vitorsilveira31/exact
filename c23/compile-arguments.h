@@ -1,3 +1,21 @@
+// A bare carriage return inside a literal is data. Preserve that byte,
+// but still allow CR-only source files and normalize CRLF lines.
+static void split_lines(char *src, char *stop) {
+    char quote=0;
+    for (char *q=src;q<stop;++q) {
+        if (*q=='\n' || (*q=='\r' && !quote)) {
+            if (*q=='\r' && q[1]=='\n') *q=' ';
+            else *q=0;
+            quote=0;
+        } else if (quote) {
+            if (*q==quote) quote=0;
+            else if (*q=='\\' && q+1<stop && q[1]!='\n') ++q;
+        } else if (*q=='"' || *q==96) quote=*q;
+        else if (*q=='/' && q[1]=='/') {
+            while (q+1<stop && q[1]!='\r' && q[1]!='\n') ++q;
+        }
+    }
+}
 // Normalize the parenthesized spelling of built-in views to the attribute
 // spelling. Keep nested expressions intact and preserve source line numbers.
 static void view_arguments(char *src, size_t size) {

@@ -15,6 +15,7 @@ static const char *path, *target;
 static int line, indent;
 static bool modern, shop_app, duo, web_target, performance_used;
 static void view_arguments(char *,size_t);
+static void split_lines(char *,char *);
 static char *p;
 static int buffers, lists;
 static char pool[16 << 20];
@@ -1438,12 +1439,7 @@ int main(int argc, char **argv) {
     // Split once. Replaying a for body must see the same line boundaries.
     view_arguments(source,n);
     limit = source + n;
-    for (char *q = source; q < limit; ++q) {
-        if (*q == '\r' && q[1] == '\n')
-            *q = ' ';
-        else if (*q == '\r' || *q == '\n')
-            *q = 0;
-    }
+    split_lines(source,limit);
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();

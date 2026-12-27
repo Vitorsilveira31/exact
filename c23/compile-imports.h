@@ -27,11 +27,7 @@ static void load_module(const char *file) {
     limit = cursor + len;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     view_arguments(cursor, limit - cursor);
-    for (char *q = cursor; q < limit; ++q)
-        if (*q == '\r' && q[1] == '\n')
-            *q = ' ';
-        else if (*q == '\n' || *q == '\r')
-            *q = 0;
+    split_lines(cursor,limit);
     p = NULL;
     next();
     while (!indent && take("use")) module_import();
