@@ -9,8 +9,12 @@ static void shop_pages(const char *id, int first, int final) {
     CHECK(GTK_IS_LAYOUT(grid) && shop_list_count(id) == first);
     if (!GTK_IS_LAYOUT(grid)) return;
     for (int n = 0; n < 6 && shop_list_count(id) < final; ++n) {
+        // The end-of-list callback runs at idle priority. Wait for the
+        // page to arrive before targeting its new last row.
+        int before = shop_list_count(id);
         key(grid, GDK_KEY_End, 0);
-        modern_idle(75);
+        for (int j = 0; j < 40 && shop_list_count(id) == before; ++j)
+            modern_idle(25);
     }
     CHECK(shop_list_count(id) == final);
     key(grid, GDK_KEY_Home, 0);
