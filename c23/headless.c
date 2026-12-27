@@ -1,0 +1,45 @@
+#include "exact.h"
+#include <stdio.h>
+#include <string.h>
+
+int find(const char *id) {
+    for (int i = 0; i < ex_count(); ++i)
+        if (*id && !strcmp(ex_id(i), id) && ex_visible(i)) return i;
+    return -1;
+}
+
+#ifdef EX_TEST
+int ex_tests(void);
+int main(void) { return ex_tests() != 0; }
+#else
+int main(int argc, char **argv) {
+    ex_init();
+    for (int a = 1; a < argc;) {
+        const char *cmd = argv[a++];
+        if (a == argc) goto usage;
+        const char *id = argv[a++];
+        int i = find(id);
+        if (!strcmp(cmd, "tap")) {
+            if (ex_press(i)) continue;
+        } else if (!strcmp(cmd, "type") && a < argc) {
+            if (ex_input(i, argv[a++])) continue;
+        } else
+            goto usage;
+        fprintf(stderr, "refused %s on '%s'\n", cmd, id);
+        return 1;
+    }
+    static const char *names[] = {"column", "row", "text", "button", "input", "checkbox"};
+    for (int i = 0; i < ex_count(); ++i) {
+        if (!ex_visible(i)) continue;
+        for (int j = ex_parent(i); j >= 0; j = ex_parent(j))
+            fputs("  ", stdout);
+        printf("%s [%s] %s%s%s\n", names[ex_kind(i)], ex_id(i),
+               ex_kind(i) == EX_TOGGLE ? ex_label(i) : ex_text(i), ex_checked(i) ? " (checked)" : "",
+               ex_disabled(i) ? " (disabled)" : "");
+    }
+    return 0;
+usage:
+    fputs("usage: exact [tap ID | type ID VALUE] ...\n", stderr);
+    return 2;
+}
+#endif

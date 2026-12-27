@@ -1,5 +1,7 @@
 # Exact
 
+> On this branch, see [the C23 experiment](c23/README.md) for its supported Contract subset, builds and tests. The guide below describes the original Rust implementation.
+
 **Exact is an agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.**
 
 Documentation: [exact.expo.dev](https://exact.expo.dev)

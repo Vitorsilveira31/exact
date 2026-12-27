@@ -1,0 +1,58 @@
+# Android widget tests
+
+Run in `c23/` on Linux with Make, a C23 compiler, Maven, unzip and JDK 21
+(`JAVA_HOME` set). The APK build has no Maven or Robolectric dependency.
+Use Maven once to populate the test classpath, including Android 15.
+AndroidX supplies its classes inside AAR archives.
+
+```sh
+deps=$PWD/build/widget-deps
+mvn -B -f android/tests/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies \
+  -DoutputDirectory="$deps"
+for lib in "$deps"/*.aar; do
+    unzip -p "$lib" classes.jar > "${lib%.aar}.jar"
+done
+```
+
+Compile the Activity and JNI declarations once. Each Contract has its own
+shared library and JVM so no state or native bindings carry between cases.
+All eight Contracts come directly from this checkout.
+
+```sh
+make build/contract
+deps=$PWD/build/widget-deps
+out=$PWD/build/widgets
+mkdir -p "$out"
+javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" \
+    android/*.java android/tests/Widgets.java
+
+run_widget_test() {
+    case "$1" in
+        hello|material-specimens) source="../apps/$1/app.contract" ;;
+        input-change) source=../semantics/corpus/actions/input-change.contract ;;
+        counter) source=../semantics/corpus/counter.contract ;;
+        testid-dynamic) source=../semantics/corpus/views/testid-dynamic.contract ;;
+        *) source="../apps/material-specimens/specimens/$1.contract" ;;
+    esac
+    dir="$out/$1"
+    mkdir -p "$dir"
+    build/contract "$source" > "$dir/app.h" &&
+    cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
+        -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -o "$dir/libexact.so" &&
+    java -cp "$out:$deps/*" -Dcontract="$1" -Djava.library.path="$dir" \
+        -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
+        org.junit.runner.JUnitCore dev.exact.c23.Widgets
+}
+errors=0
+for name in hello counter input-change testid-dynamic material-specimens \
+            checkbox-checked text-field-disabled filled-button; do
+    echo "$name"
+    run_widget_test "$name" || errors=1
+done
+test "$errors" = 0
+```
+
+Robolectric exercises the actual Activity, widgets and host-compiled C runtime
+via JNI. It checks behavior and selected layout properties. Verifying device
+rendering, the software keyboard and pixel parity requires the Android reader
+and a device. See [the original Material probes](../../../host/android/reference/specimens.json).

@@ -1,0 +1,27 @@
+// Exercise the upper bound on rows and atomic refusal of oversized lists.
+component App
+  state items: string[] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o"]
+  state clicks = 0
+  action append
+    items = items.concat(["p"])
+    clicks = clicks + 1
+  action remove(i: number)
+    items = items.slice(0, i).concat(items.slice(i + 1))
+  view
+    column
+      button "Append" press=append testId="append"
+      for item, i in items key=i
+        row
+          text item testId=`text-${i}`
+          button "Delete" press=remove(i) testId=`remove-${i}`
+
+test "insertion at capacity and removal by index"
+  tap "append"
+  expect text "text-15" == "p"
+  tap "append"
+  expect state clicks == 1
+  tap "remove-0"
+  expect text "text-0" == "b"
+  expect tree missing "text-15"
+  tap "remove-15"
+  expect text "text-14" == "p"

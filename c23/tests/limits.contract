@@ -1,0 +1,21 @@
+component App
+  state n = 2147483647
+  state mark = "before"
+  action overflow
+    mark = "after"
+    n = n + 1
+  action divide(k: number)
+    mark = "partial"
+    n = n % k
+  view
+    column
+      button "Increment" press=overflow testId="inc"
+      button "Modulo" press=divide(0) testId="mod"
+      text mark testId="mark"
+
+test "all writes roll back on errors"
+  tap "inc"
+  expect text "mark" == "before"
+  expect state n == 2147483647
+  tap "mod"
+  expect text "mark" == "before"

@@ -1,0 +1,45 @@
+# Build only the selected ABI. A Contract edit relinks libexact.so and the APK.
+ABI ?= arm64-v8a
+SDK_PLATFORM ?= android-35
+BUILD_TOOLS ?= 35.0.0
+tools := $(ANDROID_HOME)/build-tools/$(BUILD_TOOLS)
+platform := $(ANDROID_HOME)/platforms/$(SDK_PLATFORM)/android.jar
+host := $(shell uname -s | tr A-Z a-z)-x86_64
+ifeq ($(ABI),arm64-v8a)
+target := aarch64-linux-android
+else ifeq ($(ABI),x86_64)
+target := x86_64-linux-android
+else
+$(error Set ABI to arm64-v8a or x86_64)
+endif
+clang := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/$(host)/bin/$(target)30-clang
+out := ../build/android
+lib := $(out)/lib/$(ABI)/libexact.so
+
+.PHONY: apk
+apk: $(out)/$(ABI)/exact.apk
+
+$(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Makefile
+	mkdir -p $(out)/classes
+	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) Main.java Native.java Material.java
+
+$(out)/classes.dex: $(out)/dev_exact_c23_Native.h
+	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class
+
+$(lib): bridge.c ../exact.c ../exact.h ../build/app.h $(out)/dev_exact_c23_Native.h
+	mkdir -p $(@D)
+	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
+		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(out) bridge.c ../exact.c -o $@
+
+$(out)/debug.keystore:
+	mkdir -p $(out)
+	keytool -genkeypair -keystore $@ -keyalg RSA -keysize 2048 -validity 3650 \
+		-alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug"
+
+$(out)/$(ABI)/exact.apk: $(lib) $(out)/classes.dex $(out)/debug.keystore AndroidManifest.xml
+	mkdir -p $(@D)
+	"$(tools)/aapt2" link -I "$(platform)" --manifest AndroidManifest.xml -o $(@D)/base.apk
+	cd $(out) && zip -q -0 $(ABI)/base.apk classes.dex lib/$(ABI)/libexact.so
+	"$(tools)/zipalign" -f -P 16 4 $(@D)/base.apk $(@D)/aligned.apk
+	"$(tools)/apksigner" sign --ks $(out)/debug.keystore --ks-pass pass:android --out $@ $(@D)/aligned.apk
+	"$(tools)/apksigner" verify $@
