@@ -183,6 +183,95 @@ static void check_desk(void) {
     text("status", "Ready");
 }
 
+static void key(GtkWidget *w, guint keyval, GdkModifierType state) {
+    GdkEvent *event = gdk_event_new(GDK_KEY_PRESS);
+    event->key.window = g_object_ref(gtk_widget_get_window(w));
+    event->key.keyval = keyval;
+    event->key.state = state;
+    gdk_event_set_device(event, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(w))));
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(w, "key-press-event", event, &handled);
+    CHECK(handled);
+    event->type = GDK_KEY_RELEASE;
+    g_signal_emit_by_name(w, "key-release-event", event, &handled);
+    gdk_event_free(event);
+}
+
+static void check_header(bool push) {
+    text(NULL, "Library");
+    GtkWidget *title = find(window, NULL);
+    if (!title) return;
+    GtkWidget *header = gtk_widget_get_parent(title);
+    CHECK(atk_object_get_role(gtk_widget_get_accessible(header)) == ATK_ROLE_HEADER);
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(title, window, 0, 0, &x, &y));
+    CHECK(x == 16);
+    // The Rust kernel's 52.6 px heading line and insets round to 53 px.
+    CHECK(gtk_widget_get_allocated_height(header) == 53);
+    if (!push) return;
+    GtkWidget *button = find(window, "push");
+    CHECK(GTK_IS_BUTTON(button));
+    if (!button) return;
+    CHECK(gtk_widget_translate_coordinates(button, window, 0, 0, &x, &y));
+    CHECK(x == 0 && y == 453);
+    for (int i = 0; i < 2; ++i) {
+        tap("push");
+        CHECK(!find(window, "push"));
+        text(NULL, "Detail");
+        if (i == 0) key(window, GDK_KEY_Left, GDK_MOD1_MASK);
+        else key(window, GDK_KEY_Back, 0);
+        text(NULL, "Library");
+        CHECK(find(window, "push") == button);
+    }
+}
+
+static void check_navigation(GtkWidget *bar) {
+    CHECK(GTK_IS_BOX(bar));
+    if (!GTK_IS_BOX(bar)) return;
+    CHECK(atk_object_get_role(gtk_widget_get_accessible(bar)) == ATK_ROLE_PAGE_TAB_LIST);
+    CHECK(gtk_widget_get_allocated_height(bar) == 57);
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(bar, window, 0, 0, &x, &y));
+    CHECK(x == 0 && y == gtk_widget_get_allocated_height(window) - 57);
+    const char *labels[] = {"Home", "Starred", "Settings"};
+    const char *panels[] = {"panel-home", "panel-starred", "panel-settings"};
+    GList *children = gtk_container_get_children(GTK_CONTAINER(bar));
+    CHECK(g_list_length(children) == 3);
+    for (int i = 0; i < 3; ++i) {
+        GtkWidget *tab = g_list_nth_data(children, i);
+        CHECK(GTK_IS_TOGGLE_BUTTON(tab));
+        if (!GTK_IS_TOGGLE_BUTTON(tab)) continue;
+        AtkObject *accessible = gtk_widget_get_accessible(tab);
+        CHECK(atk_object_get_role(accessible) == ATK_ROLE_PAGE_TAB);
+        CHECK(!g_strcmp0(atk_object_get_name(accessible), labels[i]));
+        CHECK(gtk_widget_get_allocated_width(tab) == gtk_widget_get_allocated_width(bar) / 3);
+        CHECK(gtk_widget_get_allocated_height(tab) == 56);
+        CHECK(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tab)) == (i == 0));
+        if (i > 0) gtk_button_clicked(GTK_BUTTON(tab));
+        CHECK(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tab)));
+        for (int k = 0; k < 3; ++k) CHECK(!!find(window, panels[k]) == (k == i));
+        GtkWidget *panel = find(window, panels[i]);
+        if (panel) {
+            AtkRelationSet *set = atk_object_ref_relation_set(accessible);
+            CHECK(atk_relation_set_contains_target(set, ATK_RELATION_CONTROLLER_FOR,
+                                                   gtk_widget_get_accessible(panel)));
+            g_object_unref(set);
+            if (!i) CHECK(gtk_widget_get_allocated_height(panel) == y);
+        }
+    }
+    if (!failures) {
+        GtkWidget *home = children->data, *last = g_list_last(children)->data;
+        key(last, GDK_KEY_Right, 0);
+        CHECK(gtk_window_get_focus(GTK_WINDOW(window)) == home);
+        CHECK(find(window, "panel-settings"));
+        gtk_button_clicked(GTK_BUTTON(home));
+        CHECK(find(window, "panel-home"));
+        CHECK(!find(window, "panel-settings"));
+        CHECK(!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(last)));
+    }
+    g_list_free(children);
+}
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -194,6 +283,10 @@ static gboolean drive(gpointer data) {
         check_desk();
     } else if (!strcmp(fixture, "material-specimens")) {
         text(NULL, "Launch with x_plan naming a specimen's plan.");
+    } else if (!strcmp(fixture, "navigation-bar")) {
+        check_navigation(specimen);
+    } else if (!strcmp(fixture, "top-app-bar") || !strcmp(fixture, "top-app-bar-up")) {
+        check_header(g_str_has_suffix(fixture, "-up"));
     } else if (!strcmp(fixture, "counter")) {
         text("msg", "hi: 0 (0)");
         tap("inc");

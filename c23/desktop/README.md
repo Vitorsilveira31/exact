@@ -25,6 +25,16 @@ Tab, type Lovelace and press Tab again. The labels should read
 Enter or loss of focus. A field with `input=` sends each edit. For nested
 components and slots use `APP=../apps/select-walk-fixture/app.contract`.
 
+For tab navigation, build with
+`APP=../apps/material-specimens/specimens/navigation-bar.contract`.
+Click a destination or move focus with Left and Right and press Space.
+For a stack, use `APP=../apps/material-specimens/specimens/top-app-bar-up.contract`.
+Click Open to push Detail. Use Alt+Left, the Back key or mouse button 8
+to return to Library. Linux renders the header and tabs in the page,
+as described in [the desktop bar rules](../../host/painted/src/presenter/bars.rs).
+The active page fills its stack. Arbitrary overlapping layers and
+animated transitions are still unsupported.
+
 With `APP=../apps/windows-desk/app.contract`, try a sample, New document,
 or editing the title and body. Save As clears the unsaved flag in the
 Contract. It writes no file. Opening files, applying the font, making the
@@ -47,7 +57,8 @@ toward installation space if the target does not already provide them.
 
 Install `xvfb` and `xauth`. This loop compiles unmodified Contract sources
 and drives the GTK window. It checks text, UTF-8 input, button actions,
-dynamic IDs, visibility, accessibility and geometry. It compares widget
+tab selection, route changes, Back, dynamic IDs, visibility, accessibility
+and geometry. It compares widget
 values with the original fixtures' expectations. There is no screenshot
 comparison with the Rust Linux renderer. Hello and Select Walk declare
 only Apple hosts, and the semantics corpus has no Linux app shells.
@@ -69,7 +80,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
               icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
               radio-selected radio-unselected segmented-buttons text-button text-button-icon \
               text-field-disabled text-field-empty text-field-filled text-field-focused \
-              tonal-button tonal-button-disabled
+              tonal-button tonal-button-disabled navigation-bar top-app-bar top-app-bar-up
   do
     case "$name" in
       hello|select-walk-fixture|material-specimens|windows-desk) file=../apps/$name/app ;;

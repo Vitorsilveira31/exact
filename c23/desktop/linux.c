@@ -38,36 +38,97 @@ static void check_radio(GtkWidget *w, int checked) {
     }
 }
 
-// The 24-unit "add" path in kernel/tables/schema.json.
-static gboolean draw_add(GtkWidget *w, cairo_t *cr, gpointer data) {
-    (void)data;
+// Stroke the 24-unit symbol paths from kernel/tables/schema.json in
+// their button's ink, including the active tab's accent.
+static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
+    const char *source = ex_icon(GPOINTER_TO_INT(data));
     GtkStyleContext *context = gtk_widget_get_style_context(w);
     GdkRGBA color;
     gtk_style_context_get_color(context, gtk_style_context_get_state(context), &color);
     gdk_cairo_set_source_rgba(cr, &color);
+    cairo_scale(cr, gtk_widget_get_allocated_width(w) / 24., gtk_widget_get_allocated_height(w) / 24.);
     cairo_set_line_width(cr, 2);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_move_to(cr, 12, 5);
-    cairo_line_to(cr, 12, 19);
-    cairo_move_to(cr, 5, 12);
-    cairo_line_to(cr, 19, 12);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (!strcmp(source, "symbol:add")) {
+        cairo_move_to(cr, 12, 5);
+        cairo_line_to(cr, 12, 19);
+        cairo_move_to(cr, 5, 12);
+        cairo_line_to(cr, 19, 12);
+    } else if (!strcmp(source, "symbol:home")) {
+        cairo_move_to(cr, 3, 10);
+        cairo_line_to(cr, 12, 3);
+        cairo_line_to(cr, 21, 10);
+        cairo_move_to(cr, 5, 9);
+        cairo_line_to(cr, 5, 21);
+        cairo_line_to(cr, 10, 21);
+        cairo_line_to(cr, 10, 14);
+        cairo_line_to(cr, 14, 14);
+        cairo_line_to(cr, 14, 21);
+        cairo_line_to(cr, 19, 21);
+        cairo_line_to(cr, 19, 9);
+    } else if (!strcmp(source, "symbol:star")) {
+        static const double points[][2] = {{12,3.5},{14.6,8.8},{20.5,9.7},{16.2,13.8},{17.2,19.6},
+                                           {12,16.9},{6.8,19.6},{7.8,13.8},{3.5,9.7},{9.4,8.8}};
+        for (size_t i = 0; i < G_N_ELEMENTS(points); ++i)
+            cairo_line_to(cr, points[i][0], points[i][1]);
+        cairo_close_path(cr);
+    } else if (!strcmp(source, "symbol:settings")) {
+        static const int points[][2] = {{9,3},{15,3},{15,6},{18,8},{21,7},{22,12},{19,14},{19,17},
+                                        {15,20},{12,18},{9,20},{5,17},{5,14},{2,12},{3,7},{6,8},{9,6}};
+        for (size_t i = 0; i < G_N_ELEMENTS(points); ++i)
+            cairo_line_to(cr, points[i][0], points[i][1]);
+        cairo_close_path(cr);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, 12, 12, 3, 0, 2 * G_PI);
+    }
     cairo_stroke(cr);
     return TRUE;
 }
 
-static void add_icon(GtkWidget *button) {
-    GtkWidget *face = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+static void add_icon(GtkWidget *button, int i, bool tab) {
+    GtkWidget *face = gtk_box_new(tab ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, tab ? 2 : 8);
     gtk_widget_set_halign(face, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(face, GTK_ALIGN_CENTER);
     GtkWidget *icon = gtk_drawing_area_new();
-    gtk_widget_set_size_request(icon, 24, 24);
+    int size = tab ? 22 : 24;
+    gtk_widget_set_size_request(icon, size, size);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
     atk_object_set_role(gtk_widget_get_accessible(icon), ATK_ROLE_REDUNDANT_OBJECT);
-    g_signal_connect(icon, "draw", G_CALLBACK(draw_add), NULL);
+    g_signal_connect(icon, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
     gtk_container_add(GTK_CONTAINER(face), icon);
     GtkWidget *caption = gtk_label_new(NULL);
     gtk_container_add(GTK_CONTAINER(face), caption);
     gtk_container_add(GTK_CONTAINER(button), face);
     g_object_set_data(G_OBJECT(button), "caption", caption);
+}
+
+static void update_tab(GtkWidget *w, int i) {
+    bool selected = ex_selected(i);
+    if (selected != gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), selected);
+        atk_object_notify_state_change(gtk_widget_get_accessible(w), ATK_STATE_SELECTED, selected);
+    }
+    gtk_widget_set_can_focus(w, selected);
+    const char *controls = ex_controls(i);
+    GtkWidget *old = g_object_get_data(G_OBJECT(w), "panel");
+    if (old && *controls && !g_strcmp0(gtk_buildable_get_name(GTK_BUILDABLE(old)), controls))
+        return;
+    AtkObject *tab = gtk_widget_get_accessible(w);
+    if (old) {
+        atk_object_remove_relationship(tab, ATK_RELATION_CONTROLLER_FOR, gtk_widget_get_accessible(old));
+        g_object_set_data(G_OBJECT(w), "panel", NULL);
+    }
+    if (*controls) {
+        for (int j = 0; j < ex_count(); ++j) {
+            if (widgets[j] && !strcmp(ex_dom_id(j), controls)) {
+                atk_object_add_relationship(tab, ATK_RELATION_CONTROLLER_FOR, gtk_widget_get_accessible(widgets[j]));
+                g_object_set_data(G_OBJECT(w), "panel", widgets[j]);
+                break;
+            }
+        }
+    }
 }
 
 static void update_button(GtkWidget *w, int i, const char *text) {
@@ -84,7 +145,9 @@ static void update_button(GtkWidget *w, int i, const char *text) {
         caption = gtk_bin_get_child(GTK_BIN(w));
     }
     set_id(caption, ex_label_id(i));
-    if (GTK_IS_RADIO_BUTTON(w))
+    if (!strcmp(ex_role(i), "tab"))
+        update_tab(w, i);
+    else if (GTK_IS_RADIO_BUTTON(w))
         check_radio(w, ex_checked(i));
     else if (GTK_IS_TOGGLE_BUTTON(w))
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), ex_pressed(i) == 1);
@@ -119,6 +182,13 @@ static void refresh(void) {
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
+            if (!strcmp(ex_tag(i), "header")) {
+                GtkStyleContext *context = gtk_widget_get_style_context(w);
+                if (*ex_nav_key(ex_parent(i)))
+                    gtk_style_context_add_class(context, "route-header");
+                else
+                    gtk_style_context_remove_class(context, "route-header");
+            }
             break;
         case EX_INPUT: {
             // Writing even unchanged text resets the caret and composition.
@@ -181,6 +251,73 @@ static void activated(GtkWidget *w, gpointer data) {
         ex_press(i);
     // Also restore the last value if the runtime rejected the edit.
     refresh();
+    if (!strcmp(ex_role(i), "tab") && ex_selected(i))
+        gtk_widget_grab_focus(w);
+}
+
+// A tablist contributes one stop. The arrows move focus around the list.
+// Pressing the focused tab runs its Contract action.
+static gboolean tab_key(GtkWidget *w, GdkEventKey *event, gpointer data) {
+    if (event->state & gtk_accelerator_get_default_mod_mask()) return FALSE;
+    int i = GPOINTER_TO_INT(data), parent = ex_parent(i);
+    int step = 1, start = i;
+    switch (event->keyval) {
+    case GDK_KEY_Home:
+        start = -1;
+        break;
+    case GDK_KEY_End:
+        start = ex_count();
+        step = -1;
+        break;
+    case GDK_KEY_Left:
+    case GDK_KEY_Right:
+        if ((event->keyval == GDK_KEY_Left) != (gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL))
+            step = -1;
+        break;
+    default:
+        return FALSE;
+    }
+    for (int k = 1; k <= ex_count(); ++k) {
+        int j = (start + k * step + ex_count()) % ex_count();
+        if (ex_parent(j) == parent && !strcmp(ex_role(j), "tab") && ex_visible(j) && !ex_disabled(j)) {
+            if (j != i) {
+                gtk_widget_set_can_focus(widgets[j], TRUE);
+                gtk_widget_grab_focus(widgets[j]);
+                gtk_widget_set_can_focus(w, FALSE);
+            }
+            break;
+        }
+    }
+    return TRUE;
+}
+
+static gboolean go_back(void) {
+    if (!ex_can_back() || !ex_back()) return FALSE;
+    refresh();
+    return TRUE;
+}
+
+// Desktop back gestures in host/painted/src/presenter/back.rs. A key
+// held through a pop must not consume a second route on autorepeat.
+static gboolean navigation_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
+    (void)data;
+    if (event->keyval != GDK_KEY_Left && event->keyval != GDK_KEY_Back) return FALSE;
+    if (event->type == GDK_KEY_RELEASE) {
+        g_object_set_data(G_OBJECT(window), "back-key", NULL);
+        return FALSE;
+    }
+    if (event->keyval == GDK_KEY_Left &&
+        (event->state & gtk_accelerator_get_default_mod_mask()) != GDK_MOD1_MASK) return FALSE;
+    if (g_object_get_data(G_OBJECT(window), "back-key")) return TRUE;
+    if (!go_back()) return FALSE;
+    g_object_set_data(G_OBJECT(window), "back-key", GINT_TO_POINTER(1));
+    return TRUE;
+}
+
+static gboolean navigation_mouse(GtkWidget *window, GdkEventButton *event, gpointer data) {
+    (void)window;
+    (void)data;
+    return event->button == 8 && event->type == GDK_BUTTON_PRESS && go_back();
 }
 
 static void switch_changed(GtkWidget *w, GParamSpec *property, gpointer data) {
@@ -269,7 +406,15 @@ static void neutral_look(GtkWidget *window) {
         ".exact .segments button { min-height: 28px; padding: 0 12px; border-color: transparent;"
         "  border-radius: 6px; color: alpha(@ink,.72); }"
         ".exact .segments button:checked { background: @page; color: @ink;"
-        "  box-shadow: 0 1px 2px rgba(0,0,0,.16); }";
+        "  box-shadow: 0 1px 2px rgba(0,0,0,.16); }"
+        ".exact .route-header { background: @page; color: @ink; border-bottom: 1px solid @edge;"
+        "  padding: 6px 16px; min-height: 40px; }"
+        ".exact .tab-bar { background: @page; border-top: 1px solid @edge; }"
+        ".exact .tab-bar button { min-height: 44px; padding: 6px 8px; border: none; border-radius: 0;"
+        "  background: transparent; color: alpha(@ink,.6); font-size: 12px; }"
+        ".exact .tab-bar button:hover { color: @ink; }"
+        ".exact .tab-bar button:checked { background: transparent; color: @accent; }"
+        ".exact .tab-bar button:disabled { color: @gray; }";
     GtkCssProvider *sheet = gtk_css_provider_new();
     char *css = g_strconcat(colors, rules, NULL);
     gtk_css_provider_load_from_data(sheet, css, -1, NULL);
@@ -296,6 +441,14 @@ static GtkWidget *make_widget(int i) {
         if (!strcmp(ex_role(i), "radiogroup")) {
             gtk_style_context_add_class(gtk_widget_get_style_context(w), "segments");
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_GROUPING);
+        } else if (!strcmp(ex_role(i), "tablist")) {
+            gtk_style_context_add_class(gtk_widget_get_style_context(w), "tab-bar");
+            gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_PAGE_TAB_LIST);
+        } else if (!strcmp(ex_role(i), "tabpanel")) {
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_PANEL);
+        } else if (!strcmp(ex_tag(i), "header")) {
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_HEADER);
         }
         int padding = ex_padding(i), top = ex_padding_top(i);
         // Keep padding inside the measured box, including on nested cards.
@@ -310,17 +463,23 @@ static GtkWidget *make_widget(int i) {
         }
         break;
     }
-    case EX_BUTTON:
-        if (!strcmp(ex_role(i), "radio"))
+    case EX_BUTTON: {
+        bool tab = !strcmp(ex_role(i), "tab");
+        if (tab) {
+            w = gtk_toggle_button_new();
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_PAGE_TAB);
+            g_signal_connect(w, "key-press-event", G_CALLBACK(tab_key), GINT_TO_POINTER(i));
+        } else if (!strcmp(ex_role(i), "radio"))
             w = radio_button(i, true);
         else if (ex_pressed(i) >= 0)
             w = gtk_toggle_button_new();
         else
             w = gtk_button_new();
-        if (!strcmp(ex_icon(i), "symbol:add")) add_icon(w);
+        if (*ex_icon(i)) add_icon(w, i, tab);
         gtk_style_context_add_class(gtk_widget_get_style_context(w), ex_button_style(i));
         signal = "clicked";
         break;
+    }
     case EX_TOGGLE:
         if (ex_radio(i)) {
             w = radio_button(i, false);
@@ -365,8 +524,14 @@ static GtkWidget *make_widget(int i) {
         if (ex_heading(i)) {
             atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_HEADING);
             pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
-            pango_attr_list_insert(attrs, pango_attr_scale_new(
-                ex_heading(i) == 1 ? PANGO_SCALE_XX_LARGE : PANGO_SCALE_LARGE));
+            if (ex_heading(i) == 1 && !strcmp(ex_tag(ex_parent(i)), "header")) {
+                gtk_label_set_yalign(GTK_LABEL(w), .5);
+                if (!ex_font_size(i))
+                    pango_attr_list_insert(attrs, pango_attr_size_new_absolute(27 * PANGO_SCALE));
+            } else {
+                pango_attr_list_insert(attrs, pango_attr_scale_new(
+                    ex_heading(i) == 1 ? PANGO_SCALE_XX_LARGE : PANGO_SCALE_LARGE));
+            }
         }
         if (ex_font_size(i))
             pango_attr_list_insert(attrs, pango_attr_size_new_absolute(ex_font_size(i) * PANGO_SCALE));
@@ -419,11 +584,17 @@ int main(int argc, char **argv) {
     neutral_look(window);
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
     // Use the Windows Desk opening size for full-height desktop layouts.
-    if (ex_full_height(0))
+    if (ex_full_height(0) && strcmp(ex_tag(0), "main"))
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+    if (*ex_nav_key(0)) {
+        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
+        g_signal_connect(window, "key-press-event", G_CALLBACK(navigation_key), NULL);
+        g_signal_connect(window, "key-release-event", G_CALLBACK(navigation_key), NULL);
+        g_signal_connect(window, "button-press-event", G_CALLBACK(navigation_mouse), NULL);
+    }
 
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_container_add(GTK_CONTAINER(window), scroll);
@@ -436,7 +607,9 @@ int main(int argc, char **argv) {
         if (parent < 0)
             gtk_container_add(GTK_CONTAINER(scroll), item);
         else
-            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, ex_flex(i) > 0, TRUE, 0);
+            // The current route fills the stack. The runtime keeps all
+            // other routes and panels hidden until selected.
+            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
     }
     gtk_widget_show_all(scroll);
     refresh();
