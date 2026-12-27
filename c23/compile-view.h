@@ -65,7 +65,7 @@ typedef struct {
 } Node;
 static Node nodes[MAX_NODES];
 static char *component_values[MAX_NODES];
-static bool presentation, wheel_events, pointer_events, window_unload;
+static bool presentation, wheel_events, pointer_events, key_events, window_unload;
 // Noninteractive record rows share generated instructions. Give each row
 // independent node storage, scratch buffers and styles.
 typedef struct { int first, size, rows, buffers; } Repeat;

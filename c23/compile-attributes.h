@@ -386,6 +386,10 @@ static void attrs(Node *n) {
         if (eq(k,"keydown") || eq(k,"beforeunload")) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
+            if (web_target && index==10 && uses_generic_host() && !fieldbook) {
+                if (n->custom[10]) fail("duplicate keydown listener");
+                key_events=true;
+            }
             if (web_target && index==11 && uses_generic_host()) {
                 if (n->custom[11]) fail("duplicate beforeunload listener");
                 window_unload=true;
@@ -718,7 +722,10 @@ static void attrs(Node *n) {
             else if (take("\"flex\"")) put_style(n, k, "\"flex\"");
             else {
                 char *display = as(atom(), STRING);
-                n->visible = format("(%s&&!equal(%s,\"none\"))", n->visible, display);
+                // Hidden shortcut targets remain mounted while CSS hides
+                // the toolbar. Conditional branches still gate dispatch.
+                if (!web_target || !json_count(json_member(json_member(manifest,"web_shortcuts"),"when_hidden")))
+                    n->visible = format("(%s&&!equal(%s,\"none\"))", n->visible, display);
                 put_style(n, k, display);
             }
         }

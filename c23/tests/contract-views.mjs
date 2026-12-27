@@ -51,6 +51,19 @@ async function check(name, run, dir='contract/corpus') {
 const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
 
 try {
+  await check('fixtures/shortcuts/app',async (get,page)=>{
+    const steps=async ()=>get('stepped').textContent();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await steps(),'0');
+    await page.getByRole('button',{name:'Dialog'}).click();
+    const modal=page.getByRole('dialog');
+    assert.equal(await modal.isVisible(),true);
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await modal.isVisible(),false);
+    assert.equal(await steps(),'0');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await steps(),'0');
+  },'web/tests');
   await geometry(check);
   await pointerRows(check);
   await rangeViews(check);

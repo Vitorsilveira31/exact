@@ -54,7 +54,7 @@ web-file: build/web/index.html
 .PHONY: web-file
 DUO_WEB = ../web/src/viewport-segments.js ../apps/duo-lab/app.forma ../apps/duo-lab/native-views.contract \
           $(wildcard ../apps/duo-lab/assets/icons/*.svg) ../apps/duo-lab/modules/guide-list/web/index.mjs
-build/web/index.html: build/app.wasm build/web.flags $(DUO_WEB) $(wildcard web/*.mjs web/*.css) ../apps/shop/modules/item-entry/web/index.mjs $(wildcard ../apps/caltrain/deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/viewport-posture.js ../web/src/viewport-resolution.js ../web/src/wheel.js ../web/src/resize.js ../web/src/control/retain-focus.js ../web/src/layout-motion.js ../web/src/exit.js ../web/src/dialog-close.js ../web/src/closing-exit.js ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs $(wildcard ../apps/stocktake/modules/*/web/index.mjs)
+build/web/index.html: build/app.wasm build/web.flags $(DUO_WEB) $(wildcard web/*.mjs web/*.css) ../apps/shop/modules/item-entry/web/index.mjs $(wildcard ../apps/caltrain/deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/viewport-posture.js ../web/src/viewport-resolution.js ../web/src/wheel.js ../web/src/pointer.js ../web/src/pointer-payload.js ../web/src/shortcuts.js ../web/src/resize.js ../web/src/control/retain-focus.js ../web/src/layout-motion.js ../web/src/exit.js ../web/src/dialog-close.js ../web/src/closing-exit.js ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs $(wildcard ../apps/stocktake/modules/*/web/index.mjs)
 	mkdir -p build/web
 	$(BUN) web/shell.mjs "$(APP)" > build/web/index.new
 	mv build/web/index.new $@
@@ -62,7 +62,7 @@ build/web/index.html: build/app.wasm build/web.flags $(DUO_WEB) $(wildcard web/*
 .PHONY: check-options
 build/wasm.flags: flags = $(WASMCC) $(WASMFLAGS)
 build/linux.flags: flags = $(CC) $(CFLAGS)
-build/web.flags: flags = $(SDUI_BACKEND)
+build/web.flags: flags = $(SDUI_BACKEND) $(wildcard $(dir $(APP))app.json)
 build/wasm.flags build/linux.flags build/web.flags: check-options | build
 	@printf '%s\n' '$(subst ','"'"',$(flags))' > $@.new
 	@if cmp -s $@.new $@; then $(RM) $@.new; else mv $@.new $@; fi
@@ -267,6 +267,8 @@ audit-web:
 	$(BUN) tests/audit-web.mjs
 
 test-web:
+	mkdir -p build
+	$(BUN) test tests/web-shortcuts.test.mjs
 	$(BUN) tests/languages.mjs
 	$(BUN) tests/members.mjs
 	$(BUN) tests/reach.mjs

@@ -229,6 +229,19 @@ function mount(i, previous) {
     if (ex.ex_event_mask(i)&256)
       el.addEventListener('contextmenu',event=>dispatch(256,event));
   }
+  if (ex.ex_web_keydown && (ex.ex_event_mask(i)&65536)) {
+    el.addEventListener('keydown',event=>{
+      if (event.key==null || event.isComposing) return;
+      const key=write(event.key);
+      const mods=event.shiftKey | event.ctrlKey<<1 | event.altKey<<2 | event.metaKey<<3 | event.repeat<<4;
+      const modal=event.target.closest('dialog:modal');
+      if (!key || !ex.ex_web_keydown(i,key,mods)) return;
+      if (modal) event._keyModal=modal;
+      if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
+      if (ex.ex_prevented()) event.preventDefault();
+      refresh();
+    });
+  }
   if (WHEEL_EVENTS && (ex.ex_event_mask(i)&(1<<27))) {
     el.addEventListener('wheel',event=>{
       const ptr=write(JSON.stringify(wheelPayload(event)));

@@ -156,6 +156,22 @@ if (sheets) {
   resize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
+let shortcuts='';
+if (app.web_shortcuts!==undefined) {
+  const settings=app.web_shortcuts;
+  const fields=['in_editors','repeat','when_hidden'];
+  if (!settings || typeof settings!=='object' || Array.isArray(settings) ||
+      Object.entries(settings).some(([key,value])=>!fields.includes(key) ||
+        !Array.isArray(value) || value.some(chord=>typeof chord!=='string')))
+    throw Error('Invalid web_shortcuts policy');
+  const source=readFileSync('../web/src/shortcuts.js','utf8').split('/*pads{*/')[0]
+    .replace('document.currentScript.parentElement','document.body')
+    .replace(/\/\*[^*]*\*\//g,'');
+  const policy=JSON.stringify({in_editors:[],repeat:[],...settings}).replaceAll('<','\\u003c');
+  if (indices.some(i=>Array.from({length:ex.ex_style_count(i)},
+      (_,j)=>read(ex.ex_style_key(i,j))).includes('aria-keyshortcuts')))
+    shortcuts='\n{const policy='+policy+';\n'+source+'\n}\n';
+}
 const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
 const resizeEvents=!!ex.ex_resize;
 if (pointerEvents || resizeEvents) resize+='\nconst r=document.body;\n';
@@ -268,7 +284,7 @@ if (ex.ex_build_page) {
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
-  const script = resize + (movement.before + (await bundle.outputs[0].text()) + movement.after).replace(/<\/script/gi,'<\\/script');
+  const script = shortcuts + resize + (movement.before + (await bundle.outputs[0].text()) + movement.after).replace(/<\/script/gi,'<\\/script');
   if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
@@ -297,6 +313,7 @@ if (ex.ex_build_page) {
     return open + escape(text) + children.map(render).join('') + '</' + name + '>';
   }
   markup = render(parts[0]);
+  if (shortcuts) markup+='<script type="module">'+shortcuts+'</script>';
 }
 // Only recognized tokens belong in the viewport metadata.
 const root=describe(ex,read,0,roles);

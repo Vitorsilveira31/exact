@@ -120,3 +120,13 @@ int ex_event(int i, int kind, const char *data) {
     return 0;
 }
 #endif
+
+#ifdef EX_KEY_EVENTS
+EX_API(ex_web_keydown) int ex_web_keydown(int i,const char *key,int modifiers) {
+    shortcut_event=(DeviceEvent){.shiftKey=modifiers&1,.ctrlKey=modifiers&2,.altKey=modifiers&4,
+                                 .metaKey=modifiers&8,.repeat=modifiers&16};
+    int accepted=ex_event(i,EX_CHANGE<<10,key);
+    shortcut_event=(DeviceEvent){0};
+    return accepted;
+}
+#endif

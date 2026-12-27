@@ -56,6 +56,7 @@ static void emit_component_events(void) {
     if (resize) puts("default:return 0;}}");
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
+    if (key_events) puts("#define EX_KEY_EVENTS 1\nstatic DeviceEvent shortcut_event;");
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
     if (wheel_events || pointer_events) puts("typedef struct {const char *key;int kind;} EventField;");
     if (wheel_events) emit_event_fields("WHEEL",wheel_event_type);
