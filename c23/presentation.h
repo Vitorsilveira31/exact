@@ -9,7 +9,11 @@ static void project_layers(Node *tree, int count, int *dialog) {
     }
     for (int i = 0; i < count; ++i) {
         Node *n = &tree[i];
-        if ((n->layer && n->layer < page) || (n->parent >= 0 && !tree[n->parent].visible))
+        bool covered=n->layer && n->layer < page;
+#ifdef EX_ROUTE_SPLIT
+        if (i==EX_ROUTE_SPLIT) covered=false;
+#endif
+        if (covered || (n->parent >= 0 && !tree[n->parent].visible))
             n->visible = 0;
     }
     if (*dialog && !tree[*dialog - 1].visible) *dialog = 0;

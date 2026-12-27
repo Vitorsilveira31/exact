@@ -91,11 +91,22 @@ static void emit_calls(void) {
 }
 static void body(int parent);
 static void match_statement(int level) {
+    // Bind a matched option to its original reads, so passing an event
+    // field through some(value) cannot hide a later URL dependency.
+    int reads=0, outer=look_scope, *previous=record_look;
+    look_scope=bound;
+    if (web_target) record_look=&reads;
     Match m = match_subject();
+    record_look=previous;
+    look_scope=outer;
     int arm = block(level), saved = bound;
     bool first = true;
     while (indent == arm) {
         char *condition = match_pattern(&m, false);
+        for (int i=saved;reads && i<bound;++i) {
+            look_bindings[i].name=bindings[i].name;
+            look_bindings[i].through=reads;
+        }
         emit(format("%sif(%s){", first ? "" : "else ", condition));
         first = false;
         char *q = cursor;

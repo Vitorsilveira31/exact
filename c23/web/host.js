@@ -279,7 +279,7 @@ function mount(i, previous) {
         const ptr=write(FOCUS_EVENTS && j<4 ? JSON.stringify({
           target:event.target.id??'',relatedTarget:event.relatedTarget?.id||null,
           within:event.relatedTarget!=null && event.currentTarget.contains(event.relatedTarget),
-        }) : j===6 ? el.value : event.key || '');
+        }) : j===6 ? event.target.value??'' : event.key || '');
         if (!ptr || !ex.ex_event(i,mask,ptr)) return;
         if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
         if (ex.ex_prevented()) event.preventDefault();

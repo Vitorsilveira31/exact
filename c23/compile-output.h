@@ -69,13 +69,34 @@ static void check_suggestions(void) {
     }
 }
 
+static bool credential_url(int index) {
+    const Node *field=&nodes[index];
+    for (int j=field->parent;j>=0;j=nodes[j].parent) {
+        const char *arg=nodes[j].change_arg;
+        if (arg && reads_name(address_reads,arg)) return true;
+    }
+    // A virtual list may deliver a key computed from a password binding.
+    // Check whether a scroll listener uses that event in an address.
+    static unsigned pass;
+    for (int j=-1;j<count;++j) {
+        int reads=address_reads;
+        if (j>=0) {
+            if (!nodes[j].key_reads || !nodes[j].scroll_arg ||
+                !reads_name(address_reads,nodes[j].scroll_arg)) continue;
+            reads=nodes[j].key_reads;
+        }
+        if ((field->bound_value && reads_name(reads,field->bound_value)) ||
+            field_dependency(field->value_reads,reads,++pass)) return true;
+    }
+    return false;
+}
+
 static void generate(void) {
     if (web_target) check_suggestions();
     if (web_target && address_reads) for (int i=0;i<count;++i) {
         const Node *n=&nodes[i];
         if (n->kind!=EX_INPUT || !credential_field(n)) continue;
-        if ((n->bound_value && reads_name(address_reads,n->bound_value)) ||
-            field_dependency(n->value_reads,address_reads,(unsigned)i+1))
+        if (credential_url(i))
             fail("web.credential-in-address: keep password, code and payment fields out of URLs");
     }
     for (int i=0;i<scroll_count;++i) if (!scroll_target(scroll_targets[i])) {
@@ -97,6 +118,12 @@ static void generate(void) {
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (split_width) {
+        if (!nodes[split_index].nav_key || !nodes[split_index].layer)
+            fail("expected a keyed split pane in a navigation stack");
+        printf("#define EX_ROUTE_SPLIT %d\n#define EX_SPLIT_WIDTH %d\n",split_index,split_width);
+    }
+    if (saved_navigation) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
@@ -268,6 +295,16 @@ static void generate(void) {
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i) {
         if (mounts[i].end) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
+        // Keep only self-contained scalar values. In particular a JSON
+        // reference into the current response cannot outlive that response.
+        for (int j=i;mounts[i].route && j<mounts[i].end;++j)
+            if (strncmp(field[j],"char ",5) && strncmp(field[j],"int ",4) &&
+                strncmp(field[j],"double ",7)) mounts[i].route=NULL;
+        if (mounts[i].route) {
+            puts("struct { int visit;");
+            for (int j=i;j<mounts[i].end;++j) puts(field[j]);
+            printf("} drafts%d[EX_ROWS];\n",i);
+        }
         puts(field[i]);
     }
     puts("} model, pending, previous;");
@@ -483,15 +520,30 @@ static void generate(void) {
         if (n.row_limit) printf("if(json_count(%s)>%d) overflow=1;\n",n.limit_check,n.row_limit);
         for (RowSet *r=row_start[i];r;r=r->next) emit_row_match(r);
         // Initialize a child only on mount, after its props have settled.
-        // Route requests reinitialize local input on a fresh visit to the
-        // same screen. Zero is the unmounted sentinel. Keep the key in Model
-        // so a refused commit rolls it back along with the local state.
         for (Mount *m=n.mount; m; m=m->next) {
             char *parent=member_parent(m->parent);
-            char *key=m->visit ? m->visit : "true";
-            printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,m->first,key);
-            for (int state=m->first;state<m->end;++state) puts(init[state]);
-            printf("model.mounted%d=%s;\n}\n} else model.mounted%d=0;\n",m->first,key,m->first);
+            int key=m->first;
+            if (!m->route) {
+                const char *visit=m->visit ? m->visit : "true";
+                printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,key,visit);
+                for (int j=key;j<m->end;++j) puts(init[j]);
+                printf("model.mounted%d=%s;\n}\n} else model.mounted%d=0;\n",key,visit,key);
+                continue;
+            }
+            // Stack positions can be reused after Back. Only the same visit
+            // may reuse a draft. Keep it in the transactional model.
+            printf("if (equal(nav_top(%s)->name,\"%s\")) {\n",active_stack,m->route);
+            printf("int visit=%s, draft=%s->count-1;\n",m->visit,active_stack);
+            printf("if (model.mounted%d!=visit) { if (model.drafts%d[draft].visit==visit) {\n",key,key);
+            for (int j=key;j<m->end;++j)
+                printf("__builtin_memcpy(&model.s%d,&model.drafts%d[draft].s%d,sizeof model.s%d);\n",j,key,j,j);
+            puts("} else {");
+            for (int j=key;j<m->end;++j) puts(init[j]);
+            printf("} if (%s && (%s)) model.mounted%d=visit; }\n",parent,m->visible,key);
+            printf("if (model.mounted%d==visit) { model.drafts%d[draft].visit=visit;\n",key,key);
+            for (int j=key;j<m->end;++j)
+                printf("__builtin_memcpy(&model.drafts%d[draft].s%d,&model.s%d,sizeof model.s%d);\n",key,j,j,j);
+            puts("}}");
         }
         if (component_values[i]) puts(component_values[i]);
         printf(

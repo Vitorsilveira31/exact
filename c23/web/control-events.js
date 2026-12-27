@@ -1,6 +1,8 @@
 // Field selection offsets are already in the UTF-16 units the Contract uses.
 // Snapshot the browser's fields before an action can edit the control.
 export function controlEvents(el,mask,dispatch) {
+  if (INTERSECTIONS && (mask&64))
+    observeIntersection(el,e=>dispatch(6,[e.isIntersecting,e.intersectionRatio]));
   let composing=false;
   for (const [kind,name] of ['select','selectionchange'].entries()) {
     if (mask & (1<<kind)) el.addEventListener(name,e=>{

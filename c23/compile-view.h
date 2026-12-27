@@ -5,7 +5,7 @@ typedef struct Mount {
     int first, end, parent;
     char *visible;
     struct Mount *next;
-    char *visit;
+    const char *visit, *route;
 } Mount;
 static Mount mounts[MAX_LINES];
 // A keyed group owns consecutive, equally shaped blocks of row state.
@@ -45,13 +45,13 @@ typedef struct {
     char *class_name,*class_arg,*delete_call;
     int class_choice;
     int disabled_reads, paint_reads, class_reads;
-    int value_reads;
-    const char *bound_value;
+    int value_reads, key_reads;
+    const char *bound_value, *change_arg, *scroll_arg;
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *control_event[6], *custom[22], *snapped, *pointer[4], *limit_check;
+    char *control_event[8], *custom[22], *snapped, *pointer[4], *limit_check;
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded, *resized;
@@ -489,7 +489,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     if (before==count) fail("empty component");
     if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
         char *visit=outlet_depth && initial_requests!=resource_count ? format("(nav_top(%s)->id+1)",active_stack) : NULL;
-        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,visit};
+        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,visit,visit && outlet ? outlet->name : NULL};
         nodes[before].mount=&mounts[initial_state];
     }
     resolve_calls(first_call);

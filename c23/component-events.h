@@ -51,16 +51,22 @@ int ex_event(int i, int kind, const char *data) {
 #ifdef EX_CONTROL_EVENTS
     if (kind>=EX_CONTROL) {
         int event=kind-EX_CONTROL;
-        if (event>=6 || !(ex_control_mask(i)&(1<<event))) return 0;
+        if (event>=8 || !(ex_control_mask(i)&(1<<event))) return 0;
         static const EventField input[]={
             {"value",J_STRING},{"checked",J_BOOL},{"selectionStart",J_NUMBER},{"selectionEnd",J_NUMBER},
             {"selectionDirection",J_STRING},{"inputType",J_STRING},{"data",EVENT_OPTIONAL_STRING},{"cancelable",J_BOOL},{"isComposing",J_BOOL}
         };
         static const EventField composition[]={{"value",J_STRING},{"data",J_STRING}};
         static const EventField toggle[]={{"oldState",J_STRING},{"newState",J_STRING}};
+        static const EventField intersect[]={{"isIntersecting",J_BOOL},{"intersectionRatio",J_NUMBER}};
+        static const EventField scroll[]={
+            {"scrollLeft",J_NUMBER},{"scrollTop",J_NUMBER},{"scrollWidth",J_NUMBER},{"scrollHeight",J_NUMBER},
+            {"clientWidth",J_NUMBER},{"clientHeight",J_NUMBER},{"firstVisibleKey",EVENT_OPTIONAL_STRING},
+            {"firstVisibleOffset",J_NUMBER}
+        };
         static Json values[10];
-        const EventField *fields=event<2?input:event<4?composition:toggle;
-        record=read_event(fields,event<2?9:event==5?0:2,values,data,len);
+        const EventField *fields=event<2?input:event<4?composition:event==6?intersect:event==7?scroll:toggle;
+        record=read_event(fields,event<2?9:event==5?0:event==7?8:2,values,data,len);
         if (!record) return 0;
     }
 #endif

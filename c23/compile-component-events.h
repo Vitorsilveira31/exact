@@ -44,13 +44,25 @@ static void emit_event_fields(const char *name, Type type) {
 // The control family shares a bit in the node mask. Individual listeners
 // retain separate identities even when one field subscribes to all four.
 static bool control_listener(Node *n,const char *key) {
-    static const char *names[]={"select","selectionchange","compositionstart","compositionend","toggle","scrollend"};
-    for (int j=0;j<6;++j) {
+    if (eq(key,"change") && (n->kind==EX_COLUMN || n->kind==EX_ROW) &&
+        !(n->tag && eq(n->tag,"select"))) {
+        if (n->custom[19]) fail("duplicate change listener");
+        need("=");
+        n->custom[19]=handler(INPUT);
+        n->change_arg=event_payload;
+        n->mask|=EX_CHANGE<<19;
+        return true;
+    }
+    static const char *names[]={"select","selectionchange","compositionstart","compositionend","toggle","scrollend","intersect","scroll"};
+    for (int j=0;j<8;++j) {
         if (!eq(key,names[j])) continue;
+        if (j==7 && (!n->list_rows || live_list || reflow_used)) return false;
         if (j<4 && n->kind!=EX_INPUT) fail("expected a text control for '%s'",key);
         if (n->control_event[j]) fail("duplicate control listener '%s'",key);
         need("=");
-        n->control_event[j]=handler(j<2 ? SELECT_INPUT : j<4 ? COMPOSE_INPUT : j==4 ? TOGGLE_INPUT : PRESS);
+        n->control_event[j]=handler(j<2 ? SELECT_INPUT : j<4 ? COMPOSE_INPUT : j==4 ? TOGGLE_INPUT :
+                                    j==6 ? INTERSECT_INPUT : j==7 ? SCROLL_INPUT : PRESS);
+        if (j==7) n->scroll_arg=event_payload;
         n->mask|=EX_CONTROL;
         return true;
     }
@@ -77,7 +89,7 @@ static void emit_component_events(void) {
             controls=true;
         }
         int mask=0;
-        for (int j=0;j<6;++j) if (nodes[i].control_event[j]) mask|=1<<j;
+        for (int j=0;j<8;++j) if (nodes[i].control_event[j]) mask|=1<<j;
         printf("case %d:return %d;\n",i,mask);
     }
     if (controls) puts("default:return 0;}}");
@@ -103,7 +115,7 @@ static void emit_component_events(void) {
         if (nodes[i].snapped)
             printf("if(i==%d && kind==EX_SNAP){%s return 1;}\n",i,nodes[i].snapped);
     if (controls) for (int i=0;i<count;++i)
-        for (int j=0;j<6;++j) if (nodes[i].control_event[j])
+        for (int j=0;j<8;++j) if (nodes[i].control_event[j])
             printf("if(i==%d && kind==EX_CONTROL+%d){%s return 1;}\n",i,j,nodes[i].control_event[j]);
     if (pointer_events) for (int i=0; i<count; ++i)
         for (int j=0; j<4; ++j)

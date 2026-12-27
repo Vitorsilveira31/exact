@@ -167,7 +167,7 @@ static bool style_attr(Node *n, char *key) {
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "scroll-behavior","vertical-align","aria-orientation","aria-expanded","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",
-        "max-width","max-height","scroll-start","reach-margin","content-visibility","contain-intrinsic-height",
+        "max-width","max-height","scroll-start","intersect-margin","reach-margin","content-visibility","contain-intrinsic-height",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",
@@ -292,6 +292,7 @@ static int class_branch(void) {
     return index;
 }
 static char *style_value(const Node *n,const char *key);
+static int split_width, split_index;
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
@@ -690,6 +691,15 @@ static void attrs(Node *n) {
                 pointer_events=presentation=true;
             } else n->custom[2]=handler(PRESS);
             n->mask|=EX_CONTEXTMENU;
+            continue;
+        }
+        if (web_target && eq(k,"navigationSplit")) {
+            need("=");
+            if (!router || split_width || n->parent!=0 || !nodes[0].nav_key)
+                fail("expected a single split pane in a keyed root");
+            split_width=integer();
+            if (split_width<=0) fail("expected a positive split width");
+            split_index=(int)(n-nodes);
             continue;
         }
         if (eq(k,"delete")) {

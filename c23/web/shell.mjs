@@ -109,6 +109,15 @@ if (lineMenus.length) css+='@supports (appearance:base-select){'
 const dynamic = haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
+const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
+if (split) {
+  const width=Number(flags.match(/#define EX_SPLIT_WIDTH (\d+)/)[1]);
+  css+='[data-route-list][data-route-top=false]{visibility:hidden}'
+    +'@media(min-width:900px){[data-route-list][data-route-top=false],'
+    +'[data-route-list][data-route-top=false]~[data-route-top=true]{position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}'
+    +'[data-route-list][data-route-top=false]{visibility:visible;inset-inline-start:0!important;inset-inline-end:auto!important;inline-size:'+width+'px!important}'
+    +'[data-route-list][data-route-top=false]~[data-route-top=true]{inset-inline-start:'+width+'px!important;inset-inline-end:0!important;inline-size:auto!important}}';
+}
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
 if (indices.some(i=>tag(i)==='dl')) css+='@layer{[data-exact-layout=d]{margin-block:1em}}';
@@ -189,8 +198,12 @@ if (snapEvents) {
 }
 const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
 const resizeEvents=!!ex.ex_resize;
+const intersections=!!ex.ex_control_mask && indices.some(i=>ex.ex_control_mask(i)&64);
+const listScroll=!!ex.ex_control_mask && indices.some(i=>ex.ex_control_mask(i)&128);
+const listStart=indices.some(i=>ex.ex_event_mask(i)&512);
 const heightHandles=!duo && gestureStyles.has('heightDragFor');
-if (pointerEvents || resizeEvents || layoutPans || heightHandles) resize+='\nconst r=document.body;\n';
+if (pointerEvents || resizeEvents || layoutPans || heightHandles || intersections) resize+='\nconst r=document.body;\n';
+if (intersections) resize+='\nconst windowLists=new WeakMap();\n'+readFileSync('../web/src/intersect.js','utf8');
 if (resizeEvents) resize+=readFileSync('../web/src/resize.js','utf8');
 if (pointerEvents) {
   const payload=readFileSync('../web/src/pointer-payload.js','utf8')
@@ -282,11 +295,13 @@ if (ex.ex_build_page) {
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
     SNAP_EVENTS: snapEvents, POINTER_EVENTS: pointerEvents,
+    INTERSECTIONS: intersections, LIST_SCROLL: listScroll, LIST_START: listStart,
     CONTROL_EVENTS: !!ex.ex_control_mask,
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
     STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
+    ROUTE_SPLIT: split, SAVED_ROUTES: !!ex.ex_history_id,
     QUERY_ROUTES: flags.includes('#define EX_QUERY_ROUTES 1'),
     ROUTE_FRAGMENT: flags.includes('#define EX_ROUTE_FRAGMENT 1'),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),

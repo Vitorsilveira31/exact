@@ -152,7 +152,7 @@ static bool project_range(int parent,int level,char *item,char *list,char *visib
     char *value=numbers ? format("(windows[%d].row<0 ? 0 : number_rows[%d].items[windows[%d].row])",slot,values,slot)
                         : format("((double)windows[%d].row)",slot);
     bind(item,(Expr){NUMBER,value},false);
-    Expr key=expression(0);
+    Expr key=look_expression(&nodes[parent].key_reads,true);
     char *text=key.type==NUMBER ? format("decimal(%s,slot_number(%s))",buffer(),key.code)
                                 : as(key,STRING);
     view(parent,block(level),format("(%s&&windows[%d].item!=NULL)",visible,slot));

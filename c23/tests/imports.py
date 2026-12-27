@@ -58,6 +58,19 @@ class Imports(unittest.TestCase):
         self.generate(alias.replace('derive alias = draft', 'derive alias = "hello"')
                       .replace("read(argument)", "read(alias)"), "--web")
 
+    def test_private_row_events(self):
+        routes = c23.parent / "web/tests/routes"
+        for source, name in (("private-change-value-row", "value"), ("private-scroll-key-row", "key")):
+            with self.subTest(source=source):
+                clean = (routes / (source + ".contract")).read_text()
+                mark = "carried = " + name
+                indent = " " * (4 if name == "value" else 8)
+                leak = clean.replace(mark, mark + "\n" + indent +
+                    'nav = push(nav, path("detail") + `?q=${' + name + '}`)')
+                self.generate(leak, "--web", refusal="web.credential-in-address")
+                self.generate(leak.replace('type="password"', 'type="text"'), "--web")
+                self.generate(clean, "--web")
+
     def test_examples(self):
         for app in ("shop", "caltrain", "form-check", "duo-lab"):
             with self.subTest(app=app), tempfile.TemporaryDirectory() as directory:

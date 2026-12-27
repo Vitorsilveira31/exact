@@ -7,7 +7,13 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   const parent=virtual ? document.createElement('div') : host;
   let retained=new Map(), previousCount=0, scheduled=false, reached=false;
   let heights=[], prefix=[0];
+  const inner=virtual && ex.ex_height(index)>0;
+  const port=inner ? host : document.scrollingElement;
+  let report=false, startKey;
+  if (LIST_SCROLL && virtual && (ex.ex_control_mask(index)&128))
+    (inner ? host : document).addEventListener('scroll',()=>{report=true; schedule()}, {passive:true});
   if (virtual) {
+    if (INTERSECTIONS) windowLists.set(host,{port});
     host.append(parent);
     parent.style.position='relative';
     parent.style.overflowAnchor='none';
@@ -19,7 +25,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   function schedule() {
     if (scheduled) return;
     scheduled=true;
-    requestAnimationFrame(()=>{scheduled=false;draw()});
+    requestAnimationFrame(()=>{scheduled=false;draw(true)});
   }
   function position(y) {
     let lo=0,hi=prefix.length-1;
@@ -70,12 +76,24 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     roots.length=0;
     for (let i=index+1;i<ex.ex_list_end(index);i++) {
       if (!ex.ex_visible(i)) {
-        row.nodes.get(i)?.el.remove();
+        const previous=row.nodes.get(i);
+        if (INTERSECTIONS && previous?.observing) {
+          retireIntersection(previous.el);
+          previous.observing=false;
+        }
+        previous?.el.remove();
         continue;
       }
       const {name,attrs,style,text}=describe(ex,read,i);
       const entry=row.nodes.get(i) || create(row,i,name);
       const el=entry.el;
+      if (INTERSECTIONS && !entry.observing && (ex.ex_control_mask(i)&64)) {
+        entry.observing=true;
+        observeIntersection(el,e=>invoke(row,i,()=>{
+          const ptr=write(JSON.stringify([e.isIntersecting,e.intersectionRatio]));
+          return ptr && ex.ex_event(i,(1<<30)+6,ptr);
+        }));
+      }
       for (const key in entry.attrs) if (!(key in attrs)) el.removeAttribute(key);
       for (const key in entry.style) if (!(key in style)) el.style.removeProperty(key);
       for (const key in attrs) if (attrs[key]!==entry.attrs[key]) el.setAttribute(key,attrs[key]);
@@ -107,28 +125,32 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     }
     return 0;
   }
-  function draw() {
+  function draw(frame=false) {
     // A hidden keyed visit keeps its rows mounted until the visit returns.
     if (marker) {
       const owner=ex.ex_parent(index);
       if (!ex.ex_visible(owner) && read(ex.ex_nav_key(owner))) return;
     }
     const next=new Map(),count=ex.ex_list_count(index);
-    let first=0,last=count,end=false;
+    // Visibility actions can redraw the same band without scrolling.
+    // Only a layout frame or changed membership can re-arm a list edge.
+    const sampleEdges=frame || count!==previousCount || !(LIST_START || LIST_SCROLL);
+    let first=0,last=count,end=false,hold=-1;
     if (virtual) {
-      const inner=ex.ex_height(index)>0;
       const rect=host.getBoundingClientRect();
       let top=inner ? host.scrollTop : -rect.top;
       const anchor=position(top);
       const distance=top-prefix[anchor];
-      if (!count) heights=[];
+      if (!count) { heights=[]; startKey=undefined; }
       measure(count);
       // A prepended band moves existing positions. Keep the first visible
       // key and its intra-row offset if that key survived the update.
-      if (count>previousCount && previousCount && top>0 && anchor<previousCount) {
+      const atStart=LIST_START && (ex.ex_event_mask(index)&512) && rect.top<innerHeight;
+      if (count>previousCount && previousCount && (top>0 || atStart) && anchor<previousCount) {
         const old=Array.from(retained.values()).find(r=>r.position===anchor);
         const at=anchor+count-previousCount;
         if (old && ex.ex_list_bind(index,at) && read(ex.ex_row_key(index+1))===old.key) {
+          hold=at;
           const target=prefix[at]+distance;
           if (inner) host.scrollTop=target;
           else scrollBy(0,target-top);
@@ -170,7 +192,10 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     }
     ex.ex_list_bind(index,-1);
     for (const [key,row] of retained) {
-      if (!next.has(key)) for (const el of row.roots) el.remove();
+      if (next.has(key)) continue;
+      if (INTERSECTIONS) for (const entry of row.nodes.values())
+        if (entry.observing) retireIntersection(entry.el);
+      for (const el of row.roots) el.remove();
     }
     retained=next;
     if (!virtual) return;
@@ -185,11 +210,41 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     if (changed) {
       // Position the mounted band with its measured heights before the
       // first paint. The next frame may need to change the band itself.
+      const old=prefix[hold];
       measure(count);
+      if (hold>=0) port.scrollTop+=prefix[hold]-old;
       for (const {roots,position:n} of next.values()) roots[0].style.top=prefix[n]+'px';
       schedule();
     }
-    if (end!==reached) {
+    // An estimate chooses the band, but transforms and measured row heights
+    // decide what is visible. Report only after updating the mounted rows.
+    if ((LIST_START || LIST_SCROLL) && (end || report || (ex.ex_event_mask(index)&512))) {
+      const top=inner ? host.getBoundingClientRect().top+host.clientTop : 0;
+      const bottom=top+port.clientHeight;
+      let key=null,within=0,start=false;
+      for (const row of next.values()) {
+        const rect=row.roots[0].getBoundingClientRect();
+        if (end && row.position===count-1)
+          end=rect.bottom>top && rect.top<bottom+afterMargin(port.clientHeight);
+        if (!rect.height || rect.top>=bottom || rect.bottom<=top) continue;
+        if (key===null) {
+          key=row.key;
+          within=top-rect.top;
+        }
+        if (LIST_START && row.position===0 && startKey!==row.key && (ex.ex_event_mask(index)&512)) {
+          startKey=row.key;
+          start=true;
+        }
+      }
+      if (LIST_SCROLL && report) {
+        report=false;
+        const ptr=write(JSON.stringify([port.scrollLeft,port.scrollTop,port.scrollWidth,port.scrollHeight,
+          port.clientWidth,port.clientHeight,key,within]));
+        if (ptr && ex.ex_event(index,(1<<30)+7,ptr)) refresh();
+      }
+      if (start && ex.ex_event(index,512,write(''))) refresh();
+    }
+    if (sampleEdges && end!==reached) {
       reached=end;
       if (end && ex.ex_event(index,1024,write(''))) refresh();
     }
@@ -206,7 +261,6 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       }
     } finally { ex.ex_list_bind(index,-1); }
     if (n===count) return;
-    const inner=ex.ex_height(index)>0;
     function place() {
       measure(count);
       const y=inner ? host.scrollTop : -parent.getBoundingClientRect().top;

@@ -360,7 +360,8 @@ static void action(int level) {
     bound = saved;
 }
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT };
+static const char *event_payload;
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -375,12 +376,27 @@ static char *action_invocation(int event, bool direct) {
     if (take("(")) action_arguments(&call,direct);
     if (!direct) return callback_value(call).code;
     int n=call.count;
+    event_payload=a->count>n ? a->params[a->count-1] : NULL;
     char *args=call.args;
     if ((files_app || sheet_app) && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
-    if (event==SELECT_INPUT || event==COMPOSE_INPUT || event==TOGGLE_INPUT) {
+    if (event==INTERSECT_INPUT || event==SCROLL_INPUT) {
+        if (event==SCROLL_INPUT) {
+            if (n+2>a->count || a->types[n]!=NUMBER || a->types[n+1]!=NUMBER)
+                fail("expected scroll offsets in '%s'",id);
+            args=format("%s%sjson_num(json_member(camera,\"scrollLeft\")),json_num(json_member(camera,\"scrollTop\"))",
+                        args,n?",":"");
+            n+=2;
+        }
+        if (n<a->count) {
+            Type type=event==INTERSECT_INPUT ? intersection_event_type : scroll_event_type;
+            if (!type || a->types[n]!=type) fail("wrong visibility event type in '%s'",id);
+            args=format("%s%scamera",args,n?",":"");
+            ++n;
+        }
+    } else if (event==SELECT_INPUT || event==COMPOSE_INPUT || event==TOGGLE_INPUT) {
         if (event==COMPOSE_INPUT) {
             if (n==a->count || a->types[n]!=STRING) fail("expected composition value");
             args=format("%s%sjson_text(json_member(camera,\"value\"))",args,n?",":"");

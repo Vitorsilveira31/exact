@@ -65,7 +65,7 @@ static bool visit_reads;
 // Screen GETs can read a state initialized from outlet props and
 // derives. Prepare after that state mounts, before the screen reads the
 // answer. A hidden screen must not start a request with stale values.
-static bool screen_request(char **projection,int parent,char *visible) {
+static bool screen_request(char **projection,int parent,char *visible,const RouteDecl *outlet) {
     char *start=p;
     name(); need("=");
     char *id=name();
@@ -80,9 +80,12 @@ static bool screen_request(char **projection,int parent,char *visible) {
         resources[slot].after=-1;
         visit_reads=true;
         char *gate=parent<0 ? "1" : format("nodes[%d].visible",parent);
+        // A direct screen read starts before its outlet first appears. The
+        // mount below evaluates its initial state again when it becomes visible.
+        if (outlet) gate=format("equal(nav_top(%s)->name,\"%s\")",active_stack,outlet->name);
         *projection=format("%sif (%s && (%s)) {%s source_visit(&resources[%d],nav_top(%s)->id+1);}"
                            "else {source_prepare(&resources[%d],\"\",NULL,false);source_visit(&resources[%d],0);}\n",
-                           *projection ? *projection : "",gate,visible,resources[slot].prepare,slot,active_stack,slot,slot);
+                           *projection ? *projection : "",gate,outlet ? "1" : visible,resources[slot].prepare,slot,active_stack,slot,slot);
         return true;
     }
     return false;
@@ -91,7 +94,7 @@ static bool screen_request(char **projection,int parent,char *visible) {
 static int outlet_depth;
 static void component_resource(const RouteDecl *outlet,int parent,char *visible) {
     if (web_target && (outlet || outlet_depth) && !in_repeat && count<MAX_NODES &&
-        screen_request(&component_values[count],parent,visible)) return;
+        screen_request(&component_values[count],parent,visible,outlet)) return;
     char *key=name();
     need("=");
     char *id=name();

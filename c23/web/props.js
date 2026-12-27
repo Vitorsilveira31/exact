@@ -174,6 +174,7 @@ export function describe(ex, read, i, roles) {
     else if (key === 'token' && tag==='badge-preview') attrs.token = value;
     else if ((key==='feed'||key==='grid') && tag==='camera-preview') attrs[key] = value;
     else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
+    else if (key === 'intersect-margin') attrs['data-exact-intersect-margin']=value;
     else if (key === 'listStyle') attrs['data-exact-list-style'] = value;
     else if (key==='src' && ['reference-page','check-page','article-pane'].includes(tag))
       attrs['data-source']=value;

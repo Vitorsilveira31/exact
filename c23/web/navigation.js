@@ -4,6 +4,35 @@ export function navigation(ex, items, read, write, refresh) {
   const online = /^https?:$/.test(location.protocol);
   const route = () => read(ex.ex_location());
   let sheet, current, visit, fragment, level;
+  function publishRouter() {
+    if (!window.navigation?.updateCurrentEntry) return;
+    const keys=new Set();
+    for (let i=0; ;++i) {
+      const pattern=read(ex.ex_history_pattern(i));
+      if (!pattern) break;
+      for (const part of pattern.split('/')) if (part.startsWith(':')) keys.add(part.slice(1));
+    }
+    function entries(tab) {
+      const stack=[];
+      for (let i=0; ;++i) {
+        const id=ex.ex_history_id(tab,i);
+        if (id<0) return stack;
+        const field=n=>read(ex.ex_history_field(tab,i,n));
+        const url=field(1), path=url.split('?')[0].split('/'), pattern=field(4).split('/');
+        const params=Array.from(keys,key=>{
+          const at=pattern.indexOf(':'+key);
+          if (at<0) return '';
+          try { return decodeURIComponent(path[at]); } catch { return path[at]; }
+        });
+        stack.push([id,field(0),url,field(2),params,field(3)]);
+      }
+    }
+    const tabs=Array.from({length:ex.ex_history_tabs()},(_,i)=>[read(ex.ex_history_field(i,0,2)),entries(i)]);
+    const selected=tabs[ex.ex_history_selected()];
+    const router={next:ex.ex_history_next(),stack:selected ? selected[1] : entries(0)};
+    if (selected) Object.assign(router,{tabs,tab:selected[0]});
+    window.navigation.updateCurrentEntry({state:{router}});
+  }
   // A keyed page can reuse a scroll node across visits. Preserve the
   // position of independent panes and sheets when switching the root.
   const scrollers = [];
@@ -44,6 +73,7 @@ export function navigation(ex, items, read, write, refresh) {
     }
     current = { path:route() };
     history.replaceState(current,'');
+    if (SAVED_ROUTES) publishRouter();
     // Keep navigations between published pages in this instance. A pushState
     // from update() is already same-document and must not dispatch twice.
     if (LIVE_PAGES) window.navigation?.addEventListener('navigate',event=>{
@@ -77,11 +107,42 @@ export function navigation(ex, items, read, write, refresh) {
       refresh();
     });
   }
+  let splitPath, splitFrame;
+  function splitView(key) {
+    const list=items[ROUTE_SPLIT].el;
+    const top=read(ex.ex_nav_key(ROUTE_SPLIT))===key;
+    const shown=window.innerWidth>=900;
+    list.dataset.routeList='';
+    for (let i=1;i<items.length;++i) {
+      if (ex.ex_parent(i)===0 && read(ex.ex_nav_key(i)))
+        items[i].el.dataset.routeTop=String(read(ex.ex_nav_key(i))===key);
+    }
+    list.inert=!top && !shown;
+    const changed=key!==visit && !!visit;
+    const path=read(ex.ex_split_path());
+    const replaced=top && splitPath && splitPath!==path;
+    splitPath=path;
+    if (!changed) return;
+    cancelAnimationFrame(splitFrame);
+    const reset=()=>{
+      window.scrollTo({top:0,left:0,behavior:'instant'});
+      for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+      if (top && (!shown || replaced)) for (const pane of list.querySelectorAll('*'))
+        if (pane.scrollTop || pane.scrollLeft) pane.scrollTo({left:0,top:0,behavior:'instant'});
+    };
+    if (shown && top && !replaced) splitFrame=requestAnimationFrame(reset);
+    else reset();
+  }
+  if (ROUTE_SPLIT) {
+    addEventListener('wheel',()=>cancelAnimationFrame(splitFrame),{passive:true});
+    addEventListener('resize',()=>splitView(visit));
+  }
   function update(link) {
     if (STACK_FRAMES) updateFrames();
     const key = read(ex.ex_nav_key(0));
-    if (key && key !== visit && visit) {
-      if (QUERY_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
+    if (ROUTE_SPLIT) splitView(key);
+    if (!ROUTE_SPLIT && key && key !== visit && visit) {
+      if (QUERY_ROUTES || SAVED_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
       for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
       if (LIVE_PAGES && ex.ex_route_level()<level) {
         if (document.activeElement===items[0].el) document.activeElement.blur();
@@ -133,7 +194,8 @@ export function navigation(ex, items, read, write, refresh) {
     const previousLevel = level;
     if (QUERY_ROUTES || LIVE_PAGES) level = ex.ex_route_level();
     if (!online || current.path === route()) return;
-    if (QUERY_ROUTES && !link && level===previousLevel) {
+    if ((QUERY_ROUTES && !link && level===previousLevel) ||
+        (ROUTE_SPLIT && !link && items[ROUTE_SPLIT].el.dataset.routeTop==='true')) {
       current={...current,path:route()};
       history.replaceState(current,'',current.path);
     } else if (closing && current.previous === route()) {
@@ -142,6 +204,7 @@ export function navigation(ex, items, read, write, refresh) {
       current = { path:route(), previous:current.path };
       history.pushState(current,'',current.path);
     }
+    if (SAVED_ROUTES) publishRouter();
   }
   return { update, back, attach:STACK_FRAMES && attach };
 }

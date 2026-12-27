@@ -294,6 +294,14 @@ static char *save_router(const char *dest,int slot) {
     return format("%s.s%d=model.nav;for(int j=0;j<%d;++j)%s.savedTabs%d[j]=model.tabs[j];",
                   dest,slot,tab_count,dest,slot);
 }
+// Restoring a snapshot must not recycle ids issued since it was saved.
+static bool saved_navigation;
+static char *restore_router(int slot) {
+    saved_navigation=true;
+    return format("pending.nav=model.s%d;"
+                  "if(pending.nav.next<model.nav.next) pending.nav.next=model.nav.next;"
+                  "for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",slot,tab_count,slot);
+}
 static char *nav_operation(void) {
     char *op = name();
     char *verb = eq(op, "back")      ? "NAV_BACK"
@@ -307,9 +315,18 @@ static char *nav_operation(void) {
     need("(");
     char *load="";
     if (!take(router)) {
+        space();
+        char *start=p;
         Binding *target=lookup(name());
-        if (!oracle_router_value(target)) fail("expected a router");
-        load=install_router(target);
+        int saved=saved_router(target);
+        if (oracle_router_value(target)) load=install_router(target);
+        else if (web_target && saved>=0) load=restore_router(saved);
+        else if (web_target && take("(")) {
+            p=start;
+            enter();
+            load=nav_operation();
+            --depth;
+        } else fail("expected a router");
     }
     char *arg = "\"\"";
     if (!eq(op, "back")) {
@@ -334,6 +351,7 @@ static char *nav_statement(void){
     int saved=saved_router(local_nav);
     if (saved>=0) {
         need(op);
+        if (web_target) return restore_router(saved);
         return format("pending.nav=model.s%d;for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",
                       saved,tab_count,saved);
     }

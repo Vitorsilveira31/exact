@@ -45,6 +45,7 @@ static int shape_count, source_count, resource_count;
 static bool numeric_response;
 static bool graphql_used;
 static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
+static Type intersection_event_type,scroll_event_type;
 static Type input_event_type,composition_event_type,toggle_event_type;
 static bool read_frame, read_measure;
 static Type geometry_shape(void) {
@@ -85,6 +86,22 @@ static Type record_type(void) {
         shapes[shape_count]=(Shape){.name="ToggleEvent",.count=2,.fields={"oldState","newState"},.types={STRING,STRING}};
         toggle_event_type=(Type)(RECORD+shape_count++);
         return toggle_event_type;
+    }
+    if (web_target && eq(ref.name,"IntersectionObserverEntry")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="IntersectionObserverEntry",.count=2,
+            .fields={"isIntersecting","intersectionRatio"},.types={BOOL,NUMBER}};
+        intersection_event_type=(Type)(RECORD+shape_count++);
+        return intersection_event_type;
+    }
+    if (web_target && eq(ref.name,"ScrollEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="ScrollEvent",.count=8,
+            .fields={"scrollLeft","scrollTop","scrollWidth","scrollHeight","clientWidth","clientHeight",
+                     "firstVisibleKey","firstVisibleOffset"},
+            .types={NUMBER,NUMBER,NUMBER,NUMBER,NUMBER,NUMBER,STRING|OPTIONAL,NUMBER}};
+        scroll_event_type=(Type)(RECORD+shape_count++);
+        return scroll_event_type;
     }
     if (web_target && eq(ref.name,"SnapEvent")) {
         if (shape_count>MAX_SHAPES-2) fail("too many shapes");

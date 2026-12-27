@@ -1095,6 +1095,41 @@ static bool input_text_ok(const char *s) {
 }
 #ifdef EX_ROUTES
 static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
+#if defined(__wasm__) && defined(EX_ROUTE_SPLIT)
+EX_API(ex_split_path) const char *ex_split_path(void) {
+    int level=nodes[EX_ROUTE_SPLIT].layer;
+    return level>0 ? nav_frame(selected_stack(),level-1)->url : "";
+}
+#endif
+#if defined(__wasm__) && defined(EX_SAVED_ROUTES)
+// Publish the committed stack, including inactive tabs. A URL alone cannot
+// distinguish two visits opened from the same saved router.
+EX_API(ex_history_tabs) int ex_history_tabs(void) { return route_table.tabbed ? route_table.tabs : 0; }
+EX_API(ex_history_selected) int ex_history_selected(void) { return model.nav.selected; }
+EX_API(ex_history_next) int ex_history_next(void) { return model.nav.next; }
+EX_API(ex_history_pattern) const char *ex_history_pattern(int i) {
+    return i>=0 && i<route_table.count ? route_table.routes[i].pattern : "";
+}
+static const Visit *history_visit(int tab,int i) {
+    if (tab<0 || tab>=route_table.tabs || i<0 || i>=model.tabs[tab].count) return NULL;
+    return model.tabs[tab].entries+i;
+}
+EX_API(ex_history_id) int ex_history_id(int tab,int i) {
+    const Visit *v=history_visit(tab,i);
+    return v ? v->id : -1;
+}
+EX_API(ex_history_field) const char *ex_history_field(int tab,int i,int field) {
+    const Visit *v=history_visit(tab,i);
+    if (!v) return "";
+    switch (field) {
+    case 0: return v->name;
+    case 1: return v->url;
+    case 2: return v->tab;
+    case 3: return v->fragment;
+    default: return v->pattern;
+    }
+}
+#endif
 #if defined(__wasm__) && (defined(EX_QUERY_ROUTES) || defined(EX_LIVE_PAGES))
 // The Web shell distinguishes a replacement from a push on the same path.
 EX_API(ex_route_level) int ex_route_level(void) {
