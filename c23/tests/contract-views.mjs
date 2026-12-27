@@ -19,6 +19,7 @@ import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
 import {coveredRows} from './covered-rows.mjs';
 import {visitRequests} from './visit-requests.mjs';
+import {storefront} from './storefront.mjs';
 import {visitInputs} from './visit-inputs.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
 import {dialogClosure} from './dialog-closure.mjs';
@@ -150,6 +151,7 @@ try {
   await coveredRows(check);
   await visitInputs(check);
   await visitRequests(check);
+  await check('fixtures/storefront/app',storefront,'web/tests');
   await boundDialogs(check);
   await dialogClosure(check);
   await documentHeads(check);

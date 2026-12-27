@@ -87,11 +87,11 @@ static int length(void) {
 static void insets(Node *n) {
     if (!take("\"")) { n->padding = length(); return; }
     n->padding = integer();
-    if (n->padding) need("px"); else take("px");
+    if (n->padding && !web_target) need("px"); else take("px");
     if (!take("\"")) {
         n->padding_x = integer();
         if (n->padding_x > 4096) fail("oversized padding");
-        if (n->padding_x) need("px"); else take("px");
+        if (n->padding_x && !web_target) need("px"); else take("px");
         ++n->padding_x;
         if(!take("\"")) {
             if(n->style_count==64) fail("too many properties");
