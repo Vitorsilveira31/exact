@@ -1003,22 +1003,48 @@ static gboolean deliver_photos(gpointer data) {
 static void modern_photo(GtkWidget *w, int i) {
     Photo *photo = ex_visible(i) ? photo_for(i) : NULL;
     g_object_set_data(G_OBJECT(w), "photo", photo);
-    if (!photo || photo->image) g_object_set_data(G_OBJECT(w), "displayed-photo", photo);
+    if (!photo || !photo->pending) g_object_set_data(G_OBJECT(w), "displayed-photo", photo);
     if (!photo) {
         g_object_set_data(G_OBJECT(w), "reported", NULL);
         return;
     }
     if (!photo->pending && ex_event_mask(i) && photo != g_object_get_data(G_OBJECT(w), "reported") && !photo_idle)
         photo_idle = g_idle_add(deliver_photos, NULL);
-    if (photo->image && !ex_width(i) && !ex_height(i))
-        gtk_widget_set_size_request(w, gdk_pixbuf_get_width(photo->image), gdk_pixbuf_get_height(photo->image));
+    if (!photo->pending && !ex_width(i) && !ex_height(i)) {
+        int width = photo->image ? gdk_pixbuf_get_width(photo->image) : -1;
+        int height = photo->image ? gdk_pixbuf_get_height(photo->image) : -1;
+        gtk_widget_set_size_request(w, width, height);
+    }
     gtk_widget_queue_draw(w);
 }
 
 static gboolean draw_photo(GtkWidget *w, cairo_t *cr, gpointer data) {
     Photo *photo = g_object_get_data(G_OBJECT(w), "displayed-photo");
-    if (!photo || !photo->image) return FALSE;
+    if (!photo) return FALSE;
     int i = GPOINTER_TO_INT(data);
+    if (!photo->image) {
+        if (!ex_width(i) || !ex_height(i)) return FALSE;
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        GdkRGBA ink;
+        gtk_style_context_get_color(style, gtk_style_context_get_state(style), &ink);
+        // GTK 4 snapshots the broken-image marker on a Cairo surface.
+        // A direct X11 stroke rounds the diagonal differently.
+        cairo_surface_t *layer = paint_layer(16, 14, gtk_widget_get_scale_factor(w));
+        cairo_t *pen = layer ? cairo_create(layer) : cr;
+        gdk_cairo_set_source_rgba(pen, &ink);
+        cairo_rectangle(pen, 1, 1, 14, 12);
+        cairo_move_to(pen, 1, 13);
+        cairo_line_to(pen, 15, 1);
+        cairo_set_line_width(pen, 2);
+        cairo_stroke(pen);
+        if (layer) {
+            cairo_destroy(pen);
+            cairo_set_source_surface(cr, layer, 0, 0);
+            cairo_paint(cr);
+            cairo_surface_destroy(layer);
+        }
+        return TRUE;
+    }
     double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
     double image_w = gdk_pixbuf_get_width(photo->image), image_h = gdk_pixbuf_get_height(photo->image);
     const char *fit = property(i, "object-fit");
@@ -1030,6 +1056,9 @@ static gboolean draw_photo(GtkWidget *w, cairo_t *cr, gpointer data) {
     cairo_translate(cr, (width - image_w * sx) / 2, (height - image_h * sy) / 2);
     cairo_scale(cr, sx, sy);
     gdk_cairo_set_source_pixbuf(cr, photo->image, 0, 0);
+    cairo_rectangle(cr, 0, 0, image_w, image_h);
+    cairo_clip(cr);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
     // A photograph preserves the source colors. Tint applies to symbols.
     cairo_paint(cr);
     return FALSE;
@@ -1166,6 +1195,13 @@ static GtkWidget *modern_widget(int i) {
     if (!strcmp(tag, "canvas") && !strcmp(property(i, "surface"), "meter")) return meter_widget(i);
     if (!strcmp(tag, "svg")) return gtk_image_new();
     if (!strcmp(tag, "image")) {
+        const char *name = symbol_name(i);
+        if (name) {
+            GtkWidget *icon = gtk_image_new_from_icon_name(name, GTK_ICON_SIZE_BUTTON);
+            int size = MIN(ex_width(i), ex_height(i));
+            gtk_image_set_pixel_size(GTK_IMAGE(icon), size ? size : 20);
+            return icon;
+        }
         GtkWidget *w = gtk_drawing_area_new();
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : 20, ex_height(i) ? ex_height(i) : 20);
         atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);

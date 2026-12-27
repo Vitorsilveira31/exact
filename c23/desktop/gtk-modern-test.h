@@ -708,6 +708,12 @@ static void check_modern(const char *fixture) {
         drain_photos();
         gtk_container_check_resize(GTK_CONTAINER(window));
         CHECK(named_widget(window, "Bundled image loaded") && named_widget(window, "Remote image: error"));
+        CHECK(pixel(find(window, "asset"), 0, 0) == 0x0000ff);
+        CHECK(pixel(find(window, "asset"), 79, 39) == 0x00ff00);
+        CHECK(pixel(find(window, "failed"), 0, 5) != 0);
+        CHECK(pixel(find(window, "failed"), 22, 5) == 0);
+        CHECK(pixel(find(window, "symbol"), 20, 4) == 0xff0000);
+        CHECK(gtk_widget_get_allocated_height(find(window, "intrinsic")) == 20);
         CHECK(pixel(find(window, "photo-1"), 40, 40) == 0xff0000);
         CHECK(pixel(find(window, "photo-1"), 8, 40) == 0x0000ff);
         CHECK(pixel(find(window, "photo-2"), 20, 40) == 0xff0000);

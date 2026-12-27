@@ -190,6 +190,9 @@ static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
     double height = ex_height(i) ? ex_height(i) : width * gdk_pixbuf_get_height(picture) / gdk_pixbuf_get_width(picture);
     cairo_scale(cr, width / gdk_pixbuf_get_width(picture), height / gdk_pixbuf_get_height(picture));
     gdk_cairo_set_source_pixbuf(cr, picture, 0, 0);
+    cairo_rectangle(cr, 0, 0, gdk_pixbuf_get_width(picture), gdk_pixbuf_get_height(picture));
+    cairo_clip(cr);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
     cairo_paint(cr);
     return TRUE;
 }

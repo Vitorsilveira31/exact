@@ -59,11 +59,11 @@ static gboolean queue_symbol(GtkWidget *icon, cairo_t *cr, gpointer data) {
 
 // Match host/linux/api/src/lib.rs::symbol for controls whose only
 // content is a themed image. Keep the portable path as a fallback.
-static GtkWidget *themed_symbol(int i) {
+static const char *symbol_name(int i) {
     const char *source = ex_icon(i);
     if (!g_str_has_prefix(source, "symbol:")) return NULL;
     static const struct { const char *source, *name; } symbols[] = {
-        {"star-fill", "starred-symbolic"}, {"alert", "dialog-warning-symbolic"}, {"add", "list-add-symbolic"},
+        {"star-fill", "starred-symbolic"}, {"sf/star.fill", "starred-symbolic"}, {"alert", "dialog-warning-symbolic"}, {"add", "list-add-symbolic"},
         {"remove", "list-remove-symbolic"}, {"search", "edit-find-symbolic"}, {"close", "window-close-symbolic"},
         {"back", "go-previous-symbolic"}, {"forward", "go-next-symbolic"}, {"delete", "user-trash-symbolic"},
         {"edit", "document-edit-symbolic"}, {"save", "document-save-symbolic"}, {"settings", "emblem-system-symbolic"},
@@ -74,13 +74,19 @@ static GtkWidget *themed_symbol(int i) {
         if (strcmp(source + 7, symbols[j].source)) continue;
         const char *symbol = symbols[j].name;
         if (!gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), symbol)) return NULL;
-        GtkWidget *icon = gtk_image_new();
-        gtk_widget_set_size_request(icon, 34, 34);
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), 34);
-        g_signal_connect(icon, "draw", G_CALLBACK(queue_symbol), (gpointer)symbol);
-        return icon;
+        return symbol;
     }
     return NULL;
+}
+
+static GtkWidget *themed_symbol(int i) {
+    const char *symbol = symbol_name(i);
+    if (!symbol) return NULL;
+    GtkWidget *icon = gtk_image_new();
+    gtk_widget_set_size_request(icon, 34, 34);
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 34);
+    g_signal_connect(icon, "draw", G_CALLBACK(queue_symbol), (gpointer)symbol);
+    return icon;
 }
 
 static void native_outline(cairo_t *cr, double width, double height, double radius) {
