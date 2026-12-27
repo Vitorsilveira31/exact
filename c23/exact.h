@@ -75,6 +75,13 @@ EX_API(ex_face_name) const char *ex_face_name(int j);
 EX_API(ex_face_size) int ex_face_size(int j);
 EX_API(ex_face_data) const unsigned char *ex_face_data(int j);
 EX_API(ex_inset) int ex_inset(int i);
+// Set the monotonic document time (milliseconds) before timed actions.
+EX_API(ex_set_time) void ex_set_time(double ms);
+EX_API(ex_submit) int ex_submit(int i);
+EX_API(ex_take_fullscreen) int ex_take_fullscreen(void);
+EX_API(ex_take_focus_target) int ex_take_focus_target(void);
+enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE };
+EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char *text);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

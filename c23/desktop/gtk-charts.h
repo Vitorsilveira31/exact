@@ -299,6 +299,18 @@ static double mix(double a, double b, double t) {
     return (1 - t) * a + t * b;
 }
 
+static gint64 frame_time(GtkWidget *w) {
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
+    return clock ? gdk_frame_clock_get_frame_time(clock) : g_get_monotonic_time();
+}
+
+static char *decimal(double n) {
+    char buf[G_ASCII_DTOSTR_BUF_SIZE];
+    return g_strdup(g_ascii_dtostr(buf, sizeof buf, n));
+}
+#endif
+
+#if defined(EX_MOTION_HOST) || defined(EX_TYPE_HOST) || defined(EX_VIDEO_HOST)
 static void rounded(cairo_t *cr, double width, double height, double radius) {
     double r = MIN(radius, MIN(width, height) / 2);
     if (r <= 0) {
@@ -311,15 +323,5 @@ static void rounded(cairo_t *cr, double width, double height, double radius) {
     cairo_arc(cr, r, height - r, r, G_PI_2, G_PI);
     cairo_arc(cr, r, r, r, G_PI, 3 * G_PI_2);
     cairo_close_path(cr);
-}
-
-static gint64 frame_time(GtkWidget *w) {
-    GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
-    return clock ? gdk_frame_clock_get_frame_time(clock) : g_get_monotonic_time();
-}
-
-static char *decimal(double n) {
-    char buf[G_ASCII_DTOSTR_BUF_SIZE];
-    return g_strdup(g_ascii_dtostr(buf, sizeof buf, n));
 }
 #endif

@@ -142,6 +142,11 @@ final class VariableType {
 
     void update(int i, View view, Forma forma) {
         if (width == 0 && fonts.isEmpty()) return;
+        String extent = forma.prop(i, "width");
+        if (extent.endsWith("%")) {
+            view.setPivotX(0);
+            view.setScaleX(percent(extent) / 100);
+        }
         if (!forma.prop(i, "padding").isEmpty()) {
             int padding = pixels(forma.prop(i, "padding"));
             view.setPadding(padding, padding, padding, padding);

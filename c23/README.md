@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **15 of 60 application entry
+C for the selected screen and its actions. **16 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -13,6 +13,10 @@ source files.
   Roboto Flex subset. The C runtime projects viewport changes, pointer
   capture coordinates and keyboard steps onto the pad and the poster.
   Font rasterization and the available axes depend on the host.
+* [Video Player](../apps/video-player/app.contract) embeds the silent
+  H.264 clip from the app. The C view receives playback callbacks,
+  controls the delayed seeks and switches sources. Only the original
+  local clip and simulated network errors are used in the tests.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -99,7 +103,7 @@ uses the appearance markers in [element.rs](../host/web/src/element.rs).
 
 | Target | Requirements and limitations |
 | --- | --- |
-| [Linux](desktop/README.md#linux) | GTK 3, pkg-config, libcurl for HTTPS sources and libwebpdemux for animated media. GTK draws the widgets using a subset of Exact's neutral metrics. |
+| [Linux](desktop/README.md#linux) | GTK 3, pkg-config, libcurl for HTTPS sources and libwebpdemux for animated images, Fontconfig for fonts and FFmpeg for video. GTK draws the widgets using a subset of Exact's neutral metrics. |
 | [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. HTTPS sources enable the Internet permission. |
 | [Web](web/host.js) | The DOM and the original stylesheet. This path has its own event adapter. |
 | [iOS and macOS](apple/README.md) | Xcode, UIKit and AppKit. Pending testing with Apple SDKs. |
@@ -170,6 +174,8 @@ check the stage controls, style attributes and per-component state.
 Update Lab checks both probes, pause, note input, stepping and reset.
 Variable Type checks the font, pointer cancellation, keyboard steps,
 poster press, resize and reduced motion.
+Video Player checks source changes, delayed seek coalescing, playback
+events, progress, focus and fullscreen requests.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
@@ -202,7 +208,9 @@ Rust probe for the reference. Variable Type has interaction tests only.
 The original motion build requires a specific nightly Rust toolchain.
 Forma Host uses the original development build because its Apple swatch
 has no Web implementation. Each test runs the same interactions
-and compares PNG bytes from Chromium. This comparison isolates the
+and compares PNG bytes from Chromium where available. Motion Gallery masks
+the changing GIF and WebP frames. Video Player compares a decoded frame
+separately and masks the playback rectangle for control transitions. This comparison isolates the
 Contract view. App manifests, data providers and OS integrations need
 separate tests.
 

@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -48,6 +49,7 @@ public final class Main extends Activity {
     private Forma forma;
     private Motion motion;
     private VariableType type;
+    Player.Factory media = android.media.MediaPlayer::new;
     private Orientation orientation;
     private LocationProvider location;
     private boolean refreshing;
@@ -64,7 +66,7 @@ public final class Main extends Activity {
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        boolean dark = mode == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = Native.dark(0, mode == Configuration.UI_MODE_NIGHT_YES ? 1 : 0) != 0;
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
                       : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(saved);
@@ -151,7 +153,8 @@ public final class Main extends Activity {
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
-                if ((view instanceof Charts.Rows || stacked[i]) && grow > 0 && !row) height = 0;
+                if ((view instanceof Charts.Rows || view instanceof Player || stacked[i]) && grow > 0 && !row)
+                    height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -202,11 +205,13 @@ public final class Main extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        for (View view : views) if (view instanceof Player) ((Player) view).active(true);
         motion.resume();
         if (location != null) location.resume();
     }
 
     @Override protected void onPause() {
+        for (View view : views) if (view instanceof Player) ((Player) view).active(false);
         motion.pause();
         if (location != null) location.pause();
         super.onPause();
@@ -223,6 +228,7 @@ public final class Main extends Activity {
     }
 
     @Override public void onDestroy() {
+        for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (location != null) location.destroy();
         if (network != null) {
             network.shutdownNow();
@@ -310,6 +316,7 @@ public final class Main extends Activity {
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
+                if ("video".equals(decode(Native.tag(i)))) return new Player(this, i, media, this::refresh);
                 if (!forma.prop(i, "clip-path").isEmpty()) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
@@ -341,6 +348,11 @@ public final class Main extends Activity {
                 });
                 field.setOnEditorActionListener((v, action, event) -> {
                     commit(i, field);
+                    Native.clock();
+                    if (Native.submit(i) != 0) {
+                        refresh();
+                        return true;
+                    }
                     return false; // Let Android move focus or dismiss the keyboard.
                 });
                 field.addTextChangedListener(new TextWatcher() {
@@ -360,6 +372,7 @@ public final class Main extends Activity {
                     if (Native.richButton(i) != 0) {
                         Material.RichButton button = material.new RichButton();
                         button.setOnClickListener(v -> {
+                            Native.clock();
                             Native.press(i);
                             refresh();
                         });
@@ -373,6 +386,7 @@ public final class Main extends Activity {
                 } else if (Native.radio(i) != 0) text = material.new Radio();
                 else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
                 text.setOnClickListener(v -> {
+                    Native.clock();
                     Native.press(i);
                     refresh();
                 });
@@ -403,16 +417,33 @@ public final class Main extends Activity {
     // Each option belongs to its Spinner's adapter instead of the parent layout.
     private void options(Spinner spinner, int i) {
         ArrayList<String> choices = new ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
         for (int j = i + 1; j < views.length && Native.parent(j) == i; j++) {
-            if (Native.visible(j) != 0) choices.add(decode(Native.text(j)));
+            if (Native.visible(j) == 0) continue;
+            choices.add(decode(Native.text(j)));
+            values.add(decode(Native.option(j)));
         }
         boolean changed = spinner.getAdapter() == null || spinner.getCount() != choices.size();
         for (int j = 0; !changed && j < choices.size(); j++)
             changed = !choices.get(j).equals(spinner.getItemAtPosition(j));
-        if (!changed) return;
-        var adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, choices);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
+        if (changed) {
+            var adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, choices);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            spinner.setAdapter(adapter);
+            spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+                @Override public void onItemSelected(AdapterView<?> parent, View item, int position, long id) {
+                    if (refreshing || position < 0 || position >= values.size()) return;
+                    String value = values.get(position);
+                    if (value.isEmpty() || value.equals(decode(Native.text(i)))) return;
+                    Native.clock();
+                    if (Native.input(i, value.getBytes(StandardCharsets.UTF_8)) != 0) refresh();
+                }
+            });
+        }
+        String selected = decode(Native.text(i));
+        int index = selected.isEmpty() ? -1 : values.indexOf(selected);
+        if (index >= 0 && spinner.getSelectedItemPosition() != index) spinner.setSelection(index);
     }
 
     private void refresh() {
@@ -440,10 +471,12 @@ public final class Main extends Activity {
                 if (hasChild[parent] && view instanceof Material.Tab && gap == 0) gap = dp(8);
                 hasChild[parent] = true;
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
-                boolean row = Native.kind(parent) == Native.ROW;
+                boolean row = !forma.prop(parent, "flex-direction").isEmpty() && views[parent] instanceof LinearLayout
+                        ? ((LinearLayout) views[parent]).getOrientation() == LinearLayout.HORIZONTAL
+                        : Native.kind(parent) == Native.ROW;
                 int top = dp(Native.marginTop(i)) + (row ? 0 : gap);
-                if ((row && lp.getMarginStart() != gap) || lp.topMargin != top) {
-                    if (row) lp.setMarginStart(gap);
+                if (lp.getMarginStart() != (row ? gap : 0) || lp.topMargin != top) {
+                    lp.setMarginStart(row ? gap : 0);
                     lp.topMargin = top;
                     view.setLayoutParams(lp);
                 }
@@ -461,6 +494,7 @@ public final class Main extends Activity {
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
+            if (view instanceof Player) ((Player) view).update(forma);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
@@ -480,6 +514,14 @@ public final class Main extends Activity {
         refreshing = false;
         orientation.sync(views);
         motion.schedule();
+        int target = Native.takeFocusTarget();
+        if (target >= 0) {
+            views[target].setFocusableInTouchMode(true);
+            views[target].requestFocus();
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+        }
+        int screen = Native.takeFullscreen();
+        if (screen >= 0 && views[screen] instanceof Player) ((Player) views[screen]).fullscreen();
         if (Native.takeFocus() != 0) {
             views[0].setFocusableInTouchMode(true);
             views[0].requestFocus();

@@ -15,7 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *gesture, *dimensions[4];
+    char *gesture, *dimensions[5], *submit, *media[6];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -48,6 +48,7 @@ static void insets(Node *n) {
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
 #include "compile-device.h"
+#include "compile-video.h"
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
@@ -59,7 +60,9 @@ static bool style_attr(Node *n, char *key) {
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
         "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
-        "font-variation-settings", "tabindex", "border", "translate", "scale", NULL
+        "font-variation-settings", "tabindex", "border", "translate", "scale",
+        "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
+        "paused","currentTime","flex-direction",NULL
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
@@ -103,11 +106,13 @@ static bool style_attr(Node *n, char *key) {
 static void dimension(Node *n,int k,int *target) {
     space();
     if (*p=='"' || digit(*p)) { *target=length(); return; }
-    static char *keys[]={"width","height","font-size","padding"};
+    static char *keys[]={"width","height","font-size","padding","gap"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
     n->styles[j].key=keys[k];
-    n->dimensions[k]=as(atom(),NUMBER);
+    Expr value=atom();
+    if (value.type==STRING) { n->styles[j].value=value.code; return; }
+    n->dimensions[k]=as(value,NUMBER);
     n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),n->dimensions[k]),"\"px\"");
 }
 static void attrs(Node *n) {
@@ -125,7 +130,7 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
-        if (pointer_attr(n,k) || style_attr(n,k)) continue;
+        if (media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
@@ -180,8 +185,6 @@ static void attrs(Node *n) {
             n->inset = true;
         } else if (eq(k, "display"))
             need("\"flex\"");
-        else if (eq(k, "flex-direction"))
-            need(n->kind == EX_ROW ? "\"row\"" : "\"column\"");
         else if (eq(k, "font-size"))
             dimension(n,2,&n->font_size);
         else if (eq(k, "margin-top"))
@@ -224,7 +227,7 @@ static void attrs(Node *n) {
                 n->button_style = "\"bordered\"";
             }
         } else if (eq(k, "gap"))
-            n->gap = length();
+            dimension(n,4,&n->gap);
         else if (eq(k, "padding")) {
             space();
             if (*p=='"') insets(n);
@@ -248,10 +251,13 @@ static void attrs(Node *n) {
             n->name = string();
         else if (eq(k, "value")) {
             if (n->tag && eq(n->tag, "option")) {
+                space();
+                collect_video_literal();
+                if (!strncmp(p,"\"https://",9)) has_remote=true;
                 n->option = as(atom(), STRING);
                 continue;
             }
-            if (n->kind != EX_INPUT) fail("value requires a text input");
+            if (n->kind != EX_INPUT && !(n->tag && eq(n->tag,"select"))) fail("expected input or select");
             n->text = as(atom(), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
@@ -289,6 +295,7 @@ static void attrs(Node *n) {
         } else {
             if (n->call) fail("only one event per node");
             n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
+            if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;
             if (n->event == CHANGE && n->kind == EX_INPUT) {
                 // A text change supplies a string. A checkbox supplies a bool.
                 char *save = p;
@@ -364,7 +371,7 @@ static void check_attrs(Node *n) {
     }
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && !(n->svg && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !(n->svg && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
@@ -746,6 +753,12 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
             }
+        } else if (eq(tag,"video")) {
+            n->kind=EX_COLUMN;
+            n->tag=tag;
+            has_video=true;
+            collect_video_literal();
+            n->text=as(atom(),STRING);
         } else if (eq(tag,"image")) {
             n->kind=EX_COLUMN;
             n->tag=tag;

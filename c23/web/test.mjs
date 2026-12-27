@@ -25,6 +25,7 @@ const samples = [
   ['svg-gallery', 'apps/svg-gallery/app.contract'],
   ['update-lab', 'apps/update-lab/app.contract'],
   ['variable-type', 'apps/variable-type/app.contract'],
+  ['video-player', 'apps/video-player/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -120,6 +121,14 @@ async function exercise(dir, sample, width, scheme, variant) {
     const url = new URL(route.request().url());
     const path = resolve(dir, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
     if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep) || !existsSync(path)) return route.abort();
+    const range = route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/);
+    if (range && path.endsWith('.mp4')) {
+      const bytes = readFileSync(path);
+      const start = Number(range[1]);
+      const end = range[2] ? Number(range[2]) : bytes.length - 1;
+      return route.fulfill({ status: 206, contentType: 'video/mp4', body: bytes.subarray(start, end + 1),
+        headers: { 'accept-ranges': 'bytes', 'content-range': 'bytes ' + start + '-' + end + '/' + bytes.length } });
+    }
     return route.fulfill({ path });
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
@@ -156,7 +165,7 @@ async function exercise(dir, sample, width, scheme, variant) {
       animations: frozen || motion || svg ? 'allow' : 'disabled', caret: 'hide',
       // Decoders run on independent clocks. Check the bytes and decoding of
       // each GIF/WebP below and compare the rest at the same animation time.
-      mask: motion ? [page.locator('img:visible')] : [],
+      mask: motion ? [page.locator('img:visible')] : sample === 'video-player' ? [id('video')] : [],
     });
     const folder = 'build/screens/' + sample + '/' + width + '-' + scheme;
     mkdirSync(folder, { recursive: true });
@@ -580,6 +589,50 @@ async function exercise(dir, sample, width, scheme, variant) {
       await page.setViewportSize({ width, height: 720 });
       await page.waitForFunction(() =>
         getComputedStyle(document.querySelector('[data-testid="row-0"]')).animationName === 'none');
+    } else if (sample === 'video-player') {
+      const video = id('video');
+      const player = await video.elementHandle();
+      const ready = () => page.waitForFunction(el => el.readyState >= 2 && el.duration >= 9.9 && el.duration <= 10.1, player);
+      await ready();
+      assert(await video.evaluate(el => el.muted && el.loop && el.controls && el.playsInline));
+      await page.waitForFunction(el => !el.paused && el.currentTime > 0, player);
+      await id('toggle').click();
+      await page.waitForFunction(el => el.paused, player);
+      await id('rewind').click();
+      await page.waitForFunction(el => !el.seeking && el.currentTime < 0.01, player);
+      // The native controls have independent fade timers. Compare the
+      // decoded video frame directly, and the rest of the page separately.
+      const frame = await video.evaluate(el => {
+        const canvas = document.createElement('canvas');
+        canvas.width = el.videoWidth;
+        canvas.height = el.videoHeight;
+        canvas.getContext('2d').drawImage(el, 0, 0);
+        return canvas.toDataURL();
+      });
+      assert(frame.length > 100);
+      frames.push(Buffer.from(frame));
+      await capture();
+      await id('forward').click();
+      await page.waitForFunction(el => el.currentTime > 9.9 && !el.seeking, player);
+      await id('back').click();
+      await page.waitForFunction(el => el.currentTime < 0.1 && !el.seeking, player);
+      await id('note').fill('Still playing');
+      await id('note').press('Enter');
+      await page.waitForFunction(() => document.activeElement?.id === 'done');
+      assert(await player.evaluate(el => el === document.querySelector('video')));
+      await id('fullscreen').click();
+      await page.waitForFunction(el => document.fullscreenElement === el && getComputedStyle(el).objectFit === 'cover', player);
+      await page.evaluate(() => document.exitFullscreen());
+      await page.waitForFunction(el => getComputedStyle(el).objectFit === 'contain', player);
+      assert.equal(await id('note').inputValue(), 'Still playing');
+      await id('source').selectOption({ index: 1 });
+      await id('video-error').waitFor();
+      await id('source').selectOption({ index: 0 });
+      await ready();
+      await id('video-error').waitFor({ state: 'hidden' });
+      await video.evaluate(el => el.pause());
+      await id('rewind').click();
+      await page.waitForFunction(el => el.paused && !el.seeking && el.currentTime < 0.01, player);
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -691,7 +744,7 @@ try {
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
         if (sample === 'listen-fixture') copyFileSync('../apps/listen-fixture/app.ts', resolve(stage, 'app.ts'));
-        if (sample === 'motion-gallery' || sample === 'svg-gallery')
+        if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')
           cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
         const design = '../' + path.replace(/\.contract$/, '.forma');
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));

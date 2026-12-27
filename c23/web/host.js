@@ -4,6 +4,7 @@ import { placeTabBar } from '../../host/web/navigation/tab-bar.js';
 
 const app = document.getElementById('exact-root');
 const presentation = EXACT_SCREENS && (await import('./screens.js')).presentation;
+const video = EXACT_VIDEO && (await import('./media.js')).video;
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
@@ -38,6 +39,7 @@ function mount(ex) {
     return dst;
   }
   function edit(i, value) {
+    if (EXACT_VIDEO) ex.ex_set_time(performance.now());
     const dst = write(value);
     if (dst) ex.ex_input(i, dst);
     refresh();
@@ -72,6 +74,7 @@ function mount(ex) {
     const role = read(ex.ex_role(i));
     if (role) el.setAttribute('role', role);
     let content = el;
+    let player;
     if (tag === 'header') {
       el.dataset.exactBar = '';
     } else if (EXACT_IMAGES && tag === 'image') {
@@ -85,6 +88,8 @@ function mount(ex) {
       el.src = images.get(ptr);
     } else if (tag === 'box') {
       el.style.display = 'block';
+    } else if (EXACT_VIDEO && tag === 'video') {
+      player = video(ex, memory, read, write, refresh, el, i);
     } else if (EXACT_SCREENS && tag === 'dialog') {
       // The browser owns the dialog's display while it is in the top layer.
     } else if (tag === 'scroll') {
@@ -93,6 +98,7 @@ function mount(ex) {
       el.style.position = 'relative';
     } else if (svg || tag === 'view') {
       if (tag === 'svg') el.style.overflow = 'hidden';
+      if (tag === 'view' && ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
       if (svg) {
         const id = read(ex.ex_dom_id(i));
         if (id) {
@@ -154,6 +160,7 @@ function mount(ex) {
       el.style.position = 'relative';
     } else if (tag === 'select') {
       el.style.maxWidth = '100%';
+      el.addEventListener('change', () => edit(i, el.value));
     } else if (tag === 'option') {
       el.value = read(ex.ex_option(i));
     } else if (kind === column || kind === row) {
@@ -221,6 +228,11 @@ function mount(ex) {
           el.style.overflowWrap = 'break-word';
         }
         if (ex.ex_width(i)) el.style.boxSizing = 'border-box';
+        if (EXACT_VIDEO) el.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' || event.isComposing) return;
+          ex.ex_set_time(performance.now());
+          if (ex.ex_submit(i)) { event.preventDefault(); refresh(); }
+        });
         if (ex.ex_commit_only(i)) {
           el.addEventListener('change', () => edit(i, el.value));
         } else {
@@ -235,6 +247,7 @@ function mount(ex) {
       }
       if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', e => {
         if (EXACT_SCREENS && el.hasAttribute('command')) e.preventDefault();
+        if (EXACT_VIDEO) ex.ex_set_time(performance.now());
         ex.ex_press(i);
         refresh();
       });
@@ -274,7 +287,7 @@ function mount(ex) {
     }
     const branch = EXACT_LIST && owner.hasAttribute('data-exact-list') ? listItem(el, owner) : el;
     owner.append(branch);
-    items.push({ el, branch, content, kind, role, scope, inline: rich || inline, display: el.style.display });
+    items.push({ el, branch, content, kind, role, scope, player, inline: rich || inline, display: el.style.display });
   }
 
   function refresh(returning = false) {
@@ -331,6 +344,8 @@ function mount(ex) {
       if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
       if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
       const value = read(ex.ex_text(i));
+      if (EXACT_VIDEO && items[i].player) items[i].player.update();
+      if (el.localName === 'select' && value && el.value !== value) el.value = value;
       if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
         if (content && content.textContent !== value) content.textContent = value;
       } else if (kind === input) {
@@ -347,6 +362,10 @@ function mount(ex) {
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_GEO) locate();
     if (EXACT_TIMERS) schedule();
+    if (EXACT_VIDEO) {
+      items[ex.ex_take_focus_target()]?.el.focus();
+      items[ex.ex_take_fullscreen()]?.player?.fullscreen();
+    }
     if (ex.ex_take_focus()) window.focus();
   }
   refresh();
@@ -411,6 +430,7 @@ function timers(ex, refresh) {
       task.frame = requestAnimationFrame(() => {
         task.timer = setTimeout(() => {
           pending.delete(i);
+          if (EXACT_VIDEO) ex.ex_set_time(performance.now());
           if (ex.ex_timer_fire(i)) refresh();
         }, delay);
       });
@@ -494,6 +514,12 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_VIDEO && item.player && Object.hasOwn(el.exactMedia.props, key))
+        el.exactMedia.props[key] = value;
+      else if (key === 'interactive-widget') {
+        const meta = document.querySelector('meta[name="viewport"]');
+        if (meta && !meta.content.includes('interactive-widget=')) meta.content += ', interactive-widget=' + value;
+      }
       else if (key === 'tabindex' || key.startsWith('aria-')) el.setAttribute(key, value);
       else if (key === 'font-variation-settings') el.style.fontVariationSettings = value;
       else if (key === 'corner-shape' && value === '-exact-continuous') continuous = true;
@@ -513,10 +539,17 @@ function design(ex, read) {
           if (value === 'none') delete el.dataset.native;
         }
         if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
+        if (key === 'flex-direction' && read(ex.ex_tag(i)) === 'view') item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
+        if (!parent && key === 'color-scheme') root.colorScheme = value;
+        if (key === 'accent-color') {
+          const style = parent ? el.style : root;
+          style.setProperty('--exact-accent', css(value));
+          style.setProperty('--exact-accent-said', css(value));
+        }
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
-        el.style.setProperty(key, css(value, scope, definitions));
+        el.style.setProperty(key, value === 'AccentColor' ? 'var(--exact-accent, AccentColor)' : css(value, scope, definitions));
       }
     }
     if (continuous) {

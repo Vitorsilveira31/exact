@@ -38,6 +38,14 @@ final class Native {
     static native int key(int node, String key, int shift);
     static native int wantsViewport();
     static native int viewport(int width, int height, int reduced, int pointer);
+    static native byte[] option(int node);
+    static native int submit(int node);
+    static native int takeFocusTarget();
+    static native int takeFullscreen();
+    static native int videoEvent(int node, int kind, double value, String error);
+    private static native void setTime(double ms);
+    private static final long origin = android.os.SystemClock.uptimeMillis();
+    static void clock() { setTime(android.os.SystemClock.uptimeMillis() - origin); }
     static native int faceCount();
     static native byte[] faceName(int index);
     static native byte[] faceData(int index);

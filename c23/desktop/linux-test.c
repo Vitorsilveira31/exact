@@ -1089,6 +1089,9 @@ static void check_lab(void) {
     text("ts-result", "1 → 4");
 }
 
+#ifdef EX_VIDEO_HOST
+#include "gtk-video-test.h"
+#endif
 #ifdef EX_TYPE_HOST
 #include "gtk-type-test.h"
 #endif
@@ -1121,6 +1124,10 @@ static gboolean drive(gpointer data) {
         check_svg_gallery();
     } else if (!strcmp(fixture, "motion-gallery")) {
         check_motion();
+#endif
+#ifdef EX_VIDEO_HOST
+    } else if (!strcmp(fixture, "video-player")) {
+        check_video();
 #endif
 #ifdef EX_TYPE_HOST
     } else if (!strcmp(fixture, "variable-type")) {

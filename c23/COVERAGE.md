@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **15 of 60 entry points**. A launch means compilation
+The current result is **16 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -73,7 +73,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
 | [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |
 | [apps/variable-type](../apps/variable-type/app.contract) | Embedded Roboto Flex, responsive layout, pad, poster hold and reduced motion |
-| [apps/video-player](../apps/video-player/app.contract) | Line 17 · `state note = ""` |
+| [apps/video-player](../apps/video-player/app.contract) | Local MP4, responsive layout, pause, seek and fullscreen actions. Remote samples untested |
 | [apps/weather-now](../apps/weather-now/app.contract) | Search, selection, forecast and retry. Tests use local responses |
 | [apps/weatherlight](../apps/weatherlight/app.contract) | Line 8 · `use … from "@exact/geolocation"` |
 | [apps/windows-desk](../apps/windows-desk/app.contract) | Edits text and switches documents. Save only clears the dirty flag. No file dialogs, font changes or window pinning |

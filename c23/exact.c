@@ -43,6 +43,7 @@ char *ex_buffer(void) { return input; }
 #endif
 
 static int overflow;
+static double clock_ms;
 [[maybe_unused]] static double number(double n) {
     if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
         overflow = 1;
@@ -232,6 +233,7 @@ typedef struct { const char *family; const unsigned char *data; int size; } Face
 #include <app.h>
 
 void ex_init(void) {
+    clock_ms=0;
     overflow = 0;
     model = (struct Model){0};
     initial();
@@ -367,6 +369,7 @@ static int commit(void) {
 #include "presentation.h"
 #include "provider-events.h"
 #include "device.h"
+#include "video.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
 #ifdef EX_TIMERS
@@ -432,5 +435,5 @@ static int text_event(int i, const char *s) {
         if (!s[j]) return event(i, s);
     return 0;
 }
-int ex_input(int i, const char *s) { return ex_kind(i) == EX_INPUT && text_event(i, s); }
+int ex_input(int i, const char *s) { return (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select")) && text_event(i,s); }
 int ex_message(int i, const char *s) { return equal(ex_tag(i), "exact-swatch") && text_event(i, s); }

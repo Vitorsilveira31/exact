@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -35,7 +35,7 @@ build/exact.html: build/web/index.html
 	$(BUN) web/shell.mjs --inline > $@.new
 	mv $@.new $@
 
-build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/screens.js web/shell.mjs \
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
                       ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
                       ../host/web/navigation/page-scroll.js ../host/web/navigation/sheet-stack.js ../host/web/navigation/facts.js \
@@ -49,13 +49,14 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
 	if grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
+	if grep -q '^#define EX_VIDEO ' build/app.h; then http="$$http -DEX_VIDEO_HOST"; fi; \
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
 
 windows: build/exact-windows.exe
@@ -114,6 +115,9 @@ test: build/contract
 	build/contract ../apps/variable-type/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/type.c -o build/tests/type && \
 	build/tests/type || errors=1; \
+	build/contract ../apps/video-player/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/video.c -o build/tests/video && \
+	build/tests/video || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

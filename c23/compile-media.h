@@ -9,7 +9,7 @@ static AssetDecl assets[MAX_ASSETS];
 static unsigned char media[MAX_MEDIA];
 static int asset_count, media_size;
 static bool has_images;
-static int asset_decl(bool font) {
+static int asset_decl(int kind) {
     space();
     char *q = p;
     need("\"assets/");
@@ -34,11 +34,26 @@ static int asset_decl(bool font) {
     bool webp = size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
     bool png = size >= 8 && !memcmp(data,"\211PNG\r\n\032\n",8);
     bool sfnt = size >= 12 && (!memcmp(data,"\000\001\000\000",4) || !memcmp(data,"OTTO",4));
-    if (font ? !sfnt : (!gif && !webp && !png)) fail("unexpected asset format");
+    bool mp4 = size>=12 && !memcmp(data+4,"ftyp",4);
+    if(kind==2 ? !mp4 : kind==1 ? !sfnt : (!gif && !webp && !png)) fail("unexpected asset format");
     if (gif || webp || png) has_images = true;
     assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
     media_size += (int)size;
     return asset_count;
+}
+static void collect_video_literal(void) {
+    space();
+    if (strncmp(p,"\"assets/",8)) return;
+    const char *stop=strchr(p+1,'"');
+    if(stop && stop-p>8 && !strncmp(stop-4,".mp4",4)) asset_decl(2);
+}
+static void attach_video_assets(int i) {
+    for(int j=0;j<asset_count;++j) {
+        AssetDecl *a=&assets[j];
+        if(!strstr(a->key,".mp4")) continue;
+        printf("if(equal(nodes[%d].text,\"%s\")) {nodes[%d].asset=image%d;"
+               "nodes[%d].asset_size=sizeof image%d;}\n",i,a->key,i,j+1,i,j+1);
+    }
 }
 static int face_count;
 static struct { char *family; int index; } font_faces[MAX_ASSETS];

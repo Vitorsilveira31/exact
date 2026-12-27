@@ -107,6 +107,14 @@ slides it by half that width. Turning off animations in Android before
 launch suppresses the poster motion. Android clips rounded corners with
 a round rectangle.
 
+`APP=../apps/video-player/app.contract` plays the bundled ten-second
+silent H.264 study through MediaPlayer and a TextureView. Tap the image
+to show Android playback controls. The text field, Done and the keyboard
+resize the layout while the decoder stays attached. Full screen moves the
+picture into a dialog and Back returns it to the page. The APK declares
+Internet access for the two HTTPS samples. Only selecting a remote source
+opens it. Remote HLS and codec support depend on the Android device.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

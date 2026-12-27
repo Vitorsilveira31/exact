@@ -379,6 +379,7 @@ final class Motion {
                 int slot = j;
                 timers[j] = () -> {
                     timers[slot] = null;
+                    Native.clock();
                     if (!destroyed && Native.timerFire(slot) != 0) refresh.run();
                 };
                 root.postDelayed(timers[j], delay);

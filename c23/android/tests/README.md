@@ -1,7 +1,8 @@
 # Android widget tests
 
-Run in `c23/` on Linux with Make, a C23 compiler, Maven, unzip and JDK 21
-(`JAVA_HOME` set). The APK build has no Maven or Robolectric dependency.
+Run in `c23/` on Linux with Make, a C23 compiler, Maven, unzip, JDK 21
+and Android SDK platform 35 (`JAVA_HOME` and `ANDROID_HOME` set).
+The APK build has no Maven or Robolectric dependency.
 Use Maven once to populate the test classpath, including Android 15.
 AndroidX supplies its classes inside AAR archives.
 
@@ -16,7 +17,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 43 Contracts come directly from this checkout, including the 24 Material
+All 44 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -45,18 +46,22 @@ note editing and reset, and pausing and resuming the Activity.
 Variable Type checks the embedded font and native text rendering, slide
 motion, pad drag and cancellation, keyboard steps, poster press and
 release, and the layout at phone and tablet dimensions.
+Video Player replaces MediaPlayer with a controlled decoder. The test
+reads the embedded MP4 and checks play, pause, progress, seek coalescing,
+keyboard resizing, focus, full screen, errors and changing sources. No
+remote clip is fetched. Hardware decode requires a device.
 
 ```sh
 make build/contract
 deps=$PWD/build/widget-deps
 out=$PWD/build/widgets
 mkdir -p "$out"
-javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" \
-    android/*.java android/tests/Widgets.java
+javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$deps/*" \
+    -proc:none -d "$out" -h "$out" android/*.java android/tests/*.java
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -78,7 +83,7 @@ run_widget_test() {
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
             weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery svg-gallery \
-            update-lab variable-type material-specimens navigation-bar top-app-bar top-app-bar-up \
+            update-lab variable-type video-player material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \
             filled-button filled-button-disabled tonal-button tonal-button-disabled \

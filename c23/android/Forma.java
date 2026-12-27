@@ -97,6 +97,15 @@ final class Forma {
         if (name.equalsIgnoreCase("currentcolor")) name = foreground[node];
         if (name == null || name.equals("none")) return Color.TRANSPARENT;
         String value = resolve(node, name);
+        if (value.equals("AccentColor")) {
+            for (int p = node; p >= 0; p = Native.parent(p)) {
+                String accent = prop(p, "accent-color");
+                if (!accent.isEmpty()) {
+                    value = accent;
+                    break;
+                }
+            }
+        }
         if (value.startsWith("light-dark(") && value.endsWith(")")) {
             String[] pair = value.substring(11, value.length() - 1).split(",");
             if (pair.length == 2) value = pair[Native.dark(node, night)].trim();
@@ -119,16 +128,19 @@ final class Forma {
     }
 
     private int solid(int node, String value) {
-        if (value.startsWith("-exact-")) {
+        if (value.startsWith("-exact-") || value.equals("Field") || value.equals("FieldText")) {
             int dark = Native.dark(node, night);
             if (palettes[dark] == null) palettes[dark] = new Material(context, dark != 0);
             Material palette = palettes[dark];
             switch (value) {
+                case "FieldText":
                 case "-exact-label": return palette.ink;
                 case "-exact-secondary-label": return palette.variant;
                 case "-exact-background": return palette.surface;
+                case "Field":
                 case "-exact-fill": return palette.field;
                 case "-exact-separator": return palette.outline;
+                case "-exact-system-red": return dark == 1 ? 0xffffb4ab : 0xffba1a1a;
             }
         }
         if (value.isEmpty()) return Color.TRANSPARENT;
@@ -199,13 +211,20 @@ final class Forma {
         }
         if (view instanceof LinearLayout) {
             LinearLayout box = (LinearLayout) view;
+            String direction = prop(node, "flex-direction");
+            if (!direction.isEmpty())
+                box.setOrientation(direction.equals("row") ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             String align = prop(node, "align-items"), justify = prop(node, "justify-content");
             if (align.equals("center")) box.setVerticalGravity(Gravity.CENTER_VERTICAL);
             if (align.equals("flex-end")) box.setHorizontalGravity(Gravity.END);
             if (justify.equals("center")) box.setHorizontalGravity(Gravity.CENTER_HORIZONTAL);
+            if (justify.equals("flex-end")) box.setHorizontalGravity(Gravity.END);
+            if (justify.equals("flex-start")) box.setHorizontalGravity(Gravity.START);
         }
         if (view instanceof TextView) {
             TextView text = (TextView) view;
+            String size = prop(node, "font-size");
+            if (!size.isEmpty()) text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
             int weight = (int) number(prop(node, "font-weight"));
             if (weight >= 1 && weight <= 1000)
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));

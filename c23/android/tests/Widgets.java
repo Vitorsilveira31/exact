@@ -79,11 +79,14 @@ public final class Widgets {
     }
 
     private void exercise(String contract, boolean night) throws Exception {
-        if (contract.equals("motion-gallery") || contract.equals("update-lab") || contract.equals("variable-type")) {
+        if (contract.equals("motion-gallery") || contract.equals("update-lab")
+                || contract.equals("variable-type") || contract.equals("video-player")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
         var activity = Robolectric.buildActivity(Main.class);
+        Video video = contract.equals("video-player") ? new Video() : null;
+        if (video != null) activity.get().media = video;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -92,6 +95,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "video-player":
+                    video.exercise(activity, root);
+                    break;
                 case "variable-type":
                     variableType(root);
                     break;
@@ -204,7 +210,7 @@ public final class Widgets {
         }
     }
 
-    private static void resize(View view, int width, int height) {
+    static void resize(View view, int width, int height) {
         int w = dp(view, width), h = dp(view, height);
         for (int pass = 0; pass < 2; pass++) {
             view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
@@ -277,7 +283,7 @@ public final class Widgets {
         assertNull(root.findViewWithTag("row-12"));
     }
 
-    private static String label(View root, String tag) {
+    static String label(View root, String tag) {
         TextView text = root.findViewWithTag(tag);
         assertNotNull(tag, text);
         return text.getText().toString();
@@ -410,7 +416,7 @@ public final class Widgets {
         return tile.getChildAt(0);
     }
 
-    private static void frames(int count) {
+    static void frames(int count) {
         for (int i = 0; i < count; i++) ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
     }
 
@@ -671,7 +677,7 @@ public final class Widgets {
         assertEquals("Waits", takeover.getText());
     }
 
-    private static void tap(View root, String tag) {
+    static void tap(View root, String tag) {
         View view = root.findViewWithTag(tag);
         assertNotNull(tag, view);
         assertTrue(tag, view.performClick());
@@ -991,7 +997,7 @@ public final class Widgets {
     }
 
     // Match the logical viewport of host/android/reference/specimens.json.
-    private static int dp(View root, int points) {
+    static int dp(View root, int points) {
         return Math.round(points * root.getResources().getDisplayMetrics().density);
     }
 

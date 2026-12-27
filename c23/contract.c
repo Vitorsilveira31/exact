@@ -308,6 +308,10 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"performanceNow")) {
+        need(")");
+        return (Expr){NUMBER,"clock_ms"};
+    }
     if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {
         char *n=as(expression(0),NUMBER);
         need(")");
@@ -565,12 +569,15 @@ static char *assign(char *lhs, Expr rhs) {
     return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
 }
+static bool targets;
+static void collect_video_literal(void);
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     need("=");
+    collect_video_literal();
     Expr e = expression(0);
     if (typed) as(e, t);
     if (e.type > LIST) fail("unsupported state type");
@@ -607,9 +614,19 @@ static void body(int parent) {
         }
         if (take("focus")) {
             need("(");
+            if (take(")")) {
+                focus_used=true;
+                emit("pending.focus=1;");
+            } else {
+                targets=true;
+                emit(format("pending.focus_request=%s;",string()));
+                need(")");
+            }
+        } else if (take("requestFullscreen")) {
+            targets=true;
+            need("(");
+            emit(format("pending.screen_request=%s;",string()));
             need(")");
-            focus_used = true;
-            emit("pending.focus=1;");
         } else if (take("send")) {
             emit(send_stmt());
         } else if (take("setMode")) {
@@ -842,6 +859,11 @@ static void parse(void) {
             next();
             continue;
         }
+        if (take("state")) {
+            if (action_count) fail("declare state before actions");
+            state_decl();
+            continue;
+        }
         if (declared && !derives)
             for (int j = 0; j < declared; ++j)
                 resolve(decls[j].id);
@@ -864,10 +886,7 @@ static void parse(void) {
             action(level);
             continue;
         }
-        bool state = take("state");
-        if (!state) fail("unsupported component member near %.40s", p);
-        if (action_count || declared) fail("declare states, derives and actions in order");
-        state_decl();
+        fail("unsupported component member near %.40s",p);
     }
     fail("expected view");
 }
@@ -890,6 +909,7 @@ static void generate(void) {
     puts("static struct Model { unsigned char reserved;");
     if (mutation_count) printf("Result replies[%d];\n",mutation_count);
     if (task_count) puts("Timer timers[EX_TIMERS];");
+    if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
     if (viewport_used) puts("Viewport viewport;");
     if (geo_used) puts("GeoData geo;");
@@ -917,6 +937,7 @@ static void generate(void) {
     puts("}");
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    emit_media_events();
     emit_gestures();
     emit_timer_actions();
     puts("static void render(void) {");
@@ -978,8 +999,8 @@ static void generate(void) {
         if (n.dom_id) printf("nodes[%d].dom_id=%s;\n", i, n.dom_id);
         if (n.option) printf("nodes[%d].option=%s;\n", i, n.option);
         printf("nodes[%d].top=%d;\n", i, n.top ? n.top - 1 : n.padding);
-        const char *dimension_keys[]={"width","height","font_size","padding"};
-        for(int d=0;d<4;++d)
+        const char *dimension_keys[]={"width","height","font_size","padding","gap"};
+        for(int d=0;d<5;++d)
             if (n.dimensions[d]) printf("nodes[%d].%s=pixel_size(%s);\n",i,dimension_keys[d],n.dimensions[d]);
         if (n.dimensions[3]) printf("nodes[%d].top=nodes[%d].padding_x=nodes[%d].padding;\n",i,i,i);
         if (n.commit) printf("nodes[%d].commit=1;\n", i);
@@ -996,7 +1017,10 @@ static void generate(void) {
                format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
                n.visible);
         printf("nodes[%d].visible=1;\n", i);
-        if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
+        if (n.tag && eq(n.tag,"video")) {
+            printf("nodes[%d].text=%s;\n",i,n.text);
+            attach_video_assets(i);
+        } else if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
         if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
         if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
         if (n.disabled) printf("nodes[%d].disabled=%s;\n", i, n.disabled);

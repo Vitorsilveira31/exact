@@ -161,6 +161,7 @@ INT_AS(eventMask, event_mask)
 INT_METHOD(radio)
 INT_METHOD(pressed)
 INT_METHOD(press)
+INT_METHOD(submit)
 
 INT_AS(isSwitch, switch)
 INT_AS(commitOnly, commit_only)
@@ -198,6 +199,29 @@ STRING_METHOD(icon)
 STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
+STRING_METHOD(option)
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_setTime(JNIEnv *, jclass, jdouble ms) {
+    ex_set_time(ms);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_takeFocusTarget(JNIEnv *, jclass) {
+    return ex_take_focus_target();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_takeFullscreen(JNIEnv *, jclass) {
+    return ex_take_fullscreen();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_videoEvent(JNIEnv *env, jclass, jint i, jint kind,
+                                                           jdouble value, jstring error) {
+    // Android media error codes are formatted as ASCII by Player.
+    const char *message = error ? (*env)->GetStringUTFChars(env, error, NULL) : NULL;
+    if (error && !message) return 0;
+    int result = ex_video_event(i, kind, value, message);
+    if (error) (*env)->ReleaseStringUTFChars(env, error, message);
+    return result;
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_faceName(JNIEnv *env, jclass, jint j) {
     return utf8(env, ex_face_name(j));

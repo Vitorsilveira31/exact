@@ -13,6 +13,10 @@ static const char *property(int i, const char *key) {
 
 static bool parse_color(int i, const char *name, GdkRGBA *color) {
     bool dark = ex_dark(i, system_dark);
+    if (!strcmp(name, "AccentColor")) name = property(0, "accent-color");
+    if (!strcmp(name, "Field")) name = dark ? "#1e1e1e" : "#fff";
+    if (!strcmp(name, "FieldText")) name = dark ? "#fff" : "#000";
+    if (!strcmp(name, "-exact-system-red")) name = dark ? "#ff453a" : "#ff3b30";
     char light_value[32], dark_value[32];
     if (sscanf(name, "light-dark(%31[^,], %31[^)])", light_value, dark_value) == 2)
         name = dark ? dark_value : light_value;
@@ -132,7 +136,7 @@ static void apply_theme(GtkWidget *w, int i) {
     // Inherited text crosses a pin as a token, so resolve it here using
     // this subtree's scheme and axis values.
     int source = i;
-    if (*property(i, "color-scheme") || *property(i, "-exact-mode"))
+    if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme"))
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);
     if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
@@ -161,7 +165,7 @@ static void apply_theme(GtkWidget *w, int i) {
         g_string_append_printf(css, "min-height: 0; padding: %dpx %dpx %dpx;", ex_padding_top(i),
                                ex_padding_x(i), ex_padding(i));
         if (plain_entry) {
-            g_string_append(css, "background-color: transparent;");
+            if (!*property(i, "background-color")) g_string_append(css, "background-color: transparent;");
             if (ex_font_size(i)) g_string_append_printf(css, "font-size: %dpx;", ex_font_size(i));
             int parent = i;
             while (parent >= 0 && !*ex_color(parent)) parent = ex_parent(parent);

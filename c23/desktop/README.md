@@ -109,6 +109,20 @@ The GTK host uses circular arcs for rounded corners. It exposes the
 poster and pad as an image and slider. The rows and handle are painted
 inside those widgets.
 
+Video Player (`APP=../apps/video-player/app.contract`) needs `ffmpeg`
+and `ffprobe` on the run-time PATH. GTK starts at the original macOS
+window size, 720 × 820. Playback starts with the embedded silent clip.
+The host writes a private temporary copy and removes it on exit or
+source change. FFmpeg supplies muted frames at 24 fps with a maximum
+long edge of 1080 pixels. GTK buffers the current and next frames.
+
+Use the app's controls or hover the picture for play/pause, seeking
+and full screen. When the picture has focus, Space toggles playback
+and F toggles full screen. Escape returns to the page. Enter in the note
+focuses Done. Resizing below 700 px moves the controls below the title.
+Choosing either online example starts an HTTPS request to that source.
+Remote decoding depends on the installed FFmpeg protocols and codecs.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -257,6 +271,25 @@ keyboard controls, viewport changes and reduced motion.
     desktop/linux.c desktop/linux-test.c exact.c \
     $(pkg-config --cflags --libs gtk+-3.0 fontconfig) -lm -o build/gtk/type
   G_DEBUG=fatal-warnings xvfb-run -a build/gtk/type variable-type
+)
+```
+
+The Video Player test decodes the bundled movie, waits for actual frame
+changes and a complete loop, checks pause, seeks, progress, focus, full
+screen and resizing. Online choices exercise the error path locally
+without starting a network request.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/video-player/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_VIDEO_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/video
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/video video-player
 )
 ```
 

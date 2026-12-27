@@ -1,0 +1,49 @@
+void ex_set_time(double ms) {
+    if (ms >= clock_ms && ms <= 2147483647.0) clock_ms = ms;
+}
+#ifdef EX_TARGETS
+static int take_control(const char **request) {
+    const char *name = *request;
+    *request = NULL;
+    if (!name || overflow) return -1;
+    for (int i = 0; i < ex_count(); ++i)
+        if (ex_visible(i) && equal(name, ex_dom_id(i))) return i;
+    return -1;
+}
+int ex_take_fullscreen(void) { return take_control(&model.screen_request); }
+int ex_take_focus_target(void) { return take_control(&model.focus_request); }
+#else
+int ex_take_fullscreen(void) { return -1; }
+int ex_take_focus_target(void) { return -1; }
+#endif
+int ex_submit(int i) {
+#ifdef EX_SUBMIT
+    if (!ex_visible(i) || ex_disabled(i)) return 0;
+    pending = model;
+    if (!submit_input(i)) return 0;
+    return commit();
+#else
+    (void)i;
+    return 0;
+#endif
+}
+int ex_video_event(int i, int kind, double value, const char *text) {
+#ifdef EX_VIDEO
+    if (!ex_visible(i) || ex_disabled(i) || !equal(ex_tag(i), "video")) return 0;
+    if (!(value >= 0 && value <= 2147483647.0)) return 0;
+    if (!text) text = "";
+    int n = 0;
+    while (text[n])
+        if (++n >= CAP) return 0;
+    if (!utf8_valid(text, n)) return 0;
+    pending = model;
+    if (!send_media(i, kind, value, text)) return 0;
+    return commit();
+#else
+    (void)i;
+    (void)kind;
+    (void)value;
+    (void)text;
+    return 0;
+#endif
+}

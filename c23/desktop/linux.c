@@ -12,6 +12,9 @@ static gboolean rendering;
 static GtkWidget *overlay, *shade;
 static int presented = -1;
 static void refresh(void);
+#ifdef EX_VIDEO_HOST
+#include "gtk-video.h"
+#endif
 #ifdef EX_MOTION_HOST
 #include "gtk-motion.h"
 #include "gtk-svg.h"
@@ -154,6 +157,9 @@ static guint *delays;
 
 static gboolean fire_timer(gpointer data) {
     int j = GPOINTER_TO_INT(data);
+#ifdef EX_VIDEO_HOST
+    mark_time();
+#endif
     int delay = ex_timer_delay(j);
     if (ex_timer_fire(j)) {
         refresh();
@@ -346,6 +352,13 @@ static char *buffer_text(GtkTextBuffer *buffer) {
 
 // The options are rows of the native combo box, not separate GTK controls.
 static void update_options(GtkComboBoxText *combo, int i) {
+#ifdef EX_VIDEO_HOST
+    if (gtk_combo_box_get_active(GTK_COMBO_BOX(combo)) >= 0) {
+        if (g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)), ex_text(i)))
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), ex_text(i));
+        return;
+    }
+#endif
     char *selected = g_strdup(gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)));
     gtk_combo_box_text_remove_all(combo);
     for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
@@ -528,12 +541,21 @@ static void refresh(void) {
             atk_object_set_name(accessible, name);
         g_free(caption);
         gtk_widget_set_sensitive(w, !ex_disabled(i));
+#ifdef EX_VIDEO_HOST
+        video_layout(w, i);
+        bool hidden = player.fullscreen && ex_parent(i) == 0 && i != player.node;
+        gtk_widget_set_visible(w, ex_visible(i) && !hidden);
+#else
         gtk_widget_set_visible(w, ex_visible(i));
+#endif
         if (GTK_IS_FLOW_BOX_CHILD(gtk_widget_get_parent(w)))
             gtk_widget_set_visible(gtk_widget_get_parent(w), ex_visible(i));
         GtkWidget *frame = g_object_get_data(G_OBJECT(w), "frame");
         if (frame) gtk_widget_set_visible(frame, ex_visible(i));
     }
+#ifdef EX_VIDEO_HOST
+    update_player();
+#endif
     update_layers();
     rendering = FALSE;
     if (ex_take_focus()) gtk_window_present(GTK_WINDOW(gtk_widget_get_toplevel(widgets[0])));
@@ -544,6 +566,9 @@ static void refresh(void) {
 
 static void activated(GtkWidget *w, gpointer data) {
     if (rendering) return;
+#ifdef EX_VIDEO_HOST
+    mark_time();
+#endif
     if (GTK_IS_RADIO_BUTTON(w) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) return;
     int i = GPOINTER_TO_INT(data);
     if (GTK_IS_TEXT_VIEW(w)) {
@@ -671,6 +696,7 @@ static void neutral_look(GtkWidget *window) {
     bool dark = gtk_style_context_lookup_color(context, "theme_bg_color", &bg)
                 && bg.red + bg.green + bg.blue < 1.5;
     system_dark = dark;
+    dark = ex_dark(0, dark);
     const char *colors = dark ?
         "@define-color page #121212; @define-color ink #fff; @define-color accent #68a5fe;"
         "@define-color surface #1e1e1e; @define-color gray #929292; @define-color edge alpha(#fff,.16);"
@@ -783,6 +809,12 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_VIDEO_HOST
+        if (!strcmp(ex_tag(i), "video")) {
+            w = video_widget(i);
+            break;
+        }
+#endif
 #ifdef EX_MOTION_HOST
         if (drawing_node(i)) {
             w = drawing_widget(i);
@@ -815,6 +847,9 @@ static GtkWidget *make_widget(int i) {
         }
         if (!strcmp(ex_tag(i), "select")) {
             w = gtk_combo_box_text_new();
+#ifdef EX_VIDEO_HOST
+            g_signal_connect(w, "changed", G_CALLBACK(video_selected), GINT_TO_POINTER(i));
+#endif
             break;
         }
         if (!strcmp(ex_tag(i), "progress")) {
@@ -909,6 +944,9 @@ static GtkWidget *make_widget(int i) {
         }
         w = !strcmp(ex_tag(i), "search") ? gtk_search_entry_new() : gtk_entry_new();
         gtk_entry_set_width_chars(GTK_ENTRY(w), 8);
+#ifdef EX_VIDEO_HOST
+        g_signal_connect(w, "activate", G_CALLBACK(video_submit), GINT_TO_POINTER(i));
+#endif
         if (ex_commit_only(i)) {
             g_signal_connect(w, "changed", G_CALLBACK(edited), NULL);
             g_signal_connect(w, "activate", G_CALLBACK(commit), GINT_TO_POINTER(i));
@@ -1033,6 +1071,9 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+#ifdef EX_VIDEO_HOST
+    start_player(window);
+#endif
 #ifdef EX_TYPE_HOST
     if (ex_face_count() && ex_wants_viewport()) return run_poster(window, argc == 2 ? argv[1] : "");
 #endif
@@ -1112,6 +1153,9 @@ int main(int argc, char **argv) {
     stop_listening();
 #endif
     stop_timers();
+#ifdef EX_VIDEO_HOST
+    stop_player();
+#endif
     g_free(widgets);
     return status;
 }
