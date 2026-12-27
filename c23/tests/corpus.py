@@ -29,7 +29,7 @@ SHARED = {
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions records-options",
     "lists": "construct positions",
-    "format": "date-iso date-key format-day format-decimal time-date to-fixed",
+    "format": "date-iso date-key format-day format-decimal number-compact number-styled time-date to-fixed",
     "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
                 "print-stress random-draws sin-branch sin-cos-sum"),
     "options": "compare match-expr match-stmt match-view",

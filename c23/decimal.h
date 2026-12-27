@@ -76,7 +76,7 @@ static int decimal_digit(DecimalInt *n, const DecimalInt *den) {
 
 // Emit the significant digits of a finite positive value and return their
 // count. At a power of two the preceding float can be twice as close.
-static int decimal_digits(double x, char digits[17], int *power) {
+static int decimal_digits(double x, char digits[17], int *power, bool ties_up) {
     Binary64 raw = {.value = x};
     int exponent = (int)(raw.bits >> 52);
     uint64_t mantissa = raw.bits & ((1ull << 52) - 1);
@@ -117,7 +117,7 @@ static int decimal_digits(double x, char digits[17], int *power) {
         bool up = decimal_compare(&complement, &high) < (even ? 1 : 0);
         if (!down && !up) continue;
         int nearer = decimal_compare(&n, &complement);
-        if (up && (!down || nearer > 0 || (!nearer && (digit & 1)))) {
+        if (up && (!down || nearer > 0 || (!nearer && (ties_up || (digit & 1))))) {
             while (count && digits[count - 1] == '9') --count;
             if (count) ++digits[count - 1];
             else {
@@ -155,7 +155,7 @@ static int decimal_digits(double x, char digits[17], int *power) {
     }
     char digits[17];
     int k;
-    int count = decimal_digits(value, digits, &k);
+    int count = decimal_digits(value, digits, &k, false);
     if (k < -6 || k >= 21) {
         dst[n++] = digits[0];
         if (count > 1) dst[n++] = '.';

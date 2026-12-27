@@ -234,6 +234,42 @@ static Expr date_call(char *id) {
     return (Expr){STRING,format("calendar_day(%s,%s,%s,%s,%s)",buffer(),stamp,now,offset,mode)};
 }
 
+static bool number_formats;
+static Expr number_format_call(void) {
+    char *arg = as(expression(0), NUMBER);
+    need(",");
+    const char *style = "FMT_DECIMAL", *symbol = "\"\"";
+    int minimum = 0, maximum = 0;
+    if (take("\"compact\"")) style = "FMT_COMPACT";
+    else if (take("\"file\"")) style = "FMT_FILE";
+    else if (take("\"currency\"")) {
+        // Resolve ISO 4217 literals here so an app links only its symbols.
+        // Alphabetic symbols are followed by a non-breaking space.
+        static const struct { const char *code, *symbol; int digits; } currencies[] = {
+            {"USD","$",2}, {"EUR","€",2}, {"GBP","£",2}, {"JPY","¥",0},
+            {"CNY","CN¥",2}, {"INR","₹",2}, {"CAD","CA$",2}, {"AUD","A$",2},
+            {"NZD","NZ$",2}, {"HKD","HK$",2}, {"SGD","SGD\xc2\xa0",2}, {"CHF","CHF\xc2\xa0",2},
+            {"SEK","SEK\xc2\xa0",2}, {"NOK","NOK\xc2\xa0",2}, {"DKK","DKK\xc2\xa0",2},
+            {"PLN","PLN\xc2\xa0",2}, {"MXN","MX$",2}, {"BRL","R$",2}, {"KRW","₩",0},
+            {"ZAR","ZAR\xc2\xa0",2}, {"TWD","NT$",2}, {"ILS","₪",2}, {"PHP","₱",2}, {"VND","₫",0}
+        };
+        need(",");
+        char *code = string();
+        size_t i = 0, total = sizeof currencies / sizeof currencies[0];
+        while (i < total && !eq(code, data_string(currencies[i].code, 3))) ++i;
+        if (i == total) fail("unsupported currency code");
+        symbol = data_string(currencies[i].symbol, (int)strlen(currencies[i].symbol));
+        minimum = maximum = currencies[i].digits;
+    } else {
+        if (take("\"percent\"")) style = "FMT_PERCENT";
+        else { need("\"decimal\""); maximum = 3; }
+        if (take(",")) minimum = maximum = decimal_places();
+    }
+    need(")");
+    number_formats = true;
+    return (Expr){STRING,format("format_number(%s,%s,%s,%d,%d,%s)",buffer(),arg,style,minimum,maximum,symbol)};
+}
+
 static bool trig_used;
 static Expr call(char *id) {
     if (eq(id, "sin") || eq(id, "cos")) {
@@ -312,6 +348,7 @@ static Expr call(char *id) {
         need(")");
         return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
     }
+    if (eq(id, "formatNumber")) return number_format_call();
     if (eq(id, "formatDecimal")) {
         char *arg = as(expression(0), NUMBER);
         need(",");

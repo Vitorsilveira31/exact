@@ -1,0 +1,28 @@
+component App:
+  state k = 1
+  action negate:
+    k = -k
+  view:
+    column:
+      text `${formatNumber(999.9995 * k, "decimal")} / ${formatNumber(0.00001 * k, "decimal")} / ${formatNumber(1.005 * k, "decimal", 2)}` testId="round"
+      text `${formatNumber(1234.5 * k, "decimal", 4)} / ${formatNumber(0.015 * k, "percent", 2)} / ${formatNumber(-0.0, "percent")}` testId="places"
+      text `${formatNumber(1e21 * k, "decimal")} / ${formatNumber(1.5e16 * k, "compact")} / ${formatNumber(1.234e-8 * k, "compact")}` testId="scale"
+      text `${formatNumber(-0.0, "compact")} / ${formatNumber(999999, "compact")} / ${formatNumber(0.000123, "compact")} / ${formatNumber(0.29, "compact")} / ${formatNumber(-9.9999, "compact")}` testId="compact"
+      text `${formatNumber(1234.5 * k, "currency", "JPY")} / ${formatNumber(1234.5 * k, "currency", "CHF")} / ${formatNumber(-0.005 * k, "currency", "EUR")} / ${formatNumber(7 * k, "currency", "CNY")}` testId="currencies"
+      text `${formatNumber(1 * k, "file")} / ${formatNumber(999, "file")} / ${formatNumber(999999, "file")} / ${formatNumber(1234567890, "file")} / ${formatNumber(-0.1, "file")}` testId="file"
+      text `${formatNumber(1469358899709795.2, "decimal")} / ${formatNumber(0.0000001, "decimal", 10)}` testId="exact"
+      button "Negate" press=negate testId="negate"
+
+test "number formatting from shortest decimal digits":
+  expect text "round" == "1,000 / 0 / 1.01"
+  expect text "places" == "1,234.5000 / 1.50% / -0%"
+  expect text "scale" == "1,000,000,000,000,000,000,000 / 15,000T / 0.000000012"
+  expect text "compact" == "0 / 999K / 0.00012 / 0.29 / -9.9"
+  expect text "currencies" == "¥1,235 / CHF 1,234.50 / -€0.01 / CN¥7.00"
+  expect text "file" == "1 byte / 999 bytes / 1 MB / 1.23 GB / 0 bytes"
+  expect text "exact" == "1,469,358,899,709,795.2 / 0.0000001000"
+  tap "negate"
+  expect text "round" == "-1,000 / -0 / -1.01"
+  expect text "places" == "-1,234.5000 / -1.50% / -0%"
+  expect text "currencies" == "-¥1,235 / -CHF 1,234.50 / €0.01 / -CN¥7.00"
+  expect text "file" == "-1 byte / 999 bytes / 1 MB / 1.23 GB / 0 bytes"
