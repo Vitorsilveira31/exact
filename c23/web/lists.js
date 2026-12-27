@@ -120,9 +120,21 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
         [...page.childNodes].some((node,i)=>!node.isEqualNode(surface.childNodes[i]))) surface.replaceChildren(page);
     if (templated) {
       let changed=false;
-      if (sizes) for (const [i,row] of Array.from(surface.children).entries()) {
-        const h=row.getBoundingClientRect().height+(FIELDBOOK ? ex.ex_gap(index) : 0);
-        if (h && sizes[left+i]!==h) { sizes[left+i]=h; changed=true; }
+      if (sizes) {
+        const rows=Array.from(surface.children);
+        for (const [i,row] of rows.entries()) {
+          const h=row.getBoundingClientRect().height+(FIELDBOOK ? ex.ex_gap(index) : 0);
+          if (h && sizes[left+i]!==h) { sizes[left+i]=h; changed=true; }
+        }
+        // Paint this frame with the measured positions. The next draw
+        // recalculates the scroll extent and which rows fit in the viewport.
+        if (changed) {
+          let top=offset(left);
+          for (const [i,row] of rows.entries()) {
+            row.style.top=top+'px';
+            top+=sizes[left+i];
+          }
+        }
       }
       if (changed) schedule();
       else destination=null;
