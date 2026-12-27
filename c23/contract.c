@@ -184,6 +184,7 @@ static Type type(void) {
         if (take("option")) fail("nested optional types are unsupported");
         Type v = type();
         need(">");
+        if (v==NUMBER && take("[]")) return NUMBER_OPTIONS;
         return (Type)(OPTIONAL | v);
     }
     if (take("Id")) {
@@ -1095,6 +1096,7 @@ static char *handler(int event) {
 static Expr derived_values[MAX_LINES];
 #include "compile-view.h"
 
+#include "compile-observe.h"
 // Compile inline corpus steps only into the headless test binary.
 static char *tests[MAX_LINES];
 static int steps, cases;
@@ -1115,7 +1117,13 @@ static void test_cases(void) {
         while (indent == level) {
             char *step;
             if (take("clock")) {
-                if (take("settle")) step = "test_settle();";
+                if (take("until")) {
+                    need("state");
+                    char *check=test_state_check(true);
+                    need("within");
+                    integer();
+                    step=format("test_land(); if (!(%s)) { fprintf(stderr,\"unmet wait at line %d\\n\"); ++errors; }",check,line);
+                } else if (take("settle")) step = "test_settle();";
                 else if (take("data")) step = "test_data_clock();";
                 else {
                     need("+");
@@ -1133,7 +1141,7 @@ static void test_cases(void) {
                 need("expect");
                 char *check;
                 if (take("state"))
-                    check = format("(!boot_refused && (%s))", as(expression(0), BOOL));
+                    check = test_state_check(false);
                 else if (take("tree")) {
                     bool has = take("has");
                     if (!has) need("missing");

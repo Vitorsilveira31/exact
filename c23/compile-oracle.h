@@ -14,6 +14,9 @@ static int oracle_slot(const char *binding) {
 }
 static char *oracle_shape(Type t, bool flags, int depth) {
     if (depth>=32) fail("test source shape too deep");
+    if (t==NUMBER_OPTIONS || t==MATRIX)
+        return format(".kind=J_ARRAY,.fields=(const OracleType[]){{%s}}",
+                      oracle_shape(t==MATRIX ? NUMBERS : NUMBER|OPTIONAL,false,depth+1));
     if (t&OPTIONAL || t&ARRAY || t==NUMBERS || t==LIST) {
         Type inner=t&OPTIONAL ? t&~OPTIONAL : t&ARRAY ? t&~ARRAY :
                    t==LIST ? STRING : flags ? BOOL : NUMBER;

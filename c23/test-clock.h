@@ -144,12 +144,7 @@ static void test_run_until(double target, bool held) {
 // the preceding clock step, with the same 16 rounds as difftest.
 static void test_mutation_clock(bool land) {
 #ifdef EX_ORACLE_MUTATIONS
-    if (land) {
-        for (int fires = 0; fires < 4096; ++fires) {
-            int i = test_due_send();
-            if (i < 0 || !test_continue(i)) break;
-        }
-    }
+    if (land) test_land();
     for (int pass = 0; pass < 16; ++pass) {
         unsigned long long count = model.requests - test_cursor;
         if (!count) return;
@@ -162,6 +157,16 @@ static void test_mutation_clock(bool land) {
     }
 #else
     (void)land;
+#endif
+}
+// clock until checks the state after a single Land event in the synchronous
+// differential runner. A timeout does not advance unrelated virtual timers.
+[[maybe_unused]] static void test_land(void) {
+#ifdef EX_ORACLE_MUTATIONS
+    for (int n=0;n<4096;++n) {
+        int i=test_due_send();
+        if (i<0 || !test_continue(i)) break;
+    }
 #endif
 }
 [[maybe_unused]] static void test_advance(double delta) {

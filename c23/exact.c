@@ -75,6 +75,7 @@ static int test_clock_failures;
 static void test_clock_start(void);
 static void test_advance(double);
 static void test_data_clock(void);
+static void test_land(void);
 static void test_settle(void);
 static void test_press(int);
 static void test_input(int, const char *);

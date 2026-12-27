@@ -275,6 +275,8 @@ static bool json_shape(const Json *obj, const Schema *fields) {
             v = v->first;
         }
         for (; v; v = f->array ? v->next : NULL) {
+            // A negative depth marks a list of optional scalar values.
+            if (f->array==-1 && v->kind==J_NULL) continue;
             if (f->array==2) {
                 if (v->kind!=J_ARRAY || v->count>EX_ROWS) return false;
                 for (const Json *item=v->first;item;item=item->next)
