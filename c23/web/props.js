@@ -100,6 +100,7 @@ export function describe(ex, read, i) {
   if (color && (kind!==3 || bare || token(color)!=='AccentColor')) style.color = token(color);
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
+    if (key==='href' && !value) continue;
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;

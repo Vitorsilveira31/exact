@@ -67,9 +67,13 @@ static int nav_encode(char *buf, int at, unsigned char c) {
     return out;
 }
 
+// Refusing a path during a link projection clears only its href. The
+// same invalid parameter during an action must refuse the whole action.
+static bool projecting_link, refused_path;
 static const char *nav_encode_segment(char *out, const char *s) {
     if (!*s || equal(s,".") || equal(s,"..")) {
-        overflow=1;
+        if (projecting_link) refused_path=true;
+        else overflow=1;
         return "";
     }
     return encode_uri_component(out,s);

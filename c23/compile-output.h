@@ -414,7 +414,9 @@ static void generate(void) {
         // Empty slots have no path parameters. Only resolve a link after
         // its parent and row have both become visible.
         for (int j=0;j<n.style_count;++j) if (eq(n.styles[j].key,"href"))
-            printf("styles%d[%d].value=%s;\n",i,j,n.styles[j].value);
+            printf("projecting_link=true;refused_path=false;styles%d[%d].value=%s;"
+                   "if(refused_path)styles%d[%d].value=\"\";projecting_link=false;\n",
+                   i,j,n.styles[j].value,i,j);
         if (n.tag && eq(n.tag,"video")) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_video_assets(i);
