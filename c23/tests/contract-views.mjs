@@ -13,7 +13,7 @@ import {wheel} from './wheel.mjs';
 import {atomPress} from './atom-press.mjs';
 import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
-import {wallClock} from './wall-clock.mjs';
+import {wallClock,platformReads} from './wall-clock.mjs';
 import {windowVisibility} from './window-visibility.mjs';
 import {badge} from './badge.mjs';
 import {widgetKeys} from './widget-keys.mjs';
@@ -157,6 +157,7 @@ try {
   await selectionPopover(check);
   await buttonCaptions(check);
   await wallClock(check);
+  await platformReads(check);
   await windowVisibility(check);
   await badge(check);
   await widgetKeys(check);

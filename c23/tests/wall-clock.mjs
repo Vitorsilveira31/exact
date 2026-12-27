@@ -65,3 +65,40 @@ export async function verifyClock(get,page,body) {
 export async function wallClock(check) {
   await check('fixtures/wall-clock',verifyClock,'web/tests',prepareClock,null,null,clockOptions);
 }
+
+// Exercise the platform-dependent reads in the standalone Web host. The
+// browser supplies these replies. This is separate from server hydration.
+export async function platformReads(check) {
+  await check('request-adoption/platform',async (get,page,body)=>{
+    let product=0;
+    const seen=new Set();
+    await page.route('https://views.invalid/products/7',route=>route.fulfill({body,contentType:'text/html'}));
+    await page.route('https://shop.example/api/**',route=>{
+      const url=new URL(route.request().url());
+      seen.add(url.pathname);
+      const json=url.pathname==='/api/product/7' ? {name:'Lamp '+(++product),price:40} : {left:3};
+      return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json});
+    });
+    await page.goto('https://views.invalid/products/7');
+    async function expect(values) {
+      for (const [id,text] of Object.entries(values)) {
+        await get(id).filter({hasText:text}).waitFor();
+        assert.equal(await get(id).textContent(),text);
+      }
+    }
+    await expect({name:'Lamp 1',price:'40 EUR',window:'wide',clock:'America/New_York',ticks:'ticking',
+      offer:'offer EUR',near:'near 3',small:'not small',sizes:'2 sizes',rest:'rest 3',left:'3 left'});
+    for (const path of ['7','1280','rest','large','wide','EUR']) assert.ok(seen.has('/api/stock/'+path));
+    await get('save').click();
+    await get('dollars').click();
+    await expect({price:'40 USD',offer:'offer USD',save:'Saved'});
+    await get('again').click();
+    await expect({name:'Lamp 2'});
+    await page.setViewportSize({width:390,height:810});
+    await expect({window:'narrow',sizes:'1 sizes',small:'small'});
+    await page.reload();
+    await expect({name:'Lamp 3',price:'40 USD',offer:'offer USD',save:'Save'});
+    await get('back').click();
+    assert.ok(await get('open').isVisible());
+  },'web/tests',null,null,null,{context:{viewport:{width:1280,height:720},timezoneId:'America/New_York'}});
+}
