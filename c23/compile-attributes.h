@@ -79,7 +79,7 @@ static bool style_attr(Node *n, char *key) {
         "font-variation-settings", "tabindex", "border", "translate", "scale",
         "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
         "title","autocorrect","autofocus","backgroundMaterial","glassGroup","spellcheck","-exact-smart-dashes",
-        "-exact-menu","-exact-glass-tint","-exact-smart-quotes","-exact-text-replacement",
+        "-exact-return-presses","-exact-menu","-exact-glass-tint","-exact-smart-quotes","-exact-text-replacement",
         "border-bottom-color","border-top-color","border-right-color","border-right-style",
         "paused","playbackRate","volume","muted","currentTime","flex-direction",NULL
     };
@@ -94,6 +94,7 @@ static bool style_attr(Node *n, char *key) {
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
     if (!length_value && !geometry && !names[k]) return false;
+    if (eq(key,"-exact-return-presses")) default_button=true;
     if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
         eq(key,"wakelock") || eq(key,"navigationPresentation")) presentation = true;
@@ -181,6 +182,18 @@ static void attrs(Node *n) {
             else n->blurred=handler(PRESS);
             continue;
         }
+        if (web_target && !duo && !caltrain) {
+            const char *events[]={"focus","blur","focusin","focusout","keyup","keycapture"};
+            int slot=-1;
+            for (int j=0;j<6;++j) if (eq(k,events[j])) slot=13+j;
+            if (slot>=0) {
+                need("=");
+                if (n->custom[slot]) fail("duplicate input event");
+                n->custom[slot]=handler(slot>=17?INPUT:PRESS);
+                n->mask|=EX_CHANGE<<slot;
+                continue;
+            }
+        }
         if (n->tag && eq(n->tag, "iframe") && !eq(k, "testId")) {
             // Accept only the bundled local page. The standalone document
             // gives it an opaque origin and forwards approved strings.
@@ -257,7 +270,8 @@ static void attrs(Node *n) {
             }
             if (!a || a->count!=(index==10) || (a->count && a->types[0]!=STRING))
                 fail("incorrect window event signature");
-            n->custom[index]=format("act%td(%s);",a-actions,index==10?"data":"");
+            if (web_target && index==10 && n->kind==EX_INPUT) index=20;
+            n->custom[index]=format("act%td(%s);",a-actions,index==11?"":"data");
             n->mask|=EX_CHANGE<<index;
             presentation=true;
             continue;
@@ -411,7 +425,7 @@ static void attrs(Node *n) {
             }
             continue;
         }
-        if((live_list || reflow_used) && eq(k,"scroll")){
+        if((live_list || reflow_used || web_target) && eq(k,"scroll")){
             need("=");
             Action *a=find_action(name());
             if(!a || a->count!=2 || a->types[0]!=NUMBER || a->types[1]!=NUMBER || scroll_action)
@@ -708,6 +722,7 @@ static void attrs(Node *n) {
             else if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
             else if(n->kind==EX_COLUMN && (*p=='(' || !strncmp(p,"\"menu\"",6) || !strncmp(p,"\"alertdialog\"",13))) n->role=as(atom(),STRING);
             else if (take("\"alert\"")) n->role="\"alert\"";
+            else if (n->tag && eq(n->tag,"link") && take("\"link\"")) n->role="\"link\"";
             else if (take("\"group\"")) n->role="\"group\"";
             else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";
@@ -735,6 +750,14 @@ static void attrs(Node *n) {
             n->heading = integer();
             if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");
         } else {
+            if (web_target && n->kind==EX_INPUT && n->call && n->event==INPUT &&
+                ((eq(k,"change") && !n->commit) || (eq(k,"input") && n->commit))) {
+                n->custom[19]=n->commit?n->call:handler(INPUT);
+                if (n->commit) n->call=handler(INPUT);
+                n->commit=false;
+                n->mask|=EX_CHANGE<<19;
+                continue;
+            }
             if (n->call) fail("only one event per node");
             n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
             if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;

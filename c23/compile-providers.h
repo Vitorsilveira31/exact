@@ -77,7 +77,13 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"tableText")) {
+    if (eq(id,"countLetters")) {
+        char *text=as(expression(0),STRING);
+        need(")");need("as");need("shape");need("number");
+        result=NUMBER;
+        if (builder_count>=256) fail("too many data providers");
+        provider_reads[i]=format("count_letters(&objects[%d].root,%s)",builder_count++,text);
+    } else if (eq(id,"tableText")) {
         sheet_app=true;
         result=provider_result();
         provider_reads[i]="sheet_source(0,1,\"[]\")";

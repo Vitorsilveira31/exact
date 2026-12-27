@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function run(path, check) {
   const app = path.startsWith('edge/') ? '../semantics/corpus/'+path+'.contract' :
-    '../apps/web-fixture/'+path+'/app.contract';
+    '../apps/'+(path.startsWith('apple-') ? '' : 'web-fixture/')+path+'/app.contract';
   execFileSync('make', ['web', 'APP='+app]);
   const body = readFileSync('build/web/index.html');
   const page = await browser.newPage();
@@ -18,6 +18,11 @@ async function run(path, check) {
   await page.route('**/*', route => {
     const url = route.request().url();
     if (url === root) return route.fulfill({contentType:'text/html', body});
+    if (url === 'https://events.example/rows') return route.fulfill({json:[{id:'a',title:'first'}]});
+    if (url === 'https://products.example/products')
+      return route.fulfill({json:['light','storage'].map((category,id)=>({
+        id:String(id),category,price:id+1,name:'Product '+id,description:category
+      }))});
     if (url === 'https://delivery.example/reply') return route.fulfill({json:{value:'Received'}});
     if (url === 'https://turn.example/products')
       return route.fulfill({json:Array.from({length:1024},(_,id)=>({id,price:id===3?'?':String(id+.5)}))});
@@ -62,6 +67,68 @@ try {
       assert((await rows.textContent()).includes('1.5010251.50'));
     });
   }
+  await run('apple-navigation/sheet-editor',async (get,page)=>{
+    await get('edit').click();
+    assert(await get('done').isDisabled());
+    await get('name').press('Enter');
+    await get('name').fill('Ada');
+    await get('notes').fill('A draft');
+    await get('cancel').click();
+    await page.getByText('Keep editing').click();
+    assert.equal(await get('notes').inputValue(),'A draft');
+    await get('name').press('Enter');
+    assert.equal(await get('saved').textContent(),'Ada');
+    await get('edit').click();
+    assert.equal(await get('notes').inputValue(),'');
+    await get('cancel').click();
+    await get('edit').waitFor();
+  });
+  await run('turn-startup/slots',async (get,page) => {
+    const label=page.getByLabel('Label');
+    await label.fill('west');
+    assert.equal(await get('south').textContent(),'west');
+    await label.evaluate(input=>{
+      input.value='east';
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    assert.equal(await get('south').textContent(),'east');
+    await get('north').click();
+    assert.equal(await get('north').textContent(),'North');
+  });
+  await run('events',async get=>{
+    await get('rows').getByText('1').waitFor();
+    await get('press').click();
+    await get('input').fill('typed');
+    await get('focus').dispatchEvent('focus');
+    await get('blur').dispatchEvent('blur');
+    await get('key').dispatchEvent('keydown',{key:'Enter'});
+    await get('keyup').dispatchEvent('keyup',{key:'Escape'});
+    await get('keycapture').dispatchEvent('keydown',{key:'Tab'});
+    await get('change').fill('committed');
+    await get('change').dispatchEvent('change');
+    await get('focusin').dispatchEvent('focusin');
+    await get('focusout').dispatchEvent('focusout');
+    await get('scroll').evaluate(el=>{
+      el.scrollLeft=30;el.scrollTop=80;
+      for (let i=0;i<3;i++) el.dispatchEvent(new Event('scroll'));
+    });
+    await get('state').getByText(/30,80/).waitFor();
+    assert.equal(await get('state').textContent(),'1|typed|1|1|Enter|Escape|Tab|committed|1|1|;30,80');
+  });
+  await run('products',async get=>{
+    await get('product-0').waitFor();
+    await get('filter-storage').click();
+    assert(!await get('product-0').isVisible());
+    assert.equal(await get('product-1').textContent(),'Product 12 tokens');
+    await get('filter-all').click();
+    assert.equal(await get('product-0').textContent(),'Product 01 token');
+  });
+  await run('data',async (get,page)=>{
+    await page.getByRole('link',{name:'Letter count'}).click();
+    assert.equal(await get('data-answer').textContent(),'6');
+    await page.getByRole('link',{name:'Quiet page'}).click();
+    assert(!await get('data-answer').isVisible());
+  });
   await run('delivery-mount',async get => {
     await get('fill-64').click();
     await get('strip-0').evaluate(el=>{el.scrollLeft=80});

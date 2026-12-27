@@ -28,6 +28,8 @@ static void generate(void) {
     if (language_count && (dates_used || number_formats)) puts("#define EX_LANGUAGE_FORMATS 1");
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
+    if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
+    if (default_button) puts("#define EX_RETURN_BUTTON 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
     for (int i=0;i<count;++i) if (projected_rows[i]) printf("#define EX_PROJECTED_%d 1\n",i);
     if (dates_used) puts("#define EX_DATES 1");

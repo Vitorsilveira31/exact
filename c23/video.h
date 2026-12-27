@@ -34,7 +34,22 @@ int ex_take_focus_target(void) { return take_control(&model.focus_request); }
 int ex_take_fullscreen(void) { return -1; }
 int ex_take_focus_target(void) { return -1; }
 #endif
+#ifdef EX_RETURN_BUTTON
+static int return_scope(int i) {
+    for (int p=ex_parent(i);p>=0;p=ex_parent(p))
+        if (*ex_nav_key(p) || equal(ex_tag(p),"dialog")) return p;
+    return -1;
+}
+#endif
 int ex_submit(int i) {
+#ifdef EX_RETURN_BUTTON
+    if (ex_visible(i) && !ex_disabled(i) && ex_kind(i)==EX_INPUT && !equal(ex_tag(i),"textarea")) {
+        int scope=return_scope(i);
+        for (int j=0;j<ex_count();++j)
+            if (ex_visible(j) && ex_kind(j)==EX_BUTTON && return_scope(j)==scope &&
+                equal(property(j,"-exact-return-presses"),"default")) return ex_press(j);
+    }
+#endif
 #ifdef EX_SUBMIT
     if (!ex_visible(i) || ex_disabled(i)) return 0;
     pending = model;

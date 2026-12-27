@@ -17,7 +17,8 @@ const escape = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const tag = i => read(ex.ex_tag(i));
 let css = '';
-const routed = indices.some(i => !!read(ex.ex_nav_back(i)) || !!read(ex.ex_nav_key(i)));
+// Contracts may navigate without a keyed outlet, for example to gate a resource.
+const routed = !!read(ex.ex_location()) || indices.some(i => !!read(ex.ex_nav_back(i)) || !!read(ex.ex_nav_key(i)));
 const sheets = routed && indices.some(i => Array.from({ length: ex.ex_style_count(i) }, (_,j) =>
   read(ex.ex_style_key(i,j)) === 'navigationPresentation').some(Boolean));
 const sources = ex.ex_request_count() > 0;
@@ -79,7 +80,7 @@ const persist = !!ex.ex_persist_count;
 const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_count() : 0}, (_, i) =>
   read(ex.ex_persist_key(i)).split(':').at(-1)));
 const localized = !!ex.ex_language;
-const dynamic = localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const dynamic = flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -169,6 +170,8 @@ let markup = '', policy='';
 if (dynamic) {
   const defs = {
     LOCALIZED: localized,
+    FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
+    WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),

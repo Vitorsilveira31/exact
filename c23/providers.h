@@ -1,6 +1,14 @@
 // Data ports use the same Json field access as projected HTTP responses.
 // All mutable values live in the transactional model. These small records
 // are reconstructed from the published model on each render.
+// apps/web-fixture/data/app.ts and its native data port both count U+0061.
+// In UTF-8, only a standalone ASCII byte can match this code unit.
+[[maybe_unused]] static const Json *count_letters(Json *out,const char *text) {
+    int total=0;
+    for (;*text;++text) if (*text=='a') ++total;
+    *out=(Json){.kind=J_NUMBER,.number=total};
+    return out;
+}
 static Json provider_object(Json *fields, int count) {
     for (int j = 1; j < count; ++j)
         fields[j - 1].next = &fields[j];

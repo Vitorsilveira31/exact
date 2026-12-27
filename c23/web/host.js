@@ -111,6 +111,29 @@ for (let i = 0; i < ex.ex_count(); ++i) {
       refresh();
     }
   });
+  if (FIELD_EVENTS) {
+    const events=['focus','blur','focusin','focusout','keyup','keydown','change','keydown'];
+    for (let j=0;j<events.length;++j) {
+      const mask=524288<<j;
+      if (!(ex.ex_event_mask(i)&mask)) continue;
+      el.addEventListener(events[j],event=>{
+        const ptr=write(j===6 ? el.value : event.key || '');
+        if (ptr && ex.ex_event(i,mask,ptr)) refresh();
+        if (ex.ex_prevented()) event.preventDefault();
+      },j===5);
+    }
+  }
+  if (WEB_SCROLL && tag==='scroll') {
+    let queued=false;
+    el.addEventListener('scroll',()=>{
+      if (queued) return;
+      queued=true;
+      requestAnimationFrame(()=>{
+        queued=false;
+        if (el.isConnected && ex.ex_scroll(i,el.scrollLeft,el.scrollTop)) refresh();
+      });
+    },{passive:true});
+  }
   if (ex.ex_event_mask(i) & 4096) {
     for (const event of ['pointerenter','pointerleave']) el.addEventListener(event, () => {
       if (ex.ex_event(i,4096,write(String(event === 'pointerenter')))) refresh();

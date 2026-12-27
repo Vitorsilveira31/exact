@@ -39,9 +39,9 @@ static void emit_component_events(void) {
         if (nodes[i].tag && eq(nodes[i].tag, "exact-map"))
             printf("[[maybe_unused]] static char map_props%d[16384];\n", i);
     puts("static int component_event(int i,int kind,const char *data,const Json *camera){"
-         "(void)camera;(void)data;(void)i;(void)kind;");
+         "const char *value=data;(void)camera;(void)value;(void)i;(void)kind;");
     for (int i = 0; i < count; ++i)
-        for (int j = 0; j < 13; ++j)
+        for (int j = 0; j < (int)(sizeof nodes[i].custom/sizeof *nodes[i].custom); ++j)
             if (nodes[i].custom[j])
                 printf("if(i==%d && kind==%d){%s return 1;}\n", i, EX_CHANGE<<j,
                        nodes[i].custom[j]);

@@ -7,7 +7,8 @@ import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
 async function exercise(name, check) {
-  const input = name === 'scalars' ? 'tests/http/scalars.contract' :
+  const input = name.endsWith('.contract') ? '../apps/web-fixture/' + name :
+    name === 'scalars' ? 'tests/http/scalars.contract' :
     '../apps/web-fixture/' + name + '/app.contract';
   execFileSync('make', ['-s', 'web', 'APP=' + input], {stdio: 'inherit'});
   const html = readFileSync('build/web/index.html');
@@ -101,6 +102,64 @@ try {
     await calls(base + 'info', base + 'read/a', base + 'read/b', base + 'read/b');
     await reply(3, {value: 7});
     await text('snapshot-0', 'B');
+  });
+  // The joined-index and resource ownership cases in web/tests/{sources-requests,resource_reuse}.rs.
+  for (const name of ['joined-index', 'joined-handler-index']) {
+    await exercise('requests/' + name + '.contract', async ({tap, text, calls, reply}) => {
+      await calls('https://requests.example/notes');
+      await reply(0, [{id: 1, title: 'first'}, {id: 2, title: 'second'}]);
+      if (name === 'joined-index') {
+        await text('index-1', '0');
+        await text('index-2', '1');
+      } else {
+        await text('title-2', 'second');
+        await tap('row-2');
+        await text('chosen', '1');
+      }
+    });
+  }
+  await exercise('requests/reuse.contract', async ({tap, text, calls, reply, cancelled, page}) => {
+    const query = value => page.getByTestId('query').fill(value);
+    const read = 'https://reuse.example/read/', key = read + 'needle', hold = read + 'hold', one = read + 'one';
+    await calls();
+    await query('needle');
+    await calls(key);
+    await reply(0, {title: 'settled'});
+    await text('answer', 'settled');
+    await tap('increment');
+    await text('count', '1');
+    await query('');
+    await calls(key);
+    await query('needle');
+    await calls(key, key);
+    await reply(1, {title: 'again'});
+    await text('answer', 'again');
+    await query('hold');
+    await calls(key, key, hold);
+    await tap('increment');
+    assert(!await page.evaluate(() => window.calls[2].signal.aborted));
+    await query('');
+    await cancelled(2);
+    await query('hold');
+    await calls(key, key, hold, hold);
+    await reply(3, {title: 'fresh'});
+    await text('answer', 'fresh');
+    await reply(2, {title: 'late'});
+    await tap('increment');
+    await text('answer', 'fresh');
+    await query('');
+    await tap('open-detail');
+    await calls(key, key, hold, hold, one);
+    assert.equal(new URL(page.url()).pathname, '/detail/one');
+    await reply(4, {title: 'detail'});
+    await text('answer', 'detail');
+    await page.goBack();
+    await text('route', 'home');
+    assert.equal(new URL(page.url()).pathname, '/');
+    await tap('open-detail');
+    await calls(key, key, hold, hold, one, one);
+    await reply(5, {title: 'reopened'});
+    await text('answer', 'reopened');
   });
   await exercise('scalars', async ({tap, text, calls, reply}) => {
     const urls = ['answer','flag/true','name','optional','score/a%20b','score/%2F']

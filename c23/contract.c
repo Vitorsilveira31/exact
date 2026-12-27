@@ -866,6 +866,10 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
     }
     for (;;) {
         int i = 0;
+        // Vendor properties can follow an expression on the same line.
+        // Treat the leading dash as subtraction only outside a property.
+        space();
+        if (!strncmp(p,"-exact-",7) && p[7+strspn(p+7,"abcdefghijklmnopqrstuvwxyz-")]=='=') break;
         while (ops[i].token && !(ops[i].rank > prec && !end() && take(ops[i].token)))
             ++i;
         if (!ops[i].token) break;
