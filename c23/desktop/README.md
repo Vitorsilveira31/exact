@@ -109,6 +109,13 @@ The GTK host uses circular arcs for rounded corners. It exposes the
 poster and pad as an image and slider. The rows and handle are painted
 inside those widgets.
 
+Textflow (`APP=../apps/textflow/app.contract`) uses Pango to lay out
+the original paragraphs inside the free spans of each line. Try dragging
+a circle and cycling through all seven scenes. Pause freezes the motion.
+Switch to Article, increase the type size and narrow the window to check
+the changing paragraph heights. Linux uses the installed serif font.
+Font metrics and wrapping can differ across systems.
+
 Video Player (`APP=../apps/video-player/app.contract`) needs `ffmpeg`
 and `ffprobe` on the run-time PATH. GTK starts at the original macOS
 window size, 720 × 820. Playback starts with the embedded silent clip.
@@ -306,6 +313,12 @@ without starting a network request.
   cd c23
   make build/contract
   mkdir -p build/gtk
+  build/contract ../apps/textflow/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_FLOW_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/flow
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/flow textflow
+
   build/contract ../apps/video-player/app.contract > build/gtk/app.h
   cc -std=c23 -DEX_GTK_TEST -DEX_VIDEO_HOST -I. -Ibuild/gtk \
     desktop/linux.c desktop/linux-test.c exact.c \

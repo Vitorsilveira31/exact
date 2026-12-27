@@ -15,7 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *gesture, *dimensions[5], *submit, *media[6];
+    char *gesture, *dimensions[6], *submit, *media[6];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -59,7 +59,7 @@ static bool style_attr(Node *n, char *key) {
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
-        "estimated-item-width", "scrollbar-width", "scrollTop", "scrollLeft",
+        "font-style", "wrap-flow", "shape-outside", "text-align", "estimated-item-width", "scrollbar-width", "scrollTop", "scrollLeft",
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
@@ -70,7 +70,7 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = edge || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
+    bool length_value = edge || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
@@ -110,7 +110,7 @@ static bool style_attr(Node *n, char *key) {
 static void dimension(Node *n,int k,int *target) {
     space();
     if (*p=='"' || digit(*p)) { *target=length(); return; }
-    static char *keys[]={"width","height","font-size","padding","gap"};
+    static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
     n->styles[j].key=keys[k];
@@ -130,7 +130,7 @@ static void attrs(Node *n) {
                                  "font-size", "appearance", "navigationKey", "navigationBack",
                                  "position", "inset", "display", "flex-direction", "aria-selected",
                                  "aria-controls", "navigate", "font", "font-variant-numeric",
-                                 "color", "text-align", "message", "class", NULL};
+                                 "color", "message", "class", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
@@ -161,9 +161,7 @@ static void attrs(Node *n) {
         else if (eq(k, "font-variant-numeric")) {
             need("\"tabular-nums\"");
             n->tabular = true;
-        } else if (eq(k, "text-align"))
-            need("\"start\"");
-        else if (eq(k, "id"))
+        } else if (eq(k, "id"))
             n->dom_id = as(atom(), STRING);
         else if (eq(k, "aria-controls"))
             n->controls = as(atom(), STRING);
@@ -194,6 +192,12 @@ static void attrs(Node *n) {
         else if (eq(k, "margin-top"))
             n->margin_top = length();
         else if (eq(k, "min-width") || eq(k, "min-height")) {
+            if (take("\"100%\"")) {
+                if (n->style_count==64) fail("too many styles");
+                n->styles[n->style_count].key=k;
+                n->styles[n->style_count++].value="\"100%\"";
+                continue;
+            }
             if (length()) fail("only zero minimums supported");
             n->min_zero |= eq(k, "min-width") ? 1 : 2;
         } else if (eq(k, "height")) {
@@ -217,8 +221,10 @@ static void attrs(Node *n) {
                 n->full_width = 1;
             else
                 dimension(n,0,&n->width);
-        } else if (eq(k, "padding-top"))
-            n->top = length() + 1;
+        } else if (eq(k, "padding-top")) {
+            dimension(n,5,&n->top);
+            ++n->top;
+        }
         else if (eq(k, "buttonStyle")) {
             if (take("\"filled\""))
                 n->button_style = "\"filled\"";

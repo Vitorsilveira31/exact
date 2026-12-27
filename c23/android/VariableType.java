@@ -31,6 +31,7 @@ final class VariableType {
     private final Runnable refresh;
     private final Context context;
     private final float density;
+    private final boolean responsive;
     private final HashMap<String, Typeface> fonts = new HashMap<>();
     private final HashMap<Integer, Transform> transforms = new HashMap<>();
     private int width, height;
@@ -40,14 +41,10 @@ final class VariableType {
         context = page.getContext();
         this.refresh = refresh;
         density = context.getResources().getDisplayMetrics().density;
-        if (Native.wantsViewport() != 0) {
+        responsive = Native.wantsViewport() != 0;
+        if (responsive) {
             Configuration c = context.getResources().getConfiguration();
             resize(c.screenWidthDp, c.screenHeightDp);
-            page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                int w = r - l - v.getPaddingLeft() - v.getPaddingRight();
-                int h = b - t - v.getPaddingTop() - v.getPaddingBottom();
-                if (resize(Math.round(w / density), Math.round(h / density))) refresh.run();
-            });
         }
         for (int j = 0; j < Native.faceCount(); j++) {
             String family = decode(Native.faceName(j));
@@ -64,6 +61,10 @@ final class VariableType {
                 fonts.put(family, Typeface.DEFAULT);
             }
         }
+    }
+
+    boolean viewport(int w, int h) {
+        return responsive && resize(Math.round(w / density), Math.round(h / density));
     }
 
     private boolean resize(int w, int h) {
@@ -90,6 +91,7 @@ final class VariableType {
             view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> placeGrid(i, v, forma));
         int mask = Native.eventMask(i);
         if (mask == 0) return;
+        if ((mask & 32) != 0) view.setOnTouchListener(new TextFlow.Pan(i, density, refresh));
         if ((mask & 16) != 0) {
             view.setFocusableInTouchMode(true);
             view.setOnKeyListener((v, code, event) -> {
@@ -147,9 +149,23 @@ final class VariableType {
             view.setPivotX(0);
             view.setScaleX(percent(extent) / 100);
         }
-        if (!forma.prop(i, "padding").isEmpty()) {
-            int padding = pixels(forma.prop(i, "padding"));
-            view.setPadding(padding, padding, padding, padding);
+        if (forma.has(i, "padding") || forma.has(i, "padding-top")) {
+            int x = Math.round(Native.paddingX(i) * density);
+            int y = Math.round(Native.paddingTop(i) * density);
+            int bottom = forma.has(i, "padding-bottom") ? pixels(forma.prop(i, "padding-bottom"))
+                    : Math.round(Native.padding(i) * density);
+            view.setPadding(x, y, x, bottom);
+        }
+        if (Native.absolute(i) == 0 && view.getLayoutParams() != null) {
+            var lp = view.getLayoutParams();
+            int w = extent.endsWith("px") ? pixels(extent) : lp.width;
+            String height = forma.prop(i, "height");
+            int h = height.endsWith("px") ? pixels(height) : lp.height;
+            if (lp.width != w || lp.height != h) {
+                lp.width = w;
+                lp.height = h;
+                view.setLayoutParams(lp);
+            }
         }
         String state = forma.prop(i, "aria-valuetext");
         if (!state.isEmpty()) view.setStateDescription(state);

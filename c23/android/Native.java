@@ -41,6 +41,9 @@ final class Native {
     static native int pressable(int node);
     static native int inset(int node);
     static native int eventMask(int node);
+    static native int flowLine(int node, double x, double y, double width, double height);
+    static native double flowLeft(int index);
+    static native double flowRight(int index);
     static native int pointer(int node, int kind, double x, double y);
     static native int key(int node, String key, int shift);
     static native int wantsViewport();

@@ -6,6 +6,8 @@ static int provider_count;
 static Type geo_type;
 static bool viewport_used;
 static int stream_count;
+static bool flow_used, scheme_used;
+static int after_derive[MAX_REQUESTS];
 static void module_import(void) {
     bool status = false, shape = false;
     // Only the implemented projection is exposed. A request for other
@@ -91,6 +93,23 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result,"multiplier",NUMBER);
         ProbeConfig values=probe_config(0);
         provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
+    } else if (eq(id, "sceneGeometry")) {
+        if(flow_used) fail("expected a single geometry source");
+        flow_used=true;
+        char *scene=as(expression(0),STRING);
+        need(",");
+        char *elapsed=as(expression(0),NUMBER);
+        need(",");
+        char *width=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        provider_shape(result,"Part",8);
+        const char *fields[]={"id","outline","clip","color","x","y","w","h"};
+        for (int j=0;j<8;++j) provider_field(result,fields[j],j<4?STRING:NUMBER);
+        shapes[result-RECORD].rows=14;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("scene_geometry(%s,%s,%s)",scene,elapsed,width);
     } else if (eq(id, "screen")) {
         char *mode=as(expression(0),STRING);
         need(",");
@@ -172,6 +191,7 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (flow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (geo_used) puts("#define EX_GEO 1");

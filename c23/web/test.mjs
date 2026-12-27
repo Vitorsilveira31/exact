@@ -28,6 +28,7 @@ const samples = [
   ['video-player', 'apps/video-player/app.contract'],
   ['carousel', 'apps/carousel/app.contract'],
   ['stream-fixture', 'apps/stream-fixture/app.contract'],
+  ['textflow', 'apps/textflow/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -767,6 +768,62 @@ async function exercise(dir, sample, width, scheme, variant) {
       await id('stop').click();
       await live(0);
       if (variant === 'c23') assert(await page.evaluate(() => connections.every(c => !c.active)));
+    } else if (sample === 'textflow') {
+      const checkFlow = async name => {
+        const layout = await id(name).evaluate(el => ({
+          text: el.textContent,
+          positions: [...el.children].map(s => [s.style.left, s.style.top, s.textContent]),
+        }));
+        assert(layout.positions.length > 1, name);
+        return layout;
+      };
+      const snapshot = async () => {
+        await id('textflow').evaluate(el => el.scrollIntoView({ block: 'start' }));
+        await capture();
+      };
+      const before = await checkFlow('drag-prose');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), scheme);
+      await snapshot();
+      const circle = id('orb-1');
+      const start = await circle.boundingBox();
+      const x = start.x + start.width / 2, y = start.y + start.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 60, y + 30, { steps: 4 });
+      await page.mouse.up();
+      assert(Math.abs((await circle.boundingBox()).x - start.x - 60) < 1);
+      const after = await checkFlow('drag-prose');
+      assert.notDeepEqual(after.positions, before.positions);
+      assert.equal(after.text, before.text);
+      await snapshot();
+      for (const scene of ['orbs', 'dancer', 'ball', 'editorial', 'polygon']) {
+        await id('scene-' + scene).click();
+        if (scene === 'editorial') {
+          await checkFlow('editorial-left');
+          await checkFlow('editorial-right');
+        } else await checkFlow(scene + '-prose');
+        if (scene === 'dancer' || scene === 'polygon') {
+          const shape = id(scene === 'dancer' ? 'dancer-skirt' : 'triangle');
+          assert.match(await shape.evaluate(el => getComputedStyle(el).clipPath), /^path\(/);
+        }
+        if (scene === 'ball') {
+          const initial = await id('ball').evaluate(el => el.style.left);
+          await page.waitForFunction(x => document.querySelector('[data-testid="ball"]').style.left !== x, initial);
+          await id('pause').click();
+          const stopped = await id('ball').evaluate(el => el.style.left);
+          await snapshot();
+          assert.equal(await id('ball').evaluate(el => el.style.left), stopped);
+          await id('pause').click();
+        } else await snapshot();
+      }
+      await id('scene-article').click();
+      for (const name of ['lede', 'second', 'third']) await checkFlow('article-' + name);
+      const small = await id('article').boundingBox();
+      await snapshot();
+      await id('type-size').click();
+      assert((await id('article').boundingBox()).height > small.height);
+      await id('appearance').click();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -865,8 +922,8 @@ try {
     if (process.argv.length > 2 && !process.argv.slice(2).includes(sample)) continue;
     try {
       // Module Fixture's original data binding only ships on native hosts.
-      // Variable Type needs the original motion.wasm build for comparison.
-      const comparable = sample !== 'module-fixture' && sample !== 'variable-type';
+      // Variable Type and Textflow rely on optional original WASM modules.
+      const comparable = !['module-fixture', 'variable-type', 'textflow'].includes(sample);
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
       const external = ['sparkline', 'update-lab', 'carousel'].includes(sample);

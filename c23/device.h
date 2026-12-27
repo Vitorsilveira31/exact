@@ -51,7 +51,7 @@ static int device_event(int i, int kind, const char *key, const DeviceEvent *e) 
     return commit();
 }
 int ex_pointer(int i, int kind, double x, double y) {
-    if (kind != EX_DOWN && kind != EX_MOVE && kind != EX_UP && kind != EX_CANCEL) return 0;
+    if (kind != EX_DOWN && kind != EX_MOVE && kind != EX_UP && kind != EX_CANCEL && kind != EX_PAN) return 0;
     if (!(x >= -1e6 && x <= 1e6 && y >= -1e6 && y <= 1e6)) return 0;
     return device_event(i, kind, "", &(DeviceEvent){.offsetX = x, .offsetY = y});
 }

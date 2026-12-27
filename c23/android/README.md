@@ -132,6 +132,13 @@ buffer per stream and no redirects. C parses the AVCC and SEMU frames.
 As in the original app outside its test agent, no codec runs. Stop closes
 the connections.
 
+`APP=../apps/textflow/app.contract` uses Android's serif font and the
+line intervals calculated by C around circles, rectangles and polygons.
+Try the seven scenes, drag any circle on the first page and toggle the
+paper color or type size. Article measures its three paragraphs in order
+to position the next paragraph alongside the quote. Line breaks depend
+on the Android font and may differ across devices.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

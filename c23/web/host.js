@@ -7,6 +7,7 @@ const presentation = EXACT_SCREENS && (await import('./screens.js')).presentatio
 const video = EXACT_VIDEO && (await import('./media.js')).video;
 const recordList = EXACT_RECORDS && (await import('./lists.js')).recordList;
 const streams = EXACT_STREAMS && (await import('./streams.js')).streams;
+const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
@@ -252,7 +253,7 @@ function mount(ex) {
       }
       if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', e => {
         if (EXACT_SCREENS && el.hasAttribute('command')) e.preventDefault();
-        if (EXACT_VIDEO) ex.ex_set_time(performance.now());
+        if (EXACT_VIDEO || EXACT_FLOW) ex.ex_set_time(performance.now());
         ex.ex_press(i);
         refresh();
       });
@@ -312,7 +313,7 @@ function mount(ex) {
     }
     // Inactive branches and list wrappers do not count for :first-child
     // or :last-child. Preserve the controls and listeners across updates.
-    if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
+    if (((EXACT_ROUTED || EXACT_SOURCES || EXACT_FLOW) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
       if (!visible && !item.anchor) {
         item.anchor = document.createComment('');
         branch.replaceWith(item.anchor);
@@ -350,7 +351,8 @@ function mount(ex) {
     const value = read(ex.ex_text(i));
     if (EXACT_VIDEO && item.player) item.player.update();
     if (el.localName === 'select' && value && el.value !== value) el.value = value;
-    if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
+    if (EXACT_FLOW && item.flow) item.flow.text = value;
+    else if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
       if (content && content.textContent !== value) content.textContent = value;
     } else if (kind === input) {
       if (el.value !== value) el.value = value;
@@ -365,6 +367,7 @@ function mount(ex) {
     items[i] = create(i, items[ex.ex_parent(i)]);
     if (EXACT_RECORDS && ex.ex_list_end(i)) i = ex.ex_list_end(i) - 1;
   }
+  const layout = EXACT_FLOW && flow.textflow(ex, read, items);
   function refresh(returning = false) {
     header = null;
     items.forEach((item, i) => {
@@ -379,6 +382,7 @@ function mount(ex) {
         }
       }
     });
+    if (EXACT_FLOW) layout();
     if (EXACT_ROUTED) router(header, returning);
     if (EXACT_SCREENS) screens();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
@@ -415,6 +419,9 @@ function viewport(ex, refresh) {
 
 function gestures(ex, write, refresh, el, i) {
   const mask = ex.ex_event_mask(i);
+  if (EXACT_FLOW && (mask & 32)) flow.pan(el, (dx, dy) => {
+    if (ex.ex_pointer(i, 32, dx, dy)) refresh();
+  });
   if (mask & 16) el.addEventListener('keydown', event => {
     const ptr = write(event.key);
     if (ptr && ex.ex_key(i, ptr, +event.shiftKey)) {
@@ -438,6 +445,7 @@ function gestures(ex, write, refresh, el, i) {
 // Start after the browser has a frame to paint the initial CSS state.
 function timers(ex, refresh) {
   const pending = new Map();
+  let initial = true;
   return () => {
     for (let i = 0; i < ex.ex_timer_count(); ++i) {
       const delay = ex.ex_timer_delay(i);
@@ -451,14 +459,17 @@ function timers(ex, refresh) {
       if (delay <= 0) continue;
       const task = { delay };
       pending.set(i, task);
-      task.frame = requestAnimationFrame(() => {
+      const start = () => {
         task.timer = setTimeout(() => {
           pending.delete(i);
-          if (EXACT_VIDEO) ex.ex_set_time(performance.now());
+          if (EXACT_VIDEO || EXACT_FLOW) ex.ex_set_time(performance.now());
           if (ex.ex_timer_fire(i)) refresh();
         }, delay);
-      });
+      };
+      if (initial) task.frame = requestAnimationFrame(start);
+      else start();
     }
+    initial = false;
   };
 }
 
@@ -500,6 +511,8 @@ function design(ex, read) {
     tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
   }
   function css(value, scope, definitions) {
+    // Textflow's polygons contain only local path commands and coordinates.
+    if (EXACT_FLOW && /^path\('[MLZ .0-9+-]+'\)$/.test(value)) return value;
     // These paint expressions take local values only. A dynamic value
     // must not turn into an implicit network load through a CSS URL.
     const local = /url\(#([\w.-]+)\)/g;
@@ -571,7 +584,8 @@ function design(ex, read) {
           item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
-        if (!parent && key === 'color-scheme') root.colorScheme = value;
+        if (!parent && key === 'color-scheme') root.colorScheme = value ||
+          (ex.ex_dark(i, +matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
         if (key === 'accent-color') {
           const style = parent ? el.style : root;
           style.setProperty('--exact-accent', css(value));

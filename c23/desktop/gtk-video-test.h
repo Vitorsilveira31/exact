@@ -60,6 +60,9 @@ static void check_video(void) {
     if (!expired) g_source_remove(timeout);
     CHECK(!expired && !find(window, "video-error"));
     g_bytes_unref(paused);
+    // The last frame precedes EOF by 1/24 s. Check the bar after EOF.
+    if (!movie_wait(elapsed, "0:10")) return;
+    gtk_container_check_resize(GTK_CONTAINER(window));
     CHECK(gtk_widget_get_allocated_width(fill) >= gtk_widget_get_allocated_width(gtk_widget_get_parent(fill)) - 1);
     tap("back");
     CHECK(movie_label(elapsed, "0:00"));
@@ -82,7 +85,11 @@ static void check_video(void) {
     CHECK(find(window, "note") == note);
     for (int choice = 1; choice <= 2; ++choice) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(source), choice);
-        movie_events(50);
+        bool timed_out = false;
+        guint timer = g_timeout_add_seconds(4, expire, &timed_out);
+        while (!timed_out && !find(window, "video-error")) g_main_context_iteration(NULL, TRUE);
+        if (!timed_out) g_source_remove(timer);
+        CHECK(!timed_out);
         text("video-error", "Offline test.");
     }
     gtk_combo_box_set_active(GTK_COMBO_BOX(source), 0);

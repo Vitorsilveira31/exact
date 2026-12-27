@@ -81,6 +81,19 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_wantsViewport(JNIEnv *, jclass)
     return ex_wants_viewport();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_flowLine(JNIEnv *, jclass, jint i, jdouble x, jdouble y,
+                                                         jdouble width, jdouble height) {
+    return ex_flow_line(i, x, y, width, height);
+}
+
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_flowLeft(JNIEnv *, jclass, jint i) {
+    return ex_flow_left(i);
+}
+
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_flowRight(JNIEnv *, jclass, jint i) {
+    return ex_flow_right(i);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_viewport(JNIEnv *, jclass, jint width, jint height,
                                                          jint reduced, jint pointer) {
     return ex_viewport(width, height, reduced, pointer);

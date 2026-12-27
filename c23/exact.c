@@ -231,6 +231,7 @@ typedef struct { const char *family; const unsigned char *data; int size; } Face
 #include "coins.h"
 #include "cards.h"
 #include "feed.h"
+#include "geometry.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
 
@@ -373,6 +374,7 @@ static int commit(void) {
 #include "device.h"
 #include "video.h"
 #include "row-templates.h"
+#include "exclusions.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

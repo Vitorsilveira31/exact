@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **18 of 60 application entry
+C for the selected screen and its actions. **19 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -30,6 +30,12 @@ source files.
   decoder instrumentation and throughput gate are separate. Running the
   [original server](../apps/stream-fixture/serve.mjs) on first use needs
   macOS to produce the recordings. Tests supply local data.
+* [Textflow](../apps/textflow/app.contract) replays the original six
+  colliding discs and fourteen-part dancer from [C geometry](geometry.h).
+  A shared interval calculator excludes shapes from prose lines. Each
+  host measures words and fits them in those intervals. Line breaks and
+  baselines can differ. The layout handles this app's shapes and prose,
+  with no general bidi or hyphenation implementation in C.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -195,6 +201,8 @@ Carousel visits all 25,000 cards, checks cumulative pixel offsets and
 rebinds a nested inbox and strip in both feed modes.
 Stream Fixture covers split AVCC, SEMU with 64-bit timestamps, three
 simultaneous feeds, errors, cancellation and stale deliveries.
+Textflow covers the seven scenes, drag bounds, periodic motion, pause
+and the line widths available next to circles, polygons and quotes.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
@@ -225,6 +233,10 @@ from the original `coin` function via a temporary data provider.
 Update Lab uses the original TypeScript and precomputed outputs from its
 Rust probe for the reference. Variable Type has interaction tests only.
 The original motion build requires a specific nightly Rust toolchain.
+Textflow also uses interaction checks. The C port was compared with
+the original geometry functions at nine times and two widths. Among 360
+records, outlines and clip paths matched exactly and the largest position
+difference was below 0.000000001 px. This comparison excludes font layout.
 Carousel compares against the original card and post data in a local
 reference provider. Forma Host uses the original development build because its Apple swatch
 has no Web implementation. Each test runs the same interactions

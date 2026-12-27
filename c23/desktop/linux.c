@@ -155,17 +155,29 @@ void drain_requests(void) {
 }
 #endif
 
+static void set_id(GtkWidget *w, const char *id);
+#ifdef EX_FLOW_HOST
+#include "gtk-flow.h"
+#endif
+
 // The sharpening task waits until GTK paints the initial blurred frames.
 static guint *delays;
 
 static gboolean fire_timer(gpointer data) {
     int j = GPOINTER_TO_INT(data);
+#ifdef EX_FLOW_HOST
+    page_time();
+#endif
 #ifdef EX_VIDEO_HOST
     mark_time();
 #endif
     int delay = ex_timer_delay(j);
     if (ex_timer_fire(j)) {
+#ifdef EX_FLOW_HOST
+        flow_tick();
+#else
         refresh();
+#endif
         if (delay > 0 && ex_timer_delay(j) == delay) return G_SOURCE_CONTINUE;
     }
     delays[j] = 0;
@@ -177,7 +189,14 @@ static void after_paint(GdkFrameClock *clock, gpointer data) {
     (void)data;
     for (int j = 0; j < ex_timer_count(); ++j) {
         int ms = ex_timer_delay(j);
-        if (ms > 0 && !delays[j]) delays[j] = g_timeout_add(ms, fire_timer, GINT_TO_POINTER(j));
+        if (ms > 0 && !delays[j]) {
+#ifdef EX_FLOW_HOST
+            // Yield to GTK painting and resize while typography is changing.
+            delays[j] = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, ms, fire_timer, GINT_TO_POINTER(j), NULL);
+#else
+            delays[j] = g_timeout_add(ms, fire_timer, GINT_TO_POINTER(j));
+#endif
+        }
         if (ms <= 0 && delays[j]) {
             g_source_remove(delays[j]);
             delays[j] = 0;
@@ -561,6 +580,9 @@ static void refresh(void) {
 #else
         gtk_widget_set_visible(w, ex_visible(i));
 #endif
+#ifdef EX_FLOW_HOST
+        flow_update(w, i);
+#endif
         if (GTK_IS_FLOW_BOX_CHILD(gtk_widget_get_parent(w)))
             gtk_widget_set_visible(gtk_widget_get_parent(w), ex_visible(i));
         GtkWidget *frame = g_object_get_data(G_OBJECT(w), "frame");
@@ -579,6 +601,9 @@ static void refresh(void) {
 
 static void activated(GtkWidget *w, gpointer data) {
     if (rendering) return;
+#ifdef EX_FLOW_HOST
+    page_time();
+#endif
 #ifdef EX_VIDEO_HOST
     mark_time();
 #endif
@@ -808,6 +833,7 @@ static void align_controls(GtkWidget *w, GtkAllocation *area, gpointer data) {
             if (!gtk_widget_get_visible(p->data)) continue;
             int natural;
             gtk_widget_get_preferred_width(p->data, NULL, &natural);
+            if (!p->next && g_object_get_data(G_OBJECT(w), "justify")) x = area->width - natural;
             GtkAllocation size = {x, 0, natural, area->height};
             gtk_widget_size_allocate(p->data, &size);
             x += natural + gap;
@@ -822,6 +848,12 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_FLOW_HOST
+        if (!strcmp(ex_tag(i), "box") && !ex_absolute(i)) {
+            w = flow_widget(i);
+            break;
+        }
+#endif
 #ifdef EX_STREAM_HOST
         if (*property(i, "animation") && (w = turn_widget(i))) break;
 #endif
@@ -859,7 +891,11 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
             }
 #endif
+#ifdef EX_FLOW_HOST
+            g_object_set_data(G_OBJECT(w), "justify", GINT_TO_POINTER(!strcmp(property(i, "justify-content"), "space-between")));
+#else
             if (ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT)
+#endif
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(align_controls), GINT_TO_POINTER(ex_gap(i)));
             gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w), GTK_SELECTION_NONE);
             gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(w), 1);
@@ -1107,6 +1143,9 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+#ifdef EX_FLOW_HOST
+    start_flow(window);
+#endif
 #ifdef EX_VIDEO_HOST
     start_player(window);
 #endif
@@ -1137,6 +1176,9 @@ int main(int argc, char **argv) {
     for (int i = 0; i < ex_count(); ++i) {
         if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
         int parent = ex_parent(i);
+#ifdef EX_FLOW_HOST
+        if (parent >= 0 && (!widgets[parent] || GTK_IS_LAYOUT(widgets[parent]))) continue;
+#endif
 #ifdef EX_MOTION_HOST
         if (parent >= 0 && (!widgets[parent] || GTK_IS_DRAWING_AREA(widgets[parent]))) continue;
 #endif
@@ -1161,6 +1203,10 @@ int main(int argc, char **argv) {
             if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
             if (!strcmp(property(parent, "justify-content"), "center") && !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
+#ifdef EX_FLOW_HOST
+            else if (!strcmp(property(parent, "justify-content"), "space-between") && i == parent + 1)
+                gtk_box_pack_start(GTK_BOX(box), item, TRUE, TRUE, 0);
+#endif
             else
                 gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
         }
@@ -1195,6 +1241,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef EX_LISTEN_HOST
     stop_listening();
+#endif
+#ifdef EX_FLOW_HOST
+    if (page.resize) g_source_remove(page.resize);
 #endif
     stop_timers();
 #ifdef EX_VIDEO_HOST

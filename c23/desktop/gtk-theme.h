@@ -136,7 +136,7 @@ static void apply_theme(GtkWidget *w, int i) {
     // Inherited text crosses a pin as a token, so resolve it here using
     // this subtree's scheme and axis values.
     int source = i;
-    if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme"))
+    if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme") || *ex_color(0))
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);
     if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
@@ -154,6 +154,8 @@ static void apply_theme(GtkWidget *w, int i) {
     if (radius > 0) g_string_append_printf(css, "border-radius: %dpx;", radius);
     if (*property(i, "padding-left") || *property(i, "padding-right") || *property(i, "padding-bottom")) {
         int left = pixels(property(i, "padding-left")), right = pixels(property(i, "padding-right"));
+        if (!*property(i, "padding-left")) left = ex_padding_x(i);
+        if (!*property(i, "padding-right")) right = ex_padding_x(i);
         int foot = pixels(property(i, "padding-bottom"));
         g_string_append_printf(css, "padding: %dpx %dpx %dpx %dpx;", ex_padding_top(i),
                                MAX(0, right), MAX(0, foot), MAX(0, left));

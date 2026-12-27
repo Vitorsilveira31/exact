@@ -59,6 +59,11 @@ const windowed = nodes.some(i => {
     if (read(ex.ex_style_key(i, j)) === 'virtualized') return true;
   return false;
 });
+const flow = nodes.some(i => {
+  for (let j = 0; j < ex.ex_style_count(i); ++j)
+    if (read(ex.ex_style_key(i, j)) === 'wrap-flow') return true;
+  return false;
+});
 // The compiler preserves source order. Multiple properties at the same
 // stop share a block so that easing applies to the whole interval.
 const frames = new Map();
@@ -139,6 +144,7 @@ const bundle = await Bun.build({
     EXACT_FACES: faces.length ? JSON.stringify(faces) : 'null',
     EXACT_VIEWPORT: JSON.stringify(!!ex.ex_wants_viewport()),
     EXACT_GESTURES: JSON.stringify(nodes.some(i => ex.ex_event_mask(i))),
+    EXACT_FLOW: JSON.stringify(flow),
     EXACT_COLORS: JSON.stringify(labels.size > 0),
     EXACT_TABULAR: JSON.stringify(nodes.some(i => ex.ex_tabular(i))),
     EXACT_DESIGN: JSON.stringify(design),

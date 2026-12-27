@@ -63,9 +63,10 @@ EX_API(ex_timer_fire) int ex_timer_fire(int j);
 // SVG viewports and their descendants are EX_COLUMN nodes.
 EX_API(ex_svg) int ex_svg(int i);
 EX_API(ex_pressable) int ex_pressable(int i);
-enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16 };
+enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_event_mask) int ex_event_mask(int i);
+// EX_PAN passes displacement since the previous sample in logical pixels.
 EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);
 EX_API(ex_key) int ex_key(int i,const char *key,int shift);
 EX_API(ex_wants_viewport) int ex_wants_viewport(void);
@@ -104,6 +105,11 @@ EX_API(ex_stream_timestamp) double ex_stream_timestamp(int i);
 #ifdef __wasm__
 EX_API(ex_stream_buffer) unsigned char *ex_stream_buffer(void); // 65536 bytes
 #endif
+// One line band in parent coordinates. Return -1 for ordinary text or
+// the number of free spans, relative to x, before font-specific fitting.
+EX_API(ex_flow_line) int ex_flow_line(int text,double x,double y,double width,double height);
+EX_API(ex_flow_left) double ex_flow_left(int j);
+EX_API(ex_flow_right) double ex_flow_right(int j);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

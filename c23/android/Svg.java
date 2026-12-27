@@ -763,7 +763,7 @@ final class Svg extends View {
 
     // CSS clip-path on an ordinary box clips the background and children.
     static final class ClipBox extends LinearLayout {
-        final String value;
+        private String value;
         private final Path clip = new Path();
 
         ClipBox(Context context, String value) {
@@ -774,7 +774,26 @@ final class Svg extends View {
 
         @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
             super.onSizeChanged(w, h, oldW, oldH);
+            shape(w, h);
+        }
+
+        void update(String path) {
+            if (value.equals(path)) return;
+            value = path;
+            shape(getWidth(), getHeight());
+            invalidate();
+        }
+
+        private void shape(int w, int h) {
             clip.rewind();
+            if (value.startsWith("path(")) {
+                pathData(clip, value.substring(5));
+                float d = getResources().getDisplayMetrics().density;
+                Matrix matrix = new Matrix();
+                matrix.setScale(d, d);
+                clip.transform(matrix);
+                return;
+            }
             float[] p = numbers(value);
             if (value.startsWith("polygon(")) {
                 for (int i = 0; i + 1 < p.length; i += 2) {

@@ -1089,6 +1089,9 @@ static void check_lab(void) {
     text("ts-result", "1 → 4");
 }
 
+#ifdef EX_FLOW_HOST
+#include "gtk-flow-test.h"
+#endif
 #ifdef EX_STREAM_HOST
 #include "gtk-stream-test.h"
 #endif
@@ -1146,6 +1149,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_TYPE_HOST
     } else if (!strcmp(fixture, "variable-type")) {
         check_type();
+#endif
+#ifdef EX_FLOW_HOST
+    } else if (!strcmp(fixture, "textflow")) {
+        check_flow();
 #endif
     } else if (!strcmp(fixture, "update-lab")) {
         check_lab();

@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h
 build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -26,7 +26,7 @@ build/app.h: generate
 
 headless: build/exact
 build/exact: $(RUNTIME) headless.c build/app.h
-	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@
+	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@ -lm
 
 web: build/web/index.html build/web/host.js
 .PHONY: web-file
@@ -35,7 +35,7 @@ build/exact.html: build/web/index.html
 	$(BUN) web/shell.mjs --inline > $@.new
 	mv $@.new $@
 
-build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/flow.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
                       ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
                       ../host/web/navigation/page-scroll.js ../host/web/navigation/sheet-stack.js ../host/web/navigation/facts.js \
@@ -49,13 +49,14 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
 	if grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
+	if grep -q '^#define EX_FLOW ' build/app.h; then http="$$http -DEX_FLOW_HOST"; fi; \
 	if grep -q '^#define EX_STREAMS ' build/app.h; then http="$$http -DEX_STREAM_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTS ' build/app.h; then http="$$http -DEX_LIST_HOST"; fi; \
 	if grep -q '^#define EX_VIDEO ' build/app.h; then http="$$http -DEX_VIDEO_HOST"; fi; \
@@ -63,7 +64,7 @@ build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desk
 
 windows: build/exact-windows.exe
 build/exact-windows.exe: desktop/windows.c $(RUNTIME) build/app.h
-	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32
+	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32 -lm
 
 macos ios ios-device: generate
 	$(MAKE) -C apple $@
@@ -83,49 +84,52 @@ test: build/contract
 		echo "$$f"; \
 		mkdir -p build/tests && \
 		build/contract "$$f.contract" > build/tests/app.h && \
-		$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/tests exact.c headless.c -o build/tests/test && \
+		$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/tests exact.c headless.c -o build/tests/test -lm && \
 		build/tests/test || errors=1; \
 	done; \
 	build/contract ../apps/weather-now/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/weather.c -o build/tests/weather && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/weather.c -o build/tests/weather -lm && \
 	build/tests/weather || errors=1; \
 	for app in theme-fixture forma-host; do \
 		build/contract ../apps/$$app/app.contract > build/tests/app.h && \
-		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/forma.c -o build/tests/forma && \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/forma.c -o build/tests/forma -lm && \
 		build/tests/forma "$$app" || errors=1; \
 	done; \
 	build/contract ../apps/orientation-fixture/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/orientation.c -o build/tests/orientation && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/orientation.c -o build/tests/orientation -lm && \
 	build/tests/orientation || errors=1; \
 	for app in listen-fixture module-fixture; do \
 		build/contract ../apps/$$app/app.contract > build/tests/app.h && \
-		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/providers.c -o build/tests/providers && \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/providers.c -o build/tests/providers -lm && \
 		build/tests/providers "$$app" || errors=1; \
 	done; \
 	build/contract ../apps/sparkline/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/sparkline.c -o build/tests/sparkline && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/sparkline.c -o build/tests/sparkline -lm && \
 	build/tests/sparkline || errors=1; \
 	build/contract ../apps/motion-gallery/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/motion.c -o build/tests/motion && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/motion.c -o build/tests/motion -lm && \
 	build/tests/motion || errors=1; \
 	build/contract ../apps/svg-gallery/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/svg.c -o build/tests/svg && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/svg.c -o build/tests/svg -lm && \
 	build/tests/svg || errors=1; \
 	build/contract ../apps/update-lab/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/lab.c -o build/tests/lab && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/lab.c -o build/tests/lab -lm && \
 	build/tests/lab || errors=1; \
 	build/contract ../apps/variable-type/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/type.c -o build/tests/type && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/type.c -o build/tests/type -lm && \
 	build/tests/type || errors=1; \
 	build/contract ../apps/video-player/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/video.c -o build/tests/video && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/video.c -o build/tests/video -lm && \
 	build/tests/video || errors=1; \
 	build/contract ../apps/carousel/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/carousel.c -o build/tests/carousel && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/carousel.c -o build/tests/carousel -lm && \
 	build/tests/carousel || errors=1; \
 	build/contract ../apps/stream-fixture/app.contract > build/tests/app.h && \
-	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/stream.c -o build/tests/stream && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/stream.c -o build/tests/stream -lm && \
 	build/tests/stream || errors=1; \
+	build/contract ../apps/textflow/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/flow.c -o build/tests/flow -lm && \
+	build/tests/flow || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a
@@ -138,7 +142,7 @@ examples specimens: build/contract
 	@passed=0; total=0; for f in $(sources); do \
 		total=$$((total + 1)); \
 		if build/contract "$$f" > build/$@/app.h && \
-		   $(HOSTCC) $(CFLAGS) -Ibuild/$@ exact.c headless.c -o build/$@/run && \
+		   $(HOSTCC) $(CFLAGS) -Ibuild/$@ exact.c headless.c -o build/$@/run -lm && \
 		   build/$@/run > build/$@/tree; then \
 			echo "Headless launch: $$f"; \
 			passed=$$((passed + 1)); \

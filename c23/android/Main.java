@@ -73,7 +73,16 @@ public final class Main extends Activity {
                       : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(saved);
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
-        ScrollView page = new ScrollView(this);
+        ScrollView page = new ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // Commit the new logical viewport before measuring any
+                // responsive children, including auto-height paragraphs.
+                int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+                int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom();
+                if (type != null && type.viewport(width, height)) refresh();
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         material = new Material(this, dark);
         type = new VariableType(page, this::refresh);
         forma = new Forma(this, material, dark);
@@ -103,10 +112,13 @@ public final class Main extends Activity {
         // Stack absolutely positioned pages on top of the parent's regular
         // row or column. A hidden panel takes no space in the active page.
         boolean[] stacked = new boolean[views.length];
+        boolean[] exclusions = new boolean[views.length];
         LinearLayout[] flow = new LinearLayout[views.length];
         Svg.Scene scene = new Svg.Scene(views.length);
-        for (int i = 1; i < views.length; i++)
+        for (int i = 1; i < views.length; i++) {
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
+            if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
+        }
         int templateEnd = 0;
         for (int i = 0; i < views.length; i++) {
             if (i < templateEnd) continue;
@@ -116,6 +128,8 @@ public final class Main extends Activity {
             templateEnd = Native.listEnd(i);
             View view = templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
+            if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
+                view = new TextFlow(this, i, forma);
             if (view == null) view = create(i);
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
@@ -155,6 +169,8 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
+                if (row && i == parent + 1 && Native.kind(parent) == Native.ROW
+                        && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
@@ -325,7 +341,7 @@ public final class Main extends Activity {
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
                 if ("video".equals(decode(Native.tag(i)))) return new Player(this, i, media, this::refresh);
-                if (!forma.prop(i, "clip-path").isEmpty()) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
+                if (forma.has(i, "clip-path")) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
                 if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
@@ -492,6 +508,8 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (view instanceof Svg.ClipBox) ((Svg.ClipBox) view).update(forma.prop(i, "clip-path"));
+            if (view instanceof TextFlow) view.requestLayout();
             if (view instanceof Svg) ((Svg) view).update();
             else if (view instanceof Motion.Image || "box".equals(decode(Native.tag(i)))
                     && !forma.prop(i, "transition").startsWith("filter "))

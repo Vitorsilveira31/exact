@@ -597,11 +597,11 @@ static void body(int parent) {
     int level = block(parent), saved = bound;
     while (indent == level) {
         if (take("if")) {
-            emit(format("if (%s) {", as(expression(0), BOOL)));
+            emit(format("if (!!(%s)) {", as(expression(0), BOOL)));
             body(level);
             while (indent == level && take("else")) {
                 if (take("if")) {
-                    emit(format("} else if (%s) {", as(expression(0), BOOL)));
+                    emit(format("} else if (!!(%s)) {", as(expression(0), BOOL)));
                     body(level);
                     continue;
                 }
@@ -629,6 +629,11 @@ static void body(int parent) {
             need(")");
         } else if (take("send")) {
             emit(send_stmt());
+        } else if (take("setScheme")) {
+            scheme_used=true;
+            need("(");
+            emit(format("copy_text(pending.scheme,%s);",as(expression(0),STRING)));
+            need(")");
         } else if (take("setMode")) {
             emit(set_mode());
         } else if (take("refresh")) {
@@ -843,8 +848,12 @@ static void parse(void) {
             continue;
         }
         if (take("resource")) {
-            if (action_count || declared) fail("declare resources before actions and derives");
+            if (action_count) fail("declare resources before actions");
+            int old_providers=provider_count;
+            for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
+            if (provider_count>old_providers) after_derive[old_providers]=derives;
+            else if (derives) fail("declare HTTP sources before derives");
             continue;
         }
         if (take("derive")) {
@@ -864,11 +873,17 @@ static void parse(void) {
             state_decl();
             continue;
         }
-        if (declared && !derives)
+        if (declared>derives)
             for (int j = 0; j < declared; ++j)
                 resolve(decls[j].id);
         if (take("view")) {
             view(-1, block(level), "1");
+            if (scheme_used) {
+                Node *root=&nodes[0];
+                if (root->style_count==64) fail("too many styles");
+                root->styles[root->style_count].key="color-scheme";
+                root->styles[root->style_count++].value="model.scheme";
+            }
             while (!indent && take("component")) {
                 skip_line();
                 while (indent > 0)
@@ -917,6 +932,7 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
     if (geo_used) puts("GeoData geo;");
@@ -949,11 +965,15 @@ static void generate(void) {
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
     puts("static void render(void) {");
-    for (int i=0; i<provider_count; ++i)
-        printf("provider%d=%s;\n",i,provider_reads[i]);
     for (int i = 0; i < resource_count; ++i) puts(resources[i].prepare);
-    for (int i = 0; i < derives; ++i)
-        puts(derive[i]);
+    int next_provider=0;
+    for (int i=0;i<=derives;++i) {
+        while(next_provider<provider_count && after_derive[next_provider]==i) {
+            printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
+            ++next_provider;
+        }
+        if(i<derives) puts(derive[i]);
+    }
     emit_timer_conditions();
     if(template_count) {
         if (presentation || resource_count) fail("unsupported mixed projection with list templates");
@@ -1015,7 +1035,11 @@ static void generate(void) {
         const char *dimension_keys[]={"width","height","font_size","padding","gap"};
         for(int d=0;d<5;++d)
             if (n.dimensions[d]) printf("nodes[%d].%s=pixel_size(%s);\n",i,dimension_keys[d],n.dimensions[d]);
-        if (n.dimensions[3]) printf("nodes[%d].top=nodes[%d].padding_x=nodes[%d].padding;\n",i,i,i);
+        if (n.dimensions[3]) {
+            printf("nodes[%d].padding_x=nodes[%d].padding;\n",i,i);
+            if(!n.top) printf("nodes[%d].top=nodes[%d].padding;\n",i,i);
+        }
+        if (n.dimensions[5]) printf("nodes[%d].top=pixel_size(%s);\n",i,n.dimensions[5]);
         if (n.commit) printf("nodes[%d].commit=1;\n", i);
         if (n.start) printf("nodes[%d].start=1;\n", i);
         if (n.toggle) printf("nodes[%d].toggle=1;\n", i);

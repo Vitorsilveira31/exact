@@ -81,7 +81,7 @@ public final class Widgets {
     private void exercise(String contract, boolean night) throws Exception {
         if (contract.equals("motion-gallery") || contract.equals("update-lab")
                 || contract.equals("variable-type") || contract.equals("video-player")
-                || contract.equals("stream-fixture")) {
+                || contract.equals("stream-fixture") || contract.equals("textflow")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -98,6 +98,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "textflow":
+                    Flow.exercise(root);
+                    break;
                 case "stream-fixture":
                     stream.exercise(root);
                     break;
@@ -228,7 +231,7 @@ public final class Widgets {
         }
     }
 
-    private static void touch(View view, int action, int x, int y) {
+    static void touch(View view, int action, int x, int y) {
         long time = SystemClock.uptimeMillis();
         MotionEvent e = MotionEvent.obtain(time, time, action, dp(view, x), dp(view, y), 0);
         assertTrue(view.dispatchTouchEvent(e));
@@ -349,7 +352,7 @@ public final class Widgets {
         assertEquals("1 → 4", label(root, "ts-result"));
     }
 
-    private static Bitmap render(View view) {
+    static Bitmap render(View view) {
         assertTrue(String.valueOf(view.getTag()), view.getWidth() > 0 && view.getHeight() > 0);
         Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(bitmap));

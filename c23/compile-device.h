@@ -1,6 +1,22 @@
 // Window-space coordinates are converted to logical offsets by each host.
 static bool gestures;
 static bool pointer_attr(Node *n, const char *key) {
+    if (eq(key, "pan")) {
+        if (n->mask & EX_PAN) fail("duplicate pan");
+        need("=");
+        Action *a = find_action(name());
+        if (!a || a->count != 3 || a->types[0] != NUMBER || a->types[1] != NUMBER ||
+            a->types[2] != NUMBER)
+            fail("expected pan(which,dx,dy)");
+        need("(");
+        char *which = as(expression(0), NUMBER);
+        need(")");
+        n->gesture = format("%scase %d:act%td(%s,e->offsetX,e->offsetY);return 1;",
+                            n->gesture ? n->gesture : "", EX_PAN, a - actions, which);
+        n->mask |= EX_PAN;
+        gestures = true;
+        return true;
+    }
     int bit = eq(key, "pointerdown")     ? EX_DOWN
               : eq(key, "pointermove")   ? EX_MOVE
               : eq(key, "pointerup")     ? EX_UP

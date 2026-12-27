@@ -58,6 +58,11 @@ final class Forma {
         return i == null ? "" : decode(Native.styleValue(node, i));
     }
 
+    boolean has(int node, String key) {
+        var names = styles.get(node);
+        return names != null && names.containsKey(key);
+    }
+
     private String resolve(int node, String name) {
         Integer index = tokens.get(name);
         return index == null ? name : decode(Native.tokenValue(node, index, night));
@@ -217,9 +222,16 @@ final class Forma {
             if (!direction.isEmpty())
                 box.setOrientation(direction.equals("row") ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             String align = prop(node, "align-items"), justify = prop(node, "justify-content");
-            if (align.equals("center")) box.setVerticalGravity(Gravity.CENTER_VERTICAL);
+            boolean row = box.getOrientation() == LinearLayout.HORIZONTAL;
+            if (align.equals("center")) {
+                if (row) box.setVerticalGravity(Gravity.CENTER_VERTICAL);
+                else box.setHorizontalGravity(Gravity.CENTER_HORIZONTAL);
+            }
             if (align.equals("flex-end")) box.setHorizontalGravity(Gravity.END);
-            if (justify.equals("center")) box.setHorizontalGravity(Gravity.CENTER_HORIZONTAL);
+            if (justify.equals("center")) {
+                if (row) box.setHorizontalGravity(Gravity.CENTER_HORIZONTAL);
+                else box.setVerticalGravity(Gravity.CENTER_VERTICAL);
+            }
             if (justify.equals("flex-end")) box.setHorizontalGravity(Gravity.END);
             if (justify.equals("flex-start")) box.setHorizontalGravity(Gravity.START);
         }
@@ -234,6 +246,15 @@ final class Forma {
             if (!spacing.isEmpty() && text.getTextSize() > 0)
                 text.setLetterSpacing(px(spacing) / text.getTextSize());
             if (prop(node, "white-space").equals("nowrap")) text.setSingleLine();
+            if (prop(node, "font-family").equals("serif")) {
+                text.setTypeface(Typeface.SERIF, prop(node, "font-style").equals("italic")
+                        ? Typeface.ITALIC : Typeface.NORMAL);
+                text.setIncludeFontPadding(false);
+            }
+            if (prop(node, "text-align").equals("center")) text.setGravity(Gravity.CENTER_HORIZONTAL);
+            float line = number(prop(node, "line-height"));
+            if (line > 0 && !(view instanceof TextFlow))
+                text.setLineHeight(Math.round(line * text.getTextSize()));
         }
     }
 
