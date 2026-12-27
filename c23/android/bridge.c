@@ -815,6 +815,11 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestBody(JNIEnv *env, 
     return utf8(env, ex_request_body(i));
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestHeader(JNIEnv *env, jclass, jint i,
+                                                                   jint pair, jint value) {
+    return utf8(env, ex_request_header(i, pair, value));
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceCount(JNIEnv *, jclass) {
     return ex_service_count();
 }

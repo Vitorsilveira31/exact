@@ -54,6 +54,11 @@
     NSString *accept = reply.route == HTTP_STREAM ? @"application/x-ndjson" : @"application/json";
     [request setValue:accept forHTTPHeaderField:@"Accept"];
     [request setValue:@"no-store" forHTTPHeaderField:@"Cache-Control"];
+    for (int j=0;;++j) {
+        const char *name=ex_request_header(i,j,0);
+        if (!*name) break;
+        [request setValue:string(ex_request_header(i,j,1)) forHTTPHeaderField:string(name)];
+    }
     const char *body = ex_request_body(i);
     if (*body) {
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];

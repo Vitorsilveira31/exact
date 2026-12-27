@@ -48,6 +48,29 @@ static void end_request(WinRequest **slot) {
     if (!registered) free(r);
 }
 
+// The compiler restricts extension names and values to printable ASCII.
+// WinHTTP copies the header synchronously before the asynchronous send.
+static bool add_request_headers(WinRequest *r) {
+    int i=r->reply.source;
+    for (int j=0;;++j) {
+        const char *name=ex_request_header(i,j,0);
+        if (!*name) return true;
+        const char *value=ex_request_header(i,j,1);
+        wchar_t *line=calloc(strlen(name)+strlen(value)+5,sizeof *line);
+        if (!line) return false;
+        wchar_t *p=line;
+        while (*name) *p++=(unsigned char)*name++;
+        *p++=L':';
+        *p++=L' ';
+        while (*value) *p++=(unsigned char)*value++;
+        *p++=L'\r';
+        *p++=L'\n';
+        bool ok=WinHttpAddRequestHeaders(r->handle,line,(DWORD)-1,WINHTTP_ADDREQ_FLAG_ADD);
+        free(line);
+        if (!ok) return false;
+    }
+}
+
 static bool open_request(WinRequest *r, const char *url, const char *method) {
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url, -1, NULL, 0);
     if (count <= 0) return false;
@@ -77,6 +100,7 @@ static bool open_request(WinRequest *r, const char *url, const char *method) {
     DWORD_PTR context = (DWORD_PTR)r;
     if (!r->handle || !WinHttpSetOption(r->handle, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof disable) ||
         !WinHttpSetOption(r->handle, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof context)) return false;
+    if (!add_request_headers(r)) return false;
     DWORD events = WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES;
     if (WinHttpSetStatusCallback(r->handle, http_event, events, 0) == WINHTTP_INVALID_STATUS_CALLBACK)
         return false;

@@ -21,7 +21,7 @@ final class ChatExchange implements Runnable {
     private final Main main;
     private final Streams.Factory sockets;
     private final int slot, token;
-    private final String method, url;
+    private final String method, url, extensionHeaders;
     private final byte[] body;
     private volatile Socket active;
     private volatile boolean cancelled;
@@ -31,6 +31,7 @@ final class ChatExchange implements Runnable {
         this.main = main;
         this.sockets = sockets;
         this.slot = slot;
+        this.extensionHeaders = new Native.Headers(slot).lines();
         this.token = token;
         this.method = method;
         this.url = url;
@@ -118,7 +119,7 @@ final class ChatExchange implements Runnable {
             socket.setSoTimeout(60000);
             String head = method + " " + url.substring(ORIGIN.length()) + " HTTP/1.1\r\n"
                     + "Host: 127.0.0.1:11434\r\nConnection: close\r\nCache-Control: no-store\r\n"
-                    + "Accept: " + (streaming ? "application/x-ndjson" : "application/json") + "\r\n"
+                    + extensionHeaders + "Accept: " + (streaming ? "application/x-ndjson" : "application/json") + "\r\n"
                     + (body.length > 0 ? "Content-Type: application/json\r\nContent-Length: " + body.length + "\r\n" : "")
                     + "\r\n";
             if (cancelled) return;

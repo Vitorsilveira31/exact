@@ -8,6 +8,7 @@ typedef struct {
     Transport transport;
     bool post, patch, oversized;
     const char *body;
+    char **headers;
 #ifdef EX_MODERN_HOST
     bool image, stream;
 #endif
@@ -15,6 +16,26 @@ typedef struct {
     char json[65536];
     char url[];
 } Request;
+// Snapshot the optional extension fields before dispatching the worker.
+static char **copy_headers(int source) {
+    int n=0;
+    while (*ex_request_header(source,n,0)) ++n;
+    if (!n) return NULL;
+    char **lines=g_new0(char *,n+1);
+    for (int i=0;i<n;++i) {
+        const char *key=ex_request_header(source,i,0), *value=ex_request_header(source,i,1);
+        // libcurl sends an explicit empty header for "Key;" and omits "Key:".
+        lines[i]=*value ? g_strdup_printf("%s: %s",key,value) : g_strdup_printf("%s;",key);
+    }
+    return lines;
+}
+
+static void free_request(gpointer data) {
+    Request *request=data;
+    g_strfreev(request->headers);
+    g_free(request);
+}
+
 static GTask **requests;
 static guint redraw_requests;
 static int held_workers, control_workers;
@@ -127,6 +148,16 @@ static int cancelled(void *cancel, curl_off_t total, curl_off_t done, curl_off_t
     return g_cancellable_is_cancelled(cancel);
 }
 
+static struct curl_slist *request_headers(Request *request, const char *first) {
+    struct curl_slist *headers=curl_slist_append(NULL,first);
+    for (char **line=request->headers;headers && line && *line;++line) {
+        struct curl_slist *more=curl_slist_append(headers,*line);
+        if (!more) curl_slist_free_all(headers);
+        headers=more;
+    }
+    return headers;
+}
+
 static long fetch(Request *request, GCancellable *cancel) {
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
@@ -136,7 +167,7 @@ static long fetch(Request *request, GCancellable *cancel) {
     if (request->image) accept = "Accept: image/png";
     if (g_str_has_prefix(request->url, "http://127.0.0.1:1/")) local = true;
 #endif
-    struct curl_slist *headers = curl_slist_append(NULL, accept);
+    struct curl_slist *headers = request_headers(request, accept);
     if (headers && local) {
         struct curl_slist *more = curl_slist_append(headers, "Cache-Control: no-store");
         if (!more) {
@@ -248,18 +279,12 @@ static void completed(GObject *object, GAsyncResult *result, gpointer data) {
         return;
     }
 #endif
-    if (request->transport == STUDIO || request->transport == INVENTORY ||
+    if (request->transport == REMOTE || request->transport == STUDIO || request->transport == INVENTORY ||
         request->transport == NOTES || request->transport == CHAT) {
         // Preserve non-2xx responses so the Contract can surface a refusal.
         if (request->oversized || code < 0) code = 0;
         if (ex_respond_status(request->source, request->token, code,
                               code ? request->json : NULL, code ? (int)request->length : 0)) {
-            refresh();
-            return;
-        }
-    } else if (request->transport == REMOTE) {
-        bool ok = code >= 200 && code < 300 && !request->oversized;
-        if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0)) {
             refresh();
             return;
         }
@@ -309,6 +334,7 @@ static void start_requests(void) {
         Request *request = g_malloc0(sizeof *request + size + bytes);
         memcpy(request->url + size, body, bytes);
         request->body = request->url + size;
+        request->headers = copy_headers(i);
         request->source = i;
         request->transport = transport;
 #ifdef EX_LOCAL_CHAT_HOST
@@ -323,7 +349,7 @@ static void start_requests(void) {
         GCancellable *cancel = g_cancellable_new();
         GTask *task = g_task_new(NULL, cancel, completed, NULL);
         g_object_unref(cancel);
-        g_task_set_task_data(task, request, g_free);
+        g_task_set_task_data(task, request, free_request);
         requests[i] = task;
         g_task_run_in_thread(task, download);
         g_object_unref(task);

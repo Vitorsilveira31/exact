@@ -43,7 +43,7 @@ final class Studio {
         return true;
     }
 
-    static Result fetch(Streams.Factory sockets, String method, String url, byte[] body) {
+    static Result fetch(Streams.Factory sockets, String method, String url, byte[] body, Native.Headers headers) {
         Result failed = new Result(0, null);
         boolean forms = url.startsWith(Forms.ORIGIN + "/");
         String origin = forms ? Forms.ORIGIN : ORIGIN;
@@ -56,7 +56,7 @@ final class Studio {
             endpoint.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port), 5000);
             endpoint.setSoTimeout(10000);
             String head = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nConnection: close\r\n"
-                    + "Cache-Control: no-store\r\nAccept: application/json\r\n"
+                    + "Cache-Control: no-store\r\nAccept: application/json\r\n" + headers.lines()
                     + (body.length == 0 ? "" : "Content-Type: application/json\r\n")
                     + (!"GET".equals(method) ? "Content-Length: " + body.length + "\r\n" : "") + "\r\n";
             var out = endpoint.getOutputStream();

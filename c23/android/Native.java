@@ -1,6 +1,8 @@
 package dev.exact.c23;
 
 import java.nio.charset.StandardCharsets;
+import java.net.HttpURLConnection;
+import java.util.LinkedHashMap;
 
 final class Native {
     static {
@@ -119,6 +121,30 @@ final class Native {
     static native byte[] requestUrl(int slot);
     static native byte[] requestMethod(int slot);
     static native byte[] requestBody(int slot);
+    private static native byte[] requestHeader(int slot, int pair, int value);
+
+    // Read the native strings on the UI thread before launching the request.
+    static final class Headers {
+        private final LinkedHashMap<String,String> fields = new LinkedHashMap<>();
+
+        Headers(int slot) {
+            for (int i = 0; slot >= 0; i++) {
+                String name = decode(requestHeader(slot, i, 0));
+                if (name.isEmpty()) break;
+                fields.put(name, decode(requestHeader(slot, i, 1)));
+            }
+        }
+
+        void apply(HttpURLConnection connection) {
+            fields.forEach(connection::setRequestProperty);
+        }
+
+        String lines() {
+            StringBuilder result = new StringBuilder();
+            fields.forEach((key, value) -> result.append(key).append(": ").append(value).append("\r\n"));
+            return result.toString();
+        }
+    }
     static native int respondStatus(int slot, int token, int status, byte[] json);
     static native int respond(int slot, int token, byte[] json);
     static native int geoToken();

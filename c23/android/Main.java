@@ -572,17 +572,23 @@ public final class Main extends Activity {
     }
 
     byte[] download(String address, String method, byte[] body) throws IOException {
+        Studio.Result result = fetch(address, method, body, new Native.Headers(-1));
+        return result.status / 100 == 2 ? result.body : null;
+    }
+
+    private Studio.Result fetch(String address, String method, byte[] body, Native.Headers headers) throws IOException {
+        Studio.Result failed = new Studio.Result(0, null);
         boolean patch = modern && "PATCH".equals(method)
                 && address.matches("https://notes[.]example/notes/[0-9]{1,20}")
                 && body.length > 0 && body.length <= Native.MAX_RESPONSE;
-        if (!patch && (!"GET".equals(method) || body.length != 0)) return null;
-        if (modern && "local:processIdentity".equals(address)) return ProcessIdentity.JSON;
-        if (modern && Images.ROWS.equals(address)) return Images.rows(sockets);
+        if (!patch && (!"GET".equals(method) || body.length != 0)) return failed;
+        if (modern && "local:processIdentity".equals(address)) return new Studio.Result(200, ProcessIdentity.JSON);
+        if (modern && Images.ROWS.equals(address)) return new Studio.Result(200, Images.rows(sockets, headers));
         URL url = new URL(address);
         if (!"https".equals(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null)
-            return null;
+            return failed;
         if ("notes.example".equalsIgnoreCase(url.getHost())
-                && !address.matches("https://notes[.]example/notes(/[0-9]{1,20})?")) return null;
+                && !address.matches("https://notes[.]example/notes(/[0-9]{1,20})?")) return failed;
         HttpURLConnection connection = connections.open(url);
         try {
             connection.setConnectTimeout(10000);
@@ -590,6 +596,7 @@ public final class Main extends Activity {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setRequestProperty("Accept", "application/json");
+            headers.apply(connection);
             if (patch) {
                 connection.setRequestMethod("PATCH");
                 connection.setRequestProperty("Content-Type", "application/json");
@@ -597,16 +604,17 @@ public final class Main extends Activity {
                 connection.setFixedLengthStreamingMode(body.length);
                 try (var out = connection.getOutputStream()) { out.write(body); }
             }
-            if (connection.getResponseCode() / 100 != 2 || connection.getContentLengthLong() > Native.MAX_RESPONSE)
-                return null;
+            int status = connection.getResponseCode();
+            if (status / 100 != 2) return new Studio.Result(status, null);
+            if (connection.getContentLengthLong() > Native.MAX_RESPONSE) return failed;
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream reply = new ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];
                 for (;;) {
-                    if (Thread.currentThread().isInterrupted()) return null;
+                    if (Thread.currentThread().isInterrupted()) return failed;
                     int n = input.read(chunk);
-                    if (n == -1) return reply.toByteArray();
-                    if (n > Native.MAX_RESPONSE - reply.size()) return null;
+                    if (n == -1) return new Studio.Result(status, reply.toByteArray());
+                    if (n > Native.MAX_RESPONSE - reply.size()) return failed;
                     reply.write(chunk, 0, n);
                 }
             }
@@ -637,24 +645,20 @@ public final class Main extends Activity {
                 jobs[i] = network.submit(chat.request(slot, token, method, url, body));
                 continue;
             }
+            Native.Headers headers = new Native.Headers(slot);
             jobs[i] = network.submit(() -> {
-                if (modern && (url.startsWith(Studio.ORIGIN + "/") || url.startsWith(Forms.ORIGIN + "/"))) {
-                    Studio.Result result = Studio.fetch(sockets, method, url, body);
-                    runOnUiThread(() -> {
-                        if (network != null && Native.respondStatus(slot, token, result.status, result.body) != 0)
-                            refresh();
-                    });
-                    return;
-                }
-                byte[] response;
+                Studio.Result reply;
                 try {
-                    response = download(url, method, body);
+                    reply = modern && (url.startsWith(Studio.ORIGIN + "/") || url.startsWith(Forms.ORIGIN + "/"))
+                            ? Studio.fetch(sockets, method, url, body, headers)
+                            : fetch(url, method, body, headers);
                 } catch (IOException | SecurityException e) {
-                    response = null;
+                    reply = new Studio.Result(0, null);
                 }
-                byte[] bytes = response;
+                Studio.Result result = reply;
                 runOnUiThread(() -> {
-                    if (network != null && Native.respond(slot, token, bytes) != 0) refresh();
+                    if (network != null && Native.respondStatus(slot, token, result.status, result.body) != 0)
+                        refresh();
                 });
             });
         }

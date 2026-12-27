@@ -63,11 +63,11 @@ final class Images {
         main.removeCallbacksAndMessages(null);
     }
 
-    private static byte[] get(Socket endpoint, String path, int limit, Read image) throws IOException {
+    private static byte[] get(Socket endpoint, String path, int limit, Read image, String extensionHeaders) throws IOException {
         endpoint.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 1), 5000);
         endpoint.setSoTimeout(10000);
         String request = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:1\r\nConnection: close\r\nAccept: "
-                + (image == null ? "application/json" : "image/*") + "\r\n\r\n";
+                + (image == null ? "application/json" : "image/*") + "\r\n" + extensionHeaders + "\r\n";
         var out = endpoint.getOutputStream();
         out.write(request.getBytes(StandardCharsets.US_ASCII));
         out.flush();
@@ -88,9 +88,9 @@ final class Images {
         return body;
     }
 
-    static byte[] rows(Streams.Factory factory) throws IOException {
+    static byte[] rows(Streams.Factory factory, Native.Headers headers) throws IOException {
         try (Socket socket = factory.create()) {
-            return get(socket, "/rows", Native.MAX_RESPONSE, null);
+            return get(socket, "/rows", Native.MAX_RESPONSE, null, headers.lines());
         }
     }
 
@@ -154,7 +154,7 @@ final class Images {
             try (Socket endpoint = sockets.create()) {
                 socket = endpoint;
                 if (Thread.currentThread().isInterrupted()) throw new IOException("Cancelled");
-                return bitmap(get(endpoint, key.substring(ORIGIN.length()), MAX_IMAGE, this));
+                return bitmap(get(endpoint, key.substring(ORIGIN.length()), MAX_IMAGE, this, ""));
             }
         }
 

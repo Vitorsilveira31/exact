@@ -78,7 +78,7 @@ static long chat_download(Request *request, GCancellable *cancel) {
     if (!curl) return 0;
     long code = 0;
     const char *url = request->url;
-    struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
+    struct curl_slist *headers = request_headers(request, "Content-Type: application/json");
     if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK &&
