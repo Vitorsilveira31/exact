@@ -31,6 +31,7 @@ final class LocalChat {
     private final Main main;
     private final Streams.Factory sockets;
     private final View[] views;
+    final ChatHistory history;
     private final Forma style;
     private final ChatExchange[] exchanges = new ChatExchange[Native.requestCount()];
     private ScrollView reading;
@@ -46,6 +47,7 @@ final class LocalChat {
         this.sockets = sockets;
         this.views = views;
         this.style = style;
+        this.history = Native.chatHistory() ? new ChatHistory(main, views, style) : null;
     }
 
     Runnable request(int slot, int token, String method, String url, byte[] body) {
@@ -59,12 +61,17 @@ final class LocalChat {
     }
 
     void destroy() {
+        if (history != null) history.destroy();
         for (int i = 0; i < exchanges.length; i++) cancel(i);
         if (reading != null) reading.removeCallbacks(scrollEnd);
         saving = null;
     }
 
     void closeRequest() {
+        if (history != null) {
+            if (!history.key("Escape", 0)) main.finish();
+            return;
+        }
         if (Native.event(0, 131072, null) == 0) return;
         boolean stay = Native.prevented();
         main.refreshRows();
@@ -72,6 +79,7 @@ final class LocalChat {
     }
 
     boolean shortcut(KeyEvent key) {
+        if (history != null) return history.shortcut(key);
         if (key.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) {
             if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0) {
                 Native.event(0, 65536, "Escape".getBytes(StandardCharsets.UTF_8));
@@ -92,6 +100,7 @@ final class LocalChat {
     // discards the in-memory snapshot and never opens an output stream.
     @SuppressWarnings("deprecation")
     boolean effect(String kind, JSONObject args) throws JSONException {
+        if (history != null && history.effect(kind, args)) return true;
         if (kind.equals("close")) {
             destroy();
             main.finish();
@@ -99,7 +108,7 @@ final class LocalChat {
         }
         if (!kind.equals("saveFile")) return false;
         String name = args.getString("suggestedName");
-        if (saving != null || !name.matches("[A-Za-z ]+[.](md|json)")) return true;
+        if (saving != null || !name.matches("[A-Za-z0-9 ]+[.](md|json)")) return true;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(name.endsWith(".md") ? "text/markdown" : "application/json")
                 .putExtra(Intent.EXTRA_TITLE, name);
@@ -117,6 +126,7 @@ final class LocalChat {
     }
 
     void result(int requestCode, int resultCode, Intent data) {
+        if (history != null) history.result(requestCode, resultCode, data);
         if (requestCode != SAVE) return;
         String text = saving;
         saving = null;

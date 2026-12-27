@@ -11,12 +11,46 @@ export function attachList(ex, index, el, read, write, refresh) {
   function schedule() {
     if (!queued) queued = requestAnimationFrame(draw);
   }
+  // The history lists have sorted numeric message or line keys. Keep a
+  // pending destination until the virtual row can be measured and shown.
+  let destination, geometry, sizes;
+  if (CHAT_HISTORY) schedule.reveal=args=>{ destination=args; schedule(); };
+  function reveal(count,offset) {
+    if (!destination) return;
+    const {key,block,offset:shift=0}=destination;
+    let lo=0,hi=count;
+    while (lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if (Number(read(ex.ex_list_key(index,mid)))<Number(key)) lo=mid+1;
+      else hi=mid;
+    }
+    if (lo===count || read(ex.ex_list_key(index,lo))!==String(key)) return;
+    const top=offset(lo), end=offset(lo+1)-el.clientHeight;
+    if (block==='start' || top<el.scrollTop) el.scrollTop=top+shift;
+    else if (block==='end' || end>el.scrollTop) el.scrollTop=end+shift;
+  }
   function draw() {
     queued = 0;
+    if (CHAT_HISTORY && !el.clientHeight) return;
     const count = ex.ex_list_count(index);
-    const offset = row => ex.ex_list_offset(index, row);
+    let offset = row => ex.ex_list_offset(index, row);
+    if (CHAT_HISTORY && count && el.id!=='timeline') {
+      // A long message or a wrapped source line can exceed its estimate.
+      // Only the visible rows are mounted. Prefixes use their last measured
+      // heights and an estimate for rows not yet seen at this width.
+      const identity=[ex.ex_list_version(index),el.clientWidth,el.getAttribute('aria-label'),count].join(':');
+      const estimate=offset(1);
+      if (geometry!==identity) {
+        geometry=identity;
+        sizes=new Float64Array(count).fill(estimate);
+      }
+      const prefix=new Float64Array(count+1);
+      for (let row=0;row<count;row++) prefix[row+1]=prefix[row]+sizes[row];
+      offset=row=>prefix[row];
+    }
     const height = offset(count);
     surface.style.height = height+'px';
+    if (CHAT_HISTORY) reveal(count,offset);
     let left=0, right=count;
     const first = el.scrollTop, bottom = first + el.clientHeight;
     while (left < right) {
@@ -27,12 +61,13 @@ export function attachList(ex, index, el, read, write, refresh) {
     const page = document.createDocumentFragment();
     for (let row=left; row<count && offset(row)<bottom; ++row) {
       if (!ex.ex_list_bind(index,row)) break;
-      if (LOCAL_CHAT) {
+      if (LOCAL_CHAT || CHAT_HISTORY) {
         const wrapper=document.createElement('div');
         wrapper.setAttribute('role','listitem');
         wrapper.setAttribute('aria-posinset',String(row+1));
         wrapper.setAttribute('aria-setsize',String(count));
-        Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px'});
+        Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px',
+          display:'flex',flexDirection:'column'});
         const nodes=new Map([[index,wrapper]]);
         for (let i=index+1;i<ex.ex_list_end(index);i++) {
           if (!ex.ex_visible(i)) continue;
@@ -64,6 +99,16 @@ export function attachList(ex, index, el, read, write, refresh) {
     }
     ex.ex_list_bind(index,-1);
     surface.replaceChildren(page);
+    if (CHAT_HISTORY) {
+      let changed=false;
+      if (sizes) for (const [i,row] of Array.from(surface.children).entries()) {
+        const h=row.getBoundingClientRect().height;
+        if (h && sizes[left+i]!==h) { sizes[left+i]=h; changed=true; }
+      }
+      if (changed) schedule();
+      else destination=null;
+      return;
+    }
     let margin = 0;
     for (let j=0; j<ex.ex_style_count(index); ++j) {
       if (read(ex.ex_style_key(index,j)) !== 'reach-margin') continue;

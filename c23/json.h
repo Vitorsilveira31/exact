@@ -1,6 +1,10 @@
 // Bounded JSON documents. Responses live outside the action snapshot.
 // Strings are unescaped in place, and children are linked in input order.
+#ifdef EX_CHAT_HISTORY
+enum { JSON_BYTES = 1048577, JSON_VALUES = 53248, JSON_DEPTH = 32 };
+#else
 enum { JSON_BYTES = 65536, JSON_VALUES = 1024, JSON_DEPTH = 32 };
+#endif
 enum { J_NULL, J_STRING, J_NUMBER, J_BOOL, J_OBJECT, J_ARRAY };
 typedef struct Json Json;
 struct Json {
@@ -202,11 +206,17 @@ static const Json *json_member(const Json *obj, const char *field) {
 
 #ifndef EX_JSON_READER
 [[maybe_unused]] static const List *json_list(List *out, const Json *list) {
+#ifdef EX_CHAT_HISTORY
+    out->source=list;
+    out->count=json_count(list);
+    return out;
+#else
     const char *items[EX_ROWS + 1] = {0};
     int count = 0;
     for (const Json *v = list ? list->first : NULL; v && count < EX_ROWS; v = v->next)
         items[count++] = json_text(v);
     return literal_list(out, items);
+#endif
 }
 
 // Checking the declared projection before publishing a response keeps absent

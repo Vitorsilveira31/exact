@@ -1,6 +1,10 @@
 // Lists built with split and concat are immutable during rendering. Preserve
 // slices into the source buffers instead of making 512 copies of each word.
+#ifdef EX_CHAT_HISTORY
+enum { WORD_LIMIT = 16385 };
+#else
 enum { WORD_LIMIT = 512 };
+#endif
 typedef struct {
     int count;
     const char *word[WORD_LIMIT];
@@ -76,7 +80,7 @@ typedef struct {
     int start, count;
     struct {
         const char *kind;
-#ifdef EX_LOCAL_CHAT
+#if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
         char args[2*CAP+512];
 #else
         char args[4096];

@@ -65,6 +65,7 @@ The checks cover the following interactions.
 | `web-fixture` | Original SVGs, guide fragments, product filters, cart, local form and timed packing feed |
 | `notes` | Independent retry, retained draft, pin, cancelled read, failed and successful PATCH, cleared title and Back |
 | `local-chat` | Model catalogue, review, request body, streamed UTF-8, cancellation, history, exports and leave confirmation |
+| `chat` | Cancel and retry, three inline image formats, virtual lists, Markdown, starred notes, shortcuts and search matches |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -237,3 +238,16 @@ or closing prompt. Format displays headings, bullets, emphasis and code
 without executing HTML. Save opens a file chooser and Copy writes plain
 text. Tests substitute the catalogue, model replies, file chooser and
 clipboard. They never contact a running Ollama instance.
+
+## Chat History
+
+Install the WebP development package (`libwebp-dev` on Debian). Choose
+a local UTF-8 JSON conversation of at most 1 MiB. You can use a JSON
+export from Local Chat. Cancel leaves Try again available. GTK renders
+embedded PNG, JPEG and still WebP pictures in memory.
+
+Use Control+F to search, F3 to find the next match and Shift+F3 to go
+back. Read here moves to the matching line. Use the arrow keys to
+select messages and Control+D to toggle a star. Copy and Save note use
+the message source. The test uses a generated conversation and memory
+substitutes for opening, copying and saving.

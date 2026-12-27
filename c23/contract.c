@@ -142,7 +142,7 @@ static Type type(void) {
     if(take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
         if (!take("[")) return NUMBER;
-        int limit=integer();
+        int limit=*p==']' ? EX_ROWS : integer();
         if (limit<1 || limit>EX_ROWS) fail("unsupported number list capacity");
         if (limit>number_limit) number_limit=limit;
         need("]");
@@ -285,7 +285,8 @@ static Expr template_string(void) {
     return (Expr){STRING, s};
 }
 typedef struct {
-    char *name, *params[MAX_ARGS], *rhs;
+    char *name, *params[MAX_ARGS], *rhs, *locals[32];
+    int local_count;
     Type types[MAX_ARGS], result;
     int count, line;
     bool active;
@@ -316,7 +317,17 @@ static void function(void) {
     }
     if (!take("->")) need(":");
     f->result = type();
-    need("=");
+    if (take(":")) {
+        next();
+        if (indent <= 0) fail("missing function body");
+        while (take("let")) {
+            if (f->local_count == 32) fail("too many local bindings");
+            f->locals[f->local_count++] = p;
+            p += strlen(p);
+            next();
+            if (indent <= 0) fail("expected final function expression");
+        }
+    } else need("=");
     f->line = line;
     f->rhs = p;
     p += strlen(p);
@@ -332,6 +343,16 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"sortBy")) {
+        char *xs=as(expression(0),NUMBERS);
+        need(","); char *item=name();need("=>");need(item);need(")");
+        return (Expr){NUMBERS,format("sort_numbers(%s)",xs)};
+    }
+    if (eq(id,"sum")) {
+        Expr values=expression(0); need(")");
+        as(values,NUMBER);
+        return values;
+    }
     if (eq(id,"formatId")) {
         char *v=as(expression(0),STRING);
         need(")");
@@ -447,10 +468,18 @@ static Expr call(char *id) {
     for (int i = 0; i < f->count; ++i)
         bind(f->params[i], args[i], false);
     f->active = true;
+    for (int j=0;j<f->local_count;++j) {
+        p=f->locals[j];
+        char *key=name();
+        need("=");
+        Expr value=expression(0);
+        if (!end()) fail("unexpected binding suffix %.40s",p);
+        bind(key,value,false);
+    }
     p = f->rhs;
     line = f->line;
     Expr result = expression(0);
-    as(result, f->result);
+    if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
     if (!end()) fail("unexpected function body near %.40s", p);
     f->active = false;
     p = saved_p;
@@ -464,6 +493,8 @@ static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
     return format("&lists[%d]", lists++);
 }
+static char *single_lists[256];
+static int singleton_count;
 static Expr primary(void) {
     if (take("match")) return match_option();
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
@@ -492,7 +523,9 @@ static Expr primary(void) {
             if(builder_count==256) fail("too many literals");
             return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
         }
-        return (Expr){LIST, format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args)};
+        char *list=format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args);
+        if (n==1) single_lists[singleton_count++]=list;
+        return (Expr){LIST,list};
     }
     if (take("(")) {
         Expr x = expression(0);
@@ -542,8 +575,9 @@ static Expr atom(void) {
             char *field=name();
             if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
                 x=(Expr){NUMBER,format("(%s)->%s",x.code,field)};
-            else if (x.type==KEYBOARD && eq(field,"shiftKey"))
-                x=(Expr){BOOL,format("(%s)->shiftKey",x.code)};
+            else if (x.type==KEYBOARD && (eq(field,"shiftKey") || eq(field,"ctrlKey") ||
+                                         eq(field,"altKey") || eq(field,"metaKey")))
+                x=(Expr){BOOL,format("(%s)->%s",x.code,field)};
             else fail("unsupported input field");
         } else if (x.type==RANGE) {
             need("map");
@@ -570,7 +604,16 @@ static Expr atom(void) {
             need("(");need(")");
             x.code=format("lower_text(%s,%s)",buffer(),x.code);
         } else if (x.type==NUMBERS) {
-            if (take("concat")) {
+            if (take("includes")) {
+                need("(");char *value=as(expression(0),NUMBER);need(")");
+                x=(Expr){BOOL,format("has_number(%s,%s)",x.code,value)};
+            } else if (chat_history && take("map")) {
+                need("(");char *key=name();need("=>");need("messageAt");need("(");
+                Expr source=expression(0);
+                if (!(source.type&ARRAY)) fail("record list required");
+                need(",");need(key);need("-");need("1");need(")");need(")");
+                x=(Expr){source.type,format("select_messages(&selected[%d],%s,%s)",selections++,source.code,x.code)};
+            } else if (take("concat")) {
                 need("(");
                 char *rhs=as(expression(0),NUMBERS);
                 need(")");
@@ -595,8 +638,28 @@ static Expr atom(void) {
             }
         } else if (x.type==WORDS) {
             x=word_method(x);
+        } else if ((x.type & ARRAY) && take("some")) {
+            need("(");
+            char *key=name(); need("=>");
+            int saved=bound;
+            bind(key,(Expr){x.type&~ARRAY,"row"},false);
+            char *test=as(expression(0),BOOL);
+            bound=saved;
+            need(")");
+            if (row_map_count==256) fail("too many maps");
+            int n=row_map_count++;
+            row_matches[n]=true;
+            row_maps[n]=test;
+            x=(Expr){BOOL,format("map_contains%d(%s,1)",n,x.code)};
         } else if ((x.type & ARRAY) && take("map")) {
             x=map_join(x);
+        } else if (x.type==STRING && take("indexOf")) {
+            need("("); char *term=as(expression(0),STRING); need(")");
+            x=(Expr){NUMBER,format("text_index(%s,%s)",x.code,term)};
+        } else if (x.type==LIST && take("at")) {
+            need("(");char *index=as(expression(0),NUMBER);need(")");
+            if (builder_count>=256) fail("too many list operations");
+            x=(Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
         } else if (x.type==LIST && take("indexOf")) {
             need("(");
             char *value=as(expression(0),STRING);
@@ -749,6 +812,8 @@ static Expr expression(int prec) {
         Expr yes = expression(0);
         need(":");
         Expr no = expression(0);
+        if (yes.type==LIST && no.type==WORDS)
+            yes=(Expr){WORDS,format("words_from_list(%s,%s)",word_buffer(),yes.code)};
         if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
@@ -1022,6 +1087,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
+    if (chat_history) puts("#define EX_CHAT_HISTORY 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
@@ -1042,6 +1108,7 @@ static void generate(void) {
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
     if (effects_used) puts("#define EX_EFFECTS 1");
+    if (selections) printf("static MessageSelection selected[%d];\n",selections);
     if (word_count) printf("static Words words[%d];\n",word_count);
     emit_pages();
     emit_assets();

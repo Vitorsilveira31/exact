@@ -48,7 +48,8 @@ int ex_list_offset(int i, int row) {
     RecordWindow *w = window_at(i);
     if (!w || row < 0 || row > json_count(w->list)) return -1;
     if (!row) return 0;
-    if (w->period == -4) return row * ex_height(i+1);
+    if (w->period == -5) return row*24;
+    if (w->period == -4) return row * (ex_height(i+1)>0?ex_height(i+1):96);
     if (w->period == -3) return row*76;
     if (w->period == -2) return row*28;
     if (w->period < 0) return row*96; // Estimate until the host measures wrapped text.
@@ -102,6 +103,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_CHAT_HISTORY
+    if (window_at(i)) return document_revision;
+#endif
 #ifdef EX_LIVE_LIST
     if(window_at(i))return live_page.version;
 #endif
@@ -123,6 +127,11 @@ const char *ex_list_key(int i,int row){
 #ifdef EX_HISTORY
     RecordWindow *w=window_at(i);
     if(w && w->period==-1) return history_key(key,row);
+#endif
+#ifdef EX_CHAT_HISTORY
+    RecordWindow *window=window_at(i);
+    if (window && window->period==-4)
+        return integer_text(key,(int)json_num(json_member(json_item(window->list,row),"number")));
 #endif
     return integer_text(key,row);
 }

@@ -54,6 +54,7 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+#include "modern-documents.h"
 static void local_chat(void) {
     CHECK(find("offline")>=0 && !ex_request_token(0) && !ex_request_token(1));
     press("connect");
@@ -643,7 +644,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "local-chat")) local_chat();
+    if (EQ(app,"chat")) chat_history();
+    else if (EQ(app, "local-chat")) local_chat();
     else if (EQ(app, "notes")) notes();
     else if (EQ(app, "web-fixture")) fixture();
     else if (EQ(app, "surface-terminal")) terminal();

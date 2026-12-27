@@ -20,8 +20,8 @@ typedef struct {
     int completion, after;
     unsigned refresh;
 } ResourceDecl;
-static bool remote_mutations, local_chat;
-static int array_sites;
+static bool remote_mutations, local_chat, chat_history;
+static int array_sites, selections;
 static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];

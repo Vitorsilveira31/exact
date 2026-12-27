@@ -162,7 +162,7 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
-        if (Native.localChat()) chat = new LocalChat(this, sockets, views, forma);
+        if (Native.localChat() || Native.chatHistory()) chat = new LocalChat(this, sockets, views, forma);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
@@ -300,6 +300,8 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (chat != null && chat.history != null && row && Native.fullHeight(i) != 0)
+                    grow = chat.history.split(i, parent, grow);
                 if (fixture != null && "tr".equals(decode(Native.tag(parent)))) grow = 1;
                 if (terminal != null && forma.has(i, "flex-grow")) grow = Forma.number(forma.prop(i, "flex-grow"));
                 if (panes != null && row && forma.prop(i, "width").endsWith("%")) {
@@ -323,6 +325,7 @@ public final class Main extends Activity {
                 }
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
+                        || chat != null && view instanceof Images.Photo
                         || view instanceof MapView || view instanceof Orientation.Scroller
                         || view instanceof Badge.Preview || view instanceof Frame
                         || view instanceof Terminal.Board || view instanceof Terminal.Screen

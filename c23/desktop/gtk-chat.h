@@ -199,6 +199,10 @@ static void chat_setup(GtkWindow *window) {
 }
 #endif
 
+#ifdef EX_CHAT_HISTORY_HOST
+#include "gtk-conversation.h"
+#endif
+
 static void chat_effects(void) {
     static bool started;
     GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(widgets[0]));
@@ -220,6 +224,11 @@ static void chat_effects(void) {
         if (object && !strcmp(kind, "saveFile"))
             chat_save(window, json_text(json_member(object, "suggestedName")), text);
         else if (object && !strcmp(kind, "copyText")) chat_copy(text);
+#ifdef EX_CHAT_HISTORY_HOST
+        else if (object && !strcmp(kind, "scrollIntoView")) conversation_scroll(object);
+        else if (!strcmp(kind, "openDocument"))
+            g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, conversation_choose, g_object_ref(window), g_object_unref);
+#endif
 #ifdef EX_LOCAL_CHAT_HOST
         else if (!strcmp(kind, "close")) {
 #ifdef EX_GTK_TEST

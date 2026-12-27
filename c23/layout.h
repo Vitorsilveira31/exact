@@ -1,7 +1,7 @@
 // Pure numeric and string operations used by responsive layouts.
 typedef struct {
     double offsetX, offsetY;
-    bool shiftKey;
+    bool shiftKey, ctrlKey, altKey, metaKey;
 } DeviceEvent;
 typedef struct {
     int width, height, reduced, pointer;

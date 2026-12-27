@@ -136,7 +136,7 @@ static void module_import(void) {
 }
 // Compile read-only record filters to a bounded list of projections.
 // The field chains stay owned by the underlying provider.
-static char *filters[MAX_LINES];
+static char *filters[MAX_LINES], *filter_types[MAX_LINES];
 static int filter_count;
 static Expr filter_records(Expr x) {
     if (filter_count == MAX_LINES || (scope >= 0 && !modern && !album_used)) fail("expected a root record filter");
@@ -152,15 +152,24 @@ static Expr filter_records(Expr x) {
     need(")");
     int i = filter_count++;
     filters[i] = test;
-    return (Expr){x.type, format("filter%d(%s)", i, x.code)};
+    char *params="", *args="";
+    for (int j=0;j<outer;++j) {
+        Expr arg=bindings[j].value;
+        if (arg.type!=BOOL || arg.code[0]!='a' || !digit(arg.code[1]) || arg.code[2] ||
+            !strstr(test,arg.code) || strstr(args,arg.code)) continue;
+        params=format("%s,int %s",params,arg.code);
+        args=format("%s,%s",args,arg.code);
+    }
+    filter_types[i]=params;
+    return (Expr){x.type, format("filter%d(%s%s)", i, x.code,args)};
 }
 static void emit_filters(void) {
     for (int i = 0; i < filter_count; ++i) {
-        printf("static const Json *filter%d(const Json *list){\n", i);
-        puts("static Json out,items[64];out=(Json){.kind=J_ARRAY};"
-             "for(const Json *row=list?list->first:NULL;row;row=row->next){");
+        printf("[[maybe_unused]] static const Json *filter%d(const Json *list%s){\n", i,filter_types[i]);
+        printf("static Json out,items[%d];out=(Json){.kind=J_ARRAY};"
+             "for(const Json *row=list?list->first:NULL;row;row=row->next){\n",chat_history?4096:64);
         printf("if(!(%s))continue;\n", filters[i]);
-        puts("if(out.count==64){overflow=1;return NULL;}"
+        puts("if(out.count==(int)(sizeof items/sizeof items[0])){overflow=1;return NULL;}"
              "Json *item=&items[out.count++];*item=*row;item->next=NULL;"
              "if(out.count==1)out.first=item;else item[-1].next=item;"
              "}return &out;}");

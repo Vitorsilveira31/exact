@@ -95,11 +95,18 @@ final class Images {
     }
 
     private static Bitmap bitmap(byte[] bytes) throws IOException {
+        return bitmap(bytes, false);
+    }
+
+    private static Bitmap bitmap(byte[] bytes, boolean embedded) throws IOException {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         if (opts.outWidth <= 0 || opts.outHeight <= 0 || opts.outWidth > 8192 || opts.outHeight > 8192)
             throw new IOException("Unsupported image size");
+        if (embedded && ((long)opts.outWidth*opts.outHeight > 4_000_000
+                || !("image/png".equals(opts.outMimeType) || "image/jpeg".equals(opts.outMimeType)
+                || "image/webp".equals(opts.outMimeType)))) throw new IOException("Unsupported image");
         opts.inJustDecodeBounds = false;
         opts.inSampleSize = 1;
         while ((long)(opts.outWidth / opts.inSampleSize) * (opts.outHeight / opts.inSampleSize) > 2_000_000)
@@ -131,6 +138,15 @@ final class Images {
         }
 
         private Bitmap fetch() throws IOException {
+            if (history) {
+                if (key.length() > 1048576 || !(key.startsWith("data:image/png;base64,")
+                        || key.startsWith("data:image/jpeg;base64,") || key.startsWith("data:image/webp;base64,")))
+                    throw new IOException("Unsupported embedded image");
+                try {
+                    return bitmap(android.util.Base64.decode(key.substring(key.indexOf(',')+1),
+                            android.util.Base64.DEFAULT), true);
+                } catch (IllegalArgumentException malformed) { throw new IOException("Invalid embedded image"); }
+            }
             if (asset != null) return bitmap(asset);
             if (!(key.equals(ORIGIN + "/fast") || key.equals(ORIGIN + "/fail")
                     || key.equals(ORIGIN + "/slow") || key.equals(ORIGIN + "/image")))
@@ -163,6 +179,8 @@ final class Images {
             }
         }
     }
+
+    private final boolean history = Native.chatHistory();
 
     final class Photo extends ImageView {
         final int node;

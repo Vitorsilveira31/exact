@@ -54,10 +54,14 @@ typedef struct {
 // copied into the pending model, independently of the current action.
 typedef struct {
     int count;
+#ifdef EX_CHAT_HISTORY
+    double items[4096];
+#else
     double items[2*EX_ROWS];
+#endif
 } Numbers;
 [[maybe_unused]] static Numbers join_numbers(Numbers a, Numbers b) {
-    if (a.count+b.count>2*EX_ROWS) { overflow=1; return a; }
+    if (a.count+b.count>(int)(sizeof a.items/sizeof a.items[0])) { overflow=1; return a; }
     for (int i=0;i<b.count;++i) a.items[a.count++]=b.items[i];
     return a;
 }

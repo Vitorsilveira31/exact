@@ -24,6 +24,8 @@ static void state_decl(void) {
     }
     collect_video_literal();
     Expr e = expression(0);
+    if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
+        e=(Expr){NUMBERS,"((Numbers){0})"};
     if (typed) as(e, t);
     if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
     char *key = format("s%d", states);
@@ -117,7 +119,9 @@ static void body(int parent) {
             emit(set_mode());
         } else if (take("refresh")) {
             char *which=name();
-            if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
+            if (chat_history && (eq(which,"input") || eq(which,"thread")))
+                emit("emit_effect(&pending.effects,\"openDocument\",&(Json){.kind=J_OBJECT});");
+            else if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
             else if (reporter && eq(which,reporting_name)) {
                 emit(format("service_start(&pending.calls[%d],%s);",reporting_slot,services[reporting_slot].args));
             } else emit(format("pending.refresh[%d]=1;", resource_index(which)));

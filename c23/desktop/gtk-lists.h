@@ -13,6 +13,9 @@ typedef struct {
     double offset, drag_origin;
     char *command;
     GHashTable *items;
+#ifdef EX_CHAT_HISTORY_HOST
+    int *prefix, version, measured_width, requested, block, shift;
+#endif
     guint pending;
 #ifdef EX_MODERN_HOST
     bool within_end;
@@ -23,12 +26,16 @@ typedef struct {
 static GtkWidget *record_port(int i, int parent, int row);
 static void initialize_list(RecordList *list);
 static void position_items(RecordList *list);
+static gboolean reposition(gpointer data);
 
 static void free_record_list(gpointer data) {
     RecordList *list = data;
     if (list->pending) g_source_remove(list->pending);
 #ifdef EX_MODERN_HOST
     if (list->reach) g_source_remove(list->reach);
+#endif
+#ifdef EX_CHAT_HISTORY_HOST
+    g_free(list->prefix);
 #endif
     g_clear_object(&list->drag);
     g_hash_table_unref(list->items);
@@ -120,11 +127,26 @@ static GtkWidget *row_controls(int i, int row) {
 
 #endif
 
+#ifdef EX_CHAT_HISTORY_HOST
+#include "gtk-conversation-list.h"
+#endif
+
 // The host copies every value it needs before binding a different row.
 // An inner list keeps the index of its owning post to rebind on scroll.
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
+#ifdef EX_CHAT_HISTORY_HOST
+    if (ex_list_end(i)) {
+        GtkWidget *item = conversation_record(i, row);
+        if (item) {
+            g_object_ref_sink(item);
+            g_hash_table_insert(list->items, GINT_TO_POINTER(row), item);
+            conversation_measure(list, item, row, list->width);
+        }
+        return item;
+    }
+#endif
 #if defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST) || defined(EX_LOCAL_CHAT_HOST)
     if (ex_pressable(root)) {
 #ifdef EX_SHARED_HOST
@@ -170,11 +192,18 @@ static void initialize_list(RecordList *list) {
     }
 }
 
+static int record_top(RecordList *list, int row) {
+#ifdef EX_CHAT_HISTORY_HOST
+    if (list->prefix) return list->prefix[row];
+#endif
+    return ex_list_offset(list->node, row);
+}
+
 static int first_at(RecordList *list, int pixel) {
     int lo = 0, hi = list->count;
     while (lo < hi) {
         int m = lo + (hi - lo) / 2;
-        if (ex_list_offset(list->node, m + 1) <= pixel) lo = m + 1;
+        if (record_top(list, m + 1) <= pixel) lo = m + 1;
         else hi = m;
     }
     return lo;
@@ -223,6 +252,11 @@ static void position_items(RecordList *list) {
         length = viewport_pixels(list);
     }
     if (!list->active || !list->count) return;
+#ifdef EX_CHAT_HISTORY_HOST
+    if (!list->prefix || list->measured_width != list->width) conversation_reset(list);
+    conversation_target(list);
+    int old_extent = list->extent;
+#endif
     list->offset = CLAMP(list->offset, 0, MAX(0, list->extent - length));
     int start = (int)list->offset;
     int first = first_at(list, start);
@@ -232,10 +266,10 @@ static void position_items(RecordList *list) {
     list->first = first;
     list->end = end;
     for (int j = first; j < end; ++j) {
-        int at = ex_list_offset(i, j), size = ex_list_offset(i, j + 1) - at;
         GtkWidget *item = g_hash_table_lookup(list->items, GINT_TO_POINTER(j));
         if (!item) item = make_record(list, j);
         if (!item) continue;
+        int at = record_top(list, j), size = record_top(list, j + 1) - at;
         int x = list->horizontal ? at - start : 0;
         int y = list->horizontal ? ex_padding_top(i) : at - start;
         int width = list->horizontal ? size - pixels(property(i + 1, "margin-right")) : list->width;
@@ -252,6 +286,11 @@ static void position_items(RecordList *list) {
     if (list->parent_list >= 0) ex_list_bind(list->parent_list, -1);
 #ifdef EX_MODERN_HOST
     check_edge(list, length);
+#ifdef EX_CHAT_HISTORY_HOST
+    if (old_extent != list->extent) {
+        if (!list->pending) list->pending = g_timeout_add(1, reposition, list);
+    } else list->requested = 0;
+#endif
 #endif
     gtk_widget_queue_draw(list->port);
 }
@@ -270,7 +309,11 @@ static void size_list(GtkWidget *w, GtkAllocation *size, gpointer data) {
     list->width = size->width;
     list->height = size->height;
     // Add and remove children outside the container's allocation traversal.
+#ifdef EX_CHAT_HISTORY_HOST
+    if (!list->pending) list->pending = g_timeout_add(1, reposition, list);
+#else
     if (!list->pending) list->pending = g_idle_add(reposition, list);
+#endif
 }
 
 static void update_list(GtkWidget *w) {
@@ -289,7 +332,15 @@ static void update_list(GtkWidget *w) {
         }
         return;
     }
+#ifdef EX_CHAT_HISTORY_HOST
+    if (!list->active || list->version != ex_list_version(i) || list->count != ex_list_count(i)) {
+        if (!list->active) initialize_list(list);
+        conversation_reset(list);
+        position_items(list);
+    }
+#else
     if (!list->active) initialize_list(list);
+#endif
 #ifdef EX_MODERN_HOST
     if (ex_list_count(i) != list->count) {
         list->count = ex_list_count(i);

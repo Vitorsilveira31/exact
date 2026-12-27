@@ -85,7 +85,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
-#ifdef EX_LOCAL_CHAT_HOST
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST)
         chat_markdown(label, ex_text(i), attrs);
 #else
         document_code(label, ex_text(i), attrs);
@@ -775,6 +775,9 @@ static GtkWidget *modern_widget(int i) {
         atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
         if (*ex_icon(i)) g_signal_connect(w, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
         else if (ex_asset_size(i) > 0) g_signal_connect(w, "draw", G_CALLBACK(draw_asset), GINT_TO_POINTER(i));
+#ifdef EX_CHAT_HISTORY_HOST
+        else g_signal_connect(w, "draw", G_CALLBACK(conversation_draw), GINT_TO_POINTER(i));
+#endif
 #ifdef EX_HTTP_HOST
         else g_signal_connect(w, "draw", G_CALLBACK(draw_photo), GINT_TO_POINTER(i));
 #endif
@@ -817,6 +820,10 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     configure_document(w, i);
+#ifdef EX_CHAT_HISTORY_HOST
+    if (ex_kind(i) == EX_ROW && !strcmp(property(i + 1, "width"), "35%"))
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(conversation_layout), GINT_TO_POINTER(i));
+#endif
 #ifdef EX_TERMINAL_HOST
     if (GTK_IS_LABEL(w) && !strcmp(property(i, "flex-grow"), "1")) {
         gtk_widget_set_hexpand(w, TRUE);
@@ -874,6 +881,9 @@ static bool modern_hidden(int i) {
 
 static void modern_update(GtkWidget *w, int i) {
     update_gesture(w, i);
+#ifdef EX_CHAT_HISTORY_HOST
+    if (!strcmp(ex_tag(i), "image")) gtk_widget_queue_draw(w);
+#endif
 #ifdef EX_BADGE_HOST
     if (!strcmp(ex_tag(i), "badge-preview")) gtk_widget_queue_draw(w);
 #endif

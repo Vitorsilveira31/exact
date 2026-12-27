@@ -68,6 +68,10 @@ static char *field_init(const char *key, Type t) {
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
     if (t == STRING) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
+    if (t == LIST) {
+        if (builder_count==256) fail("too many string arrays");
+        return format("strings_field(\"%s\",&objects[%d],%s),",key,builder_count++,v);
+    }
     if (t >= RECORD) return format("nested_object(\"%s\",%s),", key, v);
     fail("unsupported record field '%s'", key);
 }
@@ -209,6 +213,7 @@ static void init_services(void) {
 }
 static char *row_maps[256];
 static bool row_matches[256];
+static bool row_sums[256];
 static int row_map_count;
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
@@ -223,6 +228,12 @@ static Expr map_join(Expr list) {
     Expr mapped=expression(0);
     bound = before;
     need(")");
+    if (mapped.type==NUMBER) {
+        int i=row_map_count++;
+        row_sums[i]=true;
+        row_maps[i]=mapped.code;
+        return (Expr){NUMBER,format("map_sum%d(%s)",i,list.code)};
+    }
     need(".");
     if (mapped.type==BOOL && take("includes")) {
         need("(");
@@ -244,6 +255,12 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
+        if (row_sums[i]) {
+            printf("static double map_sum%d(const Json *list){double total=0;"
+                   "for(const Json *row=list?list->first:NULL;row;row=row->next){"
+                   "total+=%s;}return total;}\n",i,row_maps[i]);
+            continue;
+        }
         if (row_matches[i]) {
             printf("static int map_contains%d(const Json *list,int want){"
                    "for (const Json *row=list?list->first:NULL;row;row=row->next){"

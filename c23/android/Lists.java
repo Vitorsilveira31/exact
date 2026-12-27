@@ -35,6 +35,12 @@ final class Lists extends FrameLayout {
     final FrameLayout port;
     final Rows rows;
     private int count, extent, pending = -1;
+    private final boolean conversation = Native.chatHistory();
+    private final SparseIntArray extraHeight = new SparseIntArray();
+    private int previousWidth;
+    private int seekRow = -1;
+    private String alignment;
+    private int inset;
     private String declared = "";
 
     Lists(Context context, Forma forma, int node) {
@@ -95,6 +101,13 @@ final class Lists extends FrameLayout {
 
     void mount() {
         int n = Native.listCount(node);
+        if (conversation) {
+            // Current selection and stars can change without changing count.
+            rows.clear();
+            extraHeight.clear();
+            extent = dp(Native.listOffset(node, n));
+            requestLayout();
+        }
         if (count != n) {
             nearEnd = false;
             removeCallbacks(arrival);
@@ -119,11 +132,20 @@ final class Lists extends FrameLayout {
         count = extent = 0;
         declared = "";
         pending = 0;
+        seekRow = -1;
         nested.clear();
     }
 
     @Override protected void onLayout(boolean changed, int x, int y, int r, int b) {
         super.onLayout(changed, x, y, r, b);
+        if (seekRow >= 0 && seekRow < count && span() > 0) {
+            int top = offset(seekRow), bottom = offset(seekRow+1);
+            int here = port.getScrollY();
+            pending = Math.max(0, inset + ("start".equals(alignment) ? top
+                    : "end".equals(alignment) ? bottom-span()
+                    : Math.min(top, Math.max(here, bottom-span()))));
+            seekRow = -1;
+        }
         if (pending >= 0 && span() > 0) {
             int offset = Math.min(pending, Math.max(0, extent - span()));
             pending = -1;
@@ -155,7 +177,23 @@ final class Lists extends FrameLayout {
 
     private int span() { return horizontal ? port.getWidth() : port.getHeight(); }
 
-    private int offset(int row) { return dp(Native.listOffset(node, row)); }
+    private int offset(int row) {
+        int offset = dp(Native.listOffset(node, row));
+        for (int i=0; i<extraHeight.size() && extraHeight.keyAt(i)<row; i++)
+            offset += extraHeight.valueAt(i);
+        return offset;
+    }
+
+    void scrollIntoView(String key, String block, int adjustment) {
+        for (int i = 0; i < count; i++) {
+            if (!key.equals(decode(Native.listKey(node, i)))) continue;
+            seekRow = i;
+            alignment = block;
+            inset = dp(adjustment);
+            requestLayout();
+            return;
+        }
+    }
 
     void scrollIntoView(String key) {
         for (int row = 0; row < count; row++) {
@@ -253,9 +291,50 @@ final class Lists extends FrameLayout {
         return scroller;
     }
 
+    private View message(int i, int end, int row) {
+        int kind = Native.kind(i);
+        boolean plain = kind == Native.TEXT || kind == Native.BUTTON && Native.richButton(i) == 0;
+        View view;
+        if (plain) {
+            TextView label = new TextView(getContext());
+            text(i, label);
+            if (kind == Native.BUTTON) label.setGravity(Gravity.CENTER);
+            if ("ellipsis".equals(forma.prop(i, "text-overflow")))
+                label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            view = label;
+        } else {
+            LinearLayout box = new LinearLayout(getContext());
+            boolean across = kind == Native.ROW;
+            box.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            if (across) box.setGravity(Gravity.CENTER_VERTICAL);
+            for (int j=i+1; j<end && Native.parent(j) >= i; j++) {
+                if (Native.parent(j) != i || Native.visible(j) == 0) continue;
+                int grow = across ? Native.flex(j) : 0;
+                int w = Native.width(j) > 0 ? dp(Native.width(j)) : across ? WRAP_CONTENT : MATCH_PARENT;
+                int h = Native.height(j) > 0 ? dp(Native.height(j)) : WRAP_CONTENT;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(grow > 0 ? 0 : w, h, grow);
+                if (box.getChildCount() > 0) {
+                    if (across) lp.setMarginStart(dp(Native.gap(i)));
+                    else lp.topMargin = dp(Native.gap(i));
+                }
+                box.addView(message(j, end, row), lp);
+            }
+            view = box;
+        }
+        decorate(i,view);
+        String description = decode(Native.label(i));
+        if (!description.isEmpty()) view.setContentDescription(description);
+        if (kind == Native.BUTTON) {
+            view.setEnabled(Native.disabled(i) == 0);
+            pressable(view, i, row);
+        }
+        return view;
+    }
+
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
+        if (conversation) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
             text(root, label);
@@ -331,6 +410,11 @@ final class Lists extends FrameLayout {
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = horizontal ? extent : MeasureSpec.getSize(widthSpec);
+            if (conversation && width != previousWidth) {
+                previousWidth = width;
+                extraHeight.clear();
+                extent = dp(Native.listOffset(node, count));
+            }
             int height = horizontal ? MeasureSpec.getSize(heightSpec) : extent;
             setMeasuredDimension(width, height);
         }
@@ -364,6 +448,18 @@ final class Lists extends FrameLayout {
                     } else if (!layout) continue;
                     int width = horizontal ? child.getLayoutParams().width : getWidth();
                     int height = horizontal ? getHeight() : child.getLayoutParams().height;
+                    if (conversation) {
+                        child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                        if (child.getMeasuredHeight() > height) {
+                            int difference = child.getMeasuredHeight()-height;
+                            extraHeight.put(j, extraHeight.get(j,0) + difference);
+                            extent += difference;
+                            height = child.getMeasuredHeight();
+                            child.getLayoutParams().height = height;
+                            post(this::requestLayout);
+                        }
+                    }
                     child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
                     int startAt = offset(j);

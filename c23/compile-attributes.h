@@ -99,6 +99,12 @@ static void attrs(Node *n) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
             Action *a=find_action(name());
+            if (index==10 && a && a->count==2 && a->types[0]==STRING && a->types[1]==KEYBOARD) {
+                n->custom[index]=format("act%td(data,&shortcut_event);",a-actions);
+                n->mask|=EX_CHANGE<<index;
+                presentation=true;
+                continue;
+            }
             if (!a || a->count!=(index==10) || (a->count && a->types[0]!=STRING))
                 fail("incorrect window event signature");
             n->custom[index]=format("act%td(%s);",a-actions,index==10?"data":"");

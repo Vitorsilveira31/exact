@@ -7,6 +7,19 @@ static char *word_buffer(void) {
 // Mapping each item to its index produces an arithmetic sequence and
 // requires no intermediate array, even for virtualized lists.
 static Expr word_method(Expr x) {
+    if (take("at")) {
+        need("(");char *index=as(expression(0),NUMBER);need(")");
+        if (builder_count>=256) fail("too many word accesses");
+        return (Expr){OPTIONAL|STRING,format("word_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
+    }
+    if (take("slice")) {
+        need("("); char *a=as(expression(0),NUMBER); need(","); char *b=as(expression(0),NUMBER); need(")");
+        return (Expr){WORDS,format("slice_words(%s,%s,%s,%s)",word_buffer(),x.code,a,b)};
+    }
+    if (take("join")) {
+        need("(");char *sep=as(expression(0),STRING);need(")");
+        return (Expr){STRING,format("join_words(%s,%s,%s)",buffer(),x.code,sep)};
+    }
     if (take("concat")) {
         need("(");
         char *rhs = as(expression(0), WORDS);
@@ -29,6 +42,17 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (take("scrollIntoView")) {
+        effects_used=true;
+        need("(");char *id=field_init("id",STRING);
+        need(",");char *key=field_init("key",NUMBER);
+        need(",");need("block");need("=");char *block=field_init("block",STRING);
+        char *offset="";
+        if(take(",")){need("offset");need("=");offset=field_init("offset",NUMBER);}
+        need(")");
+        char *args=object_call(format("%s%s%s%s",id,key,block,offset),*offset?4:3);
+        return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",args);
+    }
     if (take("saveFile")) {
         effects_used=true;
         need("(");

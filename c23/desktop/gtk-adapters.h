@@ -25,7 +25,7 @@
 #include "gtk-terminal.h"
 #endif
 
-#ifdef EX_LOCAL_CHAT_HOST
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST)
 #include "gtk-chat.h"
 #endif
 

@@ -1,6 +1,7 @@
 // Project the original contract with the same C23/Wasm exports used for events.
 // Publish one standalone document. Static text has no script or runtime payload.
 import { readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
 const path = resolve(dirname(process.argv[2]), 'app.json');
@@ -26,7 +27,9 @@ const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
-const chat = readFileSync('build/app.h','utf8').includes('#define EX_LOCAL_CHAT 1');
+const flags = readFileSync('build/app.h','utf8');
+const chat = flags.includes('#define EX_LOCAL_CHAT 1');
+const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -91,17 +94,17 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
-if (chat || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+if (chat || history || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
-let markup = '';
+let markup = '', policy='';
 if (dynamic) {
   const defs = {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat,
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history,
     SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
@@ -109,7 +112,14 @@ if (dynamic) {
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
-  markup = '<script type="module">' + resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script') + '</script>';
+  const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
+  if (history) {
+    // This viewer handles private, user-selected files. Its packaged script
+    // and inline raster images need no network or third-party resources.
+    const hash = createHash('sha256').update(script).digest('base64');
+    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`;
+  }
+  markup = '<script type="module">' + script + '</script>';
 } else {
   const parts = [];
   for (const i of indices) {
@@ -130,7 +140,7 @@ if (dynamic) {
   }
   markup = render(parts[0]);
 }
-process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + escape(title)
+process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
   + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

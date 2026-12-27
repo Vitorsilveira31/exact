@@ -81,6 +81,10 @@ enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHAN
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
 // Whether the most recent component event prevented its default action.
+// A selected UTF-8 document (up to 1 MiB), or NULL on cancellation.
+EX_API(ex_open_document) int ex_open_document(const char *data,int length);
+// Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8).
+EX_API(ex_shortcut) int ex_shortcut(int node,const char *key,int modifiers);
 EX_API(ex_prevented) int ex_prevented(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);
 // Each effect carries a name and JSON arguments. Consume once, in order.

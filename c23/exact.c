@@ -6,7 +6,7 @@
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
-#ifdef EX_LOCAL_CHAT
+#if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
 enum { CAP = 65536 };
 #elif defined(EX_STOCK)
  enum { CAP = 16384 };
@@ -206,6 +206,9 @@ static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byt
 typedef struct {
     int count;
     char item[EX_ROWS][256];
+#ifdef EX_CHAT_HISTORY
+    const void *source;
+#endif
 } List;
 [[maybe_unused]] static const List *literal_list(List *dst, const char **values) {
     dst->count = 0;
@@ -330,6 +333,7 @@ static const char *meter_level(char *dst,double value) {
     }
 }
 #endif
+#include "chat-history.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -446,6 +450,10 @@ void ex_init(void) {
     for (size_t j = 0; j < sizeof model; ++j)
         ((unsigned char *)&model)[j] = 0;
     initial();
+#ifdef EX_CHAT_HISTORY
+    document_valid=0;
+    emit_effect(&model.effects,"openDocument",&(Json){.kind=J_OBJECT});
+#endif
     render();
 #ifdef EX_SAMPLE_DATA
     sample_deliver();
@@ -621,7 +629,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#if defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+#if defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }
@@ -638,6 +646,9 @@ int ex_timer_token(int j) {
 #endif
 }
 static int commit(void) {
+#ifdef EX_CHAT_HISTORY
+    document_revision = document_revision==2147483647 ? 1 : document_revision+1;
+#endif
     previous = model;
     model = pending;
 #ifdef EX_LOCAL_CHAT
@@ -793,3 +804,4 @@ int ex_meter_pinch(int i, double scale) {
 int ex_message(int i, const char *s) {
     return (equal(ex_tag(i), "exact-swatch") || is_meter(i) || equal(property(i,"surface"),"terminal")) && text_event(i, s);
 }
+#include "chat-events.h"

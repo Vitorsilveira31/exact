@@ -156,6 +156,13 @@ The Android document picker chooses destinations for explicit saves.
 Formatting covers headings, list markers, emphasis and code, with no HTML
 or remote resources. Wide action bars scroll horizontally on small screens.
 
+Chat history asks Android's document picker for a JSON conversation.
+The reader accepts up to 1 MiB from the selected content URI and stores
+no persistent grant. Cancel and use Try again to choose another file.
+Timeline, thread and matching lines mount only the visible rows, with
+extra layout space for wrapped text. Embedded PNG, JPEG and WebP data
+use the local decoder. No URL is fetched from a conversation.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

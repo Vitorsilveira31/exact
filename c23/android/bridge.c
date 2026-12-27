@@ -25,6 +25,32 @@ JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_prevented(JNIEnv *, jclass)
     return ex_prevented() != 0;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_chatHistory(JNIEnv *, jclass) {
+#ifdef EX_CHAT_HISTORY
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_openDocument(JNIEnv *env, jclass, jbyteArray bytes) {
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n <= 0 || n > 1048576) return ex_open_document(NULL, 0);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int result = ex_open_document((const char *)data, n);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_shortcut(JNIEnv *env, jclass, jint i, jstring key, jint modifiers) {
+    const char *name = (*env)->GetStringUTFChars(env, key, NULL);
+    if (!name) return 0;
+    int result = ex_shortcut(i, name, modifiers);
+    (*env)->ReleaseStringUTFChars(env, key, name);
+    return result;
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_localChat(JNIEnv *, jclass) {
 #ifdef EX_LOCAL_CHAT
     return JNI_TRUE;

@@ -1,3 +1,5 @@
+import { save, markdown } from './documents.js';
+
 // The contract owns the draft, review, JSON body, stream parser and history.
 // The browser connects only for the two explicit requests issued by the app.
 export function localChat(ex,read,write,refresh,items) {
@@ -88,15 +90,6 @@ export function localChat(ex,read,write,refresh,items) {
     }
   });
   addEventListener('beforeunload',event=>dispatch(event,131072,''));
-  function save({text,suggestedName}) {
-    const type=suggestedName.endsWith('.json')?'application/json':'text/markdown;charset=utf-8';
-    const url=URL.createObjectURL(new Blob([text],{type}));
-    const link=document.createElement('a');
-    link.download=suggestedName;
-    link.href=url;
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),60000);
-  }
   function update() {
     for (let i=0;i<ex.ex_request_count();i++) {
       const token=ex.ex_request_token(i), previous=requests.get(i);
@@ -137,37 +130,4 @@ export function localChat(ex,read,write,refresh,items) {
     }
   }
   return {update,markdown};
-}
-
-// Keep model output inert. Only text and the local styles for headings,
-// emphasis and code are projected. Images and links stay literal.
-function markdown(el,text) {
-  const fragment=document.createDocumentFragment();
-  let code=false;
-  for (const line of text.split('\n')) {
-    if (/^\s*```/.test(line)) { code=!code; continue; }
-    if (fragment.lastChild) fragment.append('\n');
-    const heading=!code && line.match(/^(#{1,6})\s+/);
-    const span=document.createElement('span');
-    if (heading) {
-      span.style.fontWeight='700';
-      span.style.fontSize=[1.68,1.31,1.19,1,1,1][heading[1].length-1]+'em';
-    }
-    if (code) {
-      span.style.fontFamily='ui-monospace,monospace';
-      span.textContent=line;
-    } else {
-      for (const part of line.slice(heading ? heading[0].length : 0).split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/)) {
-        const tag=part.startsWith('**') && part.endsWith('**') ? 'strong' :
-          part.startsWith('*') && part.endsWith('*') ? 'em' :
-          part.startsWith('`') && part.endsWith('`') ? 'code' : '';
-        if (!tag) { span.append(part); continue; }
-        const node=document.createElement(tag),n=tag==='strong'?2:1;
-        node.textContent=part.slice(n,-n);
-        span.append(node);
-      }
-    }
-    fragment.append(span);
-  }
-  el.replaceChildren(fragment);
 }

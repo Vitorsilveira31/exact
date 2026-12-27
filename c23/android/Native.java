@@ -14,6 +14,9 @@ final class Native {
     private static native void init();
     static native boolean modern();
     static native boolean localChat();
+    static native boolean chatHistory();
+    static native int openDocument(byte[] data);
+    static native int shortcut(int node, String key, int modifiers);
     static native boolean prevented();
     static native int chatFeed(int i, int token, byte[] chunk, boolean last);
     static native double meterFraction(int i);

@@ -20,12 +20,13 @@ import { tryTerminal } from './test-terminal.mjs';
 import { tryFixture } from './test-fixture.mjs';
 import { tryNotes, mockNotes } from './test-notes.mjs';
 import { tryChat, mockChat } from './test-chat.mjs';
+import { tryHistory, mockHistory } from './test-history.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
-  'web-fixture','notes','local-chat'];
+  'web-fixture','notes','local-chat','chat'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -43,6 +44,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   if (sample === 'frame') await mockCamera(page);
   if (sample === 'koma') await mockDisplay(page);
   if (sample==='local-chat') await mockChat(page);
+  if (sample==='chat') await mockHistory(page);
   if (sample === 'live-video') await mockVideo(page);
   const reports=sample==='sentry' && mockReports();
   const notes=sample==='notes' && mockNotes();
@@ -130,6 +132,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (sample === 'process-identity') await id('identity').waitFor();
     if (sample==='web-fixture') await id('hero-image').evaluate(el=>el.decode());
     if (notes) await id('row-2').waitFor();
+    if (sample==='chat') await id('retry').waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
       await page.getByText('Remote image: error').waitFor();
@@ -174,6 +177,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryNotes(page,id,notes,capture,variant);
     } else if (sample==='local-chat') {
       await tryChat(page,id,capture);
+    } else if (sample==='chat') {
+      await tryHistory(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

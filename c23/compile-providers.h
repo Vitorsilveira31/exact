@@ -76,7 +76,29 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (local_chat && eq(id,"transcript")) {
+    if (eq(id,"conversationText")) {
+        chat_history=true;
+        need(")"); need("as"); need("shape"); need("string");
+        result=STRING;
+        provider_reads[i]="&document_input";
+        pending_reads[i]="0";
+        failed_reads[i]="!document_valid";
+    } else if (chat_history && (eq(id,"history") || eq(id,"embeddedPicture"))) {
+        char *value=as(expression(0),STRING);
+        need(")"); need("when");
+        char *active=as(expression(0),BOOL);
+        need("as"); need("shape");
+        result=record_type();
+        if (take("else")) { need("empty"); need("("); need(")"); }
+        if (eq(id,"history")) {
+            provider_reads[i]=format("((%s)?document_history(%s):NULL)",active,value);
+            failed_reads[i]="0";
+        } else {
+            provider_reads[i]=format("((%s)?document_picture(%s):NULL)",active,value);
+            failed_reads[i]=format("!provider%d",i);
+        }
+        pending_reads[i]="0";
+    } else if (local_chat && eq(id,"transcript")) {
         Expr pairs=expression(0);
         if (!(pairs.type&ARRAY)) fail("expected transcript exchanges");
         need(",");

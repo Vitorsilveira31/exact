@@ -400,6 +400,22 @@ static void view(int parent, int level, char *visible) {
                 index_rows(parent,level,item,sequence,visible);
                 continue;
             }
+            if (sequence.type==WORDS && index) {
+                need(index);
+                if (parent<0 || parent+1!=count || templates[parent].sequence)
+                    fail("expected list container");
+                int slot=template_count++;
+                int child=block(level),before=bound;
+                bool was=in_repeat;
+                in_repeat=true;
+                bind(index,(Expr){NUMBER,format("windows[%d].row",slot)},false);
+                bind(item,(Expr){STRING,format("row_word(windows[%d].list,windows[%d].row)",slot,slot)},false);
+                view(parent,child,format("(%s&&windows[%d].item!=NULL)",visible,slot));
+                bound=before;
+                in_repeat=was;
+                templates[parent]=(Template){format("&(%s)->indices",list),count,-5,slot};
+                continue;
+            }
             if(sequence.type==WORDS) {
                 need(item);
                 if(index) fail("expected a string key");
@@ -449,7 +465,7 @@ static void view(int parent, int level, char *visible) {
                 Position first = position();
                 int before = bound;
                 int period=s->period;
-                if (modern && array_sites && parent>=0 && nodes[parent].list_rows)
+                if (modern && (array_sites || chat_history) && parent>=0 && nodes[parent].list_rows)
                     period=-4;
                 if(album_used && eq(s->name,"Photo") && parent>=0 && nodes[parent].list_rows)
                     period=-3;
@@ -560,7 +576,9 @@ static void view(int parent, int level, char *visible) {
             int saved_line = line, saved = bound;
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
-            for (int i = 0; i < EX_ROWS; ++i) {
+            int repetitions=EX_ROWS;
+            for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=1;
+            for (int i = 0; i < repetitions; ++i) {
                 p = start;
                 cursor = after;
                 indent = first;
@@ -681,7 +699,7 @@ static void view(int parent, int level, char *visible) {
             if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
-            else if((album_used || canvas_used) && *p!='"')n->text=as(atom(),STRING);
+            else if((album_used || canvas_used || chat_history) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
