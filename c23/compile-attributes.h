@@ -22,6 +22,24 @@ static void put_style(Node *n,char *key,char *value){
     n->styles[n->style_count].key=key;
     n->styles[n->style_count++].value=value;
 }
+
+static void disabled_style(Node *n) {
+    int child=block(indent);
+    need("opacity");
+    need("=");
+    put_style(n,"disabled-opacity",style_number(as(atom(),NUMBER),false));
+    next();
+    if(indent>=child) fail("unsupported :disabled style");
+}
+
+// Only the first direct legend is exempt. A nested fieldset can still
+// be disabled by another fieldset outside its own legend.
+static bool first_legend(int parent, int child) {
+    if (!nodes[child].tag || !eq(nodes[child].tag,"legend")) return false;
+    for (int j=parent+1; j<child; ++j)
+        if (nodes[j].parent==parent && nodes[j].tag && eq(nodes[j].tag,"legend")) return false;
+    return true;
+}
 // The headless test host records arguments without invoking a renderer.
 // Surface names do not resolve as expression bindings, even inside rows.
 static void observe_surface(Node *n) {
@@ -909,6 +927,10 @@ static void style_decl(void) {
     }
     int level=block(0);
     while (indent==level) {
+        if (web_target && take(":disabled")) {
+            disabled_style(d);
+            continue;
+        }
         if(shop_app && take("when env.reducedMotion")) {
             block(level);need("transition");need("=");need("\"none\"");next();continue;
         }

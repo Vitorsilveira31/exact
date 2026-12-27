@@ -353,6 +353,8 @@ function refresh() {
     else if (FIELDBOOK && name==='textarea' && el.localName==='div') {
       const value=read(ex.ex_text(i));
       if (value!==item.value) book.preview(el,item.value=value);
+    } else if (name==='select' && !ex.ex_has_text(i)) {
+      item.value=null;
     } else if (name === 'input' || name==='select' || name==='textarea') {
       const value = attrs.type==='range' ? attrs.value ?? read(ex.ex_text(i)) : read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
@@ -379,8 +381,14 @@ function refresh() {
   // with an unchanged binding preserves the reader's manual scroll.
   if (scrolls) for (const [el,top,left] of scrolls) el.scrollTo({top,left});
   // Options acquire their values after the parent in document order.
-  for (const item of items) if (item?.el.localName==='select' && item.el.value!==item.value)
-    item.el.value=item.value;
+  for (const item of items) if (item?.el.localName==='select') {
+    const {el,value}=item;
+    if (value!==null) {
+      if (el.value!==value) el.value=value;
+    } else if (el.matches(':disabled')) el.selectedIndex=-1;
+    else if (el.selectedIndex<0 && !el.multiple)
+      el.selectedIndex=Array.from(el.options).findIndex(o=>!o.disabled && o.style.display!=='none');
+  }
   if (DIALOGS) {
     const next = items[ex.ex_dialog()]?.el;
     if (dialog !== next) {

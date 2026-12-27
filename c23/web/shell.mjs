@@ -95,7 +95,10 @@ if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
 if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
-if (indices.some(i=>tag(i)==='fieldset')) css+='fieldset{border:0;margin:0;padding:0;min-inline-size:0}';
+if (indices.some(i=>tag(i)==='fieldset')) {
+  css+='fieldset,legend{border:0;margin:0;padding:0;min-inline-size:0}';
+  css+=':is(fieldset,legend)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
+}
 if (indices.some(i=>tag(i)==='header')) css+='header>button:not([data-exact-layout=b]){display:flex}';
 if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))

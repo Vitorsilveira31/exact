@@ -7,12 +7,23 @@ import {chromium} from 'playwright-core';
 import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
 import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
+import {fieldsets} from './fieldsets.mjs';
+import {checkWeb} from './contract-reference.mjs';
 
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+const controls=process.argv.includes('--compare-controls');
+if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
+const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
+const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function check(name, run, dir='contract/corpus') {
-  if (process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
-  execFileSync('make',['-s','web','APP=../'+dir+'/'+name+'.contract'],{stdio:'inherit'});
+  if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
+  const app='../'+dir+'/'+name+'.contract';
+  execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
   const body=readFileSync('build/web/index.html');
+  if (pixels) {
+    const rust=checkWeb(process.env.RUST_EXACT,app,true);
+    assert.ok(rust.accepted,app+' refused by Rust');
+    await pixels.compare(name,rust.html,body);
+  }
   const page=await browser.newPage({viewport:{width:390,height:810}});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -30,6 +41,7 @@ async function check(name, run, dir='contract/corpus') {
 const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
 
 try {
+  await fieldsets(check);
   await check('styles',async get=>{
     assert.equal(await css(get('card'),'padding'),'16px');
     assert.equal(await css(get('card'),'gap'),'10px');

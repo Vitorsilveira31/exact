@@ -32,6 +32,7 @@ export async function contractPixels() {
     }
   }
   return {
+    browser,
     async compare(name,rust,c23) {
       const dir=join('build/contract-screens',name);
       mkdirSync(dir,{recursive:true});

@@ -29,7 +29,7 @@ export function describe(ex, read, i, roles) {
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
-      'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
+      'fieldset','legend','label','select','option','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
@@ -53,6 +53,7 @@ export function describe(ex, read, i, roles) {
   put('aria-controls', read(ex.ex_controls(i)));
   if (role === 'radio') attrs['aria-checked'] = String(!!ex.ex_checked(i));
   if (role === 'tab') attrs['aria-selected'] = String(!!ex.ex_selected(i));
+  if (name === 'a' && role === 'tab') style.color = 'inherit';
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = ['false','true','mixed'][ex.ex_pressed(i)];
   if (ex.ex_disabled(i)) attrs.disabled = '';
   if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
@@ -178,6 +179,10 @@ export function describe(ex, read, i, roles) {
       if (['left','top','bottom','right'].includes(key)) delete style.inset;
       style[key] = value;
     }
+  }
+  if ('disabled-opacity' in style) {
+    if (ex.ex_disabled(i)) style.opacity=style['disabled-opacity'];
+    delete style['disabled-opacity'];
   }
   if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
   return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };

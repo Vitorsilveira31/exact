@@ -773,6 +773,7 @@ int ex_heading(int i) { return valid(i) ? nodes[i].heading : 0; }
 int ex_disabled(int i) { return !valid(i) || nodes[i].disabled; }
 int ex_checked(int i) { return valid(i) && nodes[i].checked; }
 const char *ex_text(int i) { return valid(i) && nodes[i].text ? nodes[i].text : ""; }
+int ex_has_text(int i) { return valid(i) && nodes[i].text != NULL; }
 int ex_text_length(int i) {
     if (valid(i) && nodes[i].text_size) return nodes[i].text_size;
     const char *s=ex_text(i);
