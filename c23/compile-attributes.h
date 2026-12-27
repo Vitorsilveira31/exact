@@ -22,6 +22,34 @@ static void put_style(Node *n,char *key,char *value){
     n->styles[n->style_count].key=key;
     n->styles[n->style_count++].value=value;
 }
+// The headless test host records arguments without invoking a renderer.
+// Surface names do not resolve as expression bindings, even inside rows.
+static void observe_surface(Node *n) {
+    if (!take("(") || take(")")) return;
+    int count=0;
+    do {
+        space();
+        char *before=p;
+        char *key=alpha(*p) ? name() : NULL;
+        space();
+        bool named=key && *p=='=' && p[1]!='=';
+        if (named) ++p;
+        else {
+            if (count) fail("expected a named surface argument");
+            p=before;
+            key="step";
+        }
+        for (int j=0;j<n->style_count;++j)
+            if (eq(n->styles[j].key,key)) fail("duplicate surface argument");
+        Expr x=expression(0);
+        if (x.type==NUMBER) put_style(n,key,style_number(x.code,false));
+        else if (x.type==BOOL) put_style(n,key,format("(%s?\"true\":\"false\")",x.code));
+        else put_style(n,key,as(x,STRING));
+        ++count;
+        if (!named) break;
+    } while (take(","));
+    need(")");
+}
 static void train_surface(Node *n) {
     need("=");
     if(take("glass")) {
@@ -428,6 +456,10 @@ static void attrs(Node *n) {
             n->styles[j].key=k;
             char *surface = name();
             n->styles[j].value=format("\"%s\"",surface);
+            if (test_oracle && !meter_used && !terminal_surface) {
+                observe_surface(n);
+                continue;
+            }
             need("(");
             if (terminal_surface && eq(surface,"terminal")) {
                 if (n->style_count>62) fail("too many terminal properties");

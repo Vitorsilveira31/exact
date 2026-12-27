@@ -175,6 +175,10 @@ test-compiler: build/contract
 	build/contract ../semantics/corpus/actions/commands.contract > build/commands/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/commands exact.c tests/commands.c -lm -o build/commands/check
 	build/commands/check
+	mkdir -p build/surface-names
+	build/contract --test-oracle ../semantics/corpus/components/view-surface-names.contract > build/surface-names/app.h
+	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/surface-names exact.c tests/surface-names.c -o build/surface-names/check -lm
+	build/surface-names/check
 	mkdir -p build/scroll
 	build/contract ../semantics/corpus/actions/scroll-into-view.contract > build/scroll/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/scroll exact.c tests/scroll-into-view.c -o build/scroll/check -lm
