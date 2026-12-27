@@ -1,19 +1,19 @@
 # Standalone Web fixtures
 
-Rust accepted **223 of 254** files. C23 emitted headers for **169 of those 223** and refused **54**.
+Rust accepted **223 of 254** files. C23 emitted headers for **172 of those 223** and refused **51**.
 
 Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
-| Pass | Yes | 169 |
-| Pass | No | 54 |
+| Pass | Yes | 172 |
+| Pass | No | 51 |
 | Fail | Yes | 5 |
 | Fail | No | 26 |
 
 Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact`. The tables show the first diagnostic from each compiler that refused the file.
 
-## Accepted by Rust only (54)
+## Accepted by Rust only (51)
 
 | Source | C23 diagnostic |
 | --- | --- |
@@ -24,14 +24,11 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [fixtures/covered-members.contract](../web/tests/fixtures/covered-members.contract) | <code>app.contract:6: expected a scalar or record result</code> |
 | [fixtures/covered-routed.contract](../web/tests/fixtures/covered-routed.contract) | <code>app.contract:7: expected a scalar or record result</code> |
 | [fixtures/covered-shared.contract](../web/tests/fixtures/covered-shared.contract) | <code>app.contract:7: expected a scalar or record result</code> |
-| [fixtures/dialog-closure.contract](../web/tests/fixtures/dialog-closure.contract) | <code>app.contract:24: expected ')' near "first")</code> |
-| [fixtures/geometry.contract](../web/tests/fixtures/geometry.contract) | <code>app.contract:26: unsupported attribute 'resize'</code> |
 | [fixtures/gestures-extra.contract](../web/tests/fixtures/gestures-extra.contract) | <code>app.contract:26: unsupported attribute 'transformDragFor'</code> |
 | [fixtures/legend-gestures.contract](../web/tests/fixtures/legend-gestures.contract) | <code>app.contract:28: unsupported attribute 'transformDragFor'</code> |
 | [fixtures/list-window/query.contract](../web/tests/fixtures/list-window/query.contract) | <code>app.contract:5: a route must start with /</code> |
 | [fixtures/reply-visits.contract](../web/tests/fixtures/reply-visits.contract) | <code>app.contract:16: only HTTPS or loopback sources supported</code> |
 | [fixtures/selection-popover.contract](../web/tests/fixtures/selection-popover.contract) | <code>app.contract:5: unknown shape 'CompositionEvent'</code> |
-| [fixtures/shortcuts/app.contract](../web/tests/fixtures/shortcuts/app.contract) | <code>app.contract:18: expected ')' near "modal")</code> |
 | [fixtures/snap-change.contract](../web/tests/fixtures/snap-change.contract) | <code>app.contract:3: unknown shape 'SnapEvent'</code> |
 | [fixtures/storefront/app.contract](../web/tests/fixtures/storefront/app.contract) | <code>app.contract:164: expected 'px' near 20" background-color="#fffdf9":</code> |
 | [fixtures/suggestions.contract](../web/tests/fixtures/suggestions.contract) | <code>app.contract:9: unsupported attribute 'list'</code> |

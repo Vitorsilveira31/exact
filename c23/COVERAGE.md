@@ -359,7 +359,7 @@ The next checks exercise behavior beyond the decision to publish.
 
 [See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
 Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **169 of those 223** and refused 54. Five files generated a C23
+for **172 of those 223** and refused 51. Five files generated a C23
 header despite a Rust refusal. The remaining 26 failed both checks.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
@@ -388,7 +388,11 @@ of editable state and local requests across visits.
 [Page metadata](tests/document-head.mjs) covers title, description, canonical
 link, image and robots, including nested overrides and restoration. Fixed
 build routes publish their metadata and status codes. Interactive bodies
-still need Wasm. Other checks cover [bound dialogs](tests/bound-dialogs.mjs),
+still need Wasm. [Geometry checks](tests/geometry.mjs) cover resize notifications and
+measurements scoped to the initiating row. A [save dialog](tests/dialog-closure.mjs)
+checks a cancelled dismissal, a failed POST, retry and replacement while
+the close callback is pending.
+Other checks cover [bound dialogs](tests/bound-dialogs.mjs),
 [typed pointers](tests/pointer-rows.mjs), display density, hover, styles,
 SVG filters and [wheel delivery](tests/wheel.mjs). A synthetic event
 with the name `wheel` and no wheel fields is rejected by C23. The original
