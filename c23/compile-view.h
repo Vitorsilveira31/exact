@@ -64,7 +64,7 @@ static bool presentation;
 // independent node storage, scratch buffers and styles.
 typedef struct { int first, size, rows, buffers; } Repeat;
 static Repeat repeats[MAX_NODES];
-static bool in_repeat;
+static bool in_repeat, text_fragment;
 typedef struct { char *sequence; int end, period, slot; } Template;
 static Template templates[MAX_NODES];
 static int template_count;
@@ -773,14 +773,25 @@ static void view(int parent, int level, char *visible) {
                 int period=s->period;
                 bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
                                (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
-                // A sorted resource must retain every key for reordering,
-                // including off-screen links and fragment targets.
-                if (web_target && ordered_type[element] && !in_repeat && parent>=0 && parent+1==count &&
+                // A sorted resource must retain every key, including off-screen
+                // fragment targets. Nested text rows can have multiple roots
+                // and would multiply the static tree by each inner list bound.
+                bool fragments=false;
+                if (web_target && !in_repeat && parent>=0 && parent+1==count &&
                     nodes[parent].kind==EX_COLUMN && !s->rows && !period) {
-                    for (int j=0;j<resource_count;++j) {
+                    bool nested=false;
+                    for (int j=0;j<s->count;++j)
+                        if ((s->types[j]&ARRAY) || s->types[j]==MATRIX || s->types[j]==TEXT_ROWS)
+                            nested=true;
+                    bool labels=modern && nested && !nodes[parent].list_rows && take("text");
+                    restore(first);
+                    if (ordered_type[element] || labels) for (int j=0;j<resource_count;++j) {
                         ResourceDecl *r=&resources[j];
-                        if (!r->completion && !r->family && r->source->result==sequence.type)
-                            ordered_projection=projected=true;
+                        if (r->completion || r->family || r->source->result!=sequence.type) continue;
+                        if (ordered_type[element]) ordered_projection=true;
+                        fragments=labels;
+                        projected=true;
+                        break;
                     }
                 }
                 // A page can exceed the eager row bound. Keep the last accepted
@@ -812,14 +823,17 @@ static void view(int parent, int level, char *visible) {
                     bool was=in_repeat;
                     in_repeat=true;
                     int start=count;
+                    bool previous_fragment=text_fragment;
+                    text_fragment=fragments;
                     bind(item,(Expr){element,format("windows[%d].item",slot)},false);
                     if (index) bind(index,(Expr){NUMBER,format("windows[%d].row",slot)},false);
                     view(parent,child,format("(%s&&windows[%d].item!=NULL)",visible,slot));
                     bound=before;
                     in_repeat=was;
+                    text_fragment=previous_fragment;
                     if(start==count) fail("empty template");
                     for(int j=start;j<count;++j)
-                        if ((period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent))
+                        if ((period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent && !fragments))
                             fail("expected a single read-only row");
                     if (projected) {
                         projected_rows[parent]=true;
@@ -865,15 +879,20 @@ static void view(int parent, int level, char *visible) {
                 if (!shop_app && !duo && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
-                if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain && !mapped) || grid) {
-                    if (in_repeat) fail("nested large record lists are unsupported");
+                // The outer resource row binds through windows[], so the
+                // generated row loop is still available for its inner labels.
+                bool labels=text_fragment && in_repeat;
+                if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain && !mapped) || grid || labels) {
+                    if (in_repeat && !labels) fail("nested large record lists are unsupported");
+                    text_fragment=false;
                     int start=count, initial_buffers=buffers, initial_lists=lists;
                     in_repeat=true;
                     bind(item,(Expr){element,format("json_item(%s,row)",list)},false);
                     if (index) bind(index,(Expr){NUMBER,"row"},false);
                     view(parent,child,format("(%s&&row<json_count(%s))",visible,list));
                     bound=before;
-                    in_repeat=false;
+                    in_repeat=labels;
+                    text_fragment=labels;
                     if (!duo && !grid && lists!=initial_lists) fail("unsupported list allocation in row");
                     for (int m=start;m<count;++m) {
                         Node *child=&nodes[m];

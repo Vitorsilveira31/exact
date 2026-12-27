@@ -55,6 +55,18 @@ static int nav_encode(char *buf, int at, unsigned char c) {
     return nav_write(buf, at, hex[c & 15]);
 }
 
+[[maybe_unused]] static const char *escape_html(char *out, const char *s) {
+    int n=0;
+    out[0]=0;
+    for (; *s && !overflow; ++s) {
+        const char *entity=*s=='&' ? "&amp;" : *s=='<' ? "&lt;" : *s=='>' ? "&gt;" :
+                           *s=='"' ? "&quot;" : *s=='\'' ? "&#39;" : NULL;
+        if (!entity) n=nav_write(out,n,*s);
+        else while (*entity) n=nav_write(out,n,*entity++);
+    }
+    return out;
+}
+
 [[maybe_unused]] static const char *encode_uri_component(char *out, const char *s) {
     int n=0;
     out[0]=0;

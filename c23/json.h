@@ -106,6 +106,9 @@ static char *json_string(JsonReader *d) {
     return start;
 }
 static bool json_digit(char c) { return c >= '0' && c <= '9'; }
+#ifndef EX_JSON_READER
+static bool parse_decimal(const char *s, double *out);
+#endif
 static bool json_number(JsonReader *d, double *result) {
     char *p = d->p;
     bool negative = *p == '-';
@@ -114,6 +117,9 @@ static bool json_number(JsonReader *d, double *result) {
     double n = 0;
     if (*p == '0') ++p;
     else while (json_digit(*p)) n = n * 10 + (*p++ - '0');
+#ifndef EX_JSON_READER
+    char *integer_end=p;
+#endif
     if (*p == '.') {
         ++p;
         if (!json_digit(*p)) return false;
@@ -135,6 +141,19 @@ static bool json_number(JsonReader *d, double *result) {
         }
         while (exp--) n = down ? n / 10 : n * 10;
     }
+#ifndef EX_JSON_READER
+    // Repeated binary rounding of fractions or exponents can change the
+    // final digit. Use the same conversion as parseNumber after validating
+    // JSON's stricter grammar. Keep common integer fields on the fast path.
+    if (p!=integer_end || p-d->p>15) {
+        char end=*p;
+        *p=0;
+        bool ok=parse_decimal(d->p,result);
+        *p=end;
+        d->p=p;
+        return ok;
+    }
+#endif
     if (!(n <= 1.7976931348623157e308)) return false;
     *result = negative ? -n : n;
     d->p = p;

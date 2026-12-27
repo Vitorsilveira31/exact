@@ -209,6 +209,7 @@ test-web:
 	$(BUN) tests/members.mjs
 	$(BUN) tests/reach.mjs
 	$(BUN) tests/long-list.mjs
+	$(BUN) tests/expr.mjs
 	$(BUN) tests/controls.mjs
 	$(BUN) tests/timers.mjs
 	$(MAKE) web APP=tests/persist/app.contract

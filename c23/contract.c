@@ -366,6 +366,9 @@ static char *string(void) {
 static char *concat(char *a, char *b) { return format("join(%s,%s,%s)", buffer(), a, b); }
 static Expr template_string(void) {
     char *s = literal('`');
+    // Each nested join appends to its own result, so a template needs
+    // just one output buffer in addition to the individual expressions.
+    char *out = *p=='`' ? NULL : buffer();
     while (*p != '`') {
         need("${");
         Expr x = expression(0);
@@ -374,9 +377,9 @@ static Expr template_string(void) {
         char *v = x.code;
         if (x.type == NUMBER) v = format("decimal(%s,%s)", buffer(), v);
         if (x.type == BOOL) v = format("(%s?\"true\":\"false\")", v);
-        s = concat(s, v);
+        s = format("join(%s,%s,%s)",out,s,v);
         char *tail = literal('`');
-        if (!eq(tail, "\"\"")) s = concat(s, tail);
+        if (!eq(tail, "\"\"")) s = format("join(%s,%s,%s)",out,s,tail);
     }
     ++p;
     return (Expr){STRING, s};
@@ -691,6 +694,9 @@ static Expr atom(void) {
                 char *sep = as(expression(0), STRING);
                 need(")");
                 x = (Expr){STRING, format("numeric_join(%s,%s,%s,%d)", buffer(), x.code, sep, item == BOOL)};
+            } else if (take("isEmpty")) {
+                need("(");need(")");
+                x=(Expr){BOOL,format("((%s).count==0)",x.code)};
             } else if (chat_history && item == NUMBER && take("map")) {
                 need("(");char *key=name();need("=>");need("messageAt");need("(");
                 Expr source=expression(0);
@@ -751,6 +757,9 @@ static Expr atom(void) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
             if (builder_count>=256) fail("too many list operations");
             x=(Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
+        } else if (x.type==LIST && take("isEmpty")) {
+            need("(");need(")");
+            x=(Expr){BOOL,format("((%s)->count==0)",x.code)};
         } else if (x.type==LIST && take("includes")) {
             need("(");char *value=as(expression(0),STRING);need(")");
             x=(Expr){BOOL,format("(list_index(%s,%s)>=0)",x.code,value)};

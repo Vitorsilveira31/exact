@@ -362,6 +362,11 @@ static Expr call(char *id) {
         char *s=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("nav_encode_segment(%s,%s)",buffer(),s)};
     }
+    if (eq(id,"escapeHtml")) {
+        char *value=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,format("escape_html(%s,%s)",buffer(),value)};
+    }
     if (eq(id, "encodeURIComponent")) {
         char *s=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("encode_uri_component(%s,%s)",buffer(),s)};
@@ -442,7 +447,15 @@ static Expr call(char *id) {
     }
     if (eq(id,"first")) {
         Expr list=expression(0);
-        if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
+        if (list.type==NUMBERS || list.type==BOOLS || list.type==LIST) {
+            need(")");
+            if (builder_count==256) fail("too many array projections");
+            if (list.type==LIST)
+                return (Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,0)",builder_count++,list.code)};
+            return (Expr){OPTIONAL|(list.type==BOOLS?BOOL:NUMBER),
+                format("number_at(&objects[%d].root,%s,0,%d)",builder_count++,list.code,list.type==BOOLS)};
+        }
+        if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a list");
         need(")");
         return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
     }

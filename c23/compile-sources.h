@@ -123,8 +123,15 @@ static Expr record_member(Expr obj) {
     for (int i = 0; i < s->count; ++i)
         if (duo && eq(key,s->fields[i]) && eq(obj.code,"NULL") && (s->types[i]&OPTIONAL))
             return (Expr){s->types[i],"NULL"};
-        else if (eq(key, s->fields[i]))
-            return project(s->types[i], format("json_member(%s,\"%s\")", obj.code, key));
+        else if (eq(key, s->fields[i])) {
+            char *field=format("json_member(%s,\"%s\")",obj.code,key);
+            // A nested row can ask for a sibling list length without copying its strings.
+            char *start=p;
+            if (s->types[i]==LIST && take(".") && take("length"))
+                return (Expr){NUMBER,format("json_count(%s)",field)};
+            p=start;
+            return project(s->types[i],field);
+        }
     fail("unknown member %s.%s", s->name, key);
 }
 #include "compile-variant.h"

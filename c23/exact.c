@@ -98,10 +98,12 @@ static char *join(char *dst, const char *a, const char *b) {
     int n = 0;
     while (*a && n < CAP - 1)
         dst[n++] = *a++;
+    // For an in-place append, b will overwrite a's terminating NUL.
+    if (*a) overflow = 1;
     while (*b && n < CAP - 1)
         dst[n++] = *b++;
     dst[n] = 0;
-    if (*a || *b) overflow = 1;
+    if (*b) overflow = 1;
     return dst;
 }
 [[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }

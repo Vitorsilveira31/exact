@@ -64,7 +64,8 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
     return entry;
   }
   function update(row) {
-    const siblings=new Map();
+    const siblings=new Map(), roots=row.roots;
+    roots.length=0;
     for (let i=index+1;i<ex.ex_list_end(index);i++) {
       if (!ex.ex_visible(i)) {
         row.nodes.get(i)?.el.remove();
@@ -84,13 +85,16 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
       else if (text!==entry.text && (text || entry.text)) el.textContent=text;
       Object.assign(entry,{attrs,style,text});
       const target=ex.ex_parent(i);
-      if (target===index) continue;
+      if (target===index) {
+        roots.push(el);
+        continue;
+      }
       const container=row.nodes.get(target).el;
       const before=siblings.has(target) ? siblings.get(target).nextSibling : container.firstChild;
       if (el!==before) container.insertBefore(el,before);
       siblings.set(target,el);
     }
-    return row.nodes.get(index+1).el;
+    return roots;
   }
   function afterMargin(height) {
     for (let i=0;i<ex.ex_style_count(index);++i) {
@@ -141,21 +145,26 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
       if (!ex.ex_list_bind(index,n)) break;
       if (!ex.ex_visible(index+1)) continue;
       const key=read(ex.ex_row_key(index+1));
-      const row=retained.get(key) || {key,nodes:new Map()};
+      const row=retained.get(key) || {key,nodes:new Map(),roots:[]};
       row.position=n;
-      const root=update(row);
+      const roots=update(row);
       if (virtual) {
+        const root=roots[0];
         Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[n]+'px'});
         root.setAttribute('role','listitem');
         root.setAttribute('aria-posinset',String(n+1));
         root.setAttribute('aria-setsize',String(count));
       }
-      if (root!==before) parent.insertBefore(root,before);
-      before=root.nextSibling;
+      for (const root of roots) {
+        if (root!==before) parent.insertBefore(root,before);
+        before=root.nextSibling;
+      }
       next.set(key,row);
     }
     ex.ex_list_bind(index,-1);
-    for (const [key,row] of retained) if (!next.has(key)) row.nodes.get(index+1).el.remove();
+    for (const [key,row] of retained) {
+      if (!next.has(key)) for (const el of row.roots) el.remove();
+    }
     retained=next;
     if (!virtual) return;
     for (const {position:n,nodes} of next.values()) {
