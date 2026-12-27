@@ -33,6 +33,32 @@ def main(compiler):
                 labels = expected if isinstance(expected, dict) else {"last": expected}
                 assert texts == [f"text [{key}] {value}" for key, value in labels.items()], result
 
+        # Equal whole-number spellings must produce the same complete view.
+        rows = """component App:
+  view:
+    column:
+      for i in range(SIZE) key=i:
+        text `${i}` testId=`row-${i}`
+      text "end" testId="last"
+"""
+        for size in ("0", "0.0", "48", "48.0", "48e0"):
+            expected = {f"row-{i}": i for i in range(int(float(size)))}
+            check(rows.replace("SIZE", size), {**expected, "last": "end"})
+        for size in ("-1", "48.5"):
+            source.write_text(rows.replace("SIZE", size))
+            bad = run([compiler, "--web", source], capture_output=True, text=True)
+            assert bad.returncode == 1 and "whole number" in bad.stderr, bad
+
+        # Oversized ordinary views use a template even when a caption contains "=".
+        source.write_text(rows.replace("SIZE", "8192").replace("`${i}`", "`row=${i}`"))
+        assert b"#define EX_PROJECTED_" in check_output([compiler, "--web", source])
+
+        # The projected host handles press, but no pointer or menu listeners.
+        pointer = root.parent / "web/tests/fixtures/pointer-rows.contract"
+        source.write_text(pointer.read_text().replace("for item, i in", "for i in"))
+        header = check_output([compiler, "--web", source])
+        assert b"#define EX_PROJECTED_" not in header
+
         # Loading the mapped derive costs one call. Only callbacks which
         # read the captured derive spend further calls.
         contract = original.read_text()

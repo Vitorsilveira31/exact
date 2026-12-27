@@ -543,6 +543,22 @@ static Expr call(char *id) {
         performance_used = true;
         return (Expr){NUMBER,"clock_ms"};
     }
+    // Normalize literal counts before non-integer spellings become C hex
+    // constants. Expressions still use the runtime range checks.
+    if (web_target && eq(id,"range")) {
+        char *start=p;
+        bool negative=take("-");
+        space();
+        if (digit(*p)) {
+            double value=strtod(number_literal(),NULL);
+            if (take(")")) {
+                if ((negative && value!=0) || value>INT_MAX || (int)value!=value)
+                    fail("range requires a nonnegative whole number");
+                return (Expr){RANGE,format("%d",(int)value)};
+            }
+        }
+        p=start;
+    }
     if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {
         char *n=as(expression(0),NUMBER);
         need(")");

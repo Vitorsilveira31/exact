@@ -772,8 +772,9 @@ static void view(int parent, int level, char *visible) {
                         repeated_indices(parent,child,item,visible,(int)rows);
                         continue;
                     }
-                    if (rows<1 || rows>EX_ROWS) fail("range must fit the view capacity");
-                    limit=(int)rows;
+                    if (rows>EX_ROWS || (!web_target && !rows)) fail("range must fit the view capacity");
+                    // Parse an empty range once under its false visibility guard.
+                    limit=rows ? (int)rows : 1;
                 }
                 for(int r=0;r<limit;++r) {
                     restore(first);

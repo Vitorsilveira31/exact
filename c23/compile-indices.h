@@ -45,6 +45,36 @@ static void index_rows(int parent, int level, char *item, Expr sequence, char *v
     bound = before;
 }
 
+// Projected nodes implement press, but full listeners such as pointerdown
+// need the ordinary Web host. Unknown properties keep that original path.
+static bool projected_attributes(const char *line) {
+    static const char *allowed[]={
+        "press","testId","id","role","aria-label","aria-pressed","disabled",
+        "width","height","min-width","min-height","flex","flex-shrink","padding",
+        "font","font-size","font-weight","color","background-color","appearance"
+    };
+    for (const char *at=line; *at; ++at) {
+        if (*at=='/' && at[1]=='/') break;
+        if (*at=='"' || *at=='`') {
+            char quote=*at;
+            while (*++at && *at!=quote) if (*at=='\\' && at[1]) ++at;
+            if (!*at) return false;
+            continue;
+        }
+        if (*at!='=' || at[1]=='=' || (at>line && strchr("!<>=",at[-1]))) continue;
+        const char *end=at;
+        while (end>line && isspace((unsigned char)end[-1])) --end;
+        const char *key=end;
+        while (key>line && part(key-1)) --key;
+        size_t length=(size_t)(end-key);
+        bool found=false;
+        for (size_t j=0;j<sizeof allowed/sizeof *allowed;++j)
+            if (strlen(allowed[j])==length && !strncmp(key,allowed[j],length)) found=true;
+        if (!found) return false;
+    }
+    return true;
+}
+
 // A dynamic range can share a parent with ordinary controls. Project only
 // primitive rows whose bindings can be evaluated independently on demand.
 // Composite and stateful rows keep their existing expansion.
@@ -52,16 +82,26 @@ static bool simple_range_row(int level,char *item) {
     Position start=position();
     need(item);
     int child=block(level);
-    bool simple=take("text") || take("box") || take("button");
+    bool simple=(take("text") || take("box") || take("button")) && projected_attributes(p);
     skip_line();
-    if (indent>child && take("text")) skip_line();
+    if (indent>child && take("text")) {
+        simple=simple && projected_attributes(p);
+        skip_line();
+    }
     simple=simple && indent<child;
     restore(start);
     return simple;
 }
 static bool project_range(int parent,int level,char *item,char *list,char *visible,bool direct) {
     if (parent+1!=count || (direct && !nodes[parent].list_rows)) {
-        if (!direct || digit(*list) || !simple_range_row(level,item)) return false;
+        if (!direct) return false;
+        // Ordinary literal ranges use the compact C loop if the node table
+        // can hold them. Beyond that, use one bounded projection instead.
+        if (digit(*list)) {
+            long rows=strtol(list,NULL,10);
+            if (rows<=MAX_NODES-count || rows>65536) return false;
+        }
+        if (!simple_range_row(level,item)) return false;
         if (count==MAX_NODES) fail("too many range templates");
         nodes[count]=(Node){.kind=EX_COLUMN,.parent=parent,.tag="range",.visible=visible};
         parent=count++;

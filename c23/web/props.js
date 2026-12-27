@@ -21,8 +21,13 @@ export function binding(ex) {
 
 export function describe(ex, read, i, roles) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
-  const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
-  const parentTag = parent >= 0 ? read(ex.ex_tag(parent)) : '';
+  const svg = ex.ex_svg(i), heading = ex.ex_heading(i);
+  let parent = ex.ex_parent(i), parentTag = parent >= 0 ? read(ex.ex_tag(parent)) : '';
+  // A projected range is a comment in its owner's box.
+  if (parentTag==='range') {
+    parent=ex.ex_parent(parent);
+    parentTag=read(ex.ex_tag(parent));
+  }
   const inline = ['paragraph','strong','em'].includes(parentTag);
   const surface = tag==='remote-surface' || tag==='widget-surface';
   let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
