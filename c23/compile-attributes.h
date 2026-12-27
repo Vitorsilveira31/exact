@@ -67,7 +67,7 @@ static bool style_attr(Node *n, char *key) {
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",
-        "readonly", "aria-invalid", "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
+        "readonly", "aria-labelledby", "aria-describedby", "aria-invalid", "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
@@ -641,7 +641,7 @@ static void attrs(Node *n) {
         else if (eq(k, "disabled"))
             n->disabled = as(look_expression(&n->disabled_reads, true), BOOL);
         else if (eq(k, "checked"))
-            n->checked = as(atom(), BOOL);
+            n->checked = as(expression(0), BOOL);
         else if (eq(k, "aria-checked"))
             n->aria_checked = as(atom(), BOOL);
         else if (eq(k, "aria-pressed")) {
@@ -657,6 +657,10 @@ static void attrs(Node *n) {
                 n->styles[j].key=k;
                 Expr v=atom();
                 n->styles[j].value=v.type==STRING ? v.code : format("decimal(%s,%s)",buffer(),as(v,NUMBER));
+                continue;
+            }
+            if (n->radio) {
+                n->option = as(atom(), STRING);
                 continue;
             }
             if (n->tag && eq(n->tag, "option")) {
@@ -726,10 +730,18 @@ static void attrs(Node *n) {
             if (n->call) fail("only one event per node");
             n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
             if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;
+            if (n->radio && n->event == CHANGE) {
+                n->call = handler(INPUT);
+                continue;
+            }
             if (n->event == CHANGE && n->kind == EX_INPUT) {
                 // A text change supplies a string. A checkbox supplies a bool.
                 char *save = p;
-                Action *a = find_action(name());
+                char *id = name();
+                Action *a = find_action(id);
+                Binding *callback = lookup(id);
+                if (!a && callback && callback->value.type == CALLBACK && digit(*callback->value.code))
+                    a = &actions[atoi(callback->value.code)];
                 p = save;
                 if ((n->tag && eq(n->tag,"range")) || (a && a->count && a->types[a->count - 1] == STRING)) {
                     n->commit = 1;
@@ -887,6 +899,7 @@ static void check_attrs(Node *n) {
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
     if (heading && !n->heading) n->heading = 1;
     if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");
+    if (n->radio && !n->option) n->option = "\"on\"";
     if (toggle && n->radio) fail("radio cannot be a switch");
     if (n->name && !n->radio) fail("name requires a radio input");
     if (n->pressed && n->kind != EX_BUTTON) fail("aria-pressed requires a button");
@@ -907,7 +920,7 @@ static void check_attrs(Node *n) {
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
     if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON) fail("align-items requires a stack");
-    if (n->kind == EX_TOGGLE && !n->checked && !n->radio) fail("expected checked");
+    if (n->kind == EX_TOGGLE && !n->checked) n->checked = "0";
     if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON)
         fail("padding and gap require a container");
 }

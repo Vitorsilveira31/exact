@@ -1055,7 +1055,8 @@ static void view(int parent, int level, char *visible) {
         } else
             fail("unsupported tag '%s'", tag);
         attrs(n);
-        if (n->tag && eq(n->tag, "option") && !n->option) n->option = n->text;
+        if (n->tag && eq(n->tag, "option") && !n->option)
+            n->option = format("option_value(%s,%s)", buffer(), n->text);
         next();
         // An indented attribute line continues the opening tag. Leave actual
         // child lines for recursive view parsing.

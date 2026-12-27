@@ -62,6 +62,13 @@ int main(int argc, char **argv) {
         expect("cell-0","😀#0");
         if (!ex_press(find("next"))) return 1;
         expect("cell-0","ü#0");
+    } else if (!strcmp(argv[1],"input-in-rows")) {
+        // The fixture selects the longer of two generated lists. Its first
+        // field edits row state, the second forwards the index and string.
+        expect("echo-0","zero again");
+        if (!ex_input(find("report-0"),"forwarded")) return 1;
+        expect("last","0=forwarded");
+        expect("echo-0","zero again");
     } else if (!strcmp(argv[1],"bool-keys")) {
         // items(2) is the longest list, keyed false, false, true, true.
         // The script flips all four keys twice and hits the first false

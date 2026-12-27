@@ -40,7 +40,7 @@ SHARED = {
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators",
-    "views": "nested-regions testid-dynamic when-else",
+    "views": "labelled-controls nested-regions testid-dynamic when-else",
     "text": ("calendar-add calendar-diff combining compare concat controls encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
@@ -55,7 +55,9 @@ INLINE = {
     "actions/calls": "trap",
     "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",
-    "edge": ("argument-nonfinite input-attrs row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
+    "edge": ("argument-nonfinite date-invalid disabled-button input-attrs radio-own-value "
+             "row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
+             "select-option-whitespace select-unknown-option time-bounds "
              "timer-fire-limit timer-refused-midway"),
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
@@ -135,7 +137,7 @@ def check_source_values(directory, compiler, cc):
     # Keep these source values separate from authored expectations.
     # Cases already in ORACLE count only once.
     extra = ("resources/primitive", "edge/resource-chain", "edge/resource-arg-signed-zero",
-             "mutations/send-in-branch", "rows/bool-keys")
+             "mutations/send-in-branch", "rows/bool-keys", "rows/input-in-rows")
     cases = (*extra, "mutations/queue-two-sends", "rows/keyed-reorder")
     for name in cases:
         fixture = CORPUS / f"{name}.contract"

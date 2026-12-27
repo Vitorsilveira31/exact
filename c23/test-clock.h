@@ -203,11 +203,15 @@ static void test_mutation_clock(bool land) {
 
 // Select the node before processing pending work. A renamed button
 // remains selected, a replacement with the same testId does not.
+static int dispatch_event(int, const char *, bool);
 [[maybe_unused]] static void test_press(int i) {
-    if (!ex_visible(i) || ex_disabled(i)) return;
+    if (!ex_visible(i)) return;
     if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE && !ex_pressable(i)) return;
     test_run_until(clock_ms, true);
-    int delivered = ex_press(i);
+    // The semantic runner can dispatch a disabled button directly.
+    // Hosts still decline that interaction at the public ex_press API.
+    int delivered = ex_kind(i) == EX_BUTTON && ex_disabled(i)
+                      ? dispatch_event(i, "", false) : ex_press(i);
     test_sync();
     test_mutation_clock(delivered);
 }

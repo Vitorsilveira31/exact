@@ -401,6 +401,16 @@ static void generate(void) {
         }
         if(template_count && !loop.rows) puts("}");
     }
+    // Resolve after projection so a label can refer to a later sibling.
+    for (int i=0; i<count; ++i) {
+        Node *n = &nodes[i];
+        for (int j=0; j<n->style_count; ++j) {
+            if (!eq(n->styles[j].key,"aria-labelledby")) continue;
+            printf("if(nodes[%d].visible){static char label[CAP];"
+                   "resolve_label(nodes,%d,%d,label,nodes[%d].styles[%d].value);}" "\n",i,count,i,i,j);
+            break;
+        }
+    }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count && !template_count)
         puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"

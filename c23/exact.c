@@ -147,6 +147,53 @@ typedef struct { void *field; size_t bytes; } RowField;
         if (keys[i]) copy_text(old[i].text,keys[i]);
     }
 }
+static bool html_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+// An option without an explicit value reports its text with ASCII
+// whitespace trimmed and collapsed. NBSP and other UTF-8 bytes survive.
+[[maybe_unused]] static const char *option_value(char *out, const char *text) {
+    int n = 0;
+    bool space = false;
+    for (; *text; ++text) {
+        if (html_space(*text)) {
+            space = n != 0;
+            continue;
+        }
+        if (n + space >= CAP - 1) { overflow = 1; break; }
+        if (space) out[n++] = ' ';
+        space = false;
+        out[n++] = *text;
+    }
+    out[n] = 0;
+    return out;
+}
+// Resolve a space-separated list of text IDs in the order given. The
+// per-control buffer remains valid until the next document projection.
+[[maybe_unused]] static void resolve_label(Node *tree, int count, int i, char *out, const char *ids) {
+    int n = 0;
+    while (*ids) {
+        while (html_space(*ids)) ++ids;
+        const char *start = ids;
+        while (*ids && !html_space(*ids)) ++ids;
+        if (ids == start) break;
+        for (int j = 0; j < count; ++j) {
+            const char *id = tree[j].dom_id;
+            if (!id || !tree[j].visible || !tree[j].text || !*tree[j].text) continue;
+            const char *p = start;
+            while (p != ids && *id == *p) { ++id; ++p; }
+            if (*id || p != ids) continue;
+            if (n && n < CAP - 1) out[n++] = ' ';
+            for (const char *t = tree[j].text; *t; ++t) {
+                if (n >= CAP - 1) { overflow = 1; return; }
+                out[n++] = *t;
+            }
+            break;
+        }
+    }
+    out[n] = 0;
+    if (n) tree[i].label = out;
+}
 #include "decimal.h"
 #ifdef EX_TRIG
 #include "trig.h"
@@ -909,14 +956,17 @@ int ex_timer_delay(int j) { (void)j; return -1; }
 int ex_timer_fire(int j) { (void)j; return 0; }
 #endif
 
-static int event(int i, const char *value) {
+static int dispatch_event(int i, const char *value, bool check_disabled) {
 #ifdef EX_PRESENTATION
     if (!active_node(i)) return 0;
 #endif
-    if (overflow || !ex_visible(i) || ex_disabled(i)) return 0;
+    if (overflow || !ex_visible(i) || (check_disabled && ex_disabled(i))) return 0;
     pending = model;
     if (!dispatch(i, value)) return 0;
     return commit();
+}
+static int event(int i, const char *value) {
+    return dispatch_event(i, value, true);
 }
 #ifdef EX_ROUTES
 static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
@@ -964,15 +1014,32 @@ int ex_press(int i) {
 #ifdef EX_PRESENTATION
     if (*property(i, "commandfor")) return dialog_command(i);
 #endif
-    return event(i, "");
+    return event(i, ex_radio(i) ? ex_option(i) : "");
+}
+static bool input_text_ok(const char *s) {
+    if (s) for (int j = 0; j < CAP; ++j)
+        if (!s[j]) return true;
+    return false;
 }
 static int text_event(int i, const char *s) {
-    if (!s) return 0;
-    for (int j = 0; j < CAP; ++j)
-        if (!s[j]) return event(i, s);
-    return 0;
+    return input_text_ok(s) && event(i, s);
 }
-int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select") || equal(ex_tag(i),"item-entry") || equal(ex_tag(i),"guide-query") || equal(ex_tag(i),"guide-segments") || equal(ex_tag(i),"guide-list")) && text_event(i,s); }
+#include "input-time.h"
+int ex_input(int i, const char *s) {
+    if (!input_text_ok(s) || !ex_visible(i) || equal(property(i, "readonly"), "true")) return 0;
+    if (ex_radio(i)) return equal(s, ex_option(i)) && ex_press(i);
+    if (ex_kind(i)==EX_INPUT && !input_time_ok(i,s)) return 0;
+    const char *tag = ex_tag(i);
+    if (equal(tag, "select")) {
+        for (int j = i + 1; j < ex_count(); ++j)
+            if (ex_parent(j) == i && ex_visible(j) && !ex_disabled(j) &&
+                equal(ex_tag(j), "option") && equal(ex_option(j), s))
+                return event(i, s);
+        return 0;
+    }
+    return (ex_kind(i) == EX_INPUT || equal(tag, "item-entry") || equal(tag, "guide-query") ||
+            equal(tag, "guide-segments") || equal(tag, "guide-list")) && event(i, s);
+}
 static bool is_meter(int i) {
 #ifdef EX_METER
     return ex_visible(i) && equal(ex_tag(i), "canvas");

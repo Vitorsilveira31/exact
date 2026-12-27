@@ -53,7 +53,7 @@ export function describe(ex, read, i) {
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = String(!!ex.ex_pressed(i));
   if (ex.ex_disabled(i)) attrs.disabled = '';
   if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
-  if (name==='option') attrs.value = read(ex.ex_option(i));
+  if (name==='option' || ex.ex_radio(i)) attrs.value = read(ex.ex_option(i));
   if (heading) {
     attrs['data-exact-layout'] = 'h';
     style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
