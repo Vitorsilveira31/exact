@@ -647,6 +647,32 @@ static bool modern_visible(int i) {
     return ex_visible(i);
 }
 
+// A link containing text uses the same neutral line box as its
+// neighbours. Keep GtkLinkButton for focus, activation and accessibility.
+static void link_caption(GtkWidget *w, int i) {
+    GtkWidget *caption = gtk_bin_get_child(GTK_BIN(w));
+    if (!GTK_IS_LABEL(caption)) return;
+    if (!g_object_get_data(G_OBJECT(caption), "layout-layer")) {
+        label_metrics(caption);
+        g_signal_connect(caption, "draw", G_CALLBACK(paint_text_layout), NULL);
+        g_object_set_data(G_OBJECT(caption), "layout-layer", GINT_TO_POINTER(1));
+    }
+    int line = body_minimum(i + 1);
+    gtk_widget_set_size_request(caption, -1, line ? line : -1);
+    PangoAttrList *attrs = pango_attr_list_new();
+    GdkRGBA ink;
+    if (paint_color(i, "AccentColor", &ink))
+        run_attr(attrs, pango_attr_foreground_new(ink.red * 65535, ink.green * 65535, ink.blue * 65535), 0, G_MAXUINT);
+    run_attr(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE), 0, G_MAXUINT);
+    for (int j = i; j <= i + 1; ++j) {
+        run_style(attrs, j, 0, G_MAXUINT);
+        if (!strcmp(property(j, "text-decoration"), "none") || !strcmp(property(j, "text-decoration-line"), "none"))
+            run_attr(attrs, pango_attr_underline_new(PANGO_UNDERLINE_NONE), 0, G_MAXUINT);
+    }
+    gtk_label_set_attributes(GTK_LABEL(caption), attrs);
+    pango_attr_list_unref(attrs);
+}
+
 static gboolean local_link(GtkLinkButton *button, gpointer data) {
     const char *href = gtk_link_button_get_uri(button);
 #ifndef EX_GTK_TEST
@@ -799,6 +825,11 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
     GtkPolicyType cross = ex_height(i) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER;
     gtk_scrolled_window_set_policy(frame, s->vertical ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
                                   s->vertical ? GTK_POLICY_AUTOMATIC : cross);
+    // A navigation scroll is a page too. Keep its text and translucent
+    // controls on the same opaque ground as a root scroller.
+    if (*ex_dom_id(i) && !strcmp(ex_dom_id(i), property(ex_parent(i), "navigationScroll")) &&
+        !*property(i, "background-color"))
+        gtk_style_context_add_class(gtk_widget_get_style_context(w), "page");
     gtk_container_add(GTK_CONTAINER(frame), w);
     GtkWidget *outer = s->frame;
     if (list) {
@@ -1161,6 +1192,7 @@ static GtkWidget *modern_widget(int i) {
     if (!strcmp(tag, "link")) {
         GtkWidget *w = gtk_link_button_new_with_label(property(i, "href"), ex_text(i + 1));
         if (!inline_container(i)) gtk_container_remove(GTK_CONTAINER(w), gtk_bin_get_child(GTK_BIN(w)));
+        else gtk_style_context_add_class(gtk_widget_get_style_context(w), "content");
         g_signal_connect(w, "activate-link", G_CALLBACK(local_link), GINT_TO_POINTER(i));
         return w;
     }
@@ -1312,6 +1344,7 @@ static void modern_update(GtkWidget *w, int i) {
             char *text = button_name(i);
             if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)), text)) gtk_button_set_label(GTK_BUTTON(w), text);
             g_free(text);
+            link_caption(w, i);
         }
         gtk_link_button_set_uri(GTK_LINK_BUTTON(w), property(i, "href"));
     }

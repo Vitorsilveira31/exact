@@ -468,7 +468,7 @@ static void refresh(void) {
 #endif
             if (!strcmp(ex_tag(i), "header")) {
                 GtkStyleContext *context = gtk_widget_get_style_context(w);
-                if (*ex_nav_key(ex_parent(i)))
+                if (*ex_nav_key(ex_parent(i)) && !*property(ex_parent(i), "navigationBar"))
                     gtk_style_context_add_class(context, "route-header");
                 else
                     gtk_style_context_remove_class(context, "route-header");
@@ -782,7 +782,7 @@ static void neutral_look(GtkWidget *window) {
         ".exact entry.native-field { font-size:10pt; background-color:@field; }"
         ".exact button.content image { -gtk-icon-shadow:none; }"
         ".exact button.native { border:none; padding:0; min-height:34px; min-width:64px; border-radius:5px;"
-        "  font-weight:normal; color:inherit; background:none;"
+        "  font-weight:normal; color:@ink; background:none;"
         "  box-shadow:0 1px 0 transparent; transition:none; }"
         ".exact button.native:hover { background: alpha(@ink,.04); }"
         ".exact button.native:active { background: @tertiary; }"
@@ -842,7 +842,7 @@ static void neutral_look(GtkWidget *window) {
     // light mode. A pinned scheme or a dark desktop uses the palette.
     GdkRGBA foreground;
     bool inherit = !dark && ex_dark(0, true) && gtk_style_context_lookup_color(context, "theme_fg_color", &foreground);
-    const char *text = inherit ? ".exact, .exact viewport { color: @theme_fg_color; }" : "";
+    const char *text = inherit ? ".exact, .exact viewport, .exact button.native:not(:disabled) { color: @theme_fg_color; }" : "";
     GtkCssProvider *sheet = gtk_css_provider_new();
     char *css = g_strconcat(colors, rules, text, NULL);
     gtk_css_provider_load_from_data(sheet, css, -1, NULL);
