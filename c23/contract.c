@@ -1181,10 +1181,16 @@ typedef struct {
 static Derive decls[MAX_LINES];
 static int declared;
 
+static int data_bindings;
 static Binding resolved[MAX_LINES];
 static Binding *resolve(char *id) {
     Binding *b = lookup(id);
-    if (b || scope >= 0) return b;
+    if (b) return b;
+    if (scope>=0) {
+        for (int i=0;i<data_bindings;++i)
+            if (eq(id,bindings[i].name)) return &bindings[i];
+        return NULL;
+    }
     for (int i = 0; i < declared; ++i) {
         Derive *d = &decls[i];
         if (!d->id)continue;
@@ -1216,6 +1222,7 @@ static Binding *resolve(char *id) {
     }
     return NULL;
 }
+#include "compile-static.h"
 #include "compile-imports.h"
 #include "compile-shop.h"
 static void parse(void) {
@@ -1242,6 +1249,7 @@ static void parse(void) {
             char *id=name();
             need(":");
             Type t=type();
+            if (take("from")) { bundled_records(id,t); continue; }
             need("=");need("["); next();
             char *entries="[";
             if (data_count==64)fail("too many data sets");
@@ -1293,6 +1301,7 @@ static void parse(void) {
         else if (caltrain && take("assert"))skip_line();
         else break;
     }
+    data_bindings=bound;
     index_components();
     need("component");
     char *component_name=name();

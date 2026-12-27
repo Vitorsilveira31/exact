@@ -20,7 +20,7 @@ static void split_lines(char *src, char *stop) {
 // spelling. Keep nested expressions intact and preserve source line numbers.
 static void view_arguments(char *src, size_t size) {
     static const char *const tags[]={"guide-list","guide-segments","guide-search","guide-query","link","item-entry","row","column","text","input","button","image",
-        "h1","h2","h3","main","list","scroll","item-label","camera-box","badge-preview","svg","path","circle","camera-preview","view","textarea","rect","line","dialog","hr","box","progress","ellipse","polyline","polygon","section",NULL};
+        "h1","h2","h3","head","main","list","scroll","item-label","camera-box","badge-preview","svg","path","circle","camera-preview","view","textarea","rect","line","dialog","hr","box","progress","ellipse","polyline","polygon","section",NULL};
     char *stop=src+size;
     for(char *line_start=src;line_start<stop;) {
         char *start=line_start;

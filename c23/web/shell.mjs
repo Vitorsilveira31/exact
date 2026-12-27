@@ -169,7 +169,12 @@ if (book) {
     +'[role=radio][aria-checked=true]{background-color:color-mix(in srgb,CanvasText 10%,transparent)!important}';
 }
 let markup = '', policy='';
-if (dynamic) {
+if (ex.ex_build_page) {
+  const { publish } = await import('./static-pages.mjs');
+  if (sources || timers || persist || localized || permission.length)
+    throw Error('A static page cannot depend on a live service');
+  process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
+} else if (dynamic) {
   const defs = {
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
@@ -229,7 +234,7 @@ if (dynamic) {
   markup = render(parts[0]);
 }
 const language = localized ? read(ex.ex_language_tag()) : 'en';
-process.stdout.write('<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
+if (!ex.ex_build_page) process.stdout.write('<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
   + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame || shop || train ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

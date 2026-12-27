@@ -3,7 +3,11 @@
 typedef struct {
     char *name, *pattern, *detents, *component;
     int parent, tab;
+    bool build;
+    char *pattern_text, *param;
 } RouteDecl;
+static void enumerate_pages(RouteDecl *route);
+static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
 static bool tabbed;
@@ -37,7 +41,9 @@ static void route_block(int level, int parent) {
         } else {
             space();
             if (p[0] != '"' || p[1] != '/') fail("a route must start with /");
+            char *start=p;
             r->pattern = string();
+            r->pattern_text=format("%.*s",(int)(p-start-2),start+1);
             if (take("modal")) {
                 r->detents = "\"\"";
                 if(duo && take("sizing")){need("=");string();}
@@ -61,7 +67,13 @@ static void route_block(int level, int parent) {
         if (isupper((unsigned char)*p)) r->component=name();
         if (take("render")) {
             need("=");
-            if (!take("request")) need("build");
+            if (!take("request")) {
+                need("build");
+                r->build=true;
+                if (take("pages")) enumerate_pages(r);
+            }
+            space();
+            if (!r->component && isupper((unsigned char)*p)) r->component=name();
         }
         next();
         if (indent > level) route_block(indent, index);
@@ -76,6 +88,7 @@ static void parse_routes(void) {
 
 static void emit_routes(void) {
     if (!router) return;
+    emit_build_pages();
     puts("#define EX_ROUTES 1\nstatic const Route routes[] = {");
     for (int i = 0; i < route_count; ++i) {
         RouteDecl r = routes[i];

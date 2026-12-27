@@ -1,0 +1,99 @@
+// The build-time Wasm module evaluates the route, data, match expressions
+// and bindings. Ship only the resulting documents to the static web host.
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { binding, describe } from './props.js';
+
+function markdown(text, escape) {
+  function inline(line) {
+    const runs = [];
+    const span = (s,css='') => '<span'+(css?' style="'+css+'"':'')+'>'+escape(s)+'</span>';
+    let from=0;
+    for (const m of line.matchAll(/(\*\*|\x60|\*)(.+?)\1/g)) {
+      if (from<m.index) runs.push(span(line.slice(from,m.index)));
+      const style = m[1]==='**' ? 'font-weight:700;' : m[1]==='*' ? 'font-style:italic;' :
+        'font-size:0.92em;font-family:ui-monospace,monospace;';
+      runs.push(span(m[2],style));
+      from=m.index+m[0].length;
+    }
+    if (from<line.length) runs.push(span(line.slice(from)));
+    return runs.join('');
+  }
+  return text.split('\n').map((s,i,all) => {
+    const heading = /^(#{1,3}) (.+)$/.exec(s);
+    if (heading) {
+      const n=heading[1].length, size=[0,1.7,1.4,1.2][n];
+      return '<h'+n+' style="margin:0;font:inherit"><span style="font-size:'+size+
+        'em;font-weight:700;">'+escape(heading[2])+'</span></h'+n+'>';
+    }
+    if (!s) return '<span style="font-size:0.5em;"><br></span>';
+    return inline(s)+(all[i+1]?'<br>':'');
+  }).join('');
+}
+
+export function publish(ex, indices, escape, language, defaultTitle) {
+  const {read,write}=binding(ex);
+  const documents = new Map();
+  for (let j=0; ; j++) {
+    const url=read(ex.ex_build_page(j));
+    if (!url) break;
+    if (url!=='/404.html' && !/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/.test(url))
+      throw Error('Invalid static path');
+    ex.ex_init();
+    if (!ex.ex_go(write(url)) || !ex.ex_ready() || read(ex.ex_location())!==url)
+      throw Error('Cannot render '+url);
+    let title=defaultTitle,description='',headings=false;
+    const parts=[];
+    for (const i of indices) {
+      if (!ex.ex_visible(i)) continue;
+      const node=describe(ex,read,i);
+      if (read(ex.ex_tag(i))==='head') {
+        title=node.attrs.title ?? title;
+        description=node.style.description || '';
+        continue;
+      }
+      if (ex.ex_event_mask(i) || (ex.ex_pressable(i) && node.name!=='a'))
+        throw Error('Interactive content requires a live page');
+      if (node.name==='a') {
+        if (!/^\/(?!\/)/.test(node.attrs.href) || node.attrs.href.includes('\\'))
+          throw Error('Expected a local route link');
+        node.style.color ??= 'var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))';
+      }
+      if (node.markup==='markdown') node.style.position ??= 'relative';
+      if (ex.ex_heading(i)) headings=true;
+      const parent=ex.ex_parent(i);
+      parts[i]={...node,children:[]};
+      if (parent>=0) parts[parent].children.push(parts[i]);
+    }
+    function render({name,attrs,style,markup,text,children}) {
+      // The publisher writes container display after its layout properties.
+      const {display,...layout}=style;
+      if (display) layout.display=display;
+      const styles=Object.entries(layout).map(([k,v])=>k+':'+v+';').join('');
+      if (styles) attrs.style=styles;
+      const attributes=Object.entries(attrs).map(([k,v])=>' '+k+'="'+escape(v)+'"').join('');
+      const body=markup==='markdown'?markdown(text,escape):escape(text);
+      return '<'+name+attributes+'>'+body+children.map(render).join('')+'</'+name+'>';
+    }
+    const css=(headings?'@layer{[data-exact-layout=h]{margin-block:0}}':'')+
+      'body{margin:0;font:1rem system-ui,sans-serif}';
+    const meta=description?'<meta name="description" content="'+escape(description)+'">':'';
+    documents.set(url,'<!doctype html><html lang="'+escape(language)+'"><head><meta charset="utf-8"><title>'+
+      escape(title)+'</title><meta name="viewport" content="width=device-width,initial-scale=1">'+
+      '<link rel="icon" href="data:,"><style>'+css+'</style>'+meta+'</head><body>'+render(parts[0])+'</body></html>');
+  }
+  if (!documents.has('/')) throw Error('Missing home page');
+  for (const [url,html] of documents) {
+    if (url==='/') continue;
+    let dir='build/web';
+    if (url!=='/404.html') for (const segment of url.slice(1).split('/')) {
+      dir+='/'+segment;
+      if (!lstatSync(dir,{throwIfNoEntry:false})) mkdirSync(dir);
+      if (!lstatSync(dir).isDirectory()) throw Error('Invalid output directory');
+    }
+    const file=dir+(url==='/404.html'?url:'/index.html');
+    const tmp=file+'.new-'+process.pid;
+    writeFileSync(tmp,html,{flag:'wx'});
+    renameSync(tmp,file);
+  }
+  return documents.get('/');
+}

@@ -1070,7 +1070,8 @@ static void view(int parent, int level, char *visible) {
                 RouteDecl route=routes[j];
                 if (!route.component) continue;
                 restore(start);
-                p=eq(route.name,"notfound") ? format("url=top(%s).url)",router) : ")";
+                p=route.param ? format("%s=top(%s).params.%s)",route.param,router,route.param) :
+                  eq(route.name,"notfound") && !route.build ? format("url=top(%s).url)",router) : ")";
                 component(parent,level,format("(%s&&equal(nav_top(%s)->name,\"%s\"))",
                                               visible,active_stack,route.name),route.component);
             }
@@ -1094,6 +1095,12 @@ static void view(int parent, int level, char *visible) {
             meta->styles[0].key="title";
             meta->styles[0].value=as(atom(),STRING);
             meta->style_count=1;
+            if (take("description")) {
+                need("=");
+                int j=meta->style_count++;
+                meta->styles[j].key="description";
+                meta->styles[j].value=as(atom(),STRING);
+            }
             if (take("status")) {
                 need("=");
                 int j=meta->style_count++;
