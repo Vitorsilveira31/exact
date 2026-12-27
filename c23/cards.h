@@ -4,7 +4,7 @@ typedef struct {
     int node, period, row, measured;
     int prefix[WORD_LIMIT+1];
     const Json *list, *item;
-    Json record, cells[5];
+    Json record, cells[5], indices;
     char id[16], label[24];
 #ifdef EX_HISTORY
     char body[CAP],meta[64];
@@ -20,6 +20,14 @@ typedef struct {
                                                  : 0,
                           .key = posts ? "posts" : "cards"};
     return &lists[index];
+}
+[[maybe_unused]] static const Json *window_indices(RecordWindow *w,double count) {
+    if (!(count>=0 && count<=65536 && (int)count==count)) {
+        overflow=1;
+        return NULL;
+    }
+    w->indices=(Json){.kind=J_ARRAY,.count=(int)count,.key="indices"};
+    return &w->indices;
 }
 [[maybe_unused]] static void reset_window(RecordWindow *w, int node, int period, const Json *list) {
     w->node = node;

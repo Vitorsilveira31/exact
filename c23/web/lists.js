@@ -1,9 +1,14 @@
 import { describe } from './props.js';
+import { attachRows } from './rows.js';
 
 // Each visible text row is bound only while we copy its DOM attributes.
 // Rows outside the viewport have no DOM, including after a page is appended.
 export function attachList(ex, index, el, read, write, refresh,desktop) {
   const localGrid = FILES || SHEET;
+  const projected=PROJECTED && PROJECTED.includes(index);
+  const eager=projected && !Array.from({length:ex.ex_style_count(index)},(_,i)=>i)
+    .some(i=>read(ex.ex_style_key(index,i))==='virtualized' && read(ex.ex_style_value(index,i))==='true');
+  if (projected) return attachRows(ex,index,el,read,write,refresh,!eager);
   const templated=CHAT_HISTORY || FIELDBOOK || localGrid || SHOP;
   const surface = document.createElement('div');
   surface.style.position = 'relative';

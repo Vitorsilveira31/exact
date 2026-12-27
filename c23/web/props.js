@@ -25,7 +25,7 @@ export function describe(ex, read, i) {
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
-      'nav','article','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
+      'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
       'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';

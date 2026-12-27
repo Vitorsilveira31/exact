@@ -28,6 +28,33 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
     }
     return (Expr){binding->value.type, format("c%d", i)};
 }
+// A callback can reuse its object and text buffers on every iteration.
+// Copy the full result before invoking it again, including nested arrays.
+static bool record_maps, mapped_type[ARRAY];
+static Expr map_records(Expr source, Expr value, NumericMap *map) {
+    record_maps=mapped_type[value.type]=true;
+    int id=numeric_count;
+    bool range=source.type==RANGE, records=source.type&ARRAY, strings=source.type==LIST;
+    const char *param=range?"double":ctype_name(source.type);
+    const char *size=range?"record_range(xs)":records?"json_count(xs)":strings?"xs->count":"xs.count";
+    add_numeric_helper(format(
+        "static const Json *records%d(%s xs%s){static RecordMap storage;"
+        "int n=%s;record_begin(&storage);%s"
+        "for(int i=0;i<n && !overflow;++i%s){record_push(&storage,%s);}"
+        "return overflow?NULL:&storage.root;}",
+        id,param,map->params,size,records?"const Json *row=xs?xs->first:NULL;":"",
+        records?",row=row->next":"",value.code));
+    // Empty inputs must not force captured expressions.
+    if (map->count) {
+        add_numeric_helper(format("static %s record_input%d;",param,id));
+        const char *test=range?"record_input%d!=0":records?"json_count(record_input%d)":
+                         strings?"record_input%d->count":"record_input%d.count";
+        return (Expr){value.type|ARRAY,format(
+            "((record_input%d=%s),%s?records%d(record_input%d%s):&empty_records)",
+            id,source.code,format(test,id),id,id,map->args)};
+    }
+    return (Expr){value.type|ARRAY,format("records%d(%s)",id,source.code)};
+}
 static Expr map_numbers(Expr source) {
     need("(");
     bool indexed = take("(");
@@ -48,6 +75,7 @@ static Expr map_numbers(Expr source) {
     bound = map.first;
     need(")");
     int k = numeric_count;
+    if (value.type>=RECORD && value.type<ARRAY) return map_records(source,value,&map);
     char *input = range ? "double count" : "Numbers xs";
     if (value.type == NUMBER) {
         char *init = range ? "Numbers xs = number_range(count);" : "";
@@ -147,6 +175,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     char *params=format("%s xs%s",ctype_name(source.type),map.params);
     char *args=format("%s%s",source.code,map.args);
     if (sort) return sort_items(source,value,params,args,desc);
+    if (!filter && value.type>=RECORD && value.type<ARRAY) return map_records(source,value,&map);
     if (value.type==NUMBER || value.type==BOOL) {
         add_numeric_helper(format(
             "static Numbers collect%d(%s){Numbers out={0};%s%s"

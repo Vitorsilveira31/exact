@@ -174,7 +174,8 @@ if (dynamic) {
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),
     PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
     PERSIST: persist, SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
-    METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
+    METER: meter, TIMERS: timers, LISTS: lists, PROJECTED: flags.includes('#define EX_PROJECTED_') &&
+      Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,

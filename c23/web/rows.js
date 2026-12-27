@@ -1,0 +1,159 @@
+import { describe } from './props.js';
+
+// A projected row owns its DOM. Bind its C template when reading properties
+// or dispatching an event. An edit can synchronously reorder the result.
+export function attachRows(ex,index,host,read,write,refresh,virtual) {
+  const parent=virtual ? document.createElement('div') : host;
+  let retained=new Map(), previousCount=0, scheduled=false, reached=false;
+  let heights=[], prefix=[0];
+  if (virtual) {
+    host.append(parent);
+    parent.style.position='relative';
+    parent.style.overflowAnchor='none';
+    host.setAttribute('role','list');
+    new ResizeObserver(schedule).observe(host);
+    addEventListener('scroll',schedule,{capture:true,passive:true});
+    addEventListener('resize',schedule);
+  }
+  function schedule() {
+    if (scheduled) return;
+    scheduled=true;
+    requestAnimationFrame(()=>{scheduled=false;draw()});
+  }
+  function position(y) {
+    let lo=0,hi=prefix.length-1;
+    while (lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if (prefix[mid+1]<=y) lo=mid+1;
+      else hi=mid;
+    }
+    return lo;
+  }
+  function measure(count) {
+    const estimate=ex.ex_list_offset(index,1);
+    heights.length=count;
+    prefix.length=count+1;
+    for (let n=0;n<count;n++) prefix[n+1]=prefix[n]+(heights[n]||estimate);
+    parent.style.height=prefix[count]+'px';
+  }
+  function invoke(row,i,action) {
+    if (!ex.ex_list_bind(index,row.position)) return;
+    const current=read(ex.ex_row_key(index+1))===row.key && ex.ex_visible(i);
+    const accepted=current && action();
+    ex.ex_list_bind(index,-1);
+    if (accepted) refresh();
+  }
+  function create(row,i,name) {
+    const el=document.createElement(name);
+    const kind=ex.ex_kind(i);
+    if (kind===3 || ex.ex_pressable(i)) el.addEventListener('click',event=>{
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
+      event.stopPropagation();
+      event.preventDefault();
+      invoke(row,i,()=>ex.ex_press(i));
+    });
+    if (kind===4) el.addEventListener(ex.ex_commit_only(i)?'change':'input',()=>{
+      invoke(row,i,()=>{
+        const ptr=write(el.value);
+        return ptr && ex.ex_input(i,ptr);
+      });
+    });
+    if (kind===5) el.addEventListener('change',()=>invoke(row,i,()=>ex.ex_press(i)));
+    const entry={el,attrs:{},style:{}};
+    row.nodes.set(i,entry);
+    return entry;
+  }
+  function update(row) {
+    const siblings=new Map();
+    for (let i=index+1;i<ex.ex_list_end(index);i++) {
+      if (!ex.ex_visible(i)) {
+        row.nodes.get(i)?.el.remove();
+        continue;
+      }
+      const {name,attrs,style,text}=describe(ex,read,i);
+      const entry=row.nodes.get(i) || create(row,i,name);
+      const el=entry.el;
+      for (const key in entry.attrs) if (!(key in attrs)) el.removeAttribute(key);
+      for (const key in entry.style) if (!(key in style)) el.style.removeProperty(key);
+      for (const key in attrs) if (attrs[key]!==entry.attrs[key]) el.setAttribute(key,attrs[key]);
+      for (const key in style) if (style[key]!==entry.style[key]) el.style.setProperty(key,style[key]);
+      if (ex.ex_kind(i)===4) {
+        const value=read(ex.ex_text(i));
+        if (el.value!==value) el.value=value;
+      } else if (ex.ex_kind(i)===5) el.checked=!!ex.ex_checked(i);
+      else if (text!==entry.text && (text || entry.text)) el.textContent=text;
+      Object.assign(entry,{attrs,style,text});
+      const target=ex.ex_parent(i);
+      if (target===index) continue;
+      const container=row.nodes.get(target).el;
+      const before=siblings.has(target) ? siblings.get(target).nextSibling : container.firstChild;
+      if (el!==before) container.insertBefore(el,before);
+      siblings.set(target,el);
+    }
+    return row.nodes.get(index+1).el;
+  }
+  function draw() {
+    const next=new Map(),count=ex.ex_list_count(index);
+    let first=0,last=count,bottom=0;
+    if (virtual) {
+      const inner=ex.ex_height(index)>0;
+      const rect=host.getBoundingClientRect();
+      let top=inner ? host.scrollTop : -rect.top;
+      const anchor=position(top);
+      const distance=top-prefix[anchor];
+      if (!count) heights=[];
+      measure(count);
+      // A prepended band moves existing positions. Keep the first visible
+      // key and its intra-row offset if that key survived the update.
+      if (count>previousCount && previousCount && top>0 && anchor<previousCount) {
+        const old=Array.from(retained.values()).find(r=>r.position===anchor);
+        const at=anchor+count-previousCount;
+        if (old && ex.ex_list_bind(index,at) && read(ex.ex_row_key(index+1))===old.key) {
+          const target=prefix[at]+distance;
+          if (inner) host.scrollTop=target;
+          else scrollBy(0,target-top);
+          top=target;
+        }
+      }
+      previousCount=count;
+      bottom=top+(inner ? host.clientHeight : innerHeight);
+      first=Math.max(0,position(top)-2);
+      last=Math.min(count,position(bottom)+3);
+    }
+    let before=parent.firstChild;
+    for (let n=first;n<last;++n) {
+      if (!ex.ex_list_bind(index,n)) break;
+      if (!ex.ex_visible(index+1)) continue;
+      const key=read(ex.ex_row_key(index+1));
+      const row=retained.get(key) || {key,nodes:new Map()};
+      row.position=n;
+      const root=update(row);
+      if (virtual) {
+        Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[n]+'px'});
+        root.setAttribute('role','listitem');
+        root.setAttribute('aria-posinset',String(n+1));
+        root.setAttribute('aria-setsize',String(count));
+      }
+      if (root!==before) parent.insertBefore(root,before);
+      before=root.nextSibling;
+      next.set(key,row);
+    }
+    ex.ex_list_bind(index,-1);
+    for (const [key,row] of retained) if (!next.has(key)) row.nodes.get(index+1).el.remove();
+    retained=next;
+    if (!virtual) return;
+    for (const {position:n,nodes} of next.values()) {
+      const h=nodes.get(index+1).el.getBoundingClientRect().height;
+      if (h && heights[n]!==h) {
+        heights[n]=h;
+        if (prefix[n+1]-prefix[n]!==h) schedule();
+      }
+    }
+    const end=count>0 && bottom>=prefix[count]-0.5;
+    if (end!==reached) {
+      reached=end;
+      if (end && (ex.ex_event_mask(index)&1024) && ex.ex_event(index,1024,write(''))) refresh();
+    }
+  }
+  return draw;
+}

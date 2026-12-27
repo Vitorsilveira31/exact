@@ -48,6 +48,7 @@ typedef struct {
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
     char *custom[13],*limit_check;
+    int row_limit;
     char *on_close,*on_cancel,*focused,*blurred,*change;
     char *loaded;
     bool frame_source, frame_sandbox;
@@ -67,6 +68,8 @@ static bool in_repeat;
 typedef struct { char *sequence; int end, period, slot; } Template;
 static Template templates[MAX_NODES];
 static int template_count;
+static bool projected_rows[MAX_NODES];
+static int record_depth;
 static int count;
 static int length(void) {
     bool quoted = take("\"");
@@ -538,6 +541,34 @@ static void view(int parent, int level, char *visible) {
                 if(buffers>16384)fail("too many string operations");
                 continue;
             }
+            if (sequence.type==RANGE) {
+                char *start=p;
+                bool direct=take(item) && end();
+                p=start;
+                if (web_target && parent>=0 && parent+1==count && !in_repeat &&
+                    (!direct || nodes[parent].list_rows) && !index) {
+                    int slot=template_count++, saved=bound, root=count, before=states;
+                    in_repeat=true;
+                    bind(item,(Expr){NUMBER,format("((double)windows[%d].row)",slot)},false);
+                    Expr key=expression(0);
+                    char *text=key.type==NUMBER ? format("decimal(%s,slot_number(%s))",buffer(),key.code)
+                                                : as(key,STRING);
+                    view(parent,block(level),format("(%s&&windows[%d].item!=NULL)",visible,slot));
+                    bound=saved;
+                    in_repeat=false;
+                    if (root==count || before!=states) fail("expected a stateless range template");
+                    for (int j=root+1;j<count;++j)
+                        if (nodes[j].parent==parent) fail("expected a single range row");
+                    nodes[root].row_key=format("(windows[%d].item?%s:NULL)",slot,text);
+                    projected_rows[parent]=true;
+                    templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
+                    continue;
+                }
+                if (!direct) {
+                    list=format("number_range(%s)",list);
+                    sequence=(Expr){NUMBERS,list};
+                }
+            }
             bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
             if (sequence.type == NUMBERS || records) {
                 Type element = records ? (Type)(sequence.type & ~ARRAY) : NUMBER;
@@ -658,6 +689,9 @@ static void view(int parent, int level, char *visible) {
                     view(parent,child,visible);bound=before;continue;
                 }
                 int period=s->period;
+                bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
+                               (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
+                if (projected) period=-4;
                 if (fieldbook && eq(s->name,"Note") && parent>=0) {
                     period=-4;
                     nodes[parent].tag="list";
@@ -684,10 +718,25 @@ static void view(int parent, int level, char *visible) {
                     for(int j=start;j<count;++j)
                         if ((period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent))
                             fail("expected a single read-only row");
+                    if (projected) {
+                        projected_rows[parent]=true;
+                        char *field=positional ? NULL : format("json_member(windows[%d].item,\"%s\")",slot,key);
+                        nodes[start].row_key=positional ? format("decimal(%s,windows[%d].row)",buffer(),slot) :
+                            s->types[k]==NUMBER ? format("decimal(%s,json_num(%s))",buffer(),field) :
+                                                  format("json_text(%s)",field);
+                    }
                     templates[parent]=(Template){list,count,period,slot};
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                // Materialize bounded, editable rows only for plain containers.
+                // Lists use a single rebindable row template above.
+                bool mapped=mapped_type[element] && !s->rows;
+                if (mapped) {
+                    rows=64;
+                    for (int j=0;j<s->count;++j) if (s->types[j]&ARRAY) rows=EX_ROWS;
+                    if (in_repeat || record_depth) rows=EX_ROWS;
+                }
                 if(duo) {
                     if(eq(s->name,"Item"))rows=24;
                     else if(eq(s->name,"KeyboardRow"))rows=40;
@@ -713,7 +762,7 @@ static void view(int parent, int level, char *visible) {
                 if (!shop_app && !duo && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
-                if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain) || grid) {
+                if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain && !mapped) || grid) {
                     if (in_repeat) fail("nested large record lists are unsupported");
                     int start=count, initial_buffers=buffers, initial_lists=lists;
                     in_repeat=true;
@@ -747,7 +796,9 @@ static void view(int parent, int level, char *visible) {
                     bind(item, row, false);
                     if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
                     char *shown=format("(%s&&%d<json_count(%s))",visible,j,list);
+                    ++record_depth;
                     view(parent,child,shown);
+                    --record_depth;
                     if (key && states>row_state) {
                         if (rows>EX_ROWS) fail("too many stateful record rows");
                         char *field=format("json_member(%s,\"%s\")",row.code,key);
@@ -756,6 +807,10 @@ static void view(int parent, int level, char *visible) {
                         keys[j]=format("(%s?%s:NULL)",shown,text);
                     }
                     bound = before;
+                }
+                if (mapped && count>row_root) {
+                    nodes[row_root].limit_check=list;
+                    nodes[row_root].row_limit=rows;
                 }
                 if (key) retain_rows(parent,row_root,row_state,rows,keys);
                 continue;
@@ -825,7 +880,10 @@ static void view(int parent, int level, char *visible) {
             char *dynamic_key=NULL;
             if (!index) {
                 space();
-                if (*p==96) {
+                if (digit(*p)) {
+                    int key=integer();
+                    dynamic_key=format("\"%d\"",key);
+                } else if (*p==96) {
                     int outer=bound;
                     bind(item,(Expr){STRING,format("(%s)->item[0]",list)},false);
                     dynamic_key=as(atom(),STRING);
@@ -995,7 +1053,7 @@ static void view(int parent, int level, char *visible) {
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
+        } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"aside") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
                    eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||

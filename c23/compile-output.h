@@ -28,6 +28,8 @@ static void generate(void) {
     if (language_count && (dates_used || number_formats)) puts("#define EX_LANGUAGE_FORMATS 1");
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
+    if (record_maps) puts("#define EX_RECORD_MAPS 1");
+    for (int i=0;i<count;++i) if (projected_rows[i]) printf("#define EX_PROJECTED_%d 1\n",i);
     if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
@@ -248,7 +250,7 @@ static void generate(void) {
     // Keep the optimizer's working set bounded on large screens. Never
     // split in the middle of a repeated body or a list binding.
     int chunks=0,chunk_at[MAX_NODES]={0};
-    if(duo && !template_count) {
+    if((duo || (record_maps && count>192)) && !template_count) {
         int step=0;
         for(int j=0;j<count;++j) {
             if(step++%48==0) {
@@ -309,6 +311,7 @@ static void generate(void) {
             if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
         }
         Node n = nodes[i];
+        if (n.row_limit) printf("if(json_count(%s)>%d) overflow=1;\n",n.limit_check,n.row_limit);
         for (RowSet *r=row_start[i];r;r=r->next) emit_row_match(r);
         // Initialize a child only on mount, after its props have settled.
         // The mount bit lives in Model so a refused commit rolls it back too.

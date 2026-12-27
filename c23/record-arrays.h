@@ -6,6 +6,65 @@
     return true;
 }
 
+#ifdef EX_RECORD_MAPS
+enum { MAP_NODES=8192 };
+typedef struct {
+    Json root, *last, values[MAP_NODES];
+    char text[65536];
+    int used, bytes;
+} RecordMap;
+[[maybe_unused]] static int record_range(double count) {
+    if (count>=0 && count<=MAP_NODES && (int)count==count) return (int)count;
+    overflow=1;
+    return 0;
+}
+static void record_begin(RecordMap *m) {
+    m->root=(Json){.kind=J_ARRAY};
+    m->last=NULL;
+    m->used=m->bytes=0;
+}
+// Field names belong to the input document or to the generated schema.
+// Values, by contrast, may be ephemeral even for a single scalar field.
+static Json *record_copy(RecordMap *m, const Json *src, int depth) {
+    if (!src || m->used==MAP_NODES || depth>=JSON_DEPTH) {
+        overflow=1;
+        return NULL;
+    }
+    Json *copy=&m->values[m->used++];
+    *copy=*src;
+    copy->next=NULL;
+    if (src->text) {
+        copy->text=m->text+m->bytes;
+        const char *p=src->text;
+        do {
+            if (m->bytes==(int)sizeof m->text) {
+                overflow=1;
+                return NULL;
+            }
+            m->text[m->bytes++]=*p;
+        } while (*p++);
+    }
+    Json **link=&copy->first;
+    *link=NULL;
+    for (const Json *child=src->first;child;child=child->next) {
+        *link=record_copy(m,child,depth+1);
+        if (!*link) return NULL;
+        link=&(*link)->next;
+    }
+    return copy;
+}
+static void record_push(RecordMap *m, const Json *row) {
+    if (overflow) return;
+    Json *v=record_copy(m,row,0);
+    if (!v) return;
+    v->key=NULL;
+    if (m->last) m->last->next=v;
+    else m->root.first=v;
+    m->last=v;
+    m->root.count++;
+}
+#endif
+
 // Stable index order for bounded sortBy projections. Rust core-eval's
 // lists.rs normalizes NaN and both signed zeros to a single key.
 [[maybe_unused]] static void list_order(int *order, int count, double *numbers,
