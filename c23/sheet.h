@@ -86,11 +86,6 @@ static const char *sheet_display(const Json *cell) {
     const char *v=json_text(json_member(cell,"result"));
     return *v?v:json_text(json_member(cell,"source"));
 }
-static const char *sheet_upper(char *out,const char *s) {
-    copy_text(out,s);
-    for(int i=0;out[i];++i)if(out[i]>='a' && out[i]<='z')out[i]-=32;
-    return out;
-}
 static int sheet_jump(Numbers flags,int start,int dir) {
     int end=dir>0?flags.count-1:0, next=start+dir;
     bool within=start>=0 && start<flags.count && next>=0 && next<flags.count &&

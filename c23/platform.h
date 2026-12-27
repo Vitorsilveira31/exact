@@ -217,18 +217,46 @@ static void write_span(UnitWriter *w, UnitCursor from, UnitCursor to) {
 // Unicode's default lowercase mapping has a single context-sensitive
 // rule for Greek sigma. Only scan neighboring scalars at a capital sigma.
 #include "lowercase-data.h"
-static unsigned mapped_lower(unsigned u) {
-    int lo = 0, hi = (int)(sizeof lower_maps / sizeof lower_maps[0]);
+static unsigned mapped_case(unsigned u, const CaseMap *maps, int hi) {
+    int lo = 0;
     while (lo < hi) {
         int mid = (lo + hi) / 2;
-        if (u < lower_maps[mid].first) hi = mid;
-        else if (u > lower_maps[mid].end) lo = mid + 1;
+        if (u < maps[mid].first) hi = mid;
+        else if (u > maps[mid].end) lo = mid + 1;
         else {
-            if ((u - lower_maps[mid].first) % lower_maps[mid].step) return u;
-            return (unsigned)((int)u + lower_maps[mid].delta);
+            if ((u - maps[mid].first) % maps[mid].step) return u;
+            return (unsigned)((int)u + maps[mid].delta);
         }
     }
     return u;
+}
+// Unicode default uppercase has no language-independent context rules.
+// Full mappings can expand one scalar to two or three letters.
+[[maybe_unused]] static const char *upper_text(char *out, const char *s) {
+    int n = 0;
+    while (*s && !overflow) {
+        unsigned u = next_character(&s);
+        if (u < 128) {
+            if (u >= 'a' && u <= 'z') u -= 32;
+        } else {
+            int lo = 0, hi = (int)(sizeof upper_expansions / sizeof upper_expansions[0]);
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                const uint16_t *entry = upper_expansions[mid];
+                if (u < entry[0]) hi = mid;
+                else if (u > entry[0]) lo = mid + 1;
+                else {
+                    for (int j = 1; j < 4 && entry[j]; ++j) n = append_scalar(out, n, entry[j]);
+                    break;
+                }
+            }
+            if (lo < hi) continue;
+            u = mapped_case(u, upper_maps, sizeof upper_maps / sizeof upper_maps[0]);
+        }
+        n = append_scalar(out, n, u);
+    }
+    out[n] = 0;
+    return out;
 }
 static unsigned case_class(unsigned u) {
     int lo = 0, hi = (int)(sizeof lower_context / sizeof lower_context[0]);
@@ -271,7 +299,7 @@ static bool following_cased(const char *p) {
             u = 0x307;
         } else if (u == 0x3a3 && preceding_cased(start, p) && !following_cased(s))
             u = 0x3c2;
-        else u = mapped_lower(u);
+        else u = mapped_case(u, lower_maps, sizeof lower_maps / sizeof lower_maps[0]);
         n = append_scalar(out, n, u);
     }
     out[n] = 0;

@@ -98,13 +98,13 @@ also checks radio controls from the language corpus.
 
 Of 294 programs with inline tests under `semantics/corpus`, 257 have
 at least one inline assertion. The [corpus selection](tests/corpus.py)
-runs **523 original tests with 1,357 assertions in 203 of those 257
+runs **535 original tests with 1,396 assertions in 207 of those 257
 programs**. Sidecar tests and scripts without assertions are excluded
 from that denominator.
 
 | Execution | Programs | Tests | Assertions |
 | --- | ---: | ---: | ---: |
-| Same checks in C23 and the Rust CLI | 112 | 377 | 976 |
+| Same checks in C23 and the Rust CLI | 116 | 389 | 1,015 |
 | C23 inline runner only | 48 | 89 | 223 |
 | C23 with generated test data | 43 | 57 | 158 |
 
@@ -133,8 +133,8 @@ component state, persistence and view updates. Formatting covers fixed
 numeric UTC offsets and US English dates, times and number styles. Named
 time zones and arbitrary locales are outside this coverage. The generic
 stable sort handles up to 64 elements. The text checks cover
-UTF-16 positions and substitutions, plus Unicode 17 default lowercase
-mapping including final sigma. The [mapping generator](lowercase-data.mjs)
+UTF-16 positions and substitutions, plus Unicode 17 default case
+conversions including final sigma and uppercase expansions. The [mapping generator](lowercase-data.mjs)
 is only needed to update the checked-in tables. Materialized
 ranges are bounded by `EX_ROWS`, which defaults to 16.
 Run both engines from the repository root with
@@ -316,7 +316,7 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | --- | ---: |
 | hello | 4/4 |
 | apple-alerts | 4/4 |
-| apple-appearance | 0/4 |
+| apple-appearance | 4/4 |
 | apple-fields | 4/4 |
 | apple-navigation | 0/4 |
 | apple-text | 4/4 |
@@ -324,9 +324,8 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | forma-starter | 2/4 |
 | tier2-text | 4/4 |
 
-In total 26 of 36 pairs matched. Apple Appearance and Apple Navigation
-differed in all four windows. Forma Starter matched at both resized
-widths. The opening windows
+In total 30 of 36 pairs matched. Apple Navigation differed in all four
+windows. Forma Starter matched at both resized widths. The opening windows
 differed in 32 light pixels and 31 dark pixels along the shadow above
 the icon. Product Tabs has an animated progress indicator and did
 not settle for the static-window test.

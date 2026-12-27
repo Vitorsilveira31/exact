@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 
 assert.equal(process.versions.unicode, '17.0');
-const maps = [];
+const lowerMaps = [], upperMaps = [], expansions = [];
 const context = [];
 let previous = -1;
 for (let cp = 0; cp <= 0x10ffff; ++cp) {
@@ -14,15 +14,22 @@ for (let cp = 0; cp <= 0x10ffff; ++cp) {
         context.push(4 * cp + kind);
         previous = kind;
     }
-    const lower = s.toLowerCase();
-    if (cp < 128 || lower === s) continue;
-    const letters = Array.from(lower);
-    if (letters.length !== 1) {
+    if (cp < 128) continue;
+    const lower = s.toLowerCase(), upper = s.toUpperCase();
+    if (Array.from(lower).length > 1) {
         assert.equal(cp, 0x130);
         assert.equal(lower, 'i\u0307');
-        continue;
-    }
-    const delta = lower.codePointAt(0) - cp;
+    } else add(lowerMaps, cp, lower);
+    const letters = Array.from(upper, c => c.codePointAt(0));
+    if (letters.length > 1) {
+        assert(letters.length <= 3 && [cp, ...letters].every(n => n <= 0xffff));
+        expansions.push([cp, ...letters, ...(letters.length === 2 ? [0] : [])]);
+    } else add(upperMaps, cp, upper);
+}
+
+function add(maps, cp, value) {
+    const delta = value.codePointAt(0) - cp;
+    if (!delta) return;
     const last = maps.at(-1);
     const step = last && cp - last.end;
     if (last && last.delta === delta && step <= 2 && (!last.step || last.step === step)) {
@@ -80,8 +87,14 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 */`);
-console.log('static const struct { uint32_t first, end; int32_t delta; uint32_t step; } lower_maps[] = {');
-rows(maps.map(({ first, end, delta, step }) => '{' + [first, end, delta, step || 1].join(',') + '}'), 4);
+console.log('typedef struct { uint32_t first, end; int32_t delta; uint32_t step; } CaseMap;');
+for (const [name, maps] of [['lower',lowerMaps], ['upper',upperMaps]]) {
+    console.log('static const CaseMap ' + name + '_maps[] = {');
+    rows(maps.map(({ first, end, delta, step }) => '{' + [first, end, delta, step || 1].join(',') + '}'), 4);
+    console.log('};');
+}
+console.log('static const uint16_t upper_expansions[][4] = {');
+rows(expansions.map(entry => '{' + entry.join(',') + '}'), 4);
 console.log('};');
 console.log('// Each run begins at entry >> 2. The two low bits are its context class.');
 console.log('static const uint32_t lower_context[] = {');

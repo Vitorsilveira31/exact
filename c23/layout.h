@@ -40,7 +40,14 @@ typedef struct {
     }
     return (int)(n + 0.5);
 }
+// Invalid ranges in a display binding unset that text alone. In state,
+// derives and actions they still refuse the entire turn.
+static bool rendering_text, refused_text;
 [[maybe_unused]] static int range_size(double n) {
+    if (rendering_text && !(n >= 0 && n <= 65536 && (int)n == n)) {
+        refused_text = true;
+        return 0;
+    }
     if (!(n >= 0 && n <= EX_ROWS && (int)n == n)) {
         overflow = 1;
         return 0;

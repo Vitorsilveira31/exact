@@ -55,6 +55,16 @@ static Expr map_numbers(Expr source) {
             "static Numbers project%d(%s%s){%s"
             "for(int i=0;i<xs.count;++i){xs.items[i]=%s;}return xs;}",
             k, input, map.params, init, value.code));
+        // A callback's free variables can include refused expressions.
+        // An empty input never enters the callback. Evaluate the input
+        // exactly once before deciding whether to read those captures.
+        if (map.count) {
+            add_numeric_helper(format("static Numbers mapped_input%d;",k));
+            char *xs = range ? format("number_range(%s)",source.code) : source.code;
+            return (Expr){NUMBERS, format("((mapped_input%d=%s),mapped_input%d.count?"
+                                           "project%d(mapped_input%d%s%s):mapped_input%d)",
+                                           k,xs,k,k,k,range ? ".count" : "",map.args,k)};
+        }
         return (Expr){NUMBERS, format("project%d(%s%s)", k, source.code, map.args)};
     }
     char *body = as(value, STRING);

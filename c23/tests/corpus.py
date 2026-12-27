@@ -23,7 +23,8 @@ SHARED = {
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
                    "deep-derive fill-state-when init-order nested nonfinite-prop-action "
-                   "own-state prop-event-time prop-guarded props tail-call"),
+                   "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
+                   "prop-sharing-refused props tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
@@ -39,7 +40,7 @@ SHARED = {
     "routes": "tabs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
-    "typescript": "lowercase methods operators",
+    "typescript": "lowercase methods operators uppercase",
     "views": "labelled-controls nested-regions testid-dynamic when-else",
     "text": ("calendar-add calendar-diff combining compare concat controls encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),

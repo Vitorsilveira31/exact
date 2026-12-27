@@ -104,7 +104,9 @@ static bool style_attr(Node *n, char *key) {
     int j = n->style_count++;
     n->styles[j].key = key;
     if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
+        length_expression = true;
         Expr x=atom();
+        length_expression = false;
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,true);
         else fail("expected a length");
@@ -675,6 +677,11 @@ static void attrs(Node *n) {
             n->text = as(atom(), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
+            space();
+            if (alpha(*p)) {
+                put_style(n, k, as(atom(), STRING));
+                continue;
+            }
             if (take("(")) {
                 if (n->style_count==64) fail("too many styles");
                 int j=n->style_count++;

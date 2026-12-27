@@ -249,9 +249,12 @@ static char *as(Expr e, Type t) {
 }
 // Convert a range where the receiving parameter requires a concrete list.
 // Keep the code at its use site so hidden branches remain lazy.
+static bool lazy_ranges, length_expression;
 static Expr typed_argument(Expr e, Type t) {
-    if (e.type == RANGE && t == NUMBERS)
+    if (e.type == RANGE && t == NUMBERS) {
+        lazy_ranges = true;
         return (Expr){NUMBERS, format("number_range(%s)", e.code)};
+    }
     if (e.type == OPEN_VALUE || e.type == OPEN_OPTION) {
         if ((e.type == OPEN_OPTION) != !!(t & OPTIONAL)) fail("expected matching optionality");
         constrain_option(e, t | OPTIONAL);
@@ -616,9 +619,9 @@ static Expr atom(void) {
             char *sep=as(expression(0),STRING);
             need(")");
             x=(Expr){WORDS,format("split_words(%s,%s,%s)",word_buffer(),x.code,sep)};
-        } else if (sheet_app && x.type==STRING && take("toUpperCase")) {
+        } else if (x.type==STRING && take("toUpperCase")) {
             need("(");need(")");
-            x.code=format("sheet_upper(%s,%s)",buffer(),x.code);
+            x.code=format("upper_text(%s,%s)",buffer(),x.code);
         } else if (x.type==STRING && take("toLowerCase")) {
             need("(");need(")");
             x.code=format("lower_text(%s,%s)",buffer(),x.code);
@@ -948,11 +951,13 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         Expr yes = expression(0);
         need(":");
         Expr no = expression(0);
-        if(shop_app && (yes.type&ARRAY) && no.type==LIST && strstr(no.code,"(const char *[]){0}"))
-            no=(Expr){yes.type,"NULL"};
+        yes = typed_empty(yes, no.type);
+        no = typed_empty(no, yes.type);
         if (yes.type==LIST && no.type==WORDS)
             yes=(Expr){WORDS,format("words_from_list(%s,%s)",word_buffer(),yes.code)};
-        if(caltrain && yes.type==NUMBER && no.type==STRING)
+        if (length_expression && yes.type == STRING && no.type == NUMBER)
+            no = (Expr){STRING, concat(format("decimal(%s,%s)",buffer(),no.code),"\"px\"")};
+        if ((caltrain || length_expression) && yes.type == NUMBER && no.type == STRING)
             yes=(Expr){STRING,concat(format("decimal(%s,%s)",buffer(),yes.code),"\"px\"")};
         if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;

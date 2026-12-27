@@ -385,6 +385,10 @@ static void generate(void) {
         } else if (n.tag && eq(n.tag,"image") && !n.asset) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_image_assets(i);
+        } else if (n.text && n.kind == EX_TEXT && lazy_ranges) {
+            puts("rendering_text=true;refused_text=false;");
+            printf("nodes[%d].text=%s;\n", i, n.text);
+            printf("rendering_text=false;if(refused_text)nodes[%d].text=NULL;\n", i);
         } else if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
         if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
         if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
