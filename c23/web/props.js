@@ -140,7 +140,7 @@ export function describe(ex, read, i, roles) {
     if (name==='optgroup' && key==='label') attrs.label=value;
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
-      'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
+      'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }
     else if (key === 'contextPopover') attrs['data-context']=value;
     else if (key === 'dataTransfer') transfer=value;

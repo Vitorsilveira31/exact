@@ -154,6 +154,7 @@ static void generate(void) {
     emit_languages();
     emit_cldr();
     if (show_modal) presentation=true;
+    if (named_close) puts("#define EX_NAMED_CLOSE 1");
     if (presentation) puts("#define EX_PRESENTATION 1");
     bool bound_dialogs=false;
     for (int i=0;i<count;++i) if (nodes[i].dialog_binding) bound_dialogs=true;

@@ -15,6 +15,7 @@ import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
 import {visitInputs} from './visit-inputs.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
+import {dialogClosure} from './dialog-closure.mjs';
 import {documentHeads} from './document-head.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
@@ -56,6 +57,7 @@ try {
   await queryWindow(check);
   await visitInputs(check);
   await boundDialogs(check);
+  await dialogClosure(check);
   await documentHeads(check);
   await check('styles',async get=>{
     assert.equal(await css(get('card'),'padding'),'16px');

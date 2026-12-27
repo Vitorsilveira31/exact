@@ -287,10 +287,15 @@ function mount(i, previous) {
   }
   if (BOUND_DIALOGS && name==='dialog' && ex.ex_dialog_bound(i))
     boundDialogs.set(i,bindDialog(el,ex,i,read,refresh));
-  else if (DIALOGS && name === 'dialog') el.addEventListener('cancel', e => {
-    e.preventDefault();
-    if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
-  });
+  else if (DIALOGS && name === 'dialog') {
+    el.addEventListener('cancel', e => {
+      e.preventDefault();
+      if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
+    });
+    if (ex.ex_dialog_closed) el.addEventListener('close',e=>{
+      if (e.target===el && ex.ex_dialog_closed(i)) refresh();
+    });
+  }
   // Browsers collect autofocus candidates when they enter the document.
   if ('autofocus' in attrs && ex.ex_visible(i)) el.setAttribute('autofocus','');
   if (QUERY_ROUTES && previous) previous.replaceWith(el);

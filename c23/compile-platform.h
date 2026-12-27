@@ -1,5 +1,5 @@
 static int word_count;
-static bool effects_used, show_modal;
+static bool effects_used, show_modal, named_close;
 static char *word_buffer(void) {
     if (word_count >= 128) fail("too many split or concat expressions");
     return format("&words[%d]", word_count++);
@@ -223,8 +223,15 @@ static char *platform_action(void) {
             need("(");as(expression(0),STRING);need(")");
             return "pending.dialog=0;";
         }
+        need("(");
+        if (web_target && !take(")")) {
+            char *id=as(expression(0),STRING);
+            need(")");
+            named_close=show_modal=true;
+            return format("if(pending.dialog && pending.dialog==dialog_target(%s)) pending.dialog=0;",id);
+        }
+        if (!web_target) need(")");
         effects_used=true;
-        need("("); need(")");
         return format("emit_effect(&pending.effects,\"close\",%s);",object_call("",0));
     }
     if (take("postMessage")) {

@@ -16,7 +16,8 @@ export function sources(ex, read, refresh) {
         /^\/notes\/[^/]+$/.test(url.pathname);
       const operation = (studio && method === 'POST' &&
         (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname))) ||
-        ((item || note) && method==='PATCH');
+        ((item || note) && method==='PATCH') ||
+        (!NOTES && method==='POST' && url.protocol==='https:');
       const local = readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
         (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';

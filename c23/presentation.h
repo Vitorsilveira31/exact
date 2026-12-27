@@ -41,10 +41,23 @@ int ex_dismiss(void) {
     dialog_listener(ex_dialog(), 1);
     if (!pending.prevented) {
         pending.dialog = 0;
+#ifndef EX_NAMED_CLOSE
         dialog_listener(ex_dialog(), 0);
+#endif
     }
     return commit();
 }
+#ifdef EX_NAMED_CLOSE
+// A replacement can already be open when the first dialog's close
+// event arrives. Dispatch to the retired dialog without clearing its successor.
+EX_API(ex_dialog_closed) int ex_dialog_closed(int i) {
+    if (!valid(i) || !equal(ex_tag(i),"dialog") || !ex_visible(ex_parent(i))) return 0;
+    pending=model;
+    pending.prevented=0;
+    dialog_listener(i,0);
+    return commit();
+}
+#endif
 #ifdef EX_BOUND_DIALOGS
 EX_API(ex_dialog_bound) int ex_dialog_bound(int i) { return bound_slot(&model,i)!=NULL; }
 EX_API(ex_dialog_key) const char *ex_dialog_key(int i) {
@@ -90,7 +103,9 @@ static int dialog_command(int i) {
         pending=model;
         if(ex_pressable(i) && !dispatch(i,"")) return 0;
         pending.dialog=0;
+#ifndef EX_NAMED_CLOSE
         dialog_listener(ex_dialog(),0);
+#endif
         return commit();
     }
     if (!equal(cmd, "show-modal") || ex_dialog() >= 0) return 0;
