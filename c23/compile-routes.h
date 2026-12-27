@@ -29,7 +29,7 @@ typedef struct {
     int queries;
     char *name, *pattern, *detents, *component;
     int parent, tab;
-    bool build;
+    bool build, never;
     char *pattern_text, *param;
 } RouteDecl;
 static void enumerate_pages(RouteDecl *route);
@@ -175,6 +175,10 @@ static void route_block(int level, int parent) {
                 need("build");
                 r->build=true;
                 if (take("pages")) enumerate_pages(r);
+                if (web_target && take("activate")) {
+                    need("="); need("never");
+                    r->never=true;
+                }
             }
             space();
             if (!r->component && isupper((unsigned char)*p)) r->component=name();

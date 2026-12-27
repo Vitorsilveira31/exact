@@ -66,7 +66,7 @@ export function publish(ex, indices, escape, language, defaultTitle, documentHtm
       continue;
     }
     let headings=false;
-    const parts=[];
+    const parts=[], hover=new Map();
     for (const i of indices) {
       if (!ex.ex_visible(i) || read(ex.ex_tag(i))==='head') continue;
       const node=describe(ex,read,i);
@@ -76,6 +76,26 @@ export function publish(ex, indices, escape, language, defaultTitle, documentHtm
         if (!/^\/(?!\/)/.test(node.attrs.href) || node.attrs.href.includes('\\'))
           throw Error('Expected a local route link');
         node.style.color ??= 'var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))';
+      }
+      // Only visible controls contribute rules on this page. Group
+      // identical palettes under one selector and keep all styling in CSS.
+      const paint=[];
+      for (const key of ['background-color','border-color','color']) {
+        const value=node.style['hover-'+key];
+        if (value===undefined) continue;
+        if (!/^#[a-f\d]{6}([a-f\d]{2})?$/i.test(value)) throw Error('Expected a hexadecimal hover color');
+        delete node.style['hover-'+key];
+        const color=value.length===7 ? value+'ff' : value;
+        if (key==='border-color') {
+          for (const side of ['top','right','bottom','left'])
+            paint.push('border-'+side+'-color:'+color+'!important');
+        } else paint.push(key+':'+color+'!important');
+      }
+      if (paint.length) {
+        const rule=paint.join(';');
+        node.attrs['data-exact-control']=i;
+        if (!hover.has(rule)) hover.set(rule,[]);
+        hover.get(rule).push('[data-exact-control="'+i+'"]');
       }
       if (node.markup==='markdown') node.style.position ??= 'relative';
       if (ex.ex_heading(i)) headings=true;
@@ -93,7 +113,12 @@ export function publish(ex, indices, escape, language, defaultTitle, documentHtm
       const body=markup==='markdown'?markdown(text,escape):escape(text);
       return '<'+name+attributes+'>'+body+children.map(render).join('')+'</'+name+'>';
     }
-    const css=(headings?'@layer{[data-exact-layout=h]{margin-block:0}}':'')+
+    let paintCss='';
+    for (const [paint,controls] of hover) {
+      const selector=controls.length>1 ? ':is('+controls.join(',')+')' : controls[0];
+      paintCss+='@media (any-hover:hover){'+selector+':not(:disabled,[aria-disabled=true]):hover{'+paint+'}}';
+    }
+    const css=paintCss+(headings?'@layer{[data-exact-layout=h]{margin-block:0}}':'')+
       'body{margin:0;font:1rem system-ui,sans-serif}';
     const meta=metadataTags(head,escape);
     documents.set(url,'<!doctype html><html lang="'+escape(language)+'"><head><meta charset="utf-8"><title>'+

@@ -175,6 +175,7 @@ static void generate(void) {
     if (task_count) printf("#define EX_TIMERS %d\n",task_count);
     emit_frames();
     emit_design();
+    if (hover_styles && !router) fail("hover styles require static routes");
     emit_routes();
     emit_sources();
     if (http_queues) printf("static Document http_answers[%d][2];\n", http_queues);

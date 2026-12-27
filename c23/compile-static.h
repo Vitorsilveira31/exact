@@ -88,7 +88,16 @@ static void emit_build_pages(void) {
     // with head bindings also publish the cold metadata of each live page.
     bool data=false, live=false;
     for (int i=0;i<route_count;++i) if (routes[i].param) data=true;
-    if (!data) {
+    bool never=false;
+    for (int i=0;i<route_count;++i) never|=routes[i].never;
+    if (hover_styles && !never) fail("hover styles require activate=never");
+    if (never) {
+        for (int i=0;i<route_count;++i) {
+            RouteDecl *r=&routes[i];
+            if (!r->never || r->parent>=0 || (r->pattern_text && strchr(r->pattern_text,':')))
+                fail("expected fixed activate=never routes");
+        }
+    } else if (!data) {
         for (int i=0;i<count;++i) if (nodes[i].tag && eq(nodes[i].tag,"head")) live=true;
         if (!live || !route_count || !routes[0].pattern_text || !eq(routes[0].pattern_text,"/")) return;
         for (int i=0;i<route_count;++i)

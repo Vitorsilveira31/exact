@@ -996,6 +996,7 @@ static StyleClass *style_class(LocalName ref) {
         if (classes[i].owner == ref.owner && eq(classes[i].key, ref.name)) return &classes[i];
     return NULL;
 }
+static bool hover_styles;
 static void style_decl(void) {
     if (class_count==128) fail("too many style classes");
     char *id=name();
@@ -1019,6 +1020,21 @@ static void style_decl(void) {
     }
     int level=block(0);
     while (indent==level) {
+        if (web_target && take(":hover")) {
+            hover_styles=true;
+            int child=block(level);
+            while (indent==child) {
+                char *key=name();
+                if (!eq(key,"background-color") && !eq(key,"border-color") && !eq(key,"color"))
+                    fail("unsupported hover paint '%s'",key);
+                key=format("hover-%s",key);
+                if (style_value(d,key)) fail("duplicate hover paint");
+                need("=");
+                put_style(d,key,string());
+                next();
+            }
+            continue;
+        }
         if (web_target && take(":disabled")) {
             disabled_style(d);
             continue;

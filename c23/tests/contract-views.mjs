@@ -65,6 +65,25 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await steps(),'0');
   },'web/tests');
+  await check('routes/static-control-paint',async (get,page,body)=>{
+    const links=readFileSync('build/web/links/index.html','utf8');
+    const missing=readFileSync('build/web/404.html','utf8');
+    for (const html of [body.toString(),missing,links]) assert.doesNotMatch(html,/<script\b/);
+    for (const html of [body.toString(),missing]) assert.doesNotMatch(html,/:hover\{/);
+    const rules=Array.from(links.matchAll(/:hover\{([^}]+)}/g),match=>match[1]);
+    assert.equal(rules.length,2);
+    const card=rules.find(rule=>rule.includes('#eeeeee'));
+    for (const side of ['top','right','bottom','left']) assert.ok(card.includes('border-'+side+'-color:'));
+    await page.setContent(links);
+    const anchors=page.getByRole('link');
+    assert.equal(await anchors.count(),3);
+    for (let i=0;i<3;i++) {
+      const link=anchors.nth(i);
+      await link.hover();
+      assert.equal(await link.evaluate(el=>getComputedStyle(el).backgroundColor),
+        i===2 ? 'rgb(221, 238, 255)' : 'rgb(238, 238, 238)');
+    }
+  },'web/tests');
   await check('descriptions',async (get,page)=>{
     async function boxes() {
       return get('page').evaluate(root=>{
