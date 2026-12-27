@@ -19,7 +19,7 @@ static void http_problem(Result *out, int i, int status, const char *bytes, int 
             out->message[n++] = *p;
         }
         out->message[n] = 0;
-    } else if (!bytes || !json_read(&resources[i].doc, bytes, length)) {
+    } else if (!bytes || !json_read(source_document(&resources[i]), bytes, length)) {
         append_text(out->message, CAP, n, ": invalid JSON");
     } else {
         out->failure_code = "shape";

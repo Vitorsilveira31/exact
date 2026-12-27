@@ -149,6 +149,14 @@ test-compiler: build/contract
 	build/contract ../apps/web-fixture/saves/app.contract > build/http-queue/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-queue exact.c tests/http-queue.c -o build/http-queue/check -lm
 	build/http-queue/check
+	mkdir -p build/http-members
+	set -e; for fixture in src3-items turn-shop/back-members routed-items scalars; do \
+		src=../apps/web-fixture/$$fixture/app.contract; \
+		if test "$$fixture" = scalars; then src=tests/http/scalars.contract; fi; \
+		build/contract --web "$$src" > build/http-members/app.h; \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-members exact.c tests/http-members.c -o build/http-members/check -lm; \
+		build/http-members/check "$$fixture"; \
+	done
 	mkdir -p build/dates
 	build/contract tests/dates.contract > build/dates/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/dates exact.c headless.c -o build/dates/check -lm
@@ -187,6 +195,7 @@ audit-web:
 	$(BUN) tests/audit-web.mjs
 
 test-web:
+	$(BUN) tests/members.mjs
 	$(BUN) tests/controls.mjs
 	$(BUN) tests/timers.mjs
 	$(MAKE) web APP=tests/persist/app.contract

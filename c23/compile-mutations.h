@@ -41,6 +41,8 @@ static Expr failure_projection(void) {
     for (int i=0;i<resource_count;++i)
         if (!resources[i].completion && eq(resources[i].name,id)) {
             source_problems = true;
+            if (resources[i].family) return (Expr){failure_type|OPTIONAL,
+                format("(family%d.failed>=0?result_error(&request_failures[%d+family%d.failed]):NULL)",i,i,i)};
             return (Expr){failure_type|OPTIONAL,
                 format("(source_failed(&resources[%d])?result_error(&request_failures[%d]):NULL)", i, i)};
         }

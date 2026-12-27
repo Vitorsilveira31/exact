@@ -765,8 +765,14 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
     Resource *r = &resources[i];
     r->token = 0;
     bool ok=status>=200 && status<300;
+#ifdef EX_HTTP_MEMBERS
+    const Json *retained=r->member ? r->value : NULL;
+#endif
     r->value = ok ? source_read(r, sources[i], bytes, length) : NULL;
     r->failed = !r->value;
+#ifdef EX_HTTP_MEMBERS
+    if (r->failed) r->value=retained;
+#endif
 #ifdef EX_SOURCE_PROBLEMS
     if (r->failed) http_problem(&request_failures[i], i, status, bytes, length);
 #endif
@@ -795,11 +801,22 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
     render();
     if (overflow) {
         // A bad response must leave the retry UI usable.
+#ifdef EX_HTTP_MEMBERS
+        r->value = retained;
+#else
         r->value = NULL;
+#endif
         r->failed = true;
         overflow = 0;
         render();
     }
+#ifdef EX_HTTP_MEMBERS
+    else if (r->member && !r->failed && r->value) {
+        Document *prior=r->accepted ? r->accepted : &r->doc;
+        r->accepted=incoming;
+        incoming=prior;
+    }
+#endif
     return 1;
 }
 #ifdef __wasm__

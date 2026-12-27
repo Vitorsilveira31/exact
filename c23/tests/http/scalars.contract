@@ -1,0 +1,36 @@
+source answer() -> number:
+  url "https://fixture.example/answer"
+source feature(asked: bool) -> bool:
+  url "https://fixture.example/flag/{asked}"
+source name() -> string:
+  url "https://fixture.example/name"
+  pointer "/title"
+source optional() -> number?:
+  url "https://fixture.example/optional"
+source score(key: string) -> number:
+  url "https://fixture.example/score/{key}"
+
+component App:
+  state ids = ["a b", "/"]
+  resource value = answer() as shape number else empty()
+  resource flag = feature(true) as shape bool
+  resource title = name() as shape string
+  resource maybe = optional() as shape number?
+  resource scores = score(id) for id in ids as shape number
+  derive error = match failure(scores) { case some(e) => e.code, case none => "none" }
+  action refreshAll:
+    refresh value
+    refresh flag
+    refresh title
+    refresh maybe
+    refresh scores
+  view:
+    column:
+      text `${value}` testId="value"
+      text `${flag}` testId="flag"
+      text title testId="title"
+      text `${current(maybe)}/${failed(maybe)}` testId="optional"
+      text scores.join(",") testId="scores"
+      text error testId="error"
+      text `${failed(value)}/${failed(flag)}/${failed(title)}` testId="bad"
+      button "Refresh" press=refreshAll testId="refresh"

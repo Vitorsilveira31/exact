@@ -7,11 +7,17 @@ typedef struct {
     bool changed, failed;
     const Json *value;
     Document doc;
+#ifdef EX_HTTP_MEMBERS
+    Document *accepted;
+    bool member;
+#endif
 } Resource;
 typedef struct {
     const char *pointer;
     const Schema *shape;
     bool array;
+    int kind;
+    bool optional;
 } Source;
 typedef struct {
     const char *name, *value;
@@ -72,7 +78,7 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     r->changed=true;
 }
 [[maybe_unused]] static const Json *source_value(const Resource *r) {
-    return r->changed ? NULL : r->value;
+    return r->changed || !r->value || r->value->kind==J_NULL ? NULL : r->value;
 }
 [[maybe_unused]] static bool source_failed(const Resource *r) { return !r->changed && r->failed; }
 
@@ -81,12 +87,78 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     if (!r->changed) return;
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
-    r->value = NULL;
+#ifdef EX_HTTP_MEMBERS
+    if (!r->member || !equal(r->url,r->desired))
+#endif
+        r->value = NULL;
     r->failed = r->changed = false;
     copy_text(r->url, r->desired);
 }
+#ifdef EX_HTTP_MEMBERS
+// Keep the accepted value while a refresh is pending. Decode its replacement
+// in one shared document and exchange storage only on successful publication.
+static Document spare_response, *incoming=&spare_response;
+typedef struct {
+    Json value, rows[EX_ROWS];
+    bool pending, current;
+    int failed;
+} SourceFamily;
+static void source_family(SourceFamily *family, Resource *slots, const List *ids,
+                          const char *pattern, const char *param, bool refresh) {
+    static char urls[EX_ROWS][CAP];
+    int order[EX_ROWS], n=ids->count;
+    bool used[EX_ROWS]={0};
+    if (n>EX_ROWS) {overflow=1;return;}
+    // Claim survivors first so an insertion cannot displace a pending key.
+    for (int i=0;i<n;++i) {
+        source_url(urls[i],pattern,(SourceArg[]){{param,ids->item[i]},{0}});
+        order[i]=-1;
+        for (int j=0;j<EX_ROWS;++j) if (equal(slots[j].url,urls[i])) {
+            used[j]=true;
+            order[i]=j;
+            break;
+        }
+    }
+    for (int i=0;i<n;++i) if (order[i]<0) {
+        for (int k=0;k<i;++k) if (equal(urls[k],urls[i])) {order[i]=order[k];break;}
+        if (order[i]>=0) continue;
+        int j=0;
+        while (used[j]) ++j;
+        used[j]=true;
+        order[i]=j;
+    }
+    for (int j=0;j<EX_ROWS;++j) {
+        Resource *r=&slots[j];
+        r->member=true;
+        if (!used[j]) source_prepare(r,"",NULL,false);
+    }
+    family->value=(Json){.kind=J_ARRAY,.count=n,.first=n?family->rows:NULL};
+    family->failed=-1;
+    family->pending=false;
+    family->current=true;
+    for (int i=0;i<n;++i) {
+        int j=order[i];
+        Resource *r=&slots[j];
+        copy_text(r->desired,urls[i]);
+        bool kept=equal(r->url,r->desired);
+        r->changed=refresh || !kept;
+        if (r->changed || r->token) family->pending=true;
+        if (source_failed(r) && family->failed<0) family->failed=j;
+        if (r->changed || r->token || r->failed || !r->value) family->current=false;
+        Json *row=&family->rows[i];
+        *row=kept && r->value ? *r->value : (Json){.kind=J_OBJECT};
+        row->next=i+1<n ? row+1 : NULL;
+    }
+}
+#endif
+static Document *source_document(Resource *r) {
+#ifdef EX_HTTP_MEMBERS
+    if (r->member) return incoming;
+#endif
+    return &r->doc;
+}
 [[maybe_unused]] static const Json *source_read(Resource *r, Source source, const char *bytes, int len) {
-    const Json *v = json_read(&r->doc, bytes, len);
+    const Json *v = json_read(source_document(r), bytes, len);
     const char *p = source.pointer;
     while (v && *p == '/') {
         char key[CAP] = {0};
@@ -101,7 +173,8 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
         v = json_member(v, key);
     }
     if (!v || *p) return NULL;
-    if (!source.shape) return v->kind==J_STRING ? v : NULL;
+    if (v->kind==J_NULL && source.optional) return v;
+    if (!source.shape) return v->kind==source.kind ? v : NULL;
     if (!source.array) return json_shape(v, source.shape) ? v : NULL;
     if (v->kind != J_ARRAY) return NULL;
     for (const Json *item=v->first;item;item=item->next)

@@ -23,7 +23,9 @@ typedef struct {
     SourceDecl *source;
     int completion, after;
     unsigned refresh;
+    bool family;
 } ResourceDecl;
+static bool http_members;
 static char *remote_name, *remote_section, *remote_active;
 static bool fieldbook, files_app;
 // Fixed "data" literals can specialize a view that selects one icon by ID.
@@ -158,7 +160,9 @@ static void source_decl(void) {
     }
     s->result = type();
     if (take("?")) s->result |= OPTIONAL;
-    if ((s->result & ~(ARRAY | OPTIONAL))<RECORD) fail("expected a record result");
+    Type base=s->result & ~(ARRAY | OPTIONAL);
+    if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING)
+        fail("expected a scalar or record result");
     int level = block(0);
     need("url");
     space();
@@ -192,7 +196,9 @@ static void source_decl(void) {
         s->json=true;
         next();
     }
-    if (s->compound && !s->json) fail("structured parameters require JSON");
+    if (s->compound && !s->json)
+        for (int k=0;k<s->count;++k)
+            if (s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
     if (indent > 0) fail("unsupported source directive");
 }
 static int resource_index(char *id) {
@@ -203,11 +209,49 @@ static int resource_index(char *id) {
 static Expr resource_status(char *key) {
     int i = resource_index(name());
     need(")");
+    if (resources[i].family) {
+        if (eq(key,"failed")) return (Expr){BOOL,format("(family%d.failed>=0)",i)};
+        return (Expr){BOOL,format("family%d.%s",i,key)};
+    }
     if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
-    return (Expr){BOOL, eq(key, "current") ? format("(source_value(&resources[%d])!=NULL)", i)
+    return (Expr){BOOL, eq(key, "current") ? format("(!resources[%d].changed && resources[%d].value!=NULL)", i,i)
                                              : format("source_failed(&resources[%d])", i)};
 }
 #include "compile-providers.h"
+// read(id) for id in ids: reserve one host slot per distinct, live key.
+// The family is prepared at its last slot, after any derives read by ids.
+static void member_resource(int i, SourceDecl *s, char *item) {
+    ResourceDecl *r=&resources[i];
+    need(item); need("in");
+    Expr ids=expression(0);
+    Type keys=s->types[0];
+    if ((keys==STRING && ids.type!=LIST) || (keys==NUMBER && ids.type!=NUMBERS) ||
+        (keys==BOOL && ids.type!=BOOLS)) fail("incorrect item resource key type");
+    if (!s->url_literal || !strstr(s->url_literal,format("{%s}",s->params[0])))
+        fail("an item resource URL must use its key");
+    need("as"); need("shape");
+    Type t=type();
+    if (t!=s->result || (t&(ARRAY|OPTIONAL))) fail("expected a scalar or record member");
+    if (i+EX_ROWS>MAX_REQUESTS) fail("too many item resource slots");
+    http_members=true;
+    for (int j=0;j<EX_ROWS;++j)
+        r[j]=(ResourceDecl){.name=r->name,.source=s,.prepare="",.family=true};
+    resource_count=i+EX_ROWS;
+    char *setup="", *list=ids.code;
+    if (keys!=STRING) {
+        setup=format("Numbers xs=%s; List ids={0}; if(xs.count>EX_ROWS)overflow=1;"
+                     "else for(int j=0;j<xs.count;++j) copy_text(ids.item[ids.count++],%s);",
+                     ids.code,keys==BOOL?"xs.items[j]?\"true\":\"false\"":"decimal(number_key,slot_number(xs.items[j]))");
+        if (keys==NUMBER) setup=format("char number_key[64];%s",setup);
+        list="&ids";
+    }
+    r[EX_ROWS-1].prepare=format("{%s source_family(&family%d,resources+%d,%s,%s,\"%s\",model.refresh[%d]);}",
+                                setup,i,i,list,s->url,s->params[0],i);
+    Type result=t==STRING ? LIST : t==NUMBER ? NUMBERS : t==BOOL ? BOOLS : t|ARRAY;
+    char *value=format("&family%d.value",i);
+    bind(r->name,result==BOOLS ? (Expr){BOOLS,format("number_array(%s)",value)} : project(result,value),false);
+    next();
+}
 static void resource_decl(void) {
     if (resource_count == MAX_REQUESTS) fail("too many resources");
     int i = resource_count++;
@@ -238,11 +282,21 @@ static void resource_decl(void) {
     }
     if (s->post) fail("POST requires send");
     need("(");
+    space();
+    if (s->count==1 && alpha(*p)) {
+        char *saved=p, *item=name();
+        if (take(")") && take("for")) {
+            member_resource(i,s,item);
+            return;
+        }
+        p=saved;
+    }
     char *args = "";
     for (int k = 0; k < s->count; ++k) {
         if (k) need(",");
         char *value = as(expression(0), s->types[k]);
         if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
+        if (s->types[k] == BOOL) value = format("(%s?\"true\":\"false\")", value);
         args = format("%s{\"%s\",%s},", args, s->params[k], value);
     }
     need(")");
@@ -316,7 +370,7 @@ static void emit_sources(void) {
     if (!resource_count) return;
     bool remote=false;
     for(int i=0;i<resource_count;++i)
-        if(resources[i].source->result!=STRING)remote=true;
+        if(resources[i].source->url_literal)remote=true;
     if (remote_mutations) {
         puts("#define EX_REMOTE_MUTATIONS 1");
         printf("static const unsigned char posts[%d]={",resource_count);
@@ -362,8 +416,14 @@ static void emit_sources(void) {
     puts("static const Source sources[EX_SOURCES]={");
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;
-        if(s->result==STRING){puts("{\"\",NULL,0},");continue;}
-        printf("{%s,shape%d,%d},\n", s->pointer, (s->result & ~(ARRAY | OPTIONAL)) - RECORD, !!(s->result & ARRAY));
+        Type base=s->result & ~(ARRAY|OPTIONAL);
+        char *kind=base==STRING ? "J_STRING" : base==NUMBER ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
+        char *shape=base>=RECORD ? format("shape%d",base-RECORD) : "NULL";
+        printf("{%s,%s,%d,%s,%d},\n",s->pointer,shape,!!(s->result&ARRAY),kind,!!(s->result&OPTIONAL));
     }
     puts("};");
+    for (int i=0;i<resource_count;++i) if (resources[i].family) {
+        printf("static SourceFamily family%d;\n",i);
+        i+=EX_ROWS-1;
+    }
 }

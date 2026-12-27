@@ -73,6 +73,7 @@ static void generate(void) {
     live_config();
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
+    if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
