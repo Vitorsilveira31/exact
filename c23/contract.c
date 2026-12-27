@@ -1120,7 +1120,7 @@ static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -1140,13 +1140,14 @@ static char *action_invocation(int event, bool direct) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
-    if (event==FOCUS_INPUT) {
-        // Focus handlers may take just the authored arguments, or one
-        // additional FocusEvent captured from the current DOM listener.
+    if (event==FOCUS_INPUT || event==WHEEL_INPUT) {
+        // A listener may accept a final event record after authored arguments.
         if (n<a->count) {
-            if (!focus_event_type || a->types[n]!=focus_event_type) fail("expected FocusEvent in '%s'",id);
-            args=format("%s%sfocus_event",args,n?",":"");
-            focus_events=true;
+            Type type=event==FOCUS_INPUT ? focus_event_type : wheel_event_type;
+            if (!type || a->types[n]!=type)
+                fail("expected %s in '%s'",event==FOCUS_INPUT?"FocusEvent":"WheelEvent",id);
+            args=format("%s%scamera",args,n?",":"");
+            if (event==FOCUS_INPUT) focus_events=true;
             ++n;
         }
     } else if (event != PRESS) {

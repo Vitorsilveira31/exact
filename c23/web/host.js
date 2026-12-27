@@ -172,6 +172,15 @@ for (let i = 0; i < ex.ex_count(); ++i) {
       refresh();
     }
   });
+  if (WHEEL_EVENTS && (ex.ex_event_mask(i)&(1<<27))) {
+    el.addEventListener('wheel',event=>{
+      const ptr=write(JSON.stringify(wheelPayload(event)));
+      if (!ptr || !ex.ex_event(i,1<<27,ptr)) return;
+      if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
+      if (ex.ex_prevented()) event.preventDefault();
+      refresh();
+    },{passive:false});
+  }
   if (FIELD_EVENTS) {
     const events=['focus','blur','focusin','focusout','keyup','keydown','change','keydown'];
     for (let j=0;j<events.length;++j) {
@@ -309,6 +318,23 @@ function refresh() {
     if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
     const node = describe(ex, read, i, roles);
     const { name, style, attrs, text } = node;
+    if (WINDOW_UNLOAD && (ex.ex_event_mask(i)&131072)) {
+      // An inactive editor must not keep the page ineligible for the back/forward cache.
+      if (ex.ex_visible(i) && !item.leave) {
+        item.leave=event=>{
+          if (!ex.ex_event(i,131072,write(''))) return;
+          if (ex.ex_prevented()) {
+            event.preventDefault();
+            event.returnValue=true;
+          }
+          refresh();
+        };
+        window.addEventListener('beforeunload',item.leave);
+      } else if (!ex.ex_visible(i) && item.leave) {
+        window.removeEventListener('beforeunload',item.leave);
+        item.leave=null;
+      }
+    }
     if (CALTRAIN) rail.style(node,read(ex.ex_tag(i)));
     if (DUO) duo.style(i,node,item);
     if (FILES && name==='img') files.image(i,item);

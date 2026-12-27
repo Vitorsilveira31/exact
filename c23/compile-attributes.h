@@ -335,9 +335,21 @@ static void attrs(Node *n) {
             n->styles[n->style_count++].value=as(expression(0),STRING);
             need(")");continue;
         }
+        if (web_target && eq(k,"wheel")) {
+            need("=");
+            if (n->custom[21]) fail("duplicate wheel listener");
+            n->custom[21]=handler(WHEEL_INPUT);
+            n->mask|=EX_CHANGE<<21;
+            wheel_events=presentation=true;
+            continue;
+        }
         if (eq(k,"keydown") || eq(k,"beforeunload")) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
+            if (web_target && index==11 && uses_generic_host()) {
+                if (n->custom[11]) fail("duplicate beforeunload listener");
+                window_unload=true;
+            }
             Action *a=find_action(name());
             if (index==10 && a && a->count==3 && a->types[0]==NUMBER &&
                 a->types[1]==STRING && a->types[2]==KEYBOARD) {

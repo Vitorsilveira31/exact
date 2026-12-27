@@ -22,6 +22,20 @@ int ex_event(int i, int kind, const char *data) {
     if (len == CAP || !utf8_valid(data, len)) return 0;
     if (kind==EX_HOVER && !equal(data,"true") && !equal(data,"false")) return 0;
     const Json *record = NULL;
+#ifdef EX_WHEEL_FIELDS
+    if (kind==(EX_CHANGE<<21)) {
+        static char bytes[CAP];
+        static Json values[EX_WHEEL_FIELDS+1];
+        record=json_read_into(bytes,CAP,values,EX_WHEEL_FIELDS+1,data,len);
+        if (!record || record->kind!=J_ARRAY || record->count!=EX_WHEEL_FIELDS) return 0;
+        int j=0;
+        for (Json *f=record->first;f;f=f->next,++j) {
+            if (f->kind!=wheel_fields[j].kind) return 0;
+            f->key=wheel_fields[j].key;
+        }
+        values[0].kind=J_OBJECT;
+    }
+#endif
 #ifdef EX_FOCUS_EVENTS
     if (kind==(EX_CHANGE<<13) || kind==(EX_CHANGE<<14) ||
         kind==(EX_CHANGE<<15) || kind==(EX_CHANGE<<16)) {

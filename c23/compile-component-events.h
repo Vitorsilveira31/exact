@@ -35,12 +35,22 @@ static void emit_component_events(void) {
     for(int j=0;j<count;++j) if(nodes[j].mask>=EX_CONTEXTMENU) any=true;
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
+    if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
+    if (wheel_events) puts("#define EX_WHEEL_EVENTS 1");
+    if (wheel_events && wheel_event_type) {
+        const Shape *wheel=&shapes[wheel_event_type-RECORD];
+        printf("#define EX_WHEEL_FIELDS %d\n",wheel->count);
+        puts("static const struct {const char *key;int kind;} wheel_fields[]={");
+        for (int i=0;i<wheel->count;++i)
+            printf("{\"%s\",%s},\n",wheel->fields[i],wheel->types[i]==NUMBER ? "J_NUMBER" :
+                   wheel->types[i]==STRING ? "J_STRING" : "J_BOOL");
+        puts("};");
+    }
     for (int i = 0; i < count; ++i)
         if (nodes[i].tag && eq(nodes[i].tag, "exact-map"))
             printf("[[maybe_unused]] static char map_props%d[16384];\n", i);
     puts("static int component_event(int i,int kind,const char *data,const Json *camera){"
          "const char *value=data;(void)camera;(void)value;(void)i;(void)kind;");
-    if (focus_events) puts("const Json *focus_event=camera;");
     for (int i = 0; i < count; ++i)
         for (int j = 0; j < (int)(sizeof nodes[i].custom/sizeof *nodes[i].custom); ++j)
             if (nodes[i].custom[j])

@@ -144,6 +144,8 @@ if (sheets) {
   resize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
+const wheelEvents=flags.includes('#define EX_WHEEL_EVENTS 1');
+if (wheelEvents) resize += '\n'+readFileSync('../web/src/wheel.js','utf8');
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
 const segments=flags.includes('#define EX_VIEWPORT_SEGMENTS 1');
 const posture=flags.includes('#define EX_VIEWPORT_POSTURE 1');
@@ -206,7 +208,9 @@ if (ex.ex_build_page) {
     WATCH_SEGMENTS: segments, WATCH_POSTURE: posture, WATCH_DENSITY: density,
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
-    FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
+    FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
+    WHEEL_EVENTS: wheelEvents,
+    WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
     STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),

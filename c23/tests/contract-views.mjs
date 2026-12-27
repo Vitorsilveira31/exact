@@ -7,6 +7,7 @@ import {chromium} from 'playwright-core';
 import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
 import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
+import {wheel} from './wheel.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
@@ -245,6 +246,7 @@ try {
   await check('motion-feel',motionFeel);
   await check('presence',presence);
   await check('focus-bubble',focusBubble);
+  await check('fixtures/wheel',wheel,'web/tests');
   await check('inline-image',async get=>{
     assert.equal(await css(get('dot'),'vertical-align'),'middle');
     assert.equal(await css(get('emoji-b'),'vertical-align'),'-0.2em');

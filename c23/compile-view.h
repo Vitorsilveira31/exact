@@ -50,7 +50,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[21],*limit_check;
+    char *custom[22],*limit_check;
     int row_limit;
     char *on_close,*on_cancel,*focused,*blurred,*change;
     char *loaded;
@@ -64,7 +64,7 @@ typedef struct {
 } Node;
 static Node nodes[MAX_NODES];
 static char *component_values[MAX_NODES];
-static bool presentation;
+static bool presentation, wheel_events, window_unload;
 // Noninteractive record rows share generated instructions. Give each row
 // independent node storage, scratch buffers and styles.
 typedef struct { int first, size, rows, buffers; } Repeat;
