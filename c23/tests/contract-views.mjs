@@ -14,6 +14,7 @@ import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
+import {documentHeads} from './document-head.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
 const controls=process.argv.includes('--compare-controls');
@@ -53,6 +54,7 @@ try {
   await selects(check);
   await queryWindow(check);
   await boundDialogs(check);
+  await documentHeads(check);
   await check('styles',async get=>{
     assert.equal(await css(get('card'),'padding'),'16px');
     assert.equal(await css(get('card'),'gap'),'10px');

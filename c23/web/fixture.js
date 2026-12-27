@@ -1,25 +1,24 @@
-// Read document metadata from the active branch, including per-item overrides.
-export function content(ex,read) {
-  const heads = Array.from({length:ex.ex_count()},(_,i)=>i).filter(i=>read(ex.ex_tag(i))==='head');
-  const initialTitle=document.title;
-  const description=document.createElement('meta');
-  description.name='description';
+import {headReader,headTags} from './head.js';
+
+export function content(ex,read,title,items) {
+  const readHead=headReader(ex,read,title,items);
   let location;
   function update() {
-    let title=initialTitle, summary='';
-    for (const i of heads) {
-      if (!ex.ex_visible(i)) continue;
-      for (let j=0;j<ex.ex_style_count(i);j++) {
-        const name=read(ex.ex_style_key(i,j)), value=read(ex.ex_style_value(i,j));
-        if (name==='title') title=value;
-        if (name==='description') summary=value;
+    const head=readHead();
+    if (document.head.querySelector('title')?.text!==head.title) document.title=head.title;
+    for (const [key,tag,attr,name,field] of headTags) {
+      let el=document.head.querySelector(tag+'['+attr+'="'+name+'"]');
+      if (head[key]===undefined) {
+        el?.remove();
+        continue;
       }
+      if (!el) {
+        el=document.createElement(tag);
+        el.setAttribute(attr,name);
+        document.head.append(el);
+      }
+      if (el.getAttribute(field)!==head[key]) el.setAttribute(field,head[key]);
     }
-    if (document.title!==title) document.title=title;
-    if (summary) {
-      if (description.content!==summary) description.content=summary;
-      if (!description.isConnected) document.head.append(description);
-    } else description.remove();
     const next=read(ex.ex_location());
     if (next===location) return;
     const hash=next.indexOf('#');

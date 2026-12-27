@@ -36,15 +36,31 @@ export function navigation(ex, items, read, write, refresh) {
     if (ex.ex_back()) refresh();
   }
   if (online) {
-    const path = (location.pathname.endsWith('/index.html') ? '/' : location.pathname)
-      + location.search + location.hash;
+    const path = (LIVE_PAGES ? location.pathname.replace(/\/(index\.html)?$/,'') || '/' :
+      location.pathname.endsWith('/index.html') ? '/' : location.pathname) + location.search + location.hash;
     if (path !== '/') {
       const ptr = write(path);
       if (ptr) ex.ex_go(ptr);
     }
     current = { path:route() };
     history.replaceState(current,'');
+    // Keep navigations between published pages in this instance. A pushState
+    // from update() is already same-document and must not dispatch twice.
+    if (LIVE_PAGES) window.navigation?.addEventListener('navigate',event=>{
+      if (!event.canIntercept || event.destination.sameDocument ||
+          !['push','replace'].includes(event.navigationType) || event.downloadRequest!=null || event.formData) return;
+      const url=new URL(event.destination.url);
+      if (url.origin!==location.origin) return;
+      const path=url.pathname+url.search+url.hash;
+      event.intercept({handler() {
+        if (!ex.ex_go(write(path))) return location.reload();
+        current={path:route(),previous:current.path};
+        window.navigation.updateCurrentEntry({state:current});
+        refresh();
+      }});
+    });
     addEventListener('popstate', ({ state }) => {
+      if (LIVE_PAGES && !state) state=window.navigation?.currentEntry?.getState();
       if (!state?.path) return;
       if (current.previous === state.path && route().split('#')[0] !== state.path.split('#')[0]) {
         ex.ex_back();
@@ -67,6 +83,17 @@ export function navigation(ex, items, read, write, refresh) {
     if (key && key !== visit && visit) {
       if (QUERY_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
       for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+      if (LIVE_PAGES && ex.ex_route_level()<level) {
+        if (document.activeElement===items[0].el) document.activeElement.blur();
+      } else if (LIVE_PAGES) requestAnimationFrame(()=>{
+        const active=document.activeElement;
+        if (key!==visit || (active && !active.matches('body,[inert],[inert] *'))) return;
+        const pane=items[0].el;
+        const heading=pane.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
+        const node=heading?.getClientRects().length?heading:pane;
+        if (!node.hasAttribute('tabindex')) node.tabIndex=-1;
+        node.focus({preventScroll:true});
+      });
     }
     if (QUERY_ROUTES && ROUTE_FRAGMENT) {
       const path = route();
@@ -104,7 +131,7 @@ export function navigation(ex, items, read, write, refresh) {
         'width=device-width,initial-scale=1,viewport-fit='+mode;
     }
     const previousLevel = level;
-    if (QUERY_ROUTES) level = ex.ex_route_level();
+    if (QUERY_ROUTES || LIVE_PAGES) level = ex.ex_route_level();
     if (!online || current.path === route()) return;
     if (QUERY_ROUTES && !link && level===previousLevel) {
       current={...current,path:route()};

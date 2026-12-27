@@ -83,17 +83,27 @@ static void enumerate_pages(RouteDecl *route) {
     }
 }
 static void emit_build_pages(void) {
-    bool publish=false;
-    for (int i=0;i<route_count;++i) if (routes[i].param) publish=true;
-    if (!publish || !web_target) return;
+    if (!web_target) return;
+    // A data-driven publication emits no runtime. For fixed build routes
+    // with head bindings also publish the cold metadata of each live page.
+    bool data=false, live=false;
+    for (int i=0;i<route_count;++i) if (routes[i].param) data=true;
+    if (!data) {
+        for (int i=0;i<count;++i) if (nodes[i].tag && eq(nodes[i].tag,"head")) live=true;
+        if (!live || !route_count || !routes[0].pattern_text || !eq(routes[0].pattern_text,"/")) return;
+        for (int i=0;i<route_count;++i)
+            if (!routes[i].build || (routes[i].pattern_text && strchr(routes[i].pattern_text,':'))) return;
+    }
     bool fallback=false;
     for (int i=0;i<route_count;++i) {
         RouteDecl *r=&routes[i];
-        if (!r->build || !r->component || r->parent>=0) fail("expected static page components");
+        if (data && (!r->build || !r->component || r->parent>=0)) fail("expected static page components");
         if (!r->pattern_text) fallback=true;
         else if (!r->param) build_url(r->pattern_text);
     }
-    puts("EX_API(ex_build_page) const char *ex_build_page(int i) {");
+    if (live) puts("#define EX_LIVE_PAGES 1");
+    const char *api=live?"ex_live_page":"ex_build_page";
+    printf("EX_API(%s) const char *%s(int i) {\n",api,api);
     puts("static const char *const pages[]={");
     for (int i=0;i<page_count;++i) printf("\"%s\",\n",page_urls[i]);
     if (fallback) puts("\"/404.html\",");

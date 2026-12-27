@@ -23,6 +23,33 @@ static void put_style(Node *n,char *key,char *value){
     n->styles[n->style_count++].value=value;
 }
 
+// A head contributes independently bound fields at its position in the tree.
+// Keep it in the projection for visibility and precedence, outside the layout.
+static void document_head(int parent,int level,char *visible) {
+    if (parent<0 || count==MAX_NODES) fail("expected nested page metadata");
+    Node *meta=&nodes[count++];
+    meta->tag="head";
+    meta->kind=EX_COLUMN;
+    meta->parent=parent;
+    meta->visible=visible;
+    do {
+        while (!end()) {
+            char *key=name();
+            need("=");
+            for (int j=0;j<meta->style_count;++j)
+                if (eq(meta->styles[j].key,key)) fail("duplicate head property '%s'",key);
+            if (eq(key,"status")) {
+                int code=integer();
+                if (code!=404 && code!=410 && code!=503) fail("expected head status 404, 410 or 503");
+                put_style(meta,key,format("\"%d\"",code));
+            } else if (eq(key,"title") || eq(key,"description") || eq(key,"robots") ||
+                     eq(key,"canonical") || eq(key,"image")) put_style(meta,key,as(atom(),STRING));
+            else fail("unsupported head property '%s'",key);
+        }
+        next();
+    } while (indent>level);
+}
+
 static void disabled_style(Node *n) {
     int child=block(indent);
     need("opacity");

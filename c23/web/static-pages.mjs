@@ -1,7 +1,8 @@
 // The build-time Wasm module evaluates the route, data, match expressions
-// and bindings. Ship only the resulting documents to the static web host.
+// and bindings. Data pages need no script, live routes share their client.
 import { lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { binding, describe } from './props.js';
+import { headReader, metadataTags } from './head.js';
 
 function markdown(text, escape) {
   function inline(line) {
@@ -30,27 +31,45 @@ function markdown(text, escape) {
   }).join('');
 }
 
-export function publish(ex, indices, escape, language, defaultTitle) {
+function atomicWrite(file,contents) {
+  const tmp=file+'.new-'+process.pid;
+  writeFileSync(tmp,contents,{flag:'wx'});
+  renameSync(tmp,file);
+}
+
+export function publish(ex, indices, escape, language, defaultTitle, documentHtml) {
   const {read,write}=binding(ex);
-  const documents = new Map();
+  const documents = new Map(), routes=[];
+  const readHead=headReader(ex,read,defaultTitle);
+  const page=ex.ex_build_page || ex.ex_live_page;
   for (let j=0; ; j++) {
-    const url=read(ex.ex_build_page(j));
+    const url=read(page(j));
     if (!url) break;
     if (url!=='/404.html' && !/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/.test(url))
       throw Error('Invalid static path');
     ex.ex_init();
     if (!ex.ex_go(write(url)) || !ex.ex_ready() || read(ex.ex_location())!==url)
       throw Error('Cannot render '+url);
-    let title=defaultTitle,description='',headings=false;
+    const head=readHead();
+    if (documentHtml) {
+      const missing=url==='/404.html';
+      const document=missing?'404.html':url==='/'?'index.html':url.slice(1)+'/index.html';
+      const route=missing?{document,notfound:true}:{document,pattern:url};
+      if (head.status!==undefined) route.status=Number(head.status);
+      // Literal path aliases redirect to the same canonical publication.
+      if (!missing && url!=='/') {
+        const pattern=url.replace(/[^/]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+        routes.push({document,pattern,redirect:url,status:308});
+      }
+      routes.push(route);
+      documents.set(url,documentHtml(head));
+      continue;
+    }
+    let headings=false;
     const parts=[];
     for (const i of indices) {
-      if (!ex.ex_visible(i)) continue;
+      if (!ex.ex_visible(i) || read(ex.ex_tag(i))==='head') continue;
       const node=describe(ex,read,i);
-      if (read(ex.ex_tag(i))==='head') {
-        title=node.attrs.title ?? title;
-        description=node.style.description || '';
-        continue;
-      }
       if (ex.ex_event_mask(i) || (ex.ex_pressable(i) && node.name!=='a'))
         throw Error('Interactive content requires a live page');
       if (node.name==='a') {
@@ -76,9 +95,9 @@ export function publish(ex, indices, escape, language, defaultTitle) {
     }
     const css=(headings?'@layer{[data-exact-layout=h]{margin-block:0}}':'')+
       'body{margin:0;font:1rem system-ui,sans-serif}';
-    const meta=description?'<meta name="description" content="'+escape(description)+'">':'';
+    const meta=metadataTags(head,escape);
     documents.set(url,'<!doctype html><html lang="'+escape(language)+'"><head><meta charset="utf-8"><title>'+
-      escape(title)+'</title><meta name="viewport" content="width=device-width,initial-scale=1">'+
+      escape(head.title)+'</title><meta name="viewport" content="width=device-width,initial-scale=1">'+
       '<link rel="icon" href="data:,"><style>'+css+'</style>'+meta+'</head><body>'+render(parts[0])+'</body></html>');
   }
   if (!documents.has('/')) throw Error('Missing home page');
@@ -91,9 +110,8 @@ export function publish(ex, indices, escape, language, defaultTitle) {
       if (!lstatSync(dir).isDirectory()) throw Error('Invalid output directory');
     }
     const file=dir+(url==='/404.html'?url:'/index.html');
-    const tmp=file+'.new-'+process.pid;
-    writeFileSync(tmp,html,{flag:'wx'});
-    renameSync(tmp,file);
+    atomicWrite(file,html);
   }
+  if (routes.length) atomicWrite('build/web/routes.json',JSON.stringify(routes));
   return documents.get('/');
 }

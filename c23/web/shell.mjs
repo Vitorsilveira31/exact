@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
+import { headReader, metadataTags } from './head.js';
 import { browserRoles, usesRolePair } from './roles.mjs';
 import { motionPlan } from './motion.mjs';
 import { settingsPlan } from './settings.mjs';
@@ -251,7 +252,8 @@ if (ex.ex_build_page) {
       Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata,
+    HEAD_DEFAULT: title, LIVE_PAGES: !!ex.ex_live_page, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
     SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
     SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
@@ -276,7 +278,7 @@ if (ex.ex_build_page) {
 } else {
   const parts = [];
   for (const i of indices) {
-    if (!ex.ex_visible(i)) continue;
+    if (!ex.ex_visible(i) || tag(i)==='head') continue;
     const parent = ex.ex_parent(i);
     const node = describe(ex, read, i, roles);
     const part = { ...node, children: [] };
@@ -301,7 +303,13 @@ const keyboard=root.style['interactive-widget'];
 const viewport=(initialFit ? ',viewport-fit='+initialFit : '') +
   (!routed && ['resizes-content','resizes-visual','overlays-content'].includes(keyboard) ? ',interactive-widget='+keyboard : '');
 const language = localized ? read(ex.ex_language_tag()) : 'en';
-if (!ex.ex_build_page) process.stdout.write('<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
-  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + viewport
-  + '"><link rel="icon" href="data:,"><style>'
-  + css + '</style></head><body>' + markup + '</body></html>');
+if (!ex.ex_build_page) {
+  const documentHtml=head=>'<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(head.title)
+    + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + viewport
+    + '"><link rel="icon" href="data:,"><style>'
+    + css + '</style>' + metadataTags(head,escape) + '</head><body>' + markup + '</body></html>';
+  if (ex.ex_live_page) {
+    const { publish } = await import('./static-pages.mjs');
+    process.stdout.write(publish(ex,indices,escape,language,title,documentHtml));
+  } else process.stdout.write(documentHtml(headReader(ex,read,title)()));
+}

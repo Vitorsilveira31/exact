@@ -1123,41 +1123,7 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (eq(tag,"head")) {
-            if (count==MAX_NODES || parent<0) fail("expected nested page metadata");
-            Node *meta=&nodes[count++];
-            meta->tag=tag;
-            meta->kind=EX_COLUMN;
-            meta->parent=parent;
-            meta->visible=visible;
-            if(caltrain && take("description")){
-                need("=");
-                meta->styles[0].key="description";meta->styles[0].value=string();meta->style_count=1;
-                next();continue;
-            }
-            need("title"); need("=");
-            meta->styles[0].key="title";
-            meta->styles[0].value=as(atom(),STRING);
-            meta->style_count=1;
-            if (take("description")) {
-                need("=");
-                int j=meta->style_count++;
-                meta->styles[j].key="description";
-                meta->styles[j].value=as(atom(),STRING);
-            }
-            if (take("status")) {
-                need("=");
-                int j=meta->style_count++;
-                meta->styles[j].key="status";
-                meta->styles[j].value=format("\"%d\"",integer());
-            }
-            next();
-            if (indent>level && take("description")) {
-                need("=");
-                int j=meta->style_count++;
-                meta->styles[j].key="description";
-                meta->styles[j].value=string();
-                next();
-            }
+            document_head(parent,level,visible);
             continue;
         }
         if (eq(tag, "children")) {
