@@ -723,6 +723,10 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_TERMINAL_HOST
+    GtkWidget *terminal = terminal_widget(i);
+    if (terminal) return terminal;
+#endif
 #ifdef EX_VIEWER_HOST
     if (!strcmp(ex_tag(i), "live-video")) return viewer_widget(i);
 #endif
@@ -800,6 +804,12 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 }
 
 static void modern_configure(GtkWidget *w, int i) {
+#ifdef EX_TERMINAL_HOST
+    if (GTK_IS_LABEL(w) && !strcmp(property(i, "flex-grow"), "1")) {
+        gtk_widget_set_hexpand(w, TRUE);
+        gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
+    }
+#endif
     if (!strcmp(ex_tag(i), "select"))
         g_signal_connect(w, "changed", G_CALLBACK(select_changed), GINT_TO_POINTER(i));
     if (!strcmp(ex_tag(i), "label") || !strcmp(ex_tag(i), "dl")) {

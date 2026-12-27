@@ -17,7 +17,7 @@ static void state_decl(void) {
     collect_video_literal();
     Expr e = expression(0);
     if (typed) as(e, t);
-    if (e.type > LIST) fail("unsupported state type");
+    if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
     char *key = format("s%d", states);
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"

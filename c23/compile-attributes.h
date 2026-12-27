@@ -213,7 +213,18 @@ static void attrs(Node *n) {
             char *surface = name();
             n->styles[j].value=format("\"%s\"",surface);
             need("(");
-            if (meter_used) {
+            if (terminal_surface && eq(surface,"terminal")) {
+                if (n->style_count>62) fail("too many terminal properties");
+                for (int arg=0;arg<2;++arg) {
+                    if (arg) need(",");
+                    const char *key=arg ? "work" : "name";
+                    need(key); need("=");
+                    int m=n->style_count++;
+                    n->styles[m].key=(char *)key;
+                    n->styles[m].value=as(expression(0),STRING);
+                }
+                need(")");
+            } else if (meter_used) {
                 if (!eq(surface,"meter")) fail("unknown surface");
                 need("level");
                 need("=");
@@ -253,7 +264,7 @@ static void attrs(Node *n) {
             continue;
         }
         if (n->tag && ((eq(n->tag,"image") && (eq(k,"load") || eq(k,"error"))) ||
-                       (meter_used && eq(n->tag,"canvas") && eq(k,"error")))) {
+                       ((meter_used || terminal_surface) && eq(n->tag,"canvas") && eq(k,"error")))) {
             int error=eq(k,"error");
             need("=");
             Action *a=find_action(name());
@@ -293,7 +304,7 @@ static void attrs(Node *n) {
         if (eq(k,"class")) {
             n->class_name=name();
         } else if (eq(k, "message")) {
-            if (!n->tag || !(eq(n->tag,"exact-swatch") || (meter_used && eq(n->tag,"canvas"))) || n->call) fail("expected a native message target");
+            if (!n->tag || !(eq(n->tag,"exact-swatch") || ((meter_used || terminal_surface) && eq(n->tag,"canvas"))) || n->call) fail("expected a native message target");
             n->message = true;
             n->call = handler(INPUT);
         } else if (eq(k, "testId"))
@@ -416,7 +427,13 @@ static void attrs(Node *n) {
             else dimension(n,3,&n->padding);
         }
         else if (eq(k, "flex")) {
-            if(digit(*p) && p[strspn(p,"0123456789")]=='.'){
+            if (*p=='"') {
+                if (n->style_count>=64) fail("too many styles");
+                int j=n->style_count++;
+                n->styles[j].key="flex";
+                n->styles[j].value=string();
+                n->flex=1;
+            } else if(digit(*p) && p[strspn(p,"0123456789")]=='.'){
                 if (n->style_count>=64)fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key="flex";

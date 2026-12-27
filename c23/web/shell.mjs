@@ -37,8 +37,9 @@ const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_st
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
 const symbols = {};
 const photos = indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:'));
-const meter = indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
-  (_,j) => read(ex.ex_style_key(i,j)) === 'surface' && read(ex.ex_style_value(i,j)) === 'meter').some(Boolean));
+const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
+  (_,j) => read(ex.ex_style_key(i,j)) === 'surface' && read(ex.ex_style_value(i,j)) === name).some(Boolean));
+const meter = surface('meter'), terminal = surface('terminal');
 if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
   const { symbols: table } = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
   for (const i of indices) {
@@ -95,7 +96,7 @@ if (dynamic) {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',

@@ -126,6 +126,12 @@ Pause and backgrounding close the socket. Pointer actions update the
 local Contract. Relay reports the original unavailable state. Android
 does not look up input tokens or forward keyboard or pointer data.
 
+Surface Terminal draws the sample's generated log with Android Canvas.
+Each of the four active panes has its own scroll and zoom state. A fifth
+pane reports the capacity limit until a slot becomes free. Measure draws
+the 200 by 60 grid on animation frames. Timing reflects this Android
+renderer. The sample never starts a shell.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

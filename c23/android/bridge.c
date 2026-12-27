@@ -256,6 +256,20 @@ INT_AS(streamToken, stream_token)
 INT_AS(streamFrames, stream_frames)
 INT_AS(styleCount, style_count)
 INT_AS(gestureMask, gesture_mask)
+INT_AS(terminalFrame, terminal_frame)
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_terminalTick(JNIEnv *, jclass, jint i, jdouble ms) {
+    return ex_terminal_tick(i, ms);
+}
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_terminalSize(JNIEnv *, jclass, jint i) {
+    return ex_terminal_size(i);
+}
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_terminalZoom(JNIEnv *, jclass, jint i, jdouble factor) {
+    ex_terminal_zoom(i, factor);
+}
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_terminalScroll(JNIEnv *, jclass, jint i, jdouble lines) {
+    ex_terminal_scroll(i, lines);
+}
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_gesture(JNIEnv *, jclass, jint i, jint kind,
         jdouble x, jdouble y, jdouble scale, jdouble vx, jdouble vy, jdouble vs) {
@@ -407,6 +421,10 @@ static int short_name(JNIEnv *env, jbyteArray bytes, char out[128]) {
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_rowKey(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_row_key(i));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_terminalRow(JNIEnv *env, jclass, jint i, jint row, jint shown) {
+    return utf8(env, ex_terminal_row(i, row, shown));
 }
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_reorder(JNIEnv *env, jclass, jint target,

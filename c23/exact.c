@@ -330,7 +330,12 @@ static const char *meter_level(char *dst,double value) {
 #endif
 #include <app.h>
 
+static const char *property(int i, const char *key);
+#include "terminal.h"
 void ex_init(void) {
+#ifdef EX_TERMINAL
+    for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
+#endif
     clock_ms=0;
     overflow = 0;
 #ifdef EX_LIVE_LIST
@@ -670,5 +675,5 @@ int ex_meter_pinch(int i, double scale) {
 #endif
 }
 int ex_message(int i, const char *s) {
-    return (equal(ex_tag(i), "exact-swatch") || is_meter(i)) && text_event(i, s);
+    return (equal(ex_tag(i), "exact-swatch") || is_meter(i) || equal(property(i,"surface"),"terminal")) && text_event(i, s);
 }

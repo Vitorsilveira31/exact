@@ -61,6 +61,7 @@ The checks cover the following interactions.
 | `form-check` | Independent form and reference, typing, click, page notice and result |
 | `reading-room` | Embedded CSS and links, tabs and history, search, zoom, visibility, snapshot and docking |
 | `live-video` | Chunked MJPEG, letterboxing, pointer events, pause, timeout and reconnect |
+| `surface-terminal` | Generated log, drag, pinch, follow latest, pane limit and measurement grid |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -191,3 +192,12 @@ Focus, mouse gestures and scroll update the local label. Linux reports
 the original unavailable message on an attempted input relay. It does
 not read a token, record keyboard input or send events to a receiver.
 Tests supply generated JPEGs through a mock and use no network.
+
+## Surface Terminal
+
+The canvas draws the app's generated request log in Cairo. No command
+interpreter is started. Up to four panes run independently. Rest pauses
+the log, Lines resumes it and Newest follows incoming lines. Drag or use
+the wheel to read older entries. Pinch or hold Control while scrolling
+to zoom. Measure draws the 200 by 60 grid on GTK display frames for a
+minute, then shows frame count, missed updates and longest gap.

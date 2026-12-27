@@ -76,6 +76,7 @@ public final class Main extends Activity {
     private Sentry sentry;
     Panes panes;
     private Viewer viewer;
+    private Terminal terminal;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -103,7 +104,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || (navigation != null || badge != null || frame != null)
+                if ((forms != null || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
@@ -181,7 +182,9 @@ public final class Main extends Activity {
                 reflow = new Reflow(this, forma, tour, type, views);
             if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
                 shared = new Shared(this, forma, views);
-            if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
+            if ("terminal".equals(forma.prop(i, "surface"))) {
+                if (terminal == null) terminal = new Terminal(this, page, forma, this::refresh);
+            } else if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
                     && !"meter".equals(forma.prop(i, "surface")))
                 gallery = new CanvasGallery(this, forma, tour, views);
         }
@@ -282,6 +285,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (terminal != null && forma.has(i, "flex-grow")) grow = Forma.number(forma.prop(i, "flex-grow"));
                 if (panes != null && row && forma.prop(i, "width").endsWith("%")) {
                     String percent = forma.prop(i, "width");
                     grow = Forma.number(percent.substring(0, percent.length() - 1));
@@ -305,6 +309,7 @@ public final class Main extends Activity {
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
                         || view instanceof MapView || view instanceof Orientation.Scroller
                         || view instanceof Badge.Preview || view instanceof Frame
+                        || view instanceof Terminal.Board || view instanceof Terminal.Screen
                         || view instanceof History || view instanceof Shared.Photo || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
@@ -377,6 +382,7 @@ public final class Main extends Activity {
         if (stock != null) stock.active(true);
         if (frame != null) frame.active(true);
         if (viewer != null) viewer.active(true);
+        if (terminal != null) terminal.active(true);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -395,6 +401,7 @@ public final class Main extends Activity {
         if (stock != null) stock.active(false);
         if (frame != null) frame.active(false);
         if (viewer != null) viewer.active(false);
+        if (terminal != null) terminal.active(false);
         super.onPause();
     }
 
@@ -542,6 +549,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (terminal != null) {
+            View area = terminal.create(i);
+            if (area != null) return area;
+        }
         if ("live-video".equals(decode(Native.tag(i))))
             return viewer = new Viewer(this, i, sockets, this::refresh);
         if (panes != null) {
@@ -841,6 +852,7 @@ public final class Main extends Activity {
         if (frame != null) frame.sync();
         if (koma != null) koma.sync();
         if (sentry != null) sentry.sync();
+        if (terminal != null) terminal.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();

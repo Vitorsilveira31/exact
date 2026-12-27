@@ -374,6 +374,19 @@ static void view(int parent, int level, char *visible) {
             char *list = sequence.code;
             need("key");
             need("=");
+            if (sequence.type==NUMBERS) {
+                need(item);
+                if (index || !number_limit) fail("expected bounded numeric list");
+                int child=block(level), before=bound;
+                Position first=position();
+                for (int j=0;j<number_limit;++j) {
+                    restore(first);
+                    bind(item,(Expr){NUMBER,format("(%s).items[%d]",list,j)},false);
+                    view(parent,child,format("(%s&&%d<(%s).count)",visible,j,list));
+                    bound=before;
+                }
+                continue;
+            }
             if(sequence.type==INDICES) {
                 if(index) fail("expected index sequence");
                 index_rows(parent,level,item,sequence,visible);
@@ -602,7 +615,7 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
             }
-        } else if (meter_used && eq(tag,"canvas")) {
+        } else if ((meter_used || terminal_surface) && eq(tag,"canvas")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
         } else if (canvas_used && eq(tag,"canvas")) {

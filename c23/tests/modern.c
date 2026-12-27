@@ -54,6 +54,52 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void terminal(void) {
+    int i=find("terminal-1");
+    CHECK(i>0 && EQ(style(i,"name"),"shell 1") && EQ(style(i,"work"),"lines"));
+    ex_terminal_tick(i,0);
+    CHECK(ex_terminal_tick(i,100) && text("shell 1: 10000 lines")>=0);
+    CHECK(strstr(ex_terminal_row(i,19,20),"#9999"));
+    ex_terminal_scroll(i,-20);
+    CHECK(strstr(ex_terminal_row(i,19,20),"#9979"));
+    press("newest");
+    ex_terminal_tick(i,200);
+    CHECK(strstr(ex_terminal_row(i,19,20),"#10000"));
+    ex_terminal_zoom(i,.1);
+    CHECK(ex_terminal_size(i)==6);
+    ex_terminal_zoom(i,100);
+    CHECK(ex_terminal_size(i)==40);
+    press("rest");
+    ex_terminal_tick(i,220);
+    ex_terminal_tick(i,1220);
+    CHECK(strstr(ex_terminal_row(i,19,20),"#10000"));
+    press("measure");
+    ex_terminal_tick(i,1230);
+    CHECK(ex_terminal_frame(i)==1 && strlen(ex_terminal_row(i,59,60))==200);
+    ex_terminal_tick(i,1246);
+    ex_terminal_tick(i,61230);
+    CHECK(ex_terminal_frame(i)==0 && strstr(ex_text(find("title-1")),"3 frames"));
+    press("lines");
+    for(int j=2;j<=5;++j) {
+        press("open");
+        char id[24];
+        snprintf(id,sizeof id,"terminal-%d",j);
+        ex_terminal_tick(find(id),61300);
+        ex_terminal_tick(find(id),61400);
+    }
+    CHECK(ex_terminal_frame(find("terminal-5"))==-1 && text("Only four terminals can run at once.")>=0);
+    press("close-1");
+    CHECK(find("terminal-1")<0 && find("terminal-2")>=0);
+    for (int j=2;j<=5;++j) {
+        char id[24], title[48];
+        snprintf(id,sizeof id,"terminal-%d",j);
+        snprintf(title,sizeof title,"shell %d: 10000 lines",j);
+        ex_terminal_tick(find(id),61500);
+        ex_terminal_tick(find(id),61600);
+        CHECK(text(title)>=0);
+    }
+    CHECK(ex_terminal_frame(find("terminal-5"))==0 && text("Only four terminals can run at once.")<0);
+}
 static void viewer(void) {
     int i=0;
     while (i<ex_count() && !EQ(ex_tag(i),"live-video")) ++i;
@@ -442,7 +488,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "live-video")) viewer();
+    if (EQ(app, "surface-terminal")) terminal();
+    else if (EQ(app, "live-video")) viewer();
     else if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));
     else if (EQ(app, "sentry")) sentry();
     else if (EQ(app, "koma")) koma();

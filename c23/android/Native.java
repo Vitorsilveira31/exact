@@ -50,6 +50,12 @@ final class Native {
     static native byte[] reportEnvelope(int slot, int token, byte[] id, double now);
     static native int reportFinish(int slot, int token, int ok);
     static native byte[] page(byte[] path);
+    static native int terminalTick(int node, double millis);
+    static native int terminalFrame(int node);
+    static native double terminalSize(int node);
+    static native void terminalZoom(int node, double factor);
+    static native void terminalScroll(int node, double lines);
+    static native byte[] terminalRow(int node, int row, int shown);
     static native int requestCount();
     static native int streamCount();
     static native int streamToken(int slot);

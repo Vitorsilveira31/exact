@@ -111,7 +111,7 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK, VISIT_IDS,
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS,
                RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
@@ -119,9 +119,11 @@ typedef struct {
 } Expr;
 static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
-                              "const DeviceEvent *","const DeviceEvent *","double","const Words *","const Json *"};
+                              "const DeviceEvent *","const DeviceEvent *","double","const Words *","const Json *",NULL,"const NavStack *","Numbers"};
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
+static int number_limit;
+static bool terminal_surface;
 static Type type(void) {
     if (take("option")) {
         need("<");
@@ -132,7 +134,14 @@ static Type type(void) {
     }
     if (take("action")) return CALLBACK;
     if(take("Entry")) {need("[");need("]");return STACK;}
-    if (take("number")) return NUMBER;
+    if (take("number")) {
+        if (!take("[")) return NUMBER;
+        int limit=integer();
+        if (limit<1 || limit>EX_ROWS) fail("unsupported number list capacity");
+        if (limit>number_limit) number_limit=limit;
+        need("]");
+        return NUMBERS;
+    }
     if (take("string")) {
         if (take("[")) {
             need("]");
@@ -454,11 +463,13 @@ static Expr primary(void) {
                 if (++n > EX_ROWS) fail("too many list elements");
                 Expr element=expression(0);
                 if(n==1) item=element.type;
-                if(item!=STRING && (item<RECORD || item>=ARRAY)) fail("expected strings or records");
+                if(item!=STRING && item!=NUMBER && (item<RECORD || item>=ARRAY)) fail("expected strings or records");
                 args = format("%s%s,", args, as(element,item));
             } while (take(","));
             need("]");
         }
+        if (item==NUMBER)
+            return (Expr){NUMBERS,format("((Numbers){.count=%d,.items={%s}})",n,args)};
         if(item>=RECORD){
             if(builder_count==256) fail("too many literals");
             return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
@@ -533,6 +544,30 @@ static Expr atom(void) {
         } else if (x.type==STRING && take("toLowerCase")) {
             need("(");need(")");
             x.code=format("lower_text(%s,%s)",buffer(),x.code);
+        } else if (x.type==NUMBERS) {
+            if (take("concat")) {
+                need("(");
+                char *rhs=as(expression(0),NUMBERS);
+                need(")");
+                x.code=format("join_numbers(%s,%s)",x.code,rhs);
+            } else if (take("slice")) {
+                need("(");
+                char *start=as(expression(0),NUMBER);
+                need(",");
+                char *end=as(expression(0),NUMBER);
+                need(")");
+                x.code=format("slice_numbers(%s,%s,%s)",x.code,start,end);
+            } else if (take("filter")) {
+                need("(");
+                char *param=name();
+                need("=>"); need(param); need("!=");
+                char *value=as(expression(0),NUMBER);
+                need(")");
+                x.code=format("without_number(%s,%s)",x.code,value);
+            } else {
+                need("length");
+                x=(Expr){NUMBER,format("(%s).count",x.code)};
+            }
         } else if (x.type==WORDS) {
             x=word_method(x);
         } else if ((x.type & ARRAY) && take("map")) {
@@ -951,6 +986,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (input_shape) puts("#define EX_VIEWER 1");
     if (browser_module) puts("#define EX_WEBVIEW 1");
     if (check_page) puts("#define EX_CHECK_PAGE 1");
@@ -995,6 +1031,7 @@ static void generate(void) {
     for(int i=0; i<states; ++i)
         if(!strncmp(field[i],"const Json *",12)) printf("static Document s%d_storage[2];\n",i);
     puts("static struct Model { unsigned char reserved;");
+    if (terminal_surface) puts("unsigned newest;");
     if (mutation_count) printf("Result replies[%d];\n",mutation_count);
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");

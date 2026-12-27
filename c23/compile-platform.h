@@ -29,6 +29,11 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (take("postMessage")) {
+        need("("); need("\"newest\""); need(","); need("\"terminal\""); need(")");
+        terminal_surface=true;
+        return "++pending.newest;";
+    }
     if ((check_page && take("check-page")) || (article_pane && take("article-pane"))) {
         effects_used=true;
         return page_command();

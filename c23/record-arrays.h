@@ -49,3 +49,27 @@ typedef struct {
     dst->root=(Json){.kind=J_ARRAY,.count=n,.first=n?dst->rows:NULL};
     return &dst->root;
 }
+
+// Keep one intermediate concatenation before a bounded slice. Values are
+// copied into the pending model, independently of the current action.
+typedef struct {
+    int count;
+    double items[2*EX_ROWS];
+} Numbers;
+[[maybe_unused]] static Numbers join_numbers(Numbers a, Numbers b) {
+    if (a.count+b.count>2*EX_ROWS) { overflow=1; return a; }
+    for (int i=0;i<b.count;++i) a.items[a.count++]=b.items[i];
+    return a;
+}
+[[maybe_unused]] static Numbers slice_numbers(Numbers list, double start, double end) {
+    int a=offset((int)number(start),list.count), b=offset((int)number(end),list.count);
+    Numbers out={0};
+    for (int i=a;i<b;++i) out.items[out.count++]=list.items[i];
+    return out;
+}
+[[maybe_unused]] static Numbers without_number(Numbers list, double value) {
+    Numbers out={0};
+    for (int i=0;i<list.count;++i)
+        if (list.items[i]!=value) out.items[out.count++]=list.items[i];
+    return out;
+}

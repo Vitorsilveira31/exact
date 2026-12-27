@@ -23,6 +23,7 @@ const capture = CAPTURE && (await import('./koma.js')).koma(ex,read,write,refres
 const report = SENTRY && (await import('./sentry.js')).sentry(ex,read,write,refresh);
 const panes = PANES && (await import('./panes.js')).panes(ex,read,write,refresh);
 const viewer = VIEWER && (await import('./viewer.js')).attachVideo;
+const terminal = TERMINAL && (await import('./terminal.js')).attachTerminal;
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -88,7 +89,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   parent.append(el);
   if (PANES) panes.attach(i,el,tag,attrs);
   if (GESTURES) motion.attach(el,i,tag,attrs);
-  const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
+  const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
+    METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
   const list = end && attachList(ex, i, el, read, write, refresh);
   const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
@@ -153,7 +155,7 @@ function refresh() {
     item.old = node;
     if (STOCK) stock.render(el,i,attrs);
     if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
-    if (METER && item.draw) item.draw();
+    if ((METER || TERMINAL) && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
   // Options acquire their values after the parent in document order.

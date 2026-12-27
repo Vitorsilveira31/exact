@@ -86,7 +86,8 @@ public final class Widgets {
                 || contract.equals("messages-stress") || contract.equals("reflow")
                 || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
                 || contract.equals("frame") || contract.equals("navigation-forms") || contract.equals("sentry")
-                || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")) {
+                || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")
+                || contract.equals("surface-terminal")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -155,6 +156,9 @@ public final class Widgets {
                     break;
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
+                    break;
+                case "surface-terminal":
+                    TerminalFixture.exercise(root);
                     break;
                 case "live-video":
                     viewer.exercise(root, requests);

@@ -109,6 +109,7 @@ export function describe(ex, read, i) {
     else if (key==='src' && ['reference-page','check-page','article-pane'].includes(tag))
       attrs['data-source']=value;
     else if (tag==='live-video') attrs['data-'+key]=value;
+    else if (tag==='canvas' && (key==='work' || key==='name')) attrs['data-'+key]=value;
     else if (key === 'readonly') { if (value==='true') attrs.readonly=''; }
     else if (key === 'border' && value.endsWith(' -exact-separator'))
       style.border=value.replace('-exact-separator','light-dark(#3c3c431f,#54545880)');

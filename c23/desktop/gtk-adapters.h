@@ -21,7 +21,14 @@
 #include "gtk-viewer.h"
 #endif
 
+#ifdef EX_TERMINAL_HOST
+#include "gtk-terminal.h"
+#endif
+
 static void module_actions(void) {
+#ifdef EX_TERMINAL_HOST
+    terminal_actions();
+#endif
 #ifdef EX_VIEWER_HOST
     if (viewer.area && !strcmp(property(viewer.node, "paused"), "true")) {
         viewer_reset();
@@ -51,6 +58,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_TERMINAL_HOST
+    stop_terminal_lines();
+#endif
 #ifdef EX_VIEWER_HOST
     stop_viewer();
 #endif
@@ -72,7 +82,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
-#ifdef EX_VIEWER_HOST
+#ifdef EX_TERMINAL_HOST
+    return "Terminals";
+#elif defined(EX_VIEWER_HOST)
     return "Live Video";
 #elif defined(EX_WEBVIEW_HOST)
     return *ex_page_html("/") ? "Form Check" : "Reading Room";
