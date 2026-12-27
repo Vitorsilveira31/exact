@@ -8,6 +8,9 @@ outside the three game HUDs launch. See the [coverage list](COVERAGE.md)
 for the behavior exercised in each one. The platform adapters cover
 these examples and only a subset of the full Exact APIs.
 
+Compare [build times and output sizes](PERFORMANCE.md) for C23 and Rust
+on the Web and see C23 results for all 39 apps on Web, Linux and Android.
+
 ## Build an app
 
 Run from the repository root with GNU Make 4.3 or later and GCC 14 or

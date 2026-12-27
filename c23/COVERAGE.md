@@ -56,6 +56,12 @@ the upstream CSS assets for alerts and modal routes. The meter draws
 the same solid rectangles directly without loading a GPU shader. Device
 permissions, online services and physical hardware need separate testing.
 
+## Build times and output sizes
+
+The [build measurements](PERFORMANCE.md) compare the 14 Web apps below
+in Rust and both C23 optimization modes. The [C23 package data](measurements/package.csv)
+cover all 39 apps on Web, Linux and Android.
+
 ## Web pixel comparison
 
 All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
