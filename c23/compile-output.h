@@ -367,12 +367,16 @@ static void generate(void) {
     // Keep the optimizer's working set bounded on large screens. Never
     // split in the middle of a repeated body or a list binding.
     int chunks=0,chunk_at[MAX_NODES]={0};
-    if((duo || (record_maps && count>192)) && !template_count) {
+    // List templates also need bounded functions. Even one template
+    // disables the plain render path, and an unoptimized Wasm function
+    // spanning every screen can exceed the 50,000-local engine limit.
+    const char *params=template_count ? "int first,int last" : "void";
+    if (duo || (record_maps && count>192) || (web_target && template_count && count>192)) {
         int step=0;
         for(int j=0;j<count;++j) {
             if(step++%48==0) {
                 chunk_at[j]=++chunks;
-                printf("static void render_part%d(void);\n",chunks);
+                printf("static void render_part%d(%s);\n",chunks,params);
             }
             if(repeats[j].rows)j+=repeats[j].size*repeats[j].rows-1;
         }
@@ -424,10 +428,10 @@ static void generate(void) {
         if (!panel_count) printf("render_rows(0,%d);\n",count);
         puts("}\nstatic void render_rows(int first,int last) {");
     } else if (panel_count) puts("}\nstatic void render_panels(void) {");
-    for(int j=1;j<=chunks;++j)printf("render_part%d();\n",j);
+    for(int j=1;j<=chunks;++j)printf("render_part%d(%s);\n",j,template_count?"first,last":"");
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
-        if(chunk_at[i])printf("}\nstatic void render_part%d(void){\n",chunk_at[i]);
+        if(chunk_at[i])printf("}\nstatic void render_part%d(%s){\n",chunk_at[i],params);
         if (template_count && !loop.rows) printf("if (first<=%d && %d<last) {\n",i,i);
         if (repeats[i].rows) {
             loop=repeats[i];
