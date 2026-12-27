@@ -1,0 +1,269 @@
+// The logical strip spans millions of pixels. Keep the native GtkLayout
+// the size of its viewport, and place visible children at local coordinates.
+// This avoids oversized X11 windows while preserving GTK text and controls.
+static GtkWidget *make_widget(int i);
+static GtkWidget *layout_widget(int i, GtkWidget *w);
+
+typedef struct {
+    GtkWidget *port;
+    GtkGesture *drag;
+    int node, parent_list, parent_row;
+    int width, height, first, end, extent, count;
+    bool horizontal, lazy, active;
+    double offset, drag_origin;
+    char *command;
+    GHashTable *items;
+    guint pending;
+} RecordList;
+
+static GtkWidget *record_port(int i, int parent, int row);
+static void initialize_list(RecordList *list);
+static void position_items(RecordList *list);
+
+static void free_record_list(gpointer data) {
+    RecordList *list = data;
+    if (list->pending) g_source_remove(list->pending);
+    g_clear_object(&list->drag);
+    g_hash_table_unref(list->items);
+    g_free(list->command);
+    g_free(list);
+}
+
+static void style_record(GtkWidget *w, int i) {
+    set_id(w, ex_id(i));
+    if (ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
+    if (GTK_IS_LABEL(w)) {
+        gtk_label_set_text(GTK_LABEL(w), ex_text(i));
+        gtk_label_set_line_wrap(GTK_LABEL(w), FALSE);
+        gtk_label_set_yalign(GTK_LABEL(w), .5);
+    }
+}
+
+// The host copies every value it needs before binding a different row.
+// An inner list keeps the index of its owning post to rebind on scroll.
+static GtkWidget *make_record(RecordList *list, int row) {
+    int i = list->node, root = i + 1;
+    if (!ex_list_bind(i, row)) return NULL;
+    GtkWidget *item = make_widget(root);
+    style_record(item, root);
+    atk_object_set_role(gtk_widget_get_accessible(item), ATK_ROLE_LIST_ITEM);
+    bool bottom = !strcmp(property(root, "justify-content"), "flex-end");
+    for (int j = root + 1; j < ex_list_end(i); ++j) {
+        if (ex_parent(j) != root || !ex_visible(j)) continue;
+        GtkWidget *child;
+        if (ex_list_end(j)) {
+            child = record_port(j, i, row);
+        } else child = make_widget(j);
+        style_record(child, j);
+        layout_widget(j, child);
+        if (bottom) gtk_box_pack_end(GTK_BOX(item), child, FALSE, TRUE, 0);
+        else gtk_box_pack_start(GTK_BOX(item), child, FALSE, TRUE, 0);
+    }
+    g_object_ref_sink(item);
+    g_hash_table_insert(list->items, GINT_TO_POINTER(row), item);
+    return item;
+}
+
+static void initialize_list(RecordList *list) {
+    int i = list->node;
+    list->active = true;
+    list->horizontal = !strcmp(property(i, "overflow-x"), "scroll");
+    list->lazy = !strcmp(property(i, "virtualized"), "true");
+    list->count = ex_list_count(i);
+    list->extent = ex_list_offset(i, list->count);
+    if (!list->lazy) {
+        for (int row = 0; row < list->count; ++row) make_record(list, row);
+        ex_list_bind(i, -1);
+    }
+}
+
+static int first_at(RecordList *list, int pixel) {
+    int lo = 0, hi = list->count;
+    while (lo < hi) {
+        int m = lo + (hi - lo) / 2;
+        if (ex_list_offset(list->node, m + 1) <= pixel) lo = m + 1;
+        else hi = m;
+    }
+    return lo;
+}
+
+static int viewport_pixels(RecordList *list) {
+    return list->horizontal ? list->width : list->height;
+}
+
+static void detach_item(RecordList *list, int row) {
+    GtkWidget *item = g_hash_table_lookup(list->items, GINT_TO_POINTER(row));
+    if (!item) return;
+    if (gtk_widget_get_parent(item)) gtk_container_remove(GTK_CONTAINER(list->port), item);
+    if (list->lazy) g_hash_table_remove(list->items, GINT_TO_POINTER(row));
+}
+
+static void position_items(RecordList *list) {
+    int length = viewport_pixels(list);
+    if (list->width <= 1 || list->height <= 1) return;
+    int i = list->node;
+    if (list->parent_list >= 0) {
+        if (!ex_list_bind(list->parent_list, list->parent_row)) return;
+        // Mount a nested viewport when its post enters the parent.
+        // Its eager mode still builds every item in that viewport.
+        if (!list->active) initialize_list(list);
+        length = viewport_pixels(list);
+    }
+    if (!list->active || !list->count) return;
+    list->offset = CLAMP(list->offset, 0, MAX(0, list->extent - length));
+    int start = (int)list->offset;
+    int first = first_at(list, start);
+    int end = MIN(list->count, first_at(list, start + length - 1) + 1);
+    for (int j = list->first; j < list->end; ++j)
+        if (j < first || j >= end) detach_item(list, j);
+    list->first = first;
+    list->end = end;
+    for (int j = first; j < end; ++j) {
+        int at = ex_list_offset(i, j), size = ex_list_offset(i, j + 1) - at;
+        GtkWidget *item = g_hash_table_lookup(list->items, GINT_TO_POINTER(j));
+        if (!item) item = make_record(list, j);
+        if (!item) continue;
+        int x = list->horizontal ? at - start : 0;
+        int y = list->horizontal ? ex_padding_top(i) : at - start;
+        int width = list->horizontal ? size - pixels(property(i + 1, "margin-right")) : list->width;
+        int height = list->horizontal ? ex_height(i + 1) : size;
+        gtk_widget_set_size_request(item, width, height);
+        if (gtk_widget_get_parent(item))
+            gtk_layout_move(GTK_LAYOUT(list->port), item, x, y);
+        else {
+            gtk_layout_put(GTK_LAYOUT(list->port), item, x, y);
+            gtk_widget_show_all(item);
+        }
+    }
+    ex_list_bind(i, -1);
+    if (list->parent_list >= 0) ex_list_bind(list->parent_list, -1);
+    gtk_widget_queue_draw(list->port);
+}
+
+static gboolean reposition(gpointer data) {
+    RecordList *list = data;
+    list->pending = 0;
+    position_items(list);
+    return G_SOURCE_REMOVE;
+}
+
+static void size_list(GtkWidget *w, GtkAllocation *size, gpointer data) {
+    (void)w;
+    RecordList *list = data;
+    if (list->width == size->width && list->height == size->height) return;
+    list->width = size->width;
+    list->height = size->height;
+    // Add and remove children outside the container's allocation traversal.
+    if (!list->pending) list->pending = g_idle_add(reposition, list);
+}
+
+static void update_list(GtkWidget *w) {
+    RecordList *list = g_object_get_data(G_OBJECT(w), "records");
+    int i = list->node;
+    if (!ex_visible(i)) {
+        if (list->active) {
+            for (int j = list->first; j < list->end; ++j) detach_item(list, j);
+            g_hash_table_remove_all(list->items);
+            g_clear_pointer(&list->command, g_free);
+            list->active = false;
+            list->first = list->end = 0;
+            list->offset = 0;
+        }
+        return;
+    }
+    if (!list->active) initialize_list(list);
+    const char *command = property(i, list->horizontal ? "scrollLeft" : "scrollTop");
+    if (g_strcmp0(command, list->command)) {
+        g_free(list->command);
+        list->command = g_strdup(command);
+        list->offset = number(command, 0);
+        position_items(list);
+    }
+}
+
+static bool scroll_list_to(RecordList *list, double target) {
+    double old = list->offset;
+    list->offset = CLAMP(target, 0, MAX(0, list->extent - viewport_pixels(list)));
+    if (old == list->offset) return false;
+    position_items(list);
+    return true;
+}
+
+static gboolean wheel_list(GtkWidget *w, GdkEventScroll *event, gpointer data) {
+    (void)w;
+    RecordList *list = data;
+    double dx = 0, dy = 0;
+    if (!gdk_event_get_scroll_deltas((GdkEvent *)event, &dx, &dy)) {
+        dx = (event->direction == GDK_SCROLL_RIGHT) - (event->direction == GDK_SCROLL_LEFT);
+        dy = (event->direction == GDK_SCROLL_DOWN) - (event->direction == GDK_SCROLL_UP);
+    }
+    if (list->horizontal && !dx && (list->parent_list < 0 || (event->state & GDK_SHIFT_MASK))) dx = dy;
+    return scroll_list_to(list, list->offset + (list->horizontal ? dx : dy) * 80.);
+}
+
+static gboolean key_list(GtkWidget *w, GdkEventKey *event, gpointer data) {
+    (void)w;
+    RecordList *list = data;
+    double pos = list->offset;
+    switch (event->keyval) {
+    case GDK_KEY_Home: pos = 0; break;
+    case GDK_KEY_End: pos = list->extent; break;
+    case GDK_KEY_Page_Down: pos += viewport_pixels(list); break;
+    case GDK_KEY_Page_Up: pos -= viewport_pixels(list); break;
+    case GDK_KEY_Left:
+    case GDK_KEY_Up: pos -= 80; break;
+    case GDK_KEY_Right:
+    case GDK_KEY_Down: pos += 80; break;
+    default: return FALSE;
+    }
+    scroll_list_to(list, pos);
+    return TRUE;
+}
+
+static void start_drag(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    (void)gesture;
+    (void)x;
+    (void)y;
+    RecordList *list = data;
+    list->drag_origin = list->offset;
+}
+
+static void drag_records(GtkGestureDrag *drag, double dx, double dy, gpointer data) {
+    RecordList *list = data;
+    GtkGesture *gesture = GTK_GESTURE(drag);
+    if (fabs(dx) < 3 && fabs(dy) < 3) return;
+    if ((fabs(dx) > fabs(dy)) != list->horizontal) {
+        gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_DENIED);
+        return;
+    }
+    if (scroll_list_to(list, list->drag_origin - (list->horizontal ? dx : dy)))
+        gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+static GtkWidget *record_port(int i, int parent, int row) {
+    RecordList *list = g_new0(RecordList, 1);
+    GtkWidget *w = gtk_layout_new(NULL, NULL);
+    list->port = w;
+    list->node = i;
+    list->parent_list = parent;
+    list->parent_row = row;
+    list->items = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_object_unref);
+    g_object_set_data_full(G_OBJECT(w), "records", list, free_record_list);
+    gtk_widget_set_can_focus(w, TRUE);
+    atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_LIST);
+    gtk_widget_add_events(w, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+    g_signal_connect_after(w, "size-allocate", G_CALLBACK(size_list), list);
+    g_signal_connect(w, "scroll-event", G_CALLBACK(wheel_list), list);
+    g_signal_connect(w, "key-press-event", G_CALLBACK(key_list), list);
+    list->drag = gtk_gesture_drag_new(w);
+    g_signal_connect(list->drag, "drag-begin", G_CALLBACK(start_drag), list);
+    g_signal_connect(list->drag, "drag-update", G_CALLBACK(drag_records), list);
+    return w;
+}
+
+#ifdef EX_GTK_TEST
+int mounted_records(GtkWidget *w) {
+    RecordList *list = w ? g_object_get_data(G_OBJECT(w), "records") : NULL;
+    return list ? (int)g_hash_table_size(list->items) : -1;
+}
+#endif

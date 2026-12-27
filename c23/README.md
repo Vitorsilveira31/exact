@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **16 of 60 application entry
+C for the selected screen and its actions. **17 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -17,6 +17,12 @@ source files.
   H.264 clip from the app. The C view receives playback callbacks,
   controls the delayed seeks and switches sources. Only the original
   local clip and simulated network errors are used in the tests.
+* [Carousel](../apps/carousel/app.contract) binds one row template at
+  a time to the C port of the original card and post data. Hosts copy
+  each visible row and can drop offscreen ones. The 2,000-card eager
+  strip and the virtualized 25,000-card strip use the same dimensions.
+  The C projection measures one full cycle of repeated widths or post
+  types and reuses those offsets when a scroll jumps ahead.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -140,8 +146,10 @@ a fallback.
   a fixed number of views. Hosts refresh existing widgets on each event.
 * One model per process. All assignments read the pre-event state and
   commit together. Invalid arithmetic and capacity overflow cancel the
-  event. Strings hold at most 1,023 UTF-8 bytes. Lists hold up to 16 items
+  event. Strings hold at most 1,023 UTF-8 bytes. General string lists hold up to 16 items
   of 255 bytes each. The tree has at most 1,024 nodes, including hidden rows.
+  Read-only templates for the Carousel data sources use separate
+  bindings. Their logical item counts can exceed the node limit.
   State precedes derives, then actions and the view.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
@@ -176,6 +184,8 @@ Variable Type checks the font, pointer cancellation, keyboard steps,
 poster press, resize and reduced motion.
 Video Player checks source changes, delayed seek coalescing, playback
 events, progress, focus and fullscreen requests.
+Carousel visits all 25,000 cards, checks cumulative pixel offsets and
+rebinds a nested inbox and strip in both feed modes.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
@@ -206,7 +216,8 @@ from the original `coin` function via a temporary data provider.
 Update Lab uses the original TypeScript and precomputed outputs from its
 Rust probe for the reference. Variable Type has interaction tests only.
 The original motion build requires a specific nightly Rust toolchain.
-Forma Host uses the original development build because its Apple swatch
+Carousel compares against the original card and post data in a local
+reference provider. Forma Host uses the original development build because its Apple swatch
 has no Web implementation. Each test runs the same interactions
 and compares PNG bytes from Chromium where available. Motion Gallery masks
 the changing GIF and WebP frames. Video Player compares a decoded frame

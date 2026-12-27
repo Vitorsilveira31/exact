@@ -26,6 +26,7 @@ const samples = [
   ['update-lab', 'apps/update-lab/app.contract'],
   ['variable-type', 'apps/variable-type/app.contract'],
   ['video-player', 'apps/video-player/app.contract'],
+  ['carousel', 'apps/carousel/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -633,6 +634,50 @@ async function exercise(dir, sample, width, scheme, variant) {
       await video.evaluate(el => el.pause());
       await id('rewind').click();
       await page.waitForFunction(el => el.paused && !el.seeking && el.currentTime < 0.01, player);
+    } else if (sample === 'carousel') {
+      const cards = () => id('strip').locator('[data-testid^="card-"]').count();
+      const bounds = name => id(name).boundingBox();
+      await id('card-2').waitFor();
+      assert((await cards()) < 100);
+      const first = await bounds('card-2');
+      assert.equal(first.width, 160);
+      await capture();
+      await id('eager').click();
+      await id('card-1999').waitFor({ state: 'attached' });
+      assert.equal(await cards(), 2000);
+      assert.deepEqual(await bounds('card-2'), first);
+      await capture();
+      await id('eager').click();
+      await id('card-1999').waitFor({ state: 'detached' });
+      await id('far').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="strip"]').scrollLeft >= 99000);
+      if (variant === 'c23') {
+        await id('card-680').waitFor();
+        assert.equal((await bounds('card-680')).x, 96);
+        await id('strip').evaluate(el => { el.scrollLeft = el.scrollWidth; });
+        await id('card-24999').waitFor();
+        assert((await cards()) < 100);
+      }
+      await id('feed-page').click();
+      await id('card-0-1').waitFor();
+      assert.equal((await bounds('post-0')).height, 173);
+      assert.equal((await bounds('post-1')).height, 81);
+      await capture();
+      if (variant === 'c23') {
+        await id('strip-0').evaluate(el => { el.scrollLeft = el.scrollWidth; });
+        await id('card-0-199').waitFor();
+        await id('feed').evaluate(el => { el.scrollTop = 850; });
+        await id('inbox-7').evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await id('msg-7-119').waitFor();
+        assert.equal((await bounds('msg-7-119')).height, 100);
+        await id('feed-far').click();
+        assert.equal(await id('feed').evaluate(el => el.scrollTop), 6000);
+        await id('feed-top').click();
+        await id('card-0-199').waitFor();
+      }
+      await id('feed-page').click();
+      await id('strip').evaluate(el => { el.scrollLeft = 0; });
+      await id('card-0').waitFor();
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -735,7 +780,7 @@ try {
       const comparable = sample !== 'module-fixture' && sample !== 'variable-type';
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
-      const external = sample === 'sparkline' || sample === 'update-lab';
+      const external = ['sparkline', 'update-lab', 'carousel'].includes(sample);
       if (!external && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.

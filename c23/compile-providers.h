@@ -90,6 +90,33 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result,"multiplier",NUMBER);
         ProbeConfig values=probe_config(0);
         provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
+    } else if (eq(id,"cards") || eq(id,"posts")) {
+        bool posts=eq(id,"posts");
+        char *n=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        Type card=result;
+        if(posts) {
+            provider_shape(result,"Post",4);
+            provider_field(result,"id",STRING);
+            provider_field(result,"n",NUMBER);
+            provider_field(result,"kind",STRING);
+            Shape *s=&shapes[result-RECORD];
+            s->period=35;
+            for(int j=0;j<s->count;++j) if(eq(s->fields[j],"cards")) card=(Type)(s->types[j]&~ARRAY);
+            provider_field(result,"cards",(Type)(card|ARRAY));
+            if(card<RECORD || (card&OPTIONAL)) fail("expected nested cards");
+        }
+        provider_shape(card,"Card",5);
+        provider_field(card,"id",STRING);
+        provider_field(card,"n",NUMBER);
+        provider_field(card,"width",NUMBER);
+        provider_field(card,"color",STRING);
+        provider_field(card,"label",STRING);
+        shapes[card-RECORD].period=5;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("card_sequence(%d,%d,%s)",i,posts,n);
     } else if (eq(id, "coins")) {
         char *version=as(expression(0),NUMBER);
         result=provider_result();

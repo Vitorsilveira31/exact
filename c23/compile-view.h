@@ -26,6 +26,9 @@ static bool presentation;
 typedef struct { int first, size, rows, buffers; } Repeat;
 static Repeat repeats[MAX_NODES];
 static bool in_repeat;
+typedef struct { char *sequence; int end, period, slot; } Template;
+static Template templates[MAX_NODES];
+static int template_count;
 static int count;
 static int length(void) {
     bool quoted = take("\"");
@@ -56,6 +59,7 @@ static bool style_attr(Node *n, char *key) {
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
+        "estimated-item-width", "scrollbar-width", "scrollTop", "scrollLeft",
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
@@ -68,7 +72,7 @@ static bool style_attr(Node *n, char *key) {
     if (edge) n->offsets=true;
     bool length_value = edge || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
-                        eq(key,"border-bottom-width") || eq(key,"margin-left");
+                        eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
@@ -626,6 +630,26 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
+                if (s->period) {
+                    if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag,"list") ||
+                        parent+1!=count || templates[parent].sequence)
+                        fail("expected a single list template");
+                    int slot=template_count++;
+                    bool was=in_repeat;
+                    in_repeat=true;
+                    int start=count;
+                    bind(item,(Expr){element,format("windows[%d].item",slot)},false);
+                    if (index) bind(index,(Expr){NUMBER,format("windows[%d].row",slot)},false);
+                    view(parent,child,format("(%s&&windows[%d].item!=NULL)",visible,slot));
+                    bound=before;
+                    in_repeat=was;
+                    if(start==count) fail("empty template");
+                    for(int j=start;j<count;++j)
+                        if (nodes[j].call || (j>start && nodes[j].parent==parent))
+                            fail("expected a single read-only row");
+                    templates[parent]=(Template){list,count,s->period,slot};
+                    continue;
+                }
                 int rows = s->rows ? s->rows : EX_ROWS;
                 if (rows>EX_ECHO_ROWS) {
                     if (in_repeat) fail("nested large record lists are unsupported");

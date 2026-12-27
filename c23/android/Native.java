@@ -82,6 +82,10 @@ final class Native {
     static native int richButton(int node);
     static native int tabular(int node);
     static native int listRows(int node);
+    static native int listEnd(int node);
+    static native int listCount(int node);
+    static native int listBind(int node, int row);
+    static native int listOffset(int node, int row);
     static native int radio(int node);
     static native int pressed(int node);
     static native byte[] role(int node);

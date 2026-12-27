@@ -5,6 +5,7 @@ import { placeTabBar } from '../../host/web/navigation/tab-bar.js';
 const app = document.getElementById('exact-root');
 const presentation = EXACT_SCREENS && (await import('./screens.js')).presentation;
 const video = EXACT_VIDEO && (await import('./media.js')).video;
+const recordList = EXACT_RECORDS && (await import('./lists.js')).recordList;
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
@@ -57,17 +58,17 @@ function mount(ex) {
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
-  for (let i = 0; i < ex.ex_count(); ++i) {
+  function create(i, ancestor, before = null) {
     const kind = ex.ex_kind(i);
     const parent = ex.ex_parent(i);
-    const owner = parent < 0 ? app : items[parent].el;
-    const inline = EXACT_RICH && items[parent]?.inline;
+    const owner = ancestor ? ancestor.el : app;
+    const inline = EXACT_RICH && ancestor?.inline;
     const rich = EXACT_RICH && kind === button && ex.ex_rich_button(i);
     const tag = read(ex.ex_tag(i));
     const base = inline ? 'span' : ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
     const svg = EXACT_SVG && ex.ex_svg(i);
-    const scope = svg && (items[parent]?.scope || new Map());
+    const scope = svg && (ancestor?.scope || new Map());
     const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
       : EXACT_IMAGES && tag === 'image' ? new Image()
       : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view', 'box'].includes(tag) ? base : tag);
@@ -150,7 +151,9 @@ function mount(ex) {
       owner.style.setProperty('--exact-progress-aligned', 'initial');
     } else if (tag === 'list') {
       el.dataset.exactList = '';
-      if (ex.ex_list_rows(i)) el.dataset.listrows = 'true';
+      if (ex.ex_list_rows(i)) {
+        if (!EXACT_RECORDS || !ex.ex_list_end(i)) el.dataset.listrows = 'true';
+      }
       else {
         el.dataset.exactSaid = 'appearance';
         el.style.appearance = 'none';
@@ -286,74 +289,92 @@ function mount(ex) {
       }
     }
     const branch = EXACT_LIST && owner.hasAttribute('data-exact-list') ? listItem(el, owner) : el;
-    owner.append(branch);
-    items.push({ el, branch, content, kind, role, scope, player, inline: rich || inline, display: el.style.display });
+    owner.insertBefore(branch, before);
+    return { el, branch, content, kind, role, scope, player, inline: rich || inline, display: el.style.display };
   }
 
-  function refresh(returning = false) {
-    let header;
-    items.forEach(({ el, branch, content, kind, role }, i) => {
-      const visible = !!ex.ex_visible(i);
-      if (EXACT_DESIGN) paint(items[i], i, items[ex.ex_parent(i)], definitions);
-      if (EXACT_TABS && role === 'tabpanel') {
-        el.inert = !visible;
-        el.style.visibility = visible ? '' : 'hidden';
+  let header;
+  function update(item, i, ancestor) {
+    const { el, branch, content, kind, role } = item;
+    const visible = !!ex.ex_visible(i);
+    if (EXACT_DESIGN) paint(item, i, ancestor, definitions);
+    if (EXACT_TABS && role === 'tabpanel') {
+      el.inert = !visible;
+      el.style.visibility = visible ? '' : 'hidden';
+    } else {
+      el.style.display = visible ? item.display : 'none';
+    }
+    if (EXACT_TABS && role === 'tab') {
+      el.setAttribute('aria-controls', read(ex.ex_controls(i)));
+      el.setAttribute('aria-selected', String(!!ex.ex_selected(i)));
+    }
+    // Inactive branches and list wrappers do not count for :first-child
+    // or :last-child. Preserve the controls and listeners across updates.
+    if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
+      if (!visible && !item.anchor) {
+        item.anchor = document.createComment('');
+        branch.replaceWith(item.anchor);
+      } else if (visible && item.anchor) {
+        item.anchor.replaceWith(branch);
+        item.anchor = null;
+      }
+    }
+    if (EXACT_ROUTED) {
+      if (visible && el.localName === 'header' && el.parentElement?.hasAttribute('navigationkey')) header = el;
+      const key = read(ex.ex_nav_key(i));
+      if (key) {
+        el.setAttribute('navigationKey', key);
+        el.dataset.exactVisit = key;
       } else {
-        el.style.display = visible ? items[i].display : 'none';
+        el.removeAttribute('navigationKey');
+        delete el.dataset.exactVisit;
       }
-      if (EXACT_TABS && role === 'tab') {
-        el.setAttribute('aria-controls', read(ex.ex_controls(i)));
-        el.setAttribute('aria-selected', String(!!ex.ex_selected(i)));
-      }
-      // Inactive branches and list wrappers do not count for :first-child
-      // or :last-child. Preserve the controls and listeners across updates.
-      if (((EXACT_ROUTED || EXACT_SOURCES) && role !== 'tabpanel' && el.localName !== 'dialog') || (EXACT_LIST && branch !== el)) {
-        const item = items[i];
-        if (!visible && !item.anchor) {
-          item.anchor = document.createComment('');
-          branch.replaceWith(item.anchor);
-        } else if (visible && item.anchor) {
-          item.anchor.replaceWith(branch);
-          item.anchor = null;
+    }
+    const id = read(ex.ex_id(i));
+    const domId = read(ex.ex_dom_id(i));
+    if (!item.scope) {
+      if (domId) el.id = domId;
+      else el.removeAttribute('id');
+    }
+    if (id) el.dataset.testid = id;
+    else delete el.dataset.testid;
+    const label = read(ex.ex_label(i));
+    if (EXACT_IMAGES && el.localName === 'img') el.alt = label;
+    if (label) el.setAttribute('aria-label', label);
+    else el.removeAttribute('aria-label');
+    if ('disabled' in el) el.disabled = !!ex.ex_disabled(i);
+    if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
+    if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
+    const value = read(ex.ex_text(i));
+    if (EXACT_VIDEO && item.player) item.player.update();
+    if (el.localName === 'select' && value && el.value !== value) el.value = value;
+    if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
+      if (content && content.textContent !== value) content.textContent = value;
+    } else if (kind === input) {
+      if (el.value !== value) el.value = value;
+      el.placeholder = read(ex.ex_placeholder(i));
+    } else if (kind === toggle) {
+      el.checked = !!ex.ex_checked(i);
+      el.setAttribute('aria-checked', String(el.checked));
+    }
+  }
+
+  for (let i = 0; i < ex.ex_count(); ++i) {
+    items[i] = create(i, items[ex.ex_parent(i)]);
+    if (EXACT_RECORDS && ex.ex_list_end(i)) i = ex.ex_list_end(i) - 1;
+  }
+  function refresh(returning = false) {
+    header = null;
+    items.forEach((item, i) => {
+      update(item, i, items[ex.ex_parent(i)]);
+      if (EXACT_RECORDS && ex.ex_list_end(i)) {
+        if (ex.ex_visible(i)) {
+          item.records ??= recordList(ex, create, update, item, i);
+          item.records.update();
+        } else if (item.records) {
+          item.records.dispose();
+          item.records = null;
         }
-      }
-      if (EXACT_ROUTED) {
-        if (visible && el.localName === 'header' && el.parentElement?.hasAttribute('navigationkey')) header = el;
-        const key = read(ex.ex_nav_key(i));
-        if (key) {
-          el.setAttribute('navigationKey', key);
-          el.dataset.exactVisit = key;
-        } else {
-          el.removeAttribute('navigationKey');
-          delete el.dataset.exactVisit;
-        }
-      }
-      const id = read(ex.ex_id(i));
-      const domId = read(ex.ex_dom_id(i));
-      if (!items[i].scope) {
-        if (domId) el.id = domId;
-        else el.removeAttribute('id');
-      }
-      if (id) el.dataset.testid = id;
-      else delete el.dataset.testid;
-      const label = read(ex.ex_label(i));
-      if (EXACT_IMAGES && el.localName === 'img') el.alt = label;
-      if (label) el.setAttribute('aria-label', label);
-      else el.removeAttribute('aria-label');
-      if ('disabled' in el) el.disabled = !!ex.ex_disabled(i);
-      if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
-      if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
-      const value = read(ex.ex_text(i));
-      if (EXACT_VIDEO && items[i].player) items[i].player.update();
-      if (el.localName === 'select' && value && el.value !== value) el.value = value;
-      if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
-        if (content && content.textContent !== value) content.textContent = value;
-      } else if (kind === input) {
-        if (el.value !== value) el.value = value;
-        el.placeholder = read(ex.ex_placeholder(i));
-      } else if (kind === toggle) {
-        el.checked = !!ex.ex_checked(i);
-        el.setAttribute('aria-checked', String(el.checked));
       }
     });
     if (EXACT_ROUTED) router(header, returning);
@@ -369,7 +390,7 @@ function mount(ex) {
     if (ex.ex_take_focus()) window.focus();
   }
   refresh();
-  if (EXACT_WINDOWED) windowLists();
+  if (EXACT_WINDOWED && !EXACT_RECORDS) windowLists();
   if (EXACT_ICONS) icons();
   if (EXACT_TABS) wide.addEventListener('change', () => {
     refresh();
@@ -514,6 +535,9 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_RECORDS && (key === 'scrollLeft' || key === 'scrollTop')) item.scroll = Number(value);
+      else if (EXACT_RECORDS && ['estimated-item-width', 'estimated-item-height'].includes(key))
+        el.setAttribute('data-exact-' + key, value);
       else if (EXACT_VIDEO && item.player && Object.hasOwn(el.exactMedia.props, key))
         el.exactMedia.props[key] = value;
       else if (key === 'interactive-widget') {
@@ -540,6 +564,8 @@ function design(ex, read) {
         }
         if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
         if (key === 'flex-direction' && read(ex.ex_tag(i)) === 'view') item.display = 'flex';
+        if (EXACT_RECORDS && key === 'overflow-x' && value === 'scroll' && ex.ex_list_end(i))
+          item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
         if (!parent && key === 'color-scheme') root.colorScheme = value;

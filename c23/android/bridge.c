@@ -175,6 +175,16 @@ INT_AS(timerFire, timer_fire)
 INT_METHOD(svg)
 INT_METHOD(pressable)
 INT_AS(listRows, list_rows)
+INT_AS(listEnd, list_end)
+INT_AS(listCount, list_count)
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listBind(JNIEnv *, jclass, jint i, jint row) {
+    return ex_list_bind(i, row);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listOffset(JNIEnv *, jclass, jint i, jint row) {
+    return ex_list_offset(i, row);
+}
 INT_AS(requestToken, request_token)
 INT_AS(styleCount, style_count)
 

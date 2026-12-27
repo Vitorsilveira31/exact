@@ -95,6 +95,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "carousel":
+                    Carousel.exercise(root);
+                    break;
                 case "video-player":
                     video.exercise(activity, root);
                     break;

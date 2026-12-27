@@ -123,6 +123,18 @@ focuses Done. Resizing below 700 px moves the controls below the title.
 Choosing either online example starts an HTTPS request to that source.
 Remote decoding depends on the installed FFmpeg protocols and codecs.
 
+With `APP=../apps/carousel/app.contract`, Far jumps 100,000 pixels
+along the 25,000-card strip. Use the wheel, drag, arrows, Home or End
+to scroll. Feed shows posts with their own strips and inboxes. Down
+and Top move through the feed. A horizontal wheel gesture or Shift
+plus the wheel scrolls a nested strip.
+
+GTK keeps the viewport at window size and positions rows relative to
+the current offset. Virtualized lists build GTK widgets only for the
+visible range. Eager constructs all 2,000 cards or all 200 posts. Each
+nested list mounts when its post enters the viewport and then follows
+its own eager or virtualized mode.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -290,6 +302,25 @@ without starting a network request.
     desktop/linux.c desktop/linux-test.c exact.c \
     $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/video
   G_DEBUG=fatal-warnings xvfb-run -a build/gtk/video video-player
+)
+```
+
+The Carousel test compares virtualized and eager pixels, inspects the
+mounted widget counts, jumps to the last card and scrolls a nested
+inbox separately from the feed.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/carousel/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_LIST_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/carousel
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/carousel carousel
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/carousel carousel-dark
 )
 ```
 

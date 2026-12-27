@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **16 of 60 entry points**. A launch means compilation
+The current result is **17 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -24,7 +24,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
 | [apps/caltrain](../apps/caltrain/app.contract) | Line 1 · `use … from "./activities.contract"` |
 | [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 18 · `font "Exposure Sans"` |
-| [apps/carousel](../apps/carousel/app.contract) | Line 31 · `resource cards = cards(25000) as shape Card[]` |
+| [apps/carousel](../apps/carousel/app.contract) | 25,000 cards, eager 2,000-card strip, 200 feed posts, nested lists and jumps |
 | [apps/completion-storm](../apps/completion-storm/app.contract) | Line 35 · `resource settings = settings(requested, errors) as shape Settings` |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
 | [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |

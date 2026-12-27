@@ -128,6 +128,7 @@ const bundle = await Bun.build({
     EXACT_WASM_SRC: JSON.stringify(inline ? 'data:application/wasm;base64,' + wasm.toString('base64') : './app.wasm'),
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
+    EXACT_RECORDS: JSON.stringify(nodes.some(i => ex.ex_list_end(i))),
     EXACT_WINDOWED: JSON.stringify(windowed),
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),

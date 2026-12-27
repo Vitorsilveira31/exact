@@ -82,6 +82,15 @@ EX_API(ex_take_fullscreen) int ex_take_fullscreen(void);
 EX_API(ex_take_focus_target) int ex_take_focus_target(void);
 enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE };
 EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char *text);
+// For lazy record lists the subtree [i+1,ex_list_end(i)) is a reusable
+// read-only row template. A host copies its attributes before binding
+// another row. Bind an outer row before a nested list, -1 to unbind.
+// The exclusive end is zero for ordinary nodes and non-templated lists.
+EX_API(ex_list_end) int ex_list_end(int i);
+EX_API(ex_list_count) int ex_list_count(int i);
+EX_API(ex_list_bind) int ex_list_bind(int i, int row);
+// Logical pixels before row, including margins. count gives total extent.
+EX_API(ex_list_offset) int ex_list_offset(int i, int row);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

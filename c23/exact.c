@@ -229,6 +229,7 @@ static int offset(int v, int n) {
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
+#include "cards.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
 
@@ -370,6 +371,7 @@ static int commit(void) {
 #include "provider-events.h"
 #include "device.h"
 #include "video.h"
+#include "row-templates.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
 #ifdef EX_TIMERS

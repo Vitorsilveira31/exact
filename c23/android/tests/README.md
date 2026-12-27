@@ -17,7 +17,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 44 Contracts come directly from this checkout, including the 24 Material
+All 45 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -50,6 +50,9 @@ Video Player replaces MediaPlayer with a controlled decoder. The test
 reads the embedded MP4 and checks play, pause, progress, seek coalescing,
 keyboard resizing, focus, full screen, errors and changing sources. No
 remote clip is fetched. Hardware decode requires a device.
+Carousel checks the 25,000-card extent, the first and last windows,
+the 100,000 px jump against the eager strip, and scrolling independently
+inside feed strips and inboxes.
 
 ```sh
 make build/contract
@@ -61,7 +64,7 @@ javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/andro
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery|svg-gallery|update-lab|variable-type|video-player|carousel)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -83,7 +86,7 @@ run_widget_test() {
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
             weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery svg-gallery \
-            update-lab variable-type video-player material-specimens navigation-bar top-app-bar top-app-bar-up \
+            update-lab variable-type video-player carousel material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \
             filled-button filled-button-disabled tonal-button tonal-button-disabled \

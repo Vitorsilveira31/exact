@@ -457,6 +457,10 @@ static void update_layers(void) {
     presented = top;
 }
 
+#ifdef EX_LIST_HOST
+#include "gtk-lists.h"
+#endif
+
 static void refresh(void) {
     rendering = TRUE;
 #ifdef EX_LISTEN_HOST
@@ -472,6 +476,9 @@ static void refresh(void) {
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
+#ifdef EX_LIST_HOST
+        if (ex_list_end(i)) update_list(w);
+#endif
 #ifdef EX_MOTION_HOST
         if (g_object_get_data(G_OBJECT(w), "drawing")) update_drawing(w);
         else if (motion_node(i)) motion_update(w);
@@ -809,6 +816,12 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_LIST_HOST
+        if (ex_list_end(i)) {
+            w = record_port(i, -1, -1);
+            break;
+        }
+#endif
 #ifdef EX_VIDEO_HOST
         if (!strcmp(ex_tag(i), "video")) {
             w = video_widget(i);
@@ -999,7 +1012,7 @@ static GtkWidget *make_widget(int i) {
 }
 
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
-    if (ex_parent(i) >= 0 && (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
+    if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w) && (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_container_add(GTK_CONTAINER(scroll), w);
@@ -1018,6 +1031,12 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
     if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
+    if (ex_kind(i) == EX_TEXT && ex_padding(i)) {
+        gtk_widget_set_margin_start(w, ex_padding_x(i));
+        gtk_widget_set_margin_end(w, ex_padding_x(i));
+        gtk_widget_set_margin_top(w, ex_padding_top(i));
+        gtk_widget_set_margin_bottom(w, ex_padding(i));
+    }
     if (parent >= 0) {
         const char *align = property(parent, "align-items");
         if (!strcmp(align, "center") || !strcmp(align, "flex-end")) {
@@ -1128,6 +1147,9 @@ int main(int argc, char **argv) {
             else
                 gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
         }
+#ifdef EX_LIST_HOST
+        if (ex_list_end(i)) i = ex_list_end(i) - 1;
+#endif
     }
     gtk_widget_show_all(root);
     if (shade) gtk_widget_hide(shade);

@@ -903,6 +903,12 @@ static void generate(void) {
     emit_sources();
     emit_providers();
     printf("static Node nodes[%d];\n", count);
+    if (template_count) {
+        printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
+        printf("static const int template_end[%d]={\n",count);
+        for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);
+        puts("};");
+    }
     if (lists) printf("static List lists[%d];\n", lists);
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
@@ -940,6 +946,7 @@ static void generate(void) {
     emit_media_events();
     emit_gestures();
     emit_timer_actions();
+    if (template_count) puts("static void render_rows(int first,int last);");
     puts("static void render(void) {");
     for (int i=0; i<provider_count; ++i)
         printf("provider%d=%s;\n",i,provider_reads[i]);
@@ -947,8 +954,13 @@ static void generate(void) {
     for (int i = 0; i < derives; ++i)
         puts(derive[i]);
     emit_timer_conditions();
+    if(template_count) {
+        if (presentation || resource_count) fail("unsupported mixed projection with list templates");
+        printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
+    }
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
+        if (template_count) printf("if (first<=%d && %d<last) {\n",i,i);
         if (repeats[i].rows) {
             loop=repeats[i];
             puts("{ Node *tree=nodes;");
@@ -1032,11 +1044,15 @@ static void generate(void) {
             for(int state=n.state_first;state<n.state_end;++state) puts(init[state]);
             puts("}");
         }
+        Template t=templates[i];
+        if(t.sequence)
+            printf("reset_window(&windows[%d],%d,%d,nodes[%d].visible?%s:NULL);\n",t.slot,i,t.period,i,t.sequence);
         if (loop.rows && i==loop.first+loop.size-1) {
             puts("}}");
             i+=(loop.rows-1)*loop.size;
             loop=(Repeat){0};
         }
+        if(template_count) puts("}");
     }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count)

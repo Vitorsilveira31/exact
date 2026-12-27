@@ -4,7 +4,7 @@ enum { MAX_SHAPES = 128, MAX_FIELDS = 96, MAX_REQUESTS = 32 };
 typedef struct {
     char *name, *fields[MAX_FIELDS];
     Type types[MAX_FIELDS];
-    int count, rows;
+    int count, rows, period;
 } Shape;
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];

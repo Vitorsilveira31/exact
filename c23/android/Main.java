@@ -104,11 +104,14 @@ public final class Main extends Activity {
         Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++)
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
+        int templateEnd = 0;
         for (int i = 0; i < views.length; i++) {
+            if (i < templateEnd) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
-            View view = scene.create(this, i, this::refresh);
+            templateEnd = Native.listEnd(i);
+            View view = templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
             if (view == null) view = create(i);
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
@@ -153,7 +156,8 @@ public final class Main extends Activity {
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
-                if ((view instanceof Charts.Rows || view instanceof Player || stacked[i]) && grow > 0 && !row)
+                if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player || stacked[i])
+                        && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (row && !aligned && height == WRAP_CONTENT
@@ -462,6 +466,7 @@ public final class Main extends Activity {
             if (shown && id.isEmpty()) id = decode(Native.domId(i));
             view.setTag(id.isEmpty() ? null : id);
             if (!shown) motion.hide(i);
+            if (!shown && view instanceof Lists) ((Lists) view).unmount();
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -496,6 +501,7 @@ public final class Main extends Activity {
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
+            if (view instanceof Lists) ((Lists) view).mount();
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));

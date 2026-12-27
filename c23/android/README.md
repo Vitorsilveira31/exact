@@ -115,6 +115,13 @@ picture into a dialog and Back returns it to the page. The APK declares
 Internet access for the two HTTPS samples. Only selecting a remote source
 opens it. Remote HLS and codec support depend on the Android device.
 
+`APP=../apps/carousel/app.contract` uses native horizontal and vertical
+scroll views. Far jumps 100,000 logical pixels in the 25,000-card strip.
+Eager builds all 2,000 comparison cards. Feed contains independent
+strips and inboxes. Virtualized lists copy only rows intersecting their
+viewport, including after a jump. The C runtime provides the actual row
+offsets, including variable widths and vertical margins.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
