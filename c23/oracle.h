@@ -1,0 +1,169 @@
+// Test-only, synchronous data source. Keep the wire spelling and draw order
+// in sync with semantics/difftest/src/{lib,observe,oracle,rng}.rs.
+typedef struct OracleType OracleType;
+struct OracleType {
+    int kind, count;
+    const char *key;
+    const OracleType *fields;
+    const char *const *members;
+};
+enum { O_OPTION = J_ARRAY + 1, O_INPUT };
+// The Json array also carries compound inputs. Keep their declared
+// field order and optional types alongside each value until it is read.
+typedef struct {
+    Json value;
+    const OracleType *type;
+} OracleInput;
+[[maybe_unused]] static Json oracle_input(const Json *v, const OracleType *type, OracleInput *out) {
+    *out = (OracleInput){v ? *v : (Json){0}, type};
+    return (Json){.kind=O_INPUT, .first=&out->value};
+}
+typedef struct {
+    uint64_t key;
+    bool current, dirty;
+    int used;
+    Json values[JSON_VALUES];
+} Oracle;
+static Oracle oracle[EX_ORACLE_SOURCES];
+static uint64_t oracle_seed;
+#define ORACLE_OFFSET UINT64_C(0xcbf29ce484222325)
+#define ORACLE_STEP UINT64_C(0x9e3779b97f4a7c15)
+
+static uint64_t oracle_byte(uint64_t h, unsigned char b) {
+    return (h ^ b) * UINT64_C(0x100000001b3);
+}
+static uint64_t oracle_bytes(uint64_t h, const char *s) {
+    while (*s) h=oracle_byte(h,*s++);
+    return h;
+}
+static void oracle_begin(const char *name) {
+    oracle_seed=oracle_bytes(ORACLE_OFFSET,name);
+    for (int i=0;i<EX_ORACLE_SOURCES;++i) oracle[i].current=false;
+}
+static uint64_t oracle_hex(uint64_t h, uint64_t bits, int digits) {
+    while (digits) h=oracle_byte(h,"0123456789abcdef"[(bits >> (4 * --digits)) & 15]);
+    return h;
+}
+static uint64_t oracle_arg(uint64_t, const Json *);
+static uint64_t oracle_typed_arg(uint64_t h, const Json *v, const OracleType *type) {
+    if (type->kind == O_OPTION) {
+        if (!v || v->kind == J_NULL) return oracle_bytes(h, "none");
+        h = oracle_typed_arg(oracle_bytes(h, "some("), v, type->fields);
+        return oracle_byte(h, ')');
+    }
+    if (!v || v->kind != type->kind) {
+        overflow = 1;
+        return h;
+    }
+    if (type->kind == J_OBJECT) {
+        h = oracle_byte(h, '{');
+        for (int i = 0; i < type->count; ++i) {
+            if (i) h = oracle_byte(h, ',');
+            const OracleType *field = &type->fields[i];
+            h = oracle_typed_arg(h, json_member(v, field->key), field);
+        }
+        return oracle_byte(h, '}');
+    }
+    if (type->kind == J_ARRAY) {
+        h = oracle_byte(h, '[');
+        for (const Json *c = v->first; c; c = c->next) {
+            if (c != v->first) h = oracle_byte(h, ',');
+            h = oracle_typed_arg(h, c, type->fields);
+        }
+        return oracle_byte(h, ']');
+    }
+    if (v->kind == J_NUMBER) slot_number(v->number);
+    return oracle_arg(h, v);
+}
+static uint64_t oracle_arg(uint64_t h, const Json *arg) {
+    if (arg->kind == O_INPUT) {
+        const OracleInput *input = (const OracleInput *)arg->first;
+        return oracle_typed_arg(h, &input->value, input->type);
+    }
+    if (arg->kind == J_BOOL) return oracle_bytes(h,arg->number ? "true" : "false");
+    if (arg->kind == J_NUMBER) {
+        double n=arg->number;
+        uint64_t bits=n!=n ? UINT64_C(0x7ff8000000000000) : (Binary64){.value=n}.bits;
+        return oracle_hex(oracle_byte(h,'n'),bits,16);
+    }
+    if (arg->kind != J_STRING) { overflow=1; return h; }
+    h=oracle_byte(h,'"');
+    for (const unsigned char *s=(const unsigned char *)arg->text; *s; ++s) {
+        if (*s=='"' || *s=='\\') h=oracle_byte(oracle_byte(h,'\\'),*s);
+        else if (*s=='\n') h=oracle_bytes(h,"\\n");
+        else if (*s=='\r') h=oracle_bytes(h,"\\r");
+        else if (*s=='\t') h=oracle_bytes(h,"\\t");
+        else if (*s<32) h=oracle_hex(oracle_bytes(h,"\\u00"),*s,2);
+        else h=oracle_byte(h,*s);
+    }
+    return oracle_byte(h,'"');
+}
+static uint64_t oracle_key(const char *name, const Json *args) {
+    uint64_t h=oracle_bytes(ORACLE_OFFSET ^ oracle_seed * ORACLE_STEP,name);
+    h=oracle_byte(h,'(');
+    for (const Json *a=args;a->kind;++a) {
+        if (a!=args) h=oracle_byte(h,',');
+        h=oracle_arg(h,a);
+    }
+    return oracle_byte(h,')');
+}
+// SplitMix64 and the high half of the product by a 32-bit bound.
+static unsigned oracle_below(uint64_t *state, unsigned n) {
+    if (!n) return 0;
+    uint64_t x=(*state+=ORACLE_STEP);
+    x=(x^(x>>30))*UINT64_C(0xbf58476d1ce4e5b9);
+    x=(x^(x>>27))*UINT64_C(0x94d049bb133111eb);
+    x^=x>>31;
+    return ((x>>32)*n + (((uint32_t)x*(uint64_t)n)>>32))>>32;
+}
+// A closed gate requests the type's zero without consulting a source.
+static Json *oracle_generate(Oracle *o, const OracleType *t, uint64_t *rng, int depth) {
+    static const double nums[]={0.,-0.,1.,-1.,2.,3.,7.,10.,42.,100.,.1,.5,1.5,-2.5,
+                                1e21,1e-7,123.456,9007199254740992.,1e300,0x1p-1074};
+    static const char *const strings[]={"","a","b","ab","Hello"," padded ","x y","ü",
+                                        "日本","😀","a,b","\"q\"","0","-"};
+    if (o->used==JSON_VALUES || depth>=JSON_DEPTH) {overflow=1;return NULL;}
+    if (t->kind==O_OPTION && rng && depth<4 && oracle_below(rng,3)<2)
+        return oracle_generate(o,t->fields,rng,depth+1);
+    Json *v=&o->values[o->used++];
+    *v=(Json){.kind=t->kind};
+    if (t->kind==O_OPTION) v->kind=J_NULL;
+    else if (t->kind==J_NUMBER && rng)
+        v->number=oracle_below(rng,2) ? nums[oracle_below(rng,sizeof nums/sizeof *nums)] : oracle_below(rng,20);
+    else if (t->kind==J_BOOL) v->number=rng && !oracle_below(rng,2);
+    else if (t->kind==J_STRING)
+        v->text=!rng ? "" : t->count ? t->members[oracle_below(rng,t->count)] :
+                             strings[oracle_below(rng,sizeof strings/sizeof *strings)];
+    else if (t->kind==J_ARRAY || t->kind==J_OBJECT) {
+        bool list=t->kind==J_ARRAY;
+        v->count=list ? (rng && depth<4 ? oracle_below(rng,5) : 0) : t->count;
+        Json **next=&v->first;
+        for (int i=0;i<v->count;++i) {
+            const OracleType *field=t->fields+(list ? 0 : i);
+            Json *child=oracle_generate(o,field,rng,depth+1);
+            if (!child) return NULL;
+            child->key=field->key;
+            *next=child;
+            next=&child->next;
+        }
+    }
+    return v;
+}
+static const Json *oracle_answer(int slot, uint64_t key, const OracleType *type) {
+    Oracle *o=&oracle[slot];
+    if (o->dirty || !o->current || o->key!=key) {
+        o->key=key;
+        o->used=0;
+        o->current=oracle_generate(o,type,&key,0)!=NULL;
+        o->dirty=false;
+    }
+    return o->current && o->values->kind!=J_NULL ? o->values : NULL;
+}
+[[maybe_unused]] static const Json *oracle_read(int slot, const char *name, const OracleType *type, const Json *args) {
+    if (args) return oracle_answer(slot,oracle_key(name,args),type);
+    Oracle *o=&oracle[slot];
+    o->current=false;
+    o->used=0;
+    Json *v=oracle_generate(o,type,NULL,0);
+    return v && v->kind!=J_NULL ? v : NULL;
+}

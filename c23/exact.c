@@ -71,6 +71,7 @@ static bool booting, boot_refused;
 static double clock_ms;
 #ifdef EX_TEST
 static double test_committed_ms;
+static int test_clock_failures;
 static void test_clock_start(void);
 static void test_advance(double);
 static void test_data_clock(void);
@@ -383,7 +384,13 @@ static const char *meter_level(char *dst,double value) {
 #include "sheet.h"
 #include "shop.h"
 #include "caltrain.h"
+#if defined(EX_TEST) && defined(EX_ORACLE_MUTATIONS)
+#include "test-sends.h"
+#endif
 #include "duo.h"
+#if defined(EX_TEST) && defined(EX_ORACLE_SOURCES)
+#include "oracle.h"
+#endif
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -726,6 +733,9 @@ int ex_timer_token(int j) {
 #endif
 }
 static int commit(void) {
+#ifdef EX_ORACLE_MUTATIONS
+    test_answer_sends();
+#endif
 #ifdef EX_SHEET
     sheet_revision=sheet_revision==2147483647?1:sheet_revision+1;
 #endif

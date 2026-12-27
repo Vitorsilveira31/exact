@@ -1,4 +1,12 @@
 // View tree expansion and control attributes for contract.c.
+// A component may render another component as its root. Keep both sets of
+// local slots, with the outer initializer first, at that same node.
+typedef struct Mount {
+    int first, end, parent;
+    char *visible;
+    struct Mount *next;
+} Mount;
+static Mount mounts[MAX_LINES];
 typedef struct {
     int alternate;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
@@ -10,7 +18,8 @@ typedef struct {
     bool absolute, relative, inset;
     bool rich, tabular, list_rows;
     char *font, *color;
-    int padding_x, asset, state_first, state_end;
+    int padding_x, asset;
+    Mount *mount;
     char *class_name,*class_arg;
     int disabled_reads, paint_reads, class_reads;
     struct { char *key, *value; } styles[64];
@@ -360,8 +369,8 @@ static void component(int parent, int level, char *visible, char *id) {
     }
     if (before==count) fail("empty component");
     if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
-        nodes[before].state_first=initial_state;
-        nodes[before].state_end=after_states;
+        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount};
+        nodes[before].mount=&mounts[initial_state];
     }
     resolve_calls(first_call);
     for (int j=first_action;j<action_count;++j) actions[j].name="";
@@ -435,6 +444,22 @@ static bool screen_templates(int parent, int level, char *item, char *list, char
     presentation = true;
     return true;
 }
+// Direct fields and positions can still use the large-list template
+// machinery. Other bounded rows need the actual expression per key.
+static bool direct_record_key(const char *item, const char *index) {
+    char *saved = p;
+    bool direct = index && take(index) && end();
+    p = saved;
+    if (!direct && take(item) && take(".")) {
+        space();
+        if (alpha(*p)) {
+            while (part(p)) ++p;
+            direct = end();
+        }
+    }
+    p = saved;
+    return direct;
+}
 static void view(int parent, int level, char *visible) {
     enter();
     while (indent == level) {
@@ -494,23 +519,39 @@ static void view(int parent, int level, char *visible) {
                 if(buffers>16384)fail("too many string operations");
                 continue;
             }
-            if (sequence.type == NUMBERS) {
-                int size = number_limit ? number_limit : EX_ROWS;
-                if (!strncmp(list, "((Numbers){.count=", 18)) size = atoi(list + 18);
-                if (size < 1 || size > EX_ROWS) fail("numeric rows must fit the view capacity");
+            bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
+            if (sequence.type == NUMBERS || records) {
+                Type element = records ? (Type)(sequence.type & ~ARRAY) : NUMBER;
+                int size = EX_ROWS;
+                char *length;
+                if (records) {
+                    if (element < RECORD || (element & OPTIONAL)) fail("expected a list of records");
+                    Shape *s = &shapes[element - RECORD];
+                    if (s->period) fail("computed keys require bounded rows");
+                    if (s->rows) size = s->rows;
+                    length = format("json_count(%s)", list);
+                } else {
+                    if (number_limit) size = number_limit;
+                    if (!strncmp(list, "((Numbers){.count=", 18)) size = atoi(list + 18);
+                    length = format("(%s).count", list);
+                }
+                if (size < 1 || size > EX_ROWS) fail("computed keys must fit the view capacity");
                 int before = bound;
                 Position key_at = position();
                 for (int j = 0; j < size; ++j) {
                     restore(key_at);
-                    char *value = format("(%s).items[%d]", list, j);
-                    bind(item, (Expr){NUMBER, value}, false);
+                    char *value = records ? format("json_item(%s,%d)", list, j) : format("(%s).items[%d]", list, j);
+                    int saved_scope = scope;
+                    scope = before;
+                    bind(item, (Expr){element, value}, false);
                     if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
+                    scope = saved_scope;
                     Expr key = expression(0);
                     if (!end()) fail("unexpected row key syntax");
                     char *text = key.type == NUMBER ? format("decimal(%s,slot_number(%s))", buffer(), key.code) :
                                  key.type == BOOL ? format("((%s)?\"true\":\"false\")", key.code) : as(key, STRING);
                     int root = count;
-                    char *shown = format("(%s&&%d<(%s).count)", visible, j, list);
+                    char *shown = format("(%s&&%d<%s)", visible, j, length);
                     view(parent, block(level), shown);
                     // Re-evaluate retained keys on each commit, including
                     // clock-dependent keys. An absent row has no key to read.
@@ -662,7 +703,7 @@ static void view(int parent, int level, char *visible) {
                     for (int m=start;m<count;++m) {
                         Node *child=&nodes[m];
                         if (!grid && child->call) fail("large record list requires read-only rows");
-                        if (grid && (child->mask || child->submit || child->state_end ||
+                        if (grid && (child->mask || child->submit || child->mount ||
                             (child->call && (child->event!=PRESS || strstr(child->call,"buf[")))))
                             fail("grid rows expect plain press actions");
                     }
@@ -710,7 +751,7 @@ static void view(int parent, int level, char *visible) {
                     in_repeat=false;
                     for (int k=start; k<count; ++k) {
                         Node *n=&nodes[k];
-                        if (n->mask || n->submit || n->state_end || repeats[k].rows || templates[k].sequence ||
+                        if (n->mask || n->submit || n->mount || repeats[k].rows || templates[k].sequence ||
                             (n->call && (n->event!=PRESS || strstr(n->call,"buf["))))
                             fail("stack frames expect stateless views and plain press actions");
                     }
@@ -1016,6 +1057,11 @@ static void view(int parent, int level, char *visible) {
             }
         }
         check_attrs(n);
+        if (n->kind == EX_BUTTON && n->text && indent>level) {
+            n->rich=true;
+            view(index,indent,"1");
+            continue;
+        }
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;

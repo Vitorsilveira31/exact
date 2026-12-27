@@ -58,13 +58,27 @@ permissions, online services and physical hardware need separate testing.
 
 ## Language checks
 
-The [corpus selection](tests/corpus.py) runs the original assertions in
-128 programs from `semantics/corpus`. Both engines passed the same 276
-tests with 761 assertions in 90 programs. The C23 runner passed another
-63 tests with 177 assertions in 38 programs. The Rust CLI stops at a
-refused initialization or event, and its text queries omit SVG tspan
-content. Some timers also require host scheduling that the CLI does not
-provide. Those 38 programs are counted separately.
+The [corpus selection](tests/corpus.py) runs 386 original tests with
+1,083 assertions in 162 programs from `semantics/corpus`.
+
+| Execution | Programs | Tests | Assertions |
+| --- | ---: | ---: | ---: |
+| Same checks in C23 and the Rust CLI | 93 | 280 | 776 |
+| C23 inline runner only | 40 | 67 | 196 |
+| C23 with generated test data | 29 | 39 | 111 |
+
+The Rust CLI stops at a refused initialization or event, and its text
+queries omit SVG tspan content. Some timers require host scheduling
+that the CLI does not provide. The second group includes these cases.
+
+The third group uses `--test-oracle` and `EX_TEST`. It follows the
+upstream differential runner's seeded generator for resource reads,
+mutations, continuations and queues. The seed includes the original
+fixture path and test name. Ordinary app builds still require a provider.
+The [source value checks](tests/oracle.c) also check 25 visible values
+from the Rust generator in five programs. Four of those have no original
+assertions and are outside the table. These checks do not run the full
+Rust and Lean differential suite.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
@@ -81,7 +95,7 @@ Run both engines from the repository root with
 make -C c23 test-corpus RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-The virtual clock checks 31 of the 33 timer programs, including gated
+The virtual clock checks 32 of the 33 timer programs, including gated
 and keyed tasks, frame deadlines, fractional advances and refused actions.
 Wait and tolerance options are limited to virtual time. The C23 publisher
 rejects them in real builds, as the Rust Web publisher does. The separate

@@ -271,7 +271,11 @@ static Expr match_expression(void) {
         if (count == MAX_FIELDS + 1) fail("too many match arms");
         conditions[count] = match_pattern(&m, true);
         need("=>");
-        Expr value = count && (type & ARRAY) && take("[]") ? (Expr){type, "NULL"} : expression(0);
+        Expr value;
+        if (count && (type & ARRAY) && take("[]")) value = (Expr){type, "NULL"};
+        else if (count && (type == NUMBERS || type == BOOLS) && take("[]"))
+            value = (Expr){type, "((Numbers){0})"};
+        else value = expression(0);
         bound = saved;
         if (!count || (type == OPTIONAL && (value.type & OPTIONAL))) type = value.type;
         if (value.type == OPTIONAL && (type & OPTIONAL)) value.type = type;

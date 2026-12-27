@@ -37,7 +37,7 @@ static void resolve_calls(int first) {
     }
 }
 static void emit_calls(void) {
-    if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count) return;
+    if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
     for (int j = 0; j < action_count; ++j) {
         Action *a = &actions[j];
         printf("static void act%d(", j);
@@ -49,7 +49,7 @@ static void emit_calls(void) {
     resolve_calls(0);
     for (int j = 0; j < forward_count; ++j)
         printf("#define invoke%d act%td\n", j, forwards[j].callee - actions);
-    if (!live_list && !remote_mutations && !fieldbook && !service_count) return;
+    if (!live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
     puts("static void complete_action(int n){switch(n){");
     for (int j = 0; j < mutation_count; ++j)
         if (then_action[j]) {

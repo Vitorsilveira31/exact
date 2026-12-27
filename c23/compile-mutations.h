@@ -3,9 +3,13 @@
 typedef struct {
     char *name;
     Type type;
+    bool queue;
+    int oracle_slot;
+    char *answer_type, *oracle_refresh;
 } Mutation;
 static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
+static bool oracle_mutations;
 static bool canvas_used;
 static char *then_action[MAX_REQUESTS];
 static unsigned refresh_after[MAX_REQUESTS];
@@ -13,6 +17,13 @@ static Type failure_type;
 static Expr failure_projection(void) {
     char *id=name();
     need(")");
+    if (oracle_index(id)>=0) {
+        static Type source_failure;
+        if (!source_failure)
+            source_failure=imported_shape((Shape){.name="SourceFailure",.count=2,
+                .fields={"code","message"},.types={STRING,STRING}});
+        return (Expr){source_failure|OPTIONAL,"(const Json *)NULL"};
+    }
     if (!failure_type)
         failure_type=imported_shape((Shape){.name="RequestFailure",.count=2,
             .fields={"message","reason"},.types={STRING,STRING}});
@@ -85,13 +96,20 @@ static void mutation_decl(void) {
     char *key = name();
     need("as");
     need("shape");
-    Type t = take("number")?NUMBER:take("bool")?BOOL:take("string")?STRING:record_type();
+    Type t = test_oracle ? type() :
+             take("number") ? NUMBER : take("bool") ? BOOL : take("string") ? STRING : record_type();
     int index = mutation_count++;
-    mutations[index] = (Mutation){key, t};
+    Mutation *m = &mutations[index];
+    *m = (Mutation){.name=key, .type=t, .oracle_slot=-1, .oracle_refresh=""};
     if (live_list || modern) {
-        take("queue");
+        m->queue = take("queue");
         if (take("refreshes")) {
-            do refresh_after[index] |= 1u << resource_index(name());
+            do {
+                char *target = name();
+                int slot = test_oracle ? oracle_index(target) : -1;
+                if (slot >= 0) m->oracle_refresh = format("%soracle[%d].dirty=true;", m->oracle_refresh, slot);
+                else refresh_after[index] |= 1u << resource_index(target);
+            }
             while (take(","));
         }
         if(take("then")) then_action[index]=name();
@@ -224,8 +242,50 @@ static char *send_stmt(void) {
         provider_shape(t, "Executor", 1);
         provider_field(t, "label", STRING);
         call = format("result_executor(&pending.replies[%d]);", i);
+    } else if (test_oracle) {
+        // Use the oracle only for unresolved sources. Hash the call here
+        // so queued sends keep their original arguments across commits.
+        Mutation *m = &mutations[i];
+        if (m->oracle_slot < 0) {
+            oracle_mutations = true;
+            m->oracle_slot = oracle_slot(NULL);
+            oracle_slot(NULL); // alternate answer slot for rollback
+            m->answer_type = oracle_type(t);
+        }
+        return format("test_send(&pending.sends[%d],oracle_key(\"%s\",%s),%d);",
+                      i, op, oracle_args(), m->queue);
     } else
         fail("unsupported mutation provider '%s'", op);
     need(")");
     return call;
+}
+static void emit_test_mutations(int state_count) {
+    if (!oracle_mutations) return;
+    puts("static void test_answer_sends(void) {");
+    for (int i = 0; i < mutation_count; ++i) {
+        Mutation m = mutations[i];
+        if (m.oracle_slot < 0) continue;
+        printf("if (!overflow && pending.sends[%d].sending) {\n", i);
+        printf("TestSend *s=&pending.sends[%d];\n", i);
+        printf("const Json *reply=oracle_answer(%d+!s->version,s->key,%s);\n", m.oracle_slot, m.answer_type);
+        puts("if (!reply || overflow) {overflow=1;return;}");
+        printf("pending.replies[%d]=(Result){.external=reply};\n", i);
+        printf("s->sending=false; s->version=!s->version; s->armed=%d;\n", then_action[i] != NULL);
+        puts("++pending.requests;");
+        if (*m.oracle_refresh) puts(m.oracle_refresh);
+        for (int j = 0; j < resource_count; ++j)
+            if (refresh_after[i] & (1u << j)) printf("pending.refresh[%d]=1;\n", j);
+        puts("}");
+    }
+    // A refused queue head is retained. Retry only after a state or
+    // reply change, never just because the clock moved.
+    puts("bool stalled=false;\n"
+         "for (int i=0;i<EX_ORACLE_MUTATIONS;++i) stalled|=pending.sends[i].stalled;\n"
+         "if (stalled && !overflow) { bool changed=false;");
+    for (int i = 0; i < state_count; ++i)
+        printf("changed|=memcmp(&model.s%d,&pending.s%d,sizeof model.s%d)!=0;\n", i, i, i);
+    puts("for (int i=0;i<EX_ORACLE_MUTATIONS;++i)\n"
+         "changed|=!json_equal(model.replies[i].external,pending.replies[i].external);\n"
+         "if (changed) for (int i=0;i<EX_ORACLE_MUTATIONS;++i) pending.sends[i].stalled=false;\n"
+         "}}");
 }

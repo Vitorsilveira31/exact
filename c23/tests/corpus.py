@@ -22,7 +22,8 @@ SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
-                   "deep-derive nonfinite-prop-action own-state prop-event-time props tail-call"),
+                   "deep-derive fill-state-when init-order nested nonfinite-prop-action "
+                   "own-state prop-event-time props tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
@@ -52,8 +53,10 @@ INLINE = {
     "": "counter",
     "actions": "refused-taps",
     "actions/calls": "trap",
+    "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",
-    "edge": "input-attrs row-key-clock row-key-signed-zero timer-fire-limit timer-refused-midway",
+    "edge": ("input-attrs row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
+             "timer-fire-limit timer-refused-midway"),
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
     "persist": "settings",
@@ -63,6 +66,23 @@ INLINE = {
                "remove-before-press rename-before-press timer-and-tap wait-frame wait-frame-every "
                "wait-idle wait-idle-order wait-same-time wait-scrollend wait-split-seeks wait-update"),
     "views": "button-without-press press-on-child text-positional",
+}
+
+# The upstream differential runner supplies undeclared sources from a seeded
+# generator. The normal Rust CLI and C23 hosts have no such source.
+ORACLE = {
+    "actions": "refused-atomic",
+    "derives": "reads-mutation",
+    "edge": ("body-reads-clock-derive boot-refused-with-source key-infinity key-nan open-list-slot "
+             "row-init-nonfinite timer-writes-row-slot"),
+    "lists": "at-index",
+    "mutations": ("queue-then queue-timer-sends queue-two-sends refused-send send then "
+                  "then-chain then-refused then-timer-race timer-send two-sends"),
+    "properties": "land",
+    "resources": "gate gate-status-count-first gate-status-more-first pending-failed",
+    "shell": "refused-answer",
+    "timers": "timer-rows",
+    "trace": "queue",
 }
 
 
@@ -83,7 +103,8 @@ def check_group(group, directory, compiler, cc, rust=None):
             expects = len(re.findall(r"^  expect ", source, re.MULTILINE))
             if not starts or not expects:
                 raise SystemExit(f"{fixture} has no scripted assertions")
-            header = run([compiler, fixture], directory, fixture)
+            flags = ["--test-oracle"] if group is ORACLE else []
+            header = run([compiler, *flags, fixture], directory, fixture)
             (directory / "app.h").write_text(header, encoding="utf-8")
             app = directory / "check"
             run([*cc, "-DEX_TEST", "-I", directory, C23 / "exact.c", C23 / "headless.c",
@@ -102,8 +123,25 @@ def check_group(group, directory, compiler, cc, rust=None):
             tests += len(starts)
             assertions += expects
     label = "C23 + Rust" if rust else "C23"
-    scope = "shared" if group is SHARED else "inline only"
+    scope = "shared" if group is SHARED else "seeded test sources" if group is ORACLE else "inline only"
     print(f"{label} ({scope}) {files} programs, {tests} tests, {assertions} assertions", flush=True)
+
+
+def check_source_values(directory, compiler, cc):
+    # Keep these source values separate from authored expectations.
+    # queue-two-sends also checks state in ORACLE, so count it only once.
+    extra = ("resources/primitive", "edge/resource-chain", "edge/resource-arg-signed-zero",
+             "mutations/send-in-branch")
+    cases = (*extra, "mutations/queue-two-sends")
+    for name in cases:
+        fixture = CORPUS / f"{name}.contract"
+        header = run([compiler, "--test-oracle", fixture], directory, fixture)
+        (directory / "app.h").write_text(header, encoding="utf-8")
+        app = directory / "check"
+        run([*cc, "-DEX_TEST", "-I", directory, C23 / "exact.c", C23 / "tests/oracle.c",
+             "-o", app, "-lm"], directory, fixture)
+        run([app, fixture.stem], directory, fixture)
+    print(f"C23 (source values from Rust) {len(cases)} programs checked, {len(extra)} additional", flush=True)
 
 
 def main():
@@ -118,6 +156,8 @@ def main():
         rust = args.rust.resolve() if args.rust else None
         check_group(SHARED, Path(tmp), compiler, cc, rust)
         check_group(INLINE, Path(tmp), compiler, cc)
+        check_group(ORACLE, Path(tmp), compiler, cc)
+        check_source_values(Path(tmp), compiler, cc)
 
 
 if __name__ == "__main__":

@@ -126,7 +126,8 @@ static void body(int parent) {
             emit(set_mode());
         } else if (take("refresh")) {
             char *which=name();
-            if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
+            if (oracle_index(which)>=0) emit(format("oracle[%d].dirty=true;",oracle_index(which)));
+            else if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
                 emit(format("sheet_refresh(%d);",eq(which,"sheet")));
             else if (fieldbook && eq(which,"library")) emit(";");
             else if (chat_history && (eq(which,"input") || eq(which,"thread")))
@@ -202,6 +203,9 @@ static void body(int parent) {
                 need("=");
                 need("none");
                 emit(format("pending.replies[%d]=(Result){0};",m));
+                if (test_oracle)
+                    emit(format("#ifdef EX_ORACLE_MUTATIONS\npending.sends[%d]=(TestSend){"
+                                ".version=model.sends[%d].version};\n#endif", m, m));
                 if(storm_used) emit(format("storm_cancel(&pending.storm,%d);",m));
                 next();
                 continue;

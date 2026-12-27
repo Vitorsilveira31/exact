@@ -1028,8 +1028,16 @@ static char *tests[MAX_LINES];
 static int steps, cases;
 static void test_cases(void) {
     while (indent == 0 && take("test")) {
-        string();
+        char *title=string();
+        if (oracle_count) {
+            // script.rs uses the fixture path relative to semantics/ and the test title.
+            const char *file=path;
+            for (const char *s=path;(s=strstr(s,"/corpus/"));++s) file=s+1;
+            if (steps==MAX_LINES) fail("too many test steps");
+            tests[steps++]=format("oracle_begin(%s \": \" %s);",data_string(file,(int)strlen(file)),title);
+        }
         ++cases;
+        if (steps==MAX_LINES) fail("too many test steps");
         tests[steps++] = "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
         int level = block(0);
         while (indent == level) {
@@ -1067,6 +1075,7 @@ static void test_cases(void) {
                 step = format("if (!(%s)) { fprintf(stderr,\"failed at line %d\\n\"); ++errors; }",
                               check, line);
             }
+            if (steps==MAX_LINES) fail("too many test steps");
             tests[steps++] = step;
             next();
         }
@@ -1322,14 +1331,15 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-output.h"
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
-    if (argc == 3 && eq(argv[1], "--web")) target = "web";
+    if (argc == 3 && eq(argv[1], "--test-oracle")) test_oracle=true;
+    else if (argc == 3 && eq(argv[1], "--web")) target = "web";
     else if (argc == 4 && eq(argv[1], "--target")) {
         const char *hosts[] = {"web", "linux", "android", "windows", "ios", "macos", NULL};
         for (int i = 0; hosts[i]; ++i)
             if (eq(argv[2], hosts[i])) target = hosts[i];
     }
-    if (argc != 2 && !target) {
-        fputs("usage: contract [--web | --target HOST] app.contract > app.h\n", stderr);
+    if (argc != 2 && !target && !test_oracle) {
+        fputs("usage: contract [--test-oracle | --web | --target HOST] app.contract > app.h\n", stderr);
         return 2;
     }
     web_target = target && eq(target, "web");
@@ -1356,6 +1366,12 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    if (test_oracle) {
+        for (int i=0;i<oracle_forwards;++i)
+            if (oracle_index(oracle_forward[i])<0) fail("unknown resource '%s'",oracle_forward[i]);
+        puts("#ifndef EX_TEST\n#error --test-oracle requires EX_TEST\n#endif");
+        if (oracle_count) printf("#define EX_ORACLE_SOURCES %d\n",oracle_count);
+    }
     generate();
     free(look_reads);
     return fflush(stdout) || ferror(stdout) ? 1 : 0;

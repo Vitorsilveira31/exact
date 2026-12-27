@@ -57,7 +57,45 @@ static bool test_precedes(int i, int j) {
 static void test_sync(void) {}
 #endif
 
+#ifdef EX_ORACLE_MUTATIONS
+static int commit(void);
+static unsigned long long test_cursor;
+
+// An answer's then runs before another queued request or timer due at
+// this instant. Each group uses mutation declaration order.
+static int test_due_send(void) {
+    for (int i = 0; i < EX_ORACLE_MUTATIONS; ++i)
+        if (model.sends[i].armed) return i;
+    for (int i = 0; i < EX_ORACLE_MUTATIONS; ++i)
+        if (model.sends[i].count && !model.sends[i].stalled) return i;
+    return -1;
+}
+static int test_continue(int i) {
+    bool armed = model.sends[i].armed;
+    if (armed) {
+        // A refused then consumes its turn without undoing the answer.
+        model.sends[i].armed = false;
+        pending = model;
+        complete_action(i + 1);
+    } else {
+        pending = model;
+        TestSend *s = &pending.sends[i];
+        s->key = s->waiting[s->first];
+        s->first = (s->first + 1) % TEST_QUEUE_LIMIT;
+        --s->count;
+        s->sending = true;
+    }
+    int ok = commit();
+    if (!ok && !armed) model.sends[i].stalled = true;
+    test_sync();
+    return ok;
+}
+#endif
+
 [[maybe_unused]] static void test_clock_start(void) {
+#ifdef EX_ORACLE_MUTATIONS
+    test_cursor = 0;
+#endif
 #ifdef EX_TIMERS
     for (int i = 0; i < EX_TIMERS; ++i) deadlines[i].active = false;
     test_sync();
@@ -66,9 +104,18 @@ static void test_sync(void) {}
 
 static void test_run_until(double target, bool held) {
     if (target < clock_ms || target > 9007199254740991.0) return;
-#ifdef EX_TIMERS
+#if defined(EX_TIMERS) || defined(EX_ORACLE_MUTATIONS)
     test_sync();
     for (unsigned fires = 0;; ++fires) {
+#ifdef EX_ORACLE_MUTATIONS
+        int mutation = test_due_send();
+        if (mutation >= 0) {
+            if (fires >= 4096) return;
+            if (!test_continue(mutation) && !held) return;
+            continue;
+        }
+#endif
+#ifdef EX_TIMERS
         int next = -1;
         for (int i = 0; i < EX_TIMERS; ++i)
             if (deadlines[i].active && deadlines[i].due <= target &&
@@ -82,18 +129,63 @@ static void test_run_until(double target, bool held) {
         // A plain clock step yields after a change. A held input resumes
         // after all the work that was due when the input arrived.
         if (!held && (!ok || test_tasks[next].change)) return;
+#else
+        break;
+#endif
     }
 #else
     (void)held;
 #endif
     clock_ms = target;
 }
+
+// Device tests land input continuations before their mutation clock.
+// One millisecond per issued request, including a request issued by
+// the preceding clock step, with the same 16 rounds as difftest.
+static void test_mutation_clock(bool land) {
+#ifdef EX_ORACLE_MUTATIONS
+    if (land) {
+        for (int fires = 0; fires < 4096; ++fires) {
+            int i = test_due_send();
+            if (i < 0 || !test_continue(i)) break;
+        }
+    }
+    for (int pass = 0; pass < 16; ++pass) {
+        unsigned long long count = model.requests - test_cursor;
+        if (!count) return;
+        test_cursor = model.requests;
+        test_run_until(clock_ms + (double)count, false);
+    }
+    if (test_cursor < model.requests) {
+        fprintf(stderr, "mutations still issuing requests after 16 clock steps\n");
+        ++test_clock_failures;
+    }
+#else
+    (void)land;
+#endif
+}
 [[maybe_unused]] static void test_advance(double delta) {
     test_run_until(clock_ms + delta, false);
+    test_mutation_clock(false);
 }
-[[maybe_unused]] static void test_data_clock(void) {}
+[[maybe_unused]] static void test_data_clock(void) {
+    test_mutation_clock(true);
+    bool outstanding = test_pending_providers();
+    for (int i = 0; i < ex_request_count(); ++i)
+        if (ex_request_token(i) > 0) outstanding = true;
+    for (int i = 0; i < ex_service_count(); ++i)
+        if (ex_service_token(i) > 0) outstanding = true;
+#ifdef EX_MUTATIONS
+    for (int i = 0; i < EX_MUTATIONS; ++i)
+        if (model.replies[i].pending) outstanding = true;
+#endif
+    if (outstanding) {
+        fprintf(stderr, "clock data has no response for a pending host request\n");
+        ++test_clock_failures;
+    }
+}
 [[maybe_unused]] static void test_settle(void) {
-    test_advance(0);
+    test_run_until(clock_ms, false);
 #ifdef EX_TIMERS
     // Settle only crosses the next millisecond, for at most 16 rounds.
     for (int pass = 0; pass < 16; ++pass) {
@@ -103,9 +195,10 @@ static void test_run_until(double target, bool held) {
                 target = deadlines[i].due;
         if (target == clock_ms) break;
         test_run_until(target, false);
-        test_advance(0);
+        test_run_until(clock_ms, false);
     }
 #endif
+    test_mutation_clock(false);
 }
 
 // Select the node before processing pending work. A renamed button
@@ -114,12 +207,14 @@ static void test_run_until(double target, bool held) {
     if (!ex_visible(i) || ex_disabled(i)) return;
     if (ex_kind(i) != EX_BUTTON && ex_kind(i) != EX_TOGGLE && !ex_pressable(i)) return;
     test_run_until(clock_ms, true);
-    ex_press(i);
+    int delivered = ex_press(i);
     test_sync();
+    test_mutation_clock(delivered);
 }
 [[maybe_unused]] static void test_input(int i, const char *value) {
     if (!ex_visible(i) || ex_disabled(i)) return;
     test_run_until(clock_ms, true);
-    ex_input(i, value);
+    int delivered = ex_input(i, value);
     test_sync();
+    test_mutation_clock(delivered);
 }

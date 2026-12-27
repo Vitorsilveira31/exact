@@ -53,6 +53,7 @@ static void generate(void) {
     if (meter_used) puts("#define EX_METER 1");
     if(album_used)puts("#define EX_SHARED 1");
     live_config();
+    if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
@@ -88,7 +89,8 @@ static void generate(void) {
     puts("static struct Model { unsigned char reserved;");
     if (terminal_surface) puts("unsigned newest;");
     if(duo)puts("int duo_blur;");
-    if (mutation_count) printf("Result replies[%d];\n",mutation_count);
+    if (mutation_count) printf("#define EX_MUTATIONS %d\nResult replies[EX_MUTATIONS];\n",mutation_count);
+    if (oracle_mutations) puts("TestSend sends[EX_ORACLE_MUTATIONS]; unsigned long long requests;");
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
@@ -112,8 +114,10 @@ static void generate(void) {
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
-    for (int i = 0; i < states; ++i)
+    for (int i = 0; i < states; ++i) {
+        if (mounts[i].end) printf("bool mounted%d;\n",i);
         puts(field[i]);
+    }
     puts("} model, pending, previous;");
     emit_persistence();
     if (fieldbook) {
@@ -160,8 +164,10 @@ static void generate(void) {
         puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
              "resources[i].value=NULL; resources[i].failed=0; }");
     if (router) puts("nav_initial(route_table,&model.nav,model.tabs);");
-    for (int i = 0; i < states; ++i)
-        puts(init[i]);
+    for (int i = 0; i < states;) {
+        if (mounts[i].end) i=mounts[i].end;
+        else puts(init[i++]);
+    }
     puts("}");
     if (local_chat) {
         Action *opened=find_action("opened"), *append=find_action("append");
@@ -172,6 +178,7 @@ static void generate(void) {
                "#define CHAT_FINISHED %s\n#define chat_open act%td\n#define chat_append act%td\n",
                slot,streamed->value.code,gate->value.code,finished->value.code,opened-actions,append-actions);
     }
+    emit_test_mutations(states);
     emit_calls();
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
@@ -272,6 +279,14 @@ static void generate(void) {
             if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
         }
         Node n = nodes[i];
+        // Initialize a child only on mount, after its props have settled.
+        // The mount bit lives in Model so a refused commit rolls it back too.
+        for (Mount *m=n.mount; m; m=m->next) {
+            char *parent=m->parent<0 ? "1" : format("nodes[%d].visible",m->parent);
+            printf("if (%s && (%s)) {\nif (!model.mounted%d) {\n",parent,m->visible,m->first);
+            for (int state=m->first;state<m->end;++state) puts(init[state]);
+            printf("model.mounted%d=true;\n}\n} else model.mounted%d=false;\n",m->first,m->first);
+        }
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
@@ -352,11 +367,6 @@ static void generate(void) {
         if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
-        if(n.state_end) {
-            printf("if(!nodes[%d].visible) {\n",i);
-            for(int state=n.state_first;state<n.state_end;++state) puts(init[state]);
-            puts("}");
-        }
         Template t=templates[i];
         if(t.sequence)
             printf("reset_window(&windows[%d],%d,%d,nodes[%d].visible?%s:NULL);\n",t.slot,i,t.period,i,t.sequence);
@@ -389,9 +399,14 @@ static void generate(void) {
         if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
     }
     puts("default: return 0;\n}\n}");
-    puts("#ifdef EX_TEST\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
+    puts("#ifdef EX_TEST\nstatic bool test_pending_providers(void) {");
+    for (int i = 0; i < provider_count; ++i)
+        if (pending_reads[i] && !eq(pending_reads[i], "0"))
+            printf("if (!!(%s)) return true;\n", pending_reads[i]);
+    puts("return false; }\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
     for (int i = 0; i < steps; ++i)
         puts(tests[i]);
+    puts("errors+=test_clock_failures;");
     printf("printf(\"%d tests, %%d failures\\n\",errors);\n", cases);
     puts("return errors;\n}\n#endif\n#endif");
 }

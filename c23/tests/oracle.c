@@ -1,0 +1,57 @@
+// Check source values not asserted in the upstream scripts.
+// Goldens from Rust routines in semantics/difftest/src/. For
+// each "corpus/<file>.contract: <test title>" use lib.rs::seed_of, then
+// oracle.rs::hash(seed, "source(canonical_args)") and generate with
+// rng.rs::Rng::new(hash) and the declared shape. observe.rs::value spells
+// primitive arguments, including +0 and -0. Check the UI after the scripted
+// inputs and on repeat queries, without altering the fixture or its seed.
+#define main run_script
+#include "../headless.c"
+#undef main
+
+static int failures;
+static void expect(const char *id, const char *wanted) {
+    int i=find(id);
+    if (i<0 || strcmp(ex_text(i),wanted)) {
+        fprintf(stderr,"expected %s = '%s', got '%s'\n",id,wanted,i<0 ? "<missing>" : ex_text(i));
+        ++failures;
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc!=2 || run_script()) return 1;
+    if (!strcmp(argv[1],"primitive")) {
+        // count, title, enabled, lookup for q="c", then "a" and "b".
+        expect("n","100"); expect("s","0"); expect("flag","false"); expect("maybe","(none)");
+        if (!ex_input(find("q"),"a")) return 1;
+        expect("n","100"); expect("s","ü"); expect("flag","true"); expect("maybe","-");
+        if (!ex_input(find("q"),"b")) return 1;
+        expect("n","5"); expect("s"," padded "); expect("flag","true"); expect("maybe"," padded ");
+    } else if (!strcmp(argv[1],"resource-chain")) {
+        // page("") -> {"a",13}, page("a/") -> {"\"q\"",11}.
+        expect("cursor","a/"); expect("total","24");
+        if (!ex_input(find("start"),"b")) return 1;
+        expect("cursor"," padded /b"); expect("total","142");
+        if (!ex_input(find("start"),"a")) return 1;
+        expect("cursor"," padded /a"); expect("total","1e+300");
+    } else if (!strcmp(argv[1],"resource-arg-signed-zero")) {
+        // items(n0000000000000000) and items(n8000000000000000).
+        expect("n","1");
+        if (!ex_press(find("negate"))) return 1;
+        expect("n","4");
+        if (!ex_press(find("negate"))) return 1;
+        expect("n","1");
+    } else if (!strcmp(argv[1],"send-in-branch")) {
+        // save({"t",false},some(3)), then savePinned({"t",true}).
+        expect("id","\"q\"");
+        if (!ex_press(find("pin")) || !ex_press(find("save"))) return 1;
+        expect("id","-");
+    } else if (!strcmp(argv[1],"queue-two-sends")) {
+        // The script drained ping("second",1). A raw press lands
+        // ping("first",2) and leaves its successor for the next turn.
+        expect("label","😀");
+        if (!ex_press(find("twice"))) return 1;
+        expect("label","x y");
+    } else return 1;
+    return failures!=0;
+}

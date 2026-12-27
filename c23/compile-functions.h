@@ -208,6 +208,15 @@ static Expr call(char *id) {
         }
         p=saved;
     }
+    if (test_oracle && eq(id,"current")) {
+        char *saved=p;
+        int slot=oracle_index(name());
+        if (slot>=0) {
+            need(")");
+            return (Expr){BOOL,format("oracle[%d].current",slot)};
+        }
+        p=saved;
+    }
     if(eq(id,"failure")) return failure_projection();
     if(eq(id,"failed") || eq(id,"pending")) {
         char *saved=p;
@@ -230,6 +239,15 @@ static Expr call(char *id) {
                 need(")");
                 return (Expr){BOOL,pending_reads[j]};
             }
+        // A gate can read a synchronous status before the source declaration.
+        bool forward=test_oracle;
+        for (int j=0;j<resource_count;++j) if (eq(target,resources[j].name)) forward=false;
+        if (forward) {
+            need(")");
+            if (oracle_forwards==MAX_PROVIDERS) fail("too many forward status references");
+            oracle_forward[oracle_forwards++]=target;
+            return (Expr){BOOL,"0"};
+        }
         p=saved;
     }
     if (eq(id, "current") || eq(id, "failed") || eq(id,"pending")) return resource_status(id);

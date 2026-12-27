@@ -41,6 +41,7 @@ static bool activities_used, clock_used, time_value;
 #include "compile-history.h"
 #include "compile-live-list.h"
 #include "compile-activities.h"
+#include "compile-oracle.h"
 #include "compile-mutations.h"
 #include "compile-reflow.h"
 static bool capture_screens;
@@ -466,7 +467,9 @@ static void provider_decl(char *binding, char *id) {
         provider_field(row, "text", STRING);
         listen_used = true;
         provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
-    } else
+    } else if (test_oracle)
+        result=oracle_decl(i,id);
+    else
         fail("unsupported data provider '%s'", id);
     bind(binding, project(result, format("provider%d", i)), false);
     next();
