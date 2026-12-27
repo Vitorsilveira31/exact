@@ -38,7 +38,7 @@ function markdown(el,text) {
 function dragHandle(el,ex,i,refresh) {
   let drag;
   el.addEventListener('pointerdown',event=>{
-    const sheet=document.getElementById(el.dataset.heightDragFor);
+    const sheet=document.getElementById(el.dataset.exactHeightFor);
     if (drag || !sheet || event.button) return;
     const y=sheet.getBoundingClientRect().height;
     drag={sheet,y,start:event.clientY,id:event.pointerId,samples:[],old:sheet.style.height};
@@ -123,10 +123,6 @@ export function duo(ex,read,write,refresh,items) {
       else guide.view=new roster[guide.tag].view({element:guide.el,events:guide.events,props});
     }
     if (!visible) return;
-    if ('heightDragFor' in style) {
-      attrs['data-height-drag-for']=style.heightDragFor;
-      delete style.heightDragFor;
-    }
     if (style['flex-direction'] && !style.display) style.display='flex';
     if (read(ex.ex_font(i))==='-exact-title1') style['font-size']='1.6875rem';
     for (const key in style) style[key]=styleValue(style[key]);

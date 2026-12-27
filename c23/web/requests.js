@@ -1,5 +1,8 @@
 export function sources(ex, read, refresh) {
   const pending = new Map();
+  // Save only the bytes returned for a mounted outlet's GET. The Wasm
+  // model owns visit lifetimes and validates restored replies as usual.
+  const answers=VISIT_READS && new Map(), owners=VISIT_READS && [];
   const identity = IDENTITY && import('../../apps/process-identity/modules/diagnostics/web/index.mjs');
   let frame;
   async function run(i, request) {
@@ -61,6 +64,13 @@ export function sources(ex, read, refresh) {
     }
     if (pending.get(i) !== request) return;
     pending.delete(i);
+    if (complete(i,token,status,bytes,length) && VISIT_READS && request.visit) {
+      const {visit,url}=request;
+      if (!answers.has(visit)) answers.set(visit,new Map());
+      answers.get(visit).set(i,{url,status,bytes:bytes?.slice(0,length)});
+    }
+  }
+  function complete(i,token,status,bytes,length) {
     const ptr = length ? ex.ex_response_buffer() : 0;
     if (length) {
       const buffer = new Uint8Array(ex.memory.buffer, ptr, length + 1);
@@ -68,18 +78,30 @@ export function sources(ex, read, refresh) {
       buffer[length] = 0;
     }
     // Record each completion immediately, but repaint a burst just once.
-    if (ex.ex_respond_status(i, token, status, ptr, length) && !frame)
-      frame = requestAnimationFrame(() => { frame = 0; refresh(); });
+    if (!ex.ex_respond_status(i,token,status,ptr,length)) return false;
+    if (!frame) frame=requestAnimationFrame(()=>{ frame=0; refresh(); });
+    return true;
   }
   return () => {
+    if (VISIT_READS) for (const key of answers.keys())
+      if (!ex.ex_visit_alive(key)) answers.delete(key);
     for (let i = 0; i < ex.ex_request_count(); ++i) {
       const token = ex.ex_request_token(i);
       const previous = pending.get(i);
       if (previous?.token === token) continue;
       previous?.controller.abort();
       pending.delete(i);
+      const visit=VISIT_READS && ex.ex_request_visit(i);
+      const entering=VISIT_READS && owners[i]!==visit;
+      if (VISIT_READS) owners[i]=visit;
       if (token <= 0) continue;
-      const request = { token, controller: new AbortController() };
+      const url=visit && read(ex.ex_request_url(i));
+      const saved=visit && entering && answers.get(visit)?.get(i);
+      if (saved && saved.url===url) {
+        complete(i,token,saved.status,saved.bytes,saved.bytes?.length||0);
+        continue;
+      }
+      const request = {token,controller:new AbortController(),visit,url};
       pending.set(i, request);
       run(i, request);
     }

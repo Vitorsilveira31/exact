@@ -17,6 +17,45 @@ export async function keyframes(get) {
   assert.deepEqual(await frames(get('mark')),[]);
 }
 
+// Keep the class override and the viewport record on the same media sample.
+// A keyed child must still own its counter after the preceding row leaves.
+export async function viewportMotion(check) {
+  async function preference(page,node,reduce) {
+    await page.emulateMedia({reducedMotion:reduce ? 'reduce' : 'no-preference'});
+    await page.waitForFunction(({el,property,duration})=>{
+      const style=getComputedStyle(el);
+      return style.transitionProperty===property && style.transitionDuration===duration;
+    },{el:await node.elementHandle(),property:reduce?'none':'background-color',duration:reduce?'0s':'0.11s'});
+  }
+  await check('fixtures/viewport/motion',async (get,page)=>{
+    for (const reduce of [false,true,false]) {
+      await preference(page,get('action'),reduce);
+      assert.equal(await get('preference').textContent(),reduce?'Still':'Moving');
+    }
+  },'web/tests');
+  await check('fixtures/viewport/keyed-motion',async (get,page)=>{
+    const button=name=>page.getByRole('button',{name,exact:true});
+    await preference(page,button('a'),false);
+    // A paint transition replaces the native button face even in its 'none' arm.
+    const appearance=node=>node.evaluate(el=>getComputedStyle(el).appearance);
+    assert.equal(await appearance(button('a')),'none');
+    assert.equal(await appearance(button('Remove')),'auto');
+    await button('a').click();
+    assert.equal(await get('selected').textContent(),'a');
+    await preference(page,button('b'),true);
+    assert.equal(await appearance(button('b')),'none');
+    await button('b').click();
+    assert.equal(await get('selected').textContent(),'b');
+    await button('Count b 0').click();
+    await button('Remove').click();
+    assert.equal(await button('a').count(),0);
+    assert.equal(await button('Count b 1').count(),1);
+    await preference(page,button('b'),false);
+    await button('Count b 1').click();
+    assert.equal(await button('Count b 2').count(),1);
+  },'web/tests');
+}
+
 export async function motionFeel(get,page) {
   const sample=(id,key)=>get(id).evaluate((el,k)=>getComputedStyle(el)[k],key);
   assert.equal(await sample('root','animationName'),'rise');

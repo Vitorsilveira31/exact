@@ -8,6 +8,9 @@ static QueryBody query_bodies[EX_HTTP_READS];
 typedef struct {
     char url[CAP], desired[CAP];
     int token;
+#ifdef EX_VISIT_READS
+    int visit, next_visit;
+#endif
     bool changed, failed;
     const Json *value;
     Document doc;
@@ -102,9 +105,20 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 }
 [[maybe_unused]] static bool source_failed(const Resource *r) { return !r->changed && r->failed; }
 
+#ifdef EX_VISIT_READS
+// Re-entering the same URL with push() owns a distinct GET. Keep the
+// pending owner separate until the render commits successfully.
+static void source_visit(Resource *r,int visit) {
+    r->next_visit=visit;
+    if (visit!=r->visit) r->changed=true;
+}
+#endif
 // Publish intents only after all UI expressions complete successfully.
 [[maybe_unused]] static void source_publish(Resource *r, int *sequence) {
     if (!r->changed) return;
+#ifdef EX_VISIT_READS
+    r->visit=r->next_visit;
+#endif
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
 #ifdef EX_HTTP_MEMBERS

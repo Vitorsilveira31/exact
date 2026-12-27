@@ -163,6 +163,26 @@ static bool nav_equals(const char *a, int n, const char *b, int m) {
         if (a[i] != b[i]) return false;
     return true;
 }
+static int nav_hex(unsigned char c);
+// A uint capture is canonical decimal after URL decoding and must survive
+// the web host's binary64 numeric representation without rounding.
+static double nav_uint(const char *s,int n) {
+    if (!n) return -1;
+    double value=0;
+    for (int i=0;i<n;++i) {
+        int c=s[i];
+        if (c=='%' && i+2<n) {
+            int a=nav_hex(s[i+1]),b=nav_hex(s[i+2]);
+            if (a<0 || b<0) return -1;
+            c=16*a+b;
+            i+=2;
+        }
+        if (c<'0' || c>'9' || (i+1<n && !value && c=='0')) return -1;
+        value=value*10+(c-'0');
+        if (value>9007199254740991.) return -1;
+    }
+    return value;
+}
 static int nav_match(RouteTable table, const char *url) {
     int fallback = -1;
     for (int i = 0; i < table.count; ++i) {
@@ -176,6 +196,7 @@ static int nav_match(RouteTable table, const char *url) {
             ++s;
             int a = nav_segment(p), b = nav_segment(s);
             if (*p == ':' ? !b : !nav_equals(p, a, s, b)) break;
+            if (*p==':' && a>6 && nav_equals(p+a-6,6,": uint",6) && nav_uint(s,b)<0) break;
             p += a;
             s += b;
             if (!*p && (!*s || *s == '?')) return i;
@@ -250,7 +271,9 @@ static NavText nav_parameter(char *dst, const Visit *e, const char *name, bool d
         ++p;
         ++s;
         int a = nav_segment(p), b = nav_segment(s);
-        if (*p == ':' && nav_equals(p + 1, a - 1, name, len)) {
+        int key=1;
+        while (key<a && p[key]!=':') ++key;
+        if (*p == ':' && nav_equals(p + 1, key - 1, name, len)) {
             if (decode) return nav_decode(dst, s, b, false);
             for (int i = 0; i < b; ++i)
                 dst[i] = s[i];
@@ -265,6 +288,11 @@ static NavText nav_parameter(char *dst, const Visit *e, const char *name, bool d
 static const char *nav_param(char *dst, const Visit *e, const char *name, bool decode) {
     return nav_string(nav_parameter(dst,e,name,decode));
 }
+[[maybe_unused]] static double nav_id_param(const Visit *visit,const char *key) {
+    char buf[CAP];
+    NavText raw=nav_parameter(buf,visit,key,false);
+    return raw.size ? nav_uint(raw.bytes,raw.size) : 0;
+}
 static void nav_ancestor(Visit *out, const Route *r, const Visit *leaf) {
     int at = 0;
     for (const char *p = r->pattern; *p;) {
@@ -275,6 +303,7 @@ static void nav_ancestor(Visit *out, const Route *r, const Visit *leaf) {
             while (*p && *p != '/')
                 k = nav_write(key, k, *p++);
             key[k] = 0;
+            for (int i=0;i<k;++i) if (key[i]==':') {key[i]=0;break;}
             const char *s = nav_param(value, leaf, key, false);
             while (*s)
                 at = nav_write(out->url, at, *s++);

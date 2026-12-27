@@ -133,7 +133,7 @@ EX_API(ex_event_mask) int ex_event_mask(int i);
 // EX_PAN passes displacement since the previous sample in logical pixels.
 enum {
     EX_SWIPE_LEFT=1, EX_SWIPE_RIGHT, EX_TRANSFORM_RELEASE, EX_DOUBLE_CLICK, EX_LONG_PRESS,
-    EX_PAN_RELEASE, EX_HEIGHT_RELEASE, EX_DETENT_RELEASE
+    EX_PAN_RELEASE, EX_HEIGHT_RELEASE, EX_DETENT_RELEASE, EX_TRANSFORM_GEOMETRY, EX_PAN_CANCEL
 };
 EX_API(ex_gesture_mask) int ex_gesture_mask(int i);
 EX_API(ex_gesture) int ex_gesture(int i,int kind,double x,double y,double scale,double vx,double vy,double vs);

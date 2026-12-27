@@ -38,7 +38,7 @@ typedef struct {
     char *tag, *dom_id, *option;
     char *layer, *nav_key, *nav_back, *controls, *selected;
     bool absolute, relative, inset;
-    bool rich, tabular, list_rows, virtualized;
+    bool rich, tabular, list_rows, virtualized, paint_transition;
     char *font, *color;
     int padding_x, asset;
     Mount *mount;
@@ -473,12 +473,6 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     instance=++instances;
     view(parent, block(member), visible);
     instance=outer_instance;
-    if (outlet && initial_requests!=resource_count) {
-        if (action_count!=first_action) fail("route requests require a read-only screen");
-        for (int j=before;j<count;++j)
-            if (nodes[j].call || nodes[j].mask || nodes[j].submit || templates[j].sequence)
-                fail("route requests require a read-only screen");
-    }
     provided_count=provided_start;
     provided_start=outer_provided;
     active_provider=outer_context;
@@ -494,7 +488,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     }
     if (before==count) fail("empty component");
     if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
-        char *visit=outlet && initial_requests!=resource_count ? format("(nav_top(%s)->id+1)",active_stack) : NULL;
+        char *visit=outlet_depth && initial_requests!=resource_count ? format("(nav_top(%s)->id+1)",active_stack) : NULL;
         mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,visit};
         nodes[before].mount=&mounts[initial_state];
     }
@@ -1155,8 +1149,10 @@ static void view(int parent, int level, char *visible) {
                 restore(start);
                 p=route.param ? format("%s=top(%s).params.%s)",route.param,router,route.param) :
                   eq(route.name,"notfound") && !route.build ? format("url=top(%s).url)",router) : ")";
+                ++outlet_depth;
                 component(parent,level,format("(%s&&equal(nav_top(%s)->name,\"%s\"))",
                                               visible,active_stack,route.name),route.component,&route);
+                --outlet_depth;
             }
             restore(start);
             next();
@@ -1395,6 +1391,9 @@ static void view(int parent, int level, char *visible) {
             Node *outer=&nodes[k];
             if (outer->tag && eq(outer->tag,"fieldset") && outer->disabled) {
                 if (first_legend(k,child)) continue;
+                // Inherited button state belongs to the fieldset in the DOM.
+                if (web_target && !n->disabled && n->kind==EX_BUTTON)
+                    put_style(n,"fieldDisabled","\"true\"");
                 n->disabled=n->disabled ? format("(%s||%s)",outer->disabled,n->disabled) : outer->disabled;
                 break;
             }

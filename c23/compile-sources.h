@@ -342,6 +342,10 @@ static void source_decl(void) {
     if (indent > 0) fail("unsupported source directive");
 }
 static int resource_index(char *id) {
+    // Siblings may both declare "detail". Resolve the binding in scope.
+    Binding *local=lookup(id);
+    if (local) for (int i=0;i<resource_count;++i)
+        if (resources[i].name==local->name) return i;
     for (int i = 0; i < resource_count; ++i)
         if (eq(id, resources[i].name)) return i;
     fail("unknown resource '%s'", id);

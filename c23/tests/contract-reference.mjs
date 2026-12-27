@@ -1,7 +1,7 @@
 // Check each original root with the optional upstream CLI in a throwaway
 // directory. The framework locates app.json and imports relative to that
 // file. Do not borrow an app.ts, a renderer or any provider from the examples.
-import {copyFileSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -35,7 +35,15 @@ export function checkWeb(executable,app,publish=false,compiler=null,verify=null)
       const build=spawnSync(cli,['--static-web','build',dir,'--out',output],{cwd:dir,encoding:'utf8'});
       if (build.error) throw build.error;
       if (build.status!==0) throw Error(app+' Rust publish failed: '+(build.stderr+build.stdout).slice(0,320));
-      return {accepted:true,html:readFileSync(join(output,'index.html'))};
+      // The Rust motion and route runtimes load generated siblings of
+      // index.html. Keep only the modules from this isolated publication.
+      const assets=new Map();
+      for (const file of readdirSync(output,{recursive:true})) {
+        if (!/^(?:[\w.-]+\/)*[\w.-]+\.(?:m?js|wasm)$/.test(file)) continue;
+        const contentType=file.endsWith('.wasm')?'application/wasm':'text/javascript';
+        assets.set('/'+file,{contentType,body:readFileSync(join(output,file))});
+      }
+      return {accepted:true,html:readFileSync(join(output,'index.html')),assets};
     }
     const diagnostic=result.stderr+result.stdout;
     if (result.status===1 && /error\[web\.|\[analyze-root-props\]/.test(diagnostic)) return {accepted:false};

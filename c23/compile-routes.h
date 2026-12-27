@@ -72,6 +72,17 @@ static Expr outlet_argument(const RouteDecl *route,char *key) {
         if (!eq(query->fallback,"\"\"")) span=format("nav_default(%s,%s)",span,query->fallback);
         return (Expr){STRING,location_string(span)};
     }
+    const char *path=route->pattern_text;
+    while (path && (path=strstr(path,"/:"))) {
+        path+=2;
+        size_t n=strcspn(path,"/");
+        size_t k=strlen(key);
+        if (n<k || strncmp(path,key,k)) continue;
+        if (n==k+6 && !strncmp(path+k,": uint",6))
+            return (Expr){NUMBER,format("nav_id_param(%s,\"%s\")",visit,key)};
+        if (n==k || (n==k+8 && !strncmp(path+k,": string",8)))
+            return (Expr){STRING,location_string(format("nav_parameter(%s,%s,\"%s\",1)",buffer(),visit,key))};
+    }
     if (eq(key,"visitId")) return (Expr){STRING,format("decimal(%s,%s->id)",buffer(),visit)};
     if (eq(key,"url")) return (Expr){STRING,format("%s->url",visit)};
     if (eq(key,"entry")) return (Expr){ENTRY,visit};

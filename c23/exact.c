@@ -841,6 +841,17 @@ int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
 #include "storm-http.h"
 #elif defined(EX_SOURCES)
 int ex_request_count(void) { return EX_SOURCES; }
+#ifdef EX_VISIT_READS
+EX_API(ex_request_visit) int ex_request_visit(int i) {
+    return i>=0 && i<EX_SOURCES ? resources[i].visit : 0;
+}
+EX_API(ex_visit_alive) int ex_visit_alive(int visit) {
+    for (int i=0;i<route_table.tabs;++i)
+        for (int j=0;j<model.tabs[i].count;++j)
+            if (model.tabs[i].entries[j].id+1==visit) return 1;
+    return 0;
+}
+#endif
 int ex_request_token(int i) {
     return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
 }

@@ -164,6 +164,7 @@ static void generate(void) {
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
+    if (visit_reads) puts("#define EX_VISIT_READS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (http_payload) puts("#define EX_HTTP_PAYLOAD 1");
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);

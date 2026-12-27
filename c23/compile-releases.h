@@ -2,7 +2,7 @@
 // The host supplies logical units and the gesture's final velocity.
 static bool release_attr(Node *n, char *key) {
     static const char *names[]={"","swipeleft","swiperight","transformrelease","dblclick",
-                                "longpress","panrelease","heightrelease","detentrelease"};
+                                "longpress","panrelease","heightrelease","detentrelease","transformgeometry","pancancel"};
     if (eq(key,"reorderdrop")) {
         if (!n->list_rows || n->drop) fail("expected a list reorder action");
         need("=");
@@ -13,17 +13,17 @@ static bool release_attr(Node *n, char *key) {
         n->drop=format("act%td(item,before%s);",a-actions,a->count==3?",event":"");
         return true;
     }
-    for (int k=1;k<=EX_DETENT_RELEASE;++k) {
+    for (int k=1;k<=EX_PAN_CANCEL;++k) {
         if (!eq(names[k],key)) continue;
         need("=");
         if (n->release_mask&(1<<k)) fail("duplicate %s",key);
         char *call;
-        if (k==EX_TRANSFORM_RELEASE || k>=EX_PAN_RELEASE) {
+        if (k==EX_TRANSFORM_RELEASE || (k>=EX_PAN_RELEASE && k<=EX_TRANSFORM_GEOMETRY)) {
             Action *a=find_action(name());
-            int argc=k==EX_TRANSFORM_RELEASE ? 6 : 2;
+            int argc=k==EX_TRANSFORM_RELEASE ? 6 : k==EX_TRANSFORM_GEOMETRY ? 4 : 2;
             if (!a || a->count!=argc) fail("wrong parameter count for %s",key);
             for(int j=0;j<argc;++j)if (a->types[j]!=NUMBER) fail("expected numeric gesture arguments");
-            char *args=argc==6 ? "x,y,scale,vx,vy,vs" : k==EX_PAN_RELEASE ? "vx,vy" : "y,vy";
+            char *args=argc==6 ? "x,y,scale,vx,vy,vs" : argc==4 ? "x,y,vx,vy" : k==EX_PAN_RELEASE ? "vx,vy" : "y,vy";
             call=format("act%td(%s);",a-actions,args);
         } else call=handler(PRESS);
         n->release=format("%scase %d:%sreturn 1;",n->release ? n->release : "",k,call);

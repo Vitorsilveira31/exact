@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
-import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
+import {spring, springChecks, keyframes, motionFeel, presence, viewportMotion} from './view-motion.mjs';
 import {viewportSegments,viewportGates} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 import {geometry} from './geometry.mjs';
@@ -12,11 +12,13 @@ import {pointerRows} from './pointer-rows.mjs';
 import {wheel} from './wheel.mjs';
 import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
+import {dragHandles} from './drag-handles.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
 import {coveredRows} from './covered-rows.mjs';
+import {visitRequests} from './visit-requests.mjs';
 import {visitInputs} from './visit-inputs.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
 import {dialogClosure} from './dialog-closure.mjs';
@@ -27,7 +29,7 @@ const controls=process.argv.includes('--compare-controls');
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
 const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function check(name, run, dir='contract/corpus', prepare) {
+async function check(name, run, dir='contract/corpus', prepare, settle) {
   if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
@@ -35,7 +37,7 @@ async function check(name, run, dir='contract/corpus', prepare) {
   if (pixels) {
     const rust=checkWeb(process.env.RUST_EXACT,app,true);
     assert.ok(rust.accepted,app+' refused by Rust');
-    await pixels.compare(name,rust.html,body);
+    await pixels.compare(name,rust.html,body,rust.assets,settle);
   }
   const page=await browser.newPage({viewport:{width:390,height:810}});
   const errors=[];
@@ -140,12 +142,14 @@ try {
   await pointerRows(check);
   await selectionPopover(check);
   await buttonCaptions(check);
+  await dragHandles(check);
   await rangeViews(check);
   await fieldsets(check);
   await selects(check);
   await queryWindow(check);
   await coveredRows(check);
   await visitInputs(check);
+  await visitRequests(check);
   await boundDialogs(check);
   await dialogClosure(check);
   await documentHeads(check);
@@ -324,6 +328,7 @@ try {
   });
   await check('segments',viewportSegments);
   await viewportGates(check);
+  await viewportMotion(check);
   await check('caltrain-home/hover',async get=>{
     const state=()=>Promise.all(['count','hot','outer'].map(id=>get(id).textContent()));
     assert.deepEqual(await state(),['0','','false']);

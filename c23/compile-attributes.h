@@ -121,6 +121,36 @@ static void train_surface(Node *n) {
     }
     need(")");
 }
+// A native button can animate only opacity and transforms. Check each
+// property outside timing functions before combining motion preferences.
+static bool paint_transition(const char *code) {
+    char css[CAP];
+    if (!decoded_bytes(code,css)) return true;
+    bool native=false;
+    for (char *at=css; *at;) {
+        if (*at==',') {
+            if (!native) return true;
+            native=false;
+            ++at;
+            continue;
+        }
+        if (isspace((unsigned char)*at)) { ++at; continue; }
+        char *start=at;
+        int depth=0;
+        while (*at && (depth || (*at!=',' && !isspace((unsigned char)*at)))) {
+            if (*at=='(') ++depth;
+            if (*at==')' && depth) --depth;
+            *at=(char)tolower((unsigned char)*at);
+            ++at;
+        }
+        char end=*at;
+        *at=0;
+        if (eq(start,"opacity") || eq(start,"translate") || eq(start,"scale") ||
+            eq(start,"rotate") || eq(start,"transform") || eq(start,"none")) native=true;
+        *at=end;
+    }
+    return !native;
+}
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
@@ -131,7 +161,7 @@ static bool style_attr(Node *n, char *key) {
         "data-extended-layout","data-focus-on-show","data-pane-layout","data-safe-area-adjustment",
         "data-title-display","data-vertical-bar","data-vertical-bar-compression",
         "navigationDetent","navigationDetentRequest","navigationGrabber","navigationSelectedDetent",
-        "position-area","system-bars-hidden","toolbarPlacement","heightDragFor","data-keyboard-screen","focusGuide","tab-bar-minimize","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "position-area","system-bars-hidden","toolbarPlacement","heightDragFor","transformDragFor","data-keyboard-screen","focusGuide","tab-bar-minimize","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","-exact-exit-animation","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
@@ -201,6 +231,7 @@ static bool style_attr(Node *n, char *key) {
     } else {
         Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
+        if (web_target && eq(key,"transition")) n->paint_transition=paint_transition(x.code);
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
@@ -474,9 +505,13 @@ static void attrs(Node *n) {
             continue;
         }
         if (eq(k,"style")) {
-            need("=");need("[");n->class_name=name();
+            need("=");
+            bool bracketed=take("[");
+            if (!bracketed && !web_target) fail("expected a style list");
+            n->class_name=name();
             if (take("(")) {n->class_arg=as(look_expression(&n->class_reads, true),BOOL);need(")");}
-            need("]");continue;
+            if (bracketed) need("]");
+            continue;
         }
         if (n->tag && ((eq(n->tag,"item-label") && eq(k,"code")) ||
                        (eq(n->tag,"badge-preview") && eq(k,"token")))) {
@@ -1008,6 +1043,32 @@ static StyleClass *style_class(LocalName ref) {
         if (classes[i].owner == ref.owner && eq(classes[i].key, ref.name)) return &classes[i];
     return NULL;
 }
+// Use the same viewport sample as exactViewport(). A style can be the
+// document's only observer, even inside a keyed row. Resolve the override
+// against the previously declared (or inherited) value, preserving units.
+static void reduced_motion_styles(Node *base,int level) {
+    need("env"); need("."); need("reducedMotion");
+    int child=block(level);
+    Node reduced={0};
+    while (indent==child) {
+        char *key=take("-") ? format("-%s",name()) : name();
+        if (!eq(key,"transition") && !eq(key,"animation") && !eq(key,"-exact-layout-transition") &&
+            !eq(key,"-exact-exit-animation") && !eq(key,"scale") && !eq(key,"translate") &&
+            !eq(key,"rotate") && !eq(key,"opacity")) fail("unsupported reduced-motion property '%s'",key);
+        if (!style_attr(&reduced,key)) fail("unsupported reduced-motion property '%s'",key);
+        if (end()) next();
+    }
+    viewport_used=true;
+    base->paint_transition |= reduced.paint_transition;
+    for (int j=0;j<reduced.style_count;++j) {
+        char *key=reduced.styles[j].key;
+        int k=0;
+        while (k<base->style_count && !eq(base->styles[k].key,key)) ++k;
+        if (k==base->style_count) put_style(base,key,"\"\"");
+        base->styles[k].value=format("(model.viewport.reduced?%s:%s)",
+                                    reduced.styles[j].value,base->styles[k].value);
+    }
+}
 static bool hover_styles;
 static void style_decl(void) {
     if (class_count==128) fail("too many style classes");
@@ -1049,6 +1110,10 @@ static void style_decl(void) {
         }
         if (web_target && take(":disabled")) {
             disabled_style(d);
+            continue;
+        }
+        if (web_target && take("when")) {
+            reduced_motion_styles(d,level);
             continue;
         }
         if(shop_app && take("when env.reducedMotion")) {
@@ -1133,6 +1198,7 @@ static void choose_class(Node *out,int index) {
     Node other;
     choose_class(&other,branch.no);
     const Node *b=&other;
+    out->paint_transition |= b->paint_transition;
     // A property present on only one side of a conditional class
     // reverts to the default when that side is inactive.
     int *yes[]={&out->width,&out->height,&out->font_size,&out->padding,&out->gap,&out->top};
@@ -1197,6 +1263,7 @@ static void apply_class(Node *n) {
             if (n->style_count==64) fail("too many class properties");
             int k=n->style_count++;
             n->styles[k].key=base->styles[j].key;
+            if (eq(n->styles[k].key,"transition")) n->paint_transition=base->paint_transition;
             if (paint_key(base->styles[j].key) && strstr(base->styles[j].value,"class_flag")) paints_flag = true;
             n->styles[k].value=specialize_style(base->styles[j].value,n->class_arg);
         }
@@ -1218,7 +1285,7 @@ static void check_attrs(Node *n) {
     if (web_target && n->kind == EX_BUTTON && !style_value(n, "appearance")) {
         for (int i = 0; i < n->style_count; ++i) {
             const char *key = n->styles[i].key;
-            if (eq(key, "background") || eq(key, "background-color") || eq(key, "background-image") ||
+            if (n->paint_transition || eq(key, "background") || eq(key, "background-color") || eq(key, "background-image") ||
                 eq(key, "border") || (!strncmp(key, "border-", 7) && !eq(key, "border-radius"))) {
                 put_style(n, "appearance", "\"none\"");
                 break;

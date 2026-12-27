@@ -71,10 +71,11 @@ export function describe(ex, read, i, roles) {
     style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
     style['font-weight'] = heading<=2 ? '700' : '600';
   }
-  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)) || !!(ex.ex_event_mask(i)&15));
+  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)) || !!(ex.ex_event_mask(i)&47));
   if (kind===3) {
     attrs.type = 'button';
     for (let j=0; j<ex.ex_style_count(i); ++j) {
+      if (read(ex.ex_style_key(i,j))==='reorderFor') bare=true;
       if (read(ex.ex_style_key(i,j))==='appearance') bare = read(ex.ex_style_value(i,j))==='none';
       if (read(ex.ex_style_key(i,j))==='command' && read(ex.ex_style_value(i,j))==='request-close') bare = true;
     }
@@ -161,6 +162,13 @@ export function describe(ex, read, i, roles) {
     else if (key === 'detents') stops = value;
     else if (key === 'viewport-fit') viewport = value;
     else if (key === 'navigationPresentation') attrs.navigationpresentation = value;
+    else if (key === 'transformDragFor') attrs['data-transformdragfor']=value;
+    else if (key === 'heightDragFor') attrs['data-exact-height-for']=value;
+    else if (key === 'fieldDisabled') delete attrs.disabled;
+    else if (key === '-exact-press-haptic') {
+      attrs['data-exact-press-haptic']='';
+      style['--exact-press-haptic']=value;
+    }
     else if (key === 'gesture') attrs['data-exact-gesture'] = value;
     else if (key === 'code' && tag==='item-label') attrs.code = value;
     else if (key === 'token' && tag==='badge-preview') attrs.token = value;

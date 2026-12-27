@@ -2,7 +2,7 @@ int ex_gesture_mask(int i) { return valid(i) ? nodes[i].release_mask : 0; }
 
 int ex_gesture(int i,int kind,double x,double y,double scale,double vx,double vy,double vs) {
 #ifdef EX_RELEASES
-    if (!ex_visible(i) || ex_disabled(i) || kind<1 || kind>EX_DETENT_RELEASE ||
+    if (!ex_visible(i) || ex_disabled(i) || kind<1 || kind>EX_PAN_CANCEL ||
         !(ex_gesture_mask(i)&(1<<kind))) return 0;
 #ifdef EX_PRESENTATION
     if (!active_node(i)) return 0;

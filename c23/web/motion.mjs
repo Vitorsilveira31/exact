@@ -25,7 +25,7 @@ function keyframes(ex,read) {
 
 // Select the same template branches as web/src/motion.rs for a single
 // document. Keep the browser implementations of layout and exit geometry.
-function template(file,enabled) {
+export function template(file,enabled) {
   let text=readFileSync('../web/src/'+file+'.js','utf8');
   for (;;) {
     const next=text.replace(/\/\*(\w+)\{\*\/((?:(?!\/\*\w+\{\*\/)[\s\S])*?)\/\*\}else\{\*\/((?:(?!\/\*\w+\{\*\/)[\s\S])*?)\/\*\}\1\*\//g,

@@ -6,7 +6,7 @@ import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
 import { headReader, metadataTags } from './head.js';
 import { browserRoles, usesRolePair } from './roles.mjs';
-import { motionPlan } from './motion.mjs';
+import { motionPlan, template } from './motion.mjs';
 import { settingsPlan } from './settings.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
@@ -27,8 +27,12 @@ const sheets = routed && indices.some(i => Array.from({ length: ex.ex_style_coun
 const sources = ex.ex_request_count() > 0;
 const timers = ex.ex_timer_count() > 0;
 const lists = indices.some(i => ex.ex_list_end(i)>0);
-const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
-  {length:ex.ex_style_count(i)}, (_,j)=>read(ex.ex_style_key(i,j))).includes('reorderFor'));
+const gestureStyles = new Set(indices.flatMap(i => Array.from(
+  {length:ex.ex_style_count(i)}, (_,j)=>read(ex.ex_style_key(i,j)))));
+const layoutPans = indices.some(i => ex.ex_event_mask(i)&32);
+const photoHandles = gestureStyles.has('transformDragFor');
+const haptics = gestureStyles.has('-exact-press-haptic');
+const gestures = layoutPans || photoHandles || gestureStyles.has('reorderFor') || indices.some(i=>ex.ex_gesture_mask(i));
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
@@ -102,7 +106,7 @@ if (lineMenus.length) css+='@supports (appearance:base-select){'
   +'select:has(>button) option:not([hidden]){display:grid;grid-template-columns:auto 1fr;column-gap:.5em;align-content:center;padding-block:.35em}'
   +'select:has(>button) option small{grid-column:2;white-space:normal;font-size:.85em;color:color-mix(in srgb,currentColor 65%,transparent)}'
   +'selectedcontent small{display:none}}';
-const dynamic = lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const dynamic = haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -185,7 +189,8 @@ if (snapEvents) {
 }
 const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
 const resizeEvents=!!ex.ex_resize;
-if (pointerEvents || resizeEvents) resize+='\nconst r=document.body;\n';
+const heightHandles=!duo && gestureStyles.has('heightDragFor');
+if (pointerEvents || resizeEvents || layoutPans || heightHandles) resize+='\nconst r=document.body;\n';
 if (resizeEvents) resize+=readFileSync('../web/src/resize.js','utf8');
 if (pointerEvents) {
   const payload=readFileSync('../web/src/pointer-payload.js','utf8')
@@ -197,6 +202,18 @@ if (pointerEvents) {
 const wheelEvents=flags.includes('#define EX_WHEEL_EVENTS 1');
 if (wheelEvents) resize += '\n'+readFileSync('../web/src/wheel.js','utf8');
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
+if (layoutPans) resize+='\n'+template('layout-pan',[]);
+if (haptics) resize+='\n;('+readFileSync('../web/src/press-haptic.js','utf8')+')(document.body);\n';
+if (heightHandles) {
+  resize+='\n'+readFileSync('../web/src/height-drag.js','utf8');
+  css+=':where([data-exact-height-target]){box-sizing:border-box}:where([data-exact-height-handle]){touch-action:pan-x pinch-zoom}[data-exact-hold-height]{transition:height 0s!important}';
+}
+if (photoHandles) {
+  const runtime=readFileSync('../web/src/motion-runtime.js','utf8');
+  const start=runtime.indexOf('function observePhotoGeometry('), end=runtime.indexOf('function bindPhotoHandle(');
+  if (start<0 || end<=start) throw Error('Missing upstream photo geometry observer');
+  resize+='\n'+runtime.slice(start,end);
+}
 const segments=flags.includes('#define EX_VIEWPORT_SEGMENTS 1');
 const posture=flags.includes('#define EX_VIEWPORT_POSTURE 1');
 const density=flags.includes('#define EX_WATCH_DENSITY 1');
@@ -252,6 +269,7 @@ if (ex.ex_build_page) {
   const defs = {
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
+    LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
     COLOR_ROLES: roles,
     BOUND_DIALOGS: !!ex.ex_dialog_bound,
@@ -280,7 +298,7 @@ if (ex.ex_build_page) {
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),
     PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
-    PERSIST: persist, SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
+    PERSIST: persist, SOURCE: sources, VISIT_READS: !!ex.ex_request_visit, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, PROJECTED: flags.includes('#define EX_PROJECTED_') &&
       Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
