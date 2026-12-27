@@ -12,11 +12,11 @@ app's imports, providers or UI work on its target platform. See
 [nested Web entry points](#nested-web-entry-points) and
 [language checks](#language-checks) for the broader tests.
 
-**Verification scope.** The 138 Web screenshot matches below predate
-the changes to inline links, spring curves, focus handling and colour
-roles. Those changes passed separate JavaScript checks. The browser
-suite and screenshot comparisons still need to run on the updated host.
-The Linux table covers 11 apps. Android has no Rust screenshot baseline.
+**Visual comparisons with Rust.** Chromium matched all 138 pairs across
+22 apps, including the original 84. The [native comparisons](#native-comparisons)
+include GTK windows on Linux and ten Android views from two apps on
+Robolectric. Each result covers the views, inputs and rendering settings
+listed below. The other apps still need direct visual comparisons.
 
 | App | Checks |
 | --- | --- |
@@ -252,6 +252,19 @@ by the Rust check**. One of those is a deliberate boot refusal.
 | Refused by both | 25 |
 | Accepted by Rust, C23 failed to publish | 0 |
 
+The [Chromium comparison](tests/contract-pixels.mjs) matched **34 of 34**
+initial PNGs for the files that Rust accepted and C23 could initialize.
+The test builds both documents from the original file, freezes the clock
+before loading either one, and blocks external requests. It compares
+the entire 390 × 810 light viewport with reduced motion. It checks
+`CallLimit` separately and excludes the five extra C23 builds. These
+34 pictures are separate from the 138 app comparisons.
+
+~~~sh
+CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
+  WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
+~~~
+
 The five C23-only builds give no assurance of a working replacement.
 `grouped-touch` needs portable symbols and `inline-image` asks for
 unbundled `app:/` images and inline alignment. The Rust checker also
@@ -271,8 +284,10 @@ refusals. The Rust diagnostics fall into these groups.
 
 The next checks exercise behavior beyond the decision to publish.
 
-* [Browser checks](tests/contract-views.mjs) passed on 16 original files
-  before the latest Web changes. These checks exercise
+* [Browser checks](tests/contract-views.mjs) passed on 18 files in
+  `contract/corpus` and the original Web route fixture
+  [history-commits-split](../web/tests/routes/history-commits-split.contract).
+  These checks exercise
   conditional styles and dimensions, nested scroll offsets, responsive
   widths, accessibility, keyboard focus, inline image layout, stacking,
   popovers, dialogs, per-tab navigation history, action geometry, viewport
@@ -281,18 +296,17 @@ The next checks exercise behavior beyond the decision to publish.
   The browser assertions are independent of screenshot comparisons.
   The inline image test verifies attributes and layout,
   without loading the unbundled `app:/` images.
-* Two more browser cases cover `spring` and `transition`. The resting
+* The 18 cases include `spring` and `transition`. The resting
   [spring converter](web/springs.js) matched 49,561 CSS samples across
   72 sets of coefficients at six decimal places. The comparison used
   the original [Web solver](../web/src/height-drag-spring.js) and the
   sampling rule in [height_drag.rs](../web/src/height_drag.rs). It
-  measured numeric curves in JavaScript. Browser playback and velocity
-  after interrupting a running spring remain unverified.
-* The updated checks for `accessibility` and `insets` exercise inline
-  link focusability, list semantics, light and dark [role colours](web/roles.mjs)
-  and focus retention during pointer input. The generated attributes,
-  colour expressions and event decisions were tested with simulated
-  inputs. The new browser assertions still need to run.
+  measured numeric curves in JavaScript. Velocity after interrupting
+  a running spring remains unverified.
+* In Chromium, `accessibility` and `insets` check initial keyboard focus,
+  inline link focusability, list semantics, light and dark [role colours](web/roles.mjs)
+  and focus retention during pointer input. The Web route test checks
+  that an unnumbered heading defaults to level two before and after navigation.
 * [Range tests](tests/derive_limits.py) check the boundary at 65,535
   and 65,536 items, guarded reads and shared budgets for repeated reads
   within one text binding. C23 reports `CallLimit` without the Rust VM's
@@ -467,6 +481,8 @@ Offline and connected runs have different sandbox addresses.
 
 ## Native comparisons
 
+### Linux
+
 The [Linux window check](desktop/README.md#compare-the-native-windows)
 compares the GTK 3 and GTK 4 clients in Xvfb. It checks the opening
 window at 540 × 480 in both themes and the resized window at 390 × 810
@@ -485,28 +501,53 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | forma-starter | 4/4 |
 | tier2-text | 4/4 |
 | web-fixture | 4/4 |
+| product-tabs (shared icon, reduced motion) | 4/4 |
 
-All **44 of 44** pairs matched. Apple Images checks the bundled PNG,
+All **48 of 48** pairs matched under the listed conditions.
+Apple Images checks the bundled PNG,
 the themed symbol and a failed request to the original loopback
-address with no server listening. Product Tabs has an animated progress
-indicator and did not settle for the static-window test.
+address with no server listening. Product Tabs uses the same Adwaita
+scalable spinner icon in both processes with GTK animations disabled.
+The [Linux setup](desktop/README.md#compare-the-native-windows) shows
+how to make the installed icon available. With only the default GTK 3
+icon, the spinner differed by 876 pixels in each scale 1 capture.
+After selecting Reviews, Open, Sort by price and Upload, six corner
+pixels differed in the light theme before resizing. The resized view
+and both dark captures matched. These interactions are outside the table.
 
 The Tier2 Text row covers the initial and resized windows. After selecting
 the 190, 270 and 330 pt widths at 390 × 810 in light mode, **18, 14 and
-0 pixels** differed in the latest comparison. All three widths matched
-after resizing away and back. The differing pixels lie on a single scan
-line at y=347 where the Rust capture also changes across repaints.
-These post-click samples are outside the 44-pair table.
+0 pixels** differed in one comparison. All three widths matched
+after resizing away and back. On repeat, all six matched. The C23
+captures stayed identical across runs. The Rust captures at 190 and
+270 pt changed on a single scan line at y=347.
+These post-click samples are outside the table.
 
-All twelve additional comparisons at `--scale 2` matched for Apple
-Text, Apple Images and Web Fixture. The Web Fixture comparison used
+All sixteen additional comparisons at `--scale 2` matched for Apple
+Text, Apple Images, Product Tabs and Web Fixture. Product Tabs used
+the same icon and motion settings as above. Web Fixture used
 the system librsvg library to render vector artwork at device scale.
 These runs are separate from the default scale table.
 
-Android's [Robolectric tests](android/tests/README.md) exercise the C23
-widgets and JNI with controlled inputs. The Rust APK uses an ARM64 JNI
-library that cannot run in the x86-64 test JVM. Android has no direct
-Rust screenshot comparisons yet.
+### Android
+
+The [Android comparison](android/compare/README.md) runs the original
+Kotlin canvas with Rust JNI and the C23 Java activity with C JNI on
+the same Android 15 Robolectric graphics backend. Both use libraries
+compiled for the Linux JVM. The two Rust plans matched the plans in
+the original ARM64 APKs byte for byte.
+
+| Original app | Identical RGBA pairs | States |
+| --- | ---: | --- |
+| hello | 1/1 | Opening screen |
+| apple-tabs | 9/9 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
+
+All 3,698,400 pixels, visible label counts and test ID counts matched.
+The viewport was 402 × 920 at mdpi in light mode with font scale 1
+and zero system insets. The test uses a controlled product response.
+It excludes system bars, hardware, device fonts and other screen sizes.
+The [widget tests](android/tests/README.md) exercise more examples
+with controlled inputs and have no Rust dependency.
 
 ## Remaining Web references
 
