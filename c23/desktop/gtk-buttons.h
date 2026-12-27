@@ -58,8 +58,8 @@ static GtkWidget *themed_symbol(int i) {
     return NULL;
 }
 
-static void button_outline(cairo_t *cr, double width, double height) {
-    double r = MIN(5., MIN(width, height) * .5);
+static void native_outline(cairo_t *cr, double width, double height, double radius) {
+    double r = MIN(radius, MIN(width, height) * .5);
     cairo_new_sub_path(cr);
     cairo_arc(cr, width - r, r, r, -G_PI_2, 0);
     cairo_arc(cr, width - r, height - r, r, 0, G_PI_2);
@@ -82,6 +82,40 @@ static cairo_surface_t *paint_layer(int width, int height, int scale) {
     return layer;
 }
 
+// Composite translucent fills and text against the existing pixels once.
+// A transparent intermediate can round fractional coverage a second time.
+static bool layer_background(cairo_t *cr, cairo_t *dest) {
+    cairo_matrix_t matrix;
+    cairo_get_matrix(dest, &matrix);
+    if (matrix.xx != 1 || matrix.yy != 1 || matrix.xy || matrix.yx) return false;
+    cairo_surface_t *target = cairo_get_group_target(dest);
+    cairo_surface_type_t type = cairo_surface_get_type(target);
+    if (type != CAIRO_SURFACE_TYPE_IMAGE && type != CAIRO_SURFACE_TYPE_XLIB &&
+        type != CAIRO_SURFACE_TYPE_XCB) return false;
+    cairo_set_source_surface(cr, target, -matrix.x0, -matrix.y0);
+    cairo_paint(cr);
+    return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+}
+
+static void paint_composed(cairo_t *dest, cairo_surface_t *layer, int width, int height) {
+    cairo_save(dest);
+    cairo_rectangle(dest, 0, 0, width, height);
+    cairo_clip(dest);
+    cairo_set_operator(dest, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_paint(dest);
+    cairo_restore(dest);
+}
+
+// Composite each translucent edge before starting the next layer.
+static void paint_and_clear(cairo_t *dest, cairo_t *cr) {
+    cairo_set_source_surface(dest, cairo_get_target(cr), 0, 0);
+    cairo_paint(dest);
+    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+}
+
 // GTK 4 paints the button shadow only outside the rounded face. GTK 3
 // antialiases the same contour twice when styling both layers with CSS.
 static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
@@ -94,23 +128,19 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_surface_t *layer = height < 8192 ? paint_layer(width, height + 1, scale) : NULL;
     cairo_t *cr = layer ? cairo_create(layer) : dest;
     cairo_save(cr);
-    button_outline(cr, width, height);
+    native_outline(cr, width, height, 5.);
     cairo_rectangle(cr, 0, 0, width, height + 1);
     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
     cairo_clip(cr);
     cairo_translate(cr, 0, 1);
-    button_outline(cr, width, height);
+    native_outline(cr, width, height, 5.);
     cairo_set_source_rgba(cr, 0, 0, 0, .07);
     cairo_fill(cr);
     cairo_restore(cr);
-    if (cr != dest) {
-        cairo_set_source_surface(dest, layer, 0, 0);
-        cairo_paint(dest);
-        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-        cairo_paint(cr);
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    }
+    if (layer) paint_and_clear(dest, cr);
+    bool composed = false;
     if (ex_dark(GPOINTER_TO_INT(data), system_dark)) {
+        if (layer) composed = layer_background(cr, dest);
         cairo_set_source_rgba(cr, 1, 1, 1, 31./255.);
     } else {
         cairo_pattern_t *fill = cairo_pattern_create_linear(0, height, 0, 0);
@@ -119,11 +149,14 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
         cairo_set_source(cr, fill);
         cairo_pattern_destroy(fill);
     }
-    button_outline(cr, width, height);
+    native_outline(cr, width, height, 5.);
     cairo_fill(cr);
     if (cr != dest) {
-        cairo_set_source_surface(dest, layer, 0, 0);
-        cairo_paint(dest);
+        if (composed) paint_composed(dest, layer, width, height);
+        else {
+            cairo_set_source_surface(dest, layer, 0, 0);
+            cairo_paint(dest);
+        }
         cairo_destroy(cr);
     }
     if (layer) cairo_surface_destroy(layer);

@@ -268,20 +268,18 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | --- | ---: |
 | hello | 4/4 |
 | apple-alerts | 4/4 |
+| apple-fields | 4/4 |
 | apple-text | 4/4 |
 | apple-vectors | 4/4 |
 | forma-starter | 2/4 |
 
 Forma Starter matched at both resized widths. The opening windows
 differed in 32 light pixels and 31 dark pixels along the shadow above
-the icon. The initial Apple Fields comparison showed differences in
-input controls. Product Tabs has an animated progress indicator and did
+the icon. Product Tabs has an animated progress indicator and did
 not settle for the static-window test.
 
-Additional Apple Text comparisons with `--scale 2` matched in both light
-captures. In each dark capture a single pixel at the rounded button
-corner differed by one level per channel. These runs are separate from
-the default scale table.
+All four additional Apple Text comparisons with `--scale 2` also matched.
+These runs are separate from the default scale table.
 
 Android's [Robolectric tests](android/tests/README.md) exercise the C23
 widgets and JNI with controlled inputs. The Rust APK uses an ARM64 JNI

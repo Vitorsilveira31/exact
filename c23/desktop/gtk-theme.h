@@ -202,6 +202,9 @@ static bool paused_color(int i, const char *key, GdkRGBA *out);
 #endif
 
 static void apply_theme(GtkWidget *w, int i) {
+#ifdef EX_MODERN_HOST
+    if (GTK_IS_ENTRY(w) && gtk_style_context_has_class(gtk_widget_get_style_context(w), "native-field")) return;
+#endif
     GString *css = g_string_new(NULL);
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
     g_string_append(css, "* {");

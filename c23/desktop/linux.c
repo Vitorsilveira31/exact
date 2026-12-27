@@ -762,7 +762,7 @@ static void neutral_look(GtkWidget *window) {
         "@define-color field #fff; @define-color secondary #474747; @define-color tertiary alpha(#000,.07);";
     const char *rules =
         ".exact, .exact viewport { background-color: @page; color: @ink; font-size: 16px; }"
-        ".exact button, .exact entry { min-height: 34px; min-width: 2px; padding: 0 16px;"
+        ".exact button, .exact entry:not(.native-field) { min-height: 34px; min-width: 2px; padding: 0 16px;"
         "  border: 1px solid alpha(@ink,.45); border-radius: 8px; background: transparent;"
         "  box-shadow: none; text-shadow: none; color: @ink; font-size: 16px; }"
         ".exact button { font-weight: 500; }"
@@ -778,6 +778,7 @@ static void neutral_look(GtkWidget *window) {
 #endif
         ".exact viewport > box.page { background-color: @page; }"
         ".exact button.content { border:none; padding:0; min-height:0; min-width:0; color:inherit; font-weight:normal; }"
+        ".exact entry.native-field { font-size:10pt; background-color:@field; }"
         ".exact button.content image { -gtk-icon-shadow:none; }"
         ".exact button.native { border:none; padding:0; min-height:34px; min-width:64px; border-radius:5px;"
         "  font-weight:normal; color:inherit; background:none;"
@@ -805,9 +806,9 @@ static void neutral_look(GtkWidget *window) {
         "  border-radius: 0; font-weight: normal; min-height: 0; }"
         ".exact .list-rows > :not(:last-child) { box-shadow: inset 0 -1px @edge; }"
         ".exact spinner, .exact .secondary { color: @secondary; }"
-        ".exact entry { padding: 0 12px; background: @field; }"
-        ".exact entry:focus { border-color: @accent; }"
-        ".exact entry:disabled { color: @gray; background: @surface; border-color: @edge; }"
+        ".exact entry:not(.native-field) { padding: 0 12px; background: @field; }"
+        ".exact entry:not(.native-field):focus { border-color: @accent; }"
+        ".exact entry:not(.native-field):disabled { color: @gray; background: @surface; border-color: @edge; }"
         ".exact combobox button { min-height: 30px; padding: 0 12px; }"
         ".exact .textarea { border: 1px solid alpha(@ink,.45); border-radius: 8px; padding: 7px 12px; }"
         ".exact textview text { background: @field; color: @ink; font-size: 16px; }"
