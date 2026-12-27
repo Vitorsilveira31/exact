@@ -59,6 +59,7 @@ public final class Main extends Activity {
     private Fences.Controller fences;
     private Activities activities;
     People.Store store;
+    MapView.Tiles tiles;
     private People people;
     private boolean refreshing;
     private Runnable unregisterBack;
@@ -185,7 +186,8 @@ public final class Main extends Activity {
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
-                if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player || stacked[i])
+                if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
+                        || view instanceof MapView || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
@@ -201,6 +203,8 @@ public final class Main extends Activity {
             }
         }
         refresh();
+        if (saved != null) for (View view : views)
+            if (view instanceof MapView) ((MapView) view).restore(saved);
         setContentView(page);
         int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -265,6 +269,7 @@ public final class Main extends Activity {
         if (location != null) location.save(state);
         if (fences != null) fences.save(state);
         if (activities != null) activities.save(state);
+        for (View view : views) if (view instanceof MapView) ((MapView) view).save(state);
         if (people != null) people.save(state);
         super.onSaveInstanceState(state);
     }
@@ -285,6 +290,7 @@ public final class Main extends Activity {
     @Override public void onDestroy() {
         if (streams != null) streams.destroy();
         if (storm != null) storm.destroy();
+        for (View view : views) if (view instanceof MapView) ((MapView) view).destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
@@ -377,6 +383,7 @@ public final class Main extends Activity {
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
                 if ("video".equals(decode(Native.tag(i)))) return new Player(this, i, media, this::refresh);
+                if ("exact-map".equals(decode(Native.tag(i)))) return new MapView(this, i, tiles, this::refresh);
                 if (forma.has(i, "clip-path")) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
@@ -562,6 +569,7 @@ public final class Main extends Activity {
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
+            if (view instanceof MapView) ((MapView) view).update(forma);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
             if (view instanceof TextView) {

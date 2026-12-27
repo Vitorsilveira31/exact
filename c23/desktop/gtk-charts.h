@@ -310,7 +310,7 @@ static char *decimal(double n) {
 }
 #endif
 
-#if defined(EX_MOTION_HOST) || defined(EX_TYPE_HOST) || defined(EX_VIDEO_HOST) || defined(EX_FLOW_HOST)
+#if defined(EX_MOTION_HOST) || defined(EX_TYPE_HOST) || defined(EX_VIDEO_HOST) || defined(EX_FLOW_HOST) || defined(EX_MAP_HOST)
 static void rounded(cairo_t *cr, double width, double height, double radius) {
     double r = MIN(radius, MIN(width, height) / 2);
     if (r <= 0) {

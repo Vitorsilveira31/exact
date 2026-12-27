@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const reference = process.env.EXACT_REFERENCE;
@@ -33,6 +33,7 @@ const samples = [
   ['activity-fixture', 'apps/activity-fixture/app.contract'],
   ['completion-storm', 'apps/completion-storm/app.contract'],
   ['contacts-calendar-fixture', 'apps/contacts-calendar-fixture/app.contract'],
+  ['map-demo', 'apps/map-demo/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -214,6 +215,14 @@ async function exercise(dir, sample, width, scheme, variant) {
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
   const storm = sample === 'completion-storm' && await stormFixture(page);
+  if (sample === 'map-demo') {
+    // Preserve the app's tile template and credit. Both builds see the
+    // same offline tiles at the positions requested by the map.
+    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e8ecef" stroke="#c9d1d8"/></svg>',
+    }));
+  }
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
   if (sample === 'contacts-calendar-fixture') await page.addInitScript(available => {
     // Exercise both browser capabilities without opening a real picker.
@@ -951,6 +960,37 @@ async function exercise(dir, sample, width, scheme, variant) {
         'SUMMARY:Fixture event', 'DESCRIPTION:Written by the fixture.', 'END:VCALENDAR'])
         assert(event.split('\r\n').includes(line));
       await id('edited').filter({ hasText: 'unknown' }).waitFor();
+    } else if (sample === 'map-demo') {
+      const map = id('map');
+      const marker = name => map.locator('[data-marker="' + name + '"]');
+      const settled = async () => {
+        const tiles = map.locator('img.tile');
+        await tiles.first().waitFor();
+        await tiles.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      };
+      await marker('chinatown').waitFor();
+      await settled();
+      assert.equal(await map.locator('[data-marker]').count(), 4);
+      assert.equal(await map.locator('.credit').innerText(), '© OpenStreetMap contributors');
+      assert.equal(await id('selected').innerText(), 'No store selected');
+      assert.equal(await id('zoom').innerText(), 'Zoom: 15');
+      await capture();
+      await id('pick-coit').click();
+      assert.equal(await id('selected').innerText(), 'Selected: coit');
+      assert.equal(await id('picks').innerText(), 'Pins selected on the map: 0');
+      await id('toggle-badges').click();
+      assert.equal(await marker('coit').innerText(), '$18');
+      await marker('chinatown').click();
+      assert.equal(await id('selected').innerText(), 'Selected: chinatown');
+      assert.equal(await id('picks').innerText(), 'Pins selected on the map: 1');
+      await capture();
+      await map.getByRole('button', { name: 'Zoom out' }).click();
+      await id('zoom').filter({ hasText: 'Zoom: 14' }).waitFor();
+      await id('toggle-badges').click();
+      await settled();
+      await marker('ferry').click();
+      assert.equal(await id('selected').innerText(), 'Selected: ferry');
+      assert.equal(await id('picks').innerText(), 'Pins selected on the map: 2');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -1065,6 +1105,11 @@ try {
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
         if (sample === 'activity-fixture')
           copyFileSync('../apps/activity-fixture/activities.contract', resolve(stage, 'activities.contract'));
+        if (sample === 'map-demo') {
+          copyFileSync('../package.json', resolve(stage, 'package.json'));
+          if (!existsSync(resolve(stage, 'node_modules')))
+            symlinkSync(resolve('../node_modules'), resolve(stage, 'node_modules'), 'dir');
+        }
         if (sample === 'listen-fixture' || sample === 'stream-fixture')
           copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
         if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')
@@ -1073,10 +1118,10 @@ try {
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
         // The real Forma Host roster includes an Apple-only module. The
         // original web build warns in development and refuses production.
-        const { modules, hatches } = sample === 'forma-host'
+        const { modules, hatches, packages } = ['forma-host', 'map-demo'].includes(sample)
           ? JSON.parse(readFileSync('../' + path.replace(/\.contract$/, '.json'), 'utf8')) : {};
         writeFileSync(resolve(stage, 'app.json'), JSON.stringify({
-          name: sample, app: { name: sample, id: 'com.exact.' + sample }, modules, hatches,
+          name: sample, app: { name: sample, id: 'com.exact.' + sample }, modules, hatches, packages,
         }));
         execFileSync(process.execPath, ['host/web-js/build.mjs', stage, '--out',
           resolve(reference, sample), '--render', 'none', ...(modules ? [] : ['--production'])],

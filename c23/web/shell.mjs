@@ -138,6 +138,7 @@ const bundle = await Bun.build({
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
     EXACT_STREAMS: JSON.stringify(ex.ex_stream_count() > 0),
     EXACT_SERVICES: JSON.stringify(ex.ex_service_count() > 0),
+    EXACT_MAPS: JSON.stringify(tags.has('exact-map')),
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
     EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),
@@ -185,6 +186,7 @@ if (windowed) elements += '<div data-virtualized data-estimateditemheight><div d
 if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulename data-exact-on data-nativeviewprops><div data-hatch>';
 if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';
 if (tags.has('progress')) elements += '<div data-exact-progress aria-busy aria-label>';
+if (tags.has('exact-map')) elements += '<exact-map data-nativeviewmodulename><button><img><svg><span><a>';
 if (fonts.size) elements += '<div data-fontshorthand>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';

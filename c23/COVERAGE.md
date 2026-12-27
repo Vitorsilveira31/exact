@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **23 of 60 entry points**. A launch means compilation
+The current result is **24 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -41,7 +41,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/lights](../apps/lights/app.contract) | Line 4 · `use … from "@exact/local-network"` |
 | [apps/listen-fixture](../apps/listen-fixture/app.contract) | Echo, deferred replies and focus. The Unix socket requires Linux. Browser and Android show the unsupported state |
 | [apps/llp](../apps/llp/app.contract) | Line 19 · `theme` |
-| [apps/map-demo](../apps/map-demo/app.contract) | Line 8 · `use … from "@exact/maps"` |
+| [apps/map-demo](../apps/map-demo/app.contract) | Four map markers, prices, pan, zoom and selection. Web adapter and native OSM tiles |
 | [apps/markdown](../apps/markdown/app.contract) | Line 20 · `theme` |
 | [apps/markdown-stress](../apps/markdown-stress/app.contract) | Line 9 · `theme` |
 | [apps/material-specimens](../apps/material-specimens/app.contract) | Shows launcher prompt only. Compile each specimen separately |

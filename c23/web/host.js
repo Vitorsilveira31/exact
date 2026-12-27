@@ -8,6 +8,7 @@ const video = EXACT_VIDEO && (await import('./media.js')).video;
 const recordList = EXACT_RECORDS && (await import('./lists.js')).recordList;
 const streams = EXACT_STREAMS && (await import('./streams.js')).streams;
 const services = EXACT_SERVICES && (await import('./services.js')).services;
+const maps = EXACT_MAPS && await import('../../packages/maps/web/index.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
@@ -54,6 +55,7 @@ function mount(ex) {
   const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
   const updateStreams = EXACT_STREAMS && streams(ex, memory, read, refresh);
   const updateServices = EXACT_SERVICES && services(ex, memory, read, refresh);
+  const mapModule = EXACT_MAPS && maps.implementation({ config: JSON.parse(read(ex.ex_map_config())) });
   const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
@@ -133,6 +135,10 @@ function mount(ex) {
           });
         }
       }
+    } else if (EXACT_MAPS && tag === 'exact-map') {
+      el.style.display = 'block';
+      el.dataset.nativeviewmodulename = tag;
+      el.dataset.exactOn = 'change moveend';
     } else if (EXACT_MODULES && tag === 'exact-swatch') {
       el.style.display = 'block';
       el.dataset.nativeviewmodulename = tag;
@@ -352,6 +358,29 @@ function mount(ex) {
     if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
     const value = read(ex.ex_text(i));
     if (EXACT_VIDEO && item.player) item.player.update();
+    if (EXACT_MAPS && el.localName === 'exact-map') {
+      // Keep the original component alive so a selection or price change
+      // preserves the user's pan, zoom and keyboard focus.
+      const props = item.mapProps;
+      el.dataset.nativeviewprops = JSON.stringify(props);
+      if (item.map) item.map.setProps(props);
+      else {
+        const send = (event, value) => {
+          const ptr = write(value);
+          if (ptr && ex.ex_event(i, event, ptr)) refresh();
+        };
+        item.map = new maps.roster['exact-map'].view({
+          implementation: mapModule, element: el, props, view: i,
+          events: {
+            load() {},
+            change: id => send(64, id),
+            emit(name, camera) {
+              if (name === 'moveend') send(128, JSON.stringify(camera));
+            },
+          },
+        });
+      }
+    }
     if (el.localName === 'select' && value && el.value !== value) el.value = value;
     if (EXACT_FLOW && item.flow) item.flow.text = value;
     else if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
@@ -554,6 +583,9 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_MAPS && el.localName === 'exact-map' &&
+          ['latitude', 'longitude', 'zoomLevel', 'markers', 'selected'].includes(key))
+        (item.mapProps ??= {})[key] = value;
       else if (EXACT_RECORDS && (key === 'scrollLeft' || key === 'scrollTop')) item.scroll = Number(value);
       else if (EXACT_RECORDS && ['estimated-item-width', 'estimated-item-height'].includes(key))
         el.setAttribute('data-exact-' + key, value);
@@ -585,7 +617,18 @@ function design(ex, read) {
         if (key === 'flex-direction' && read(ex.ex_tag(i)) === 'view') item.display = 'flex';
         if (EXACT_RECORDS && key === 'overflow-x' && value === 'scroll' && ex.ex_list_end(i))
           item.display = 'flex';
-        if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
+        if (key === 'background-color' && el.localName === 'button') {
+          el.dataset.exactSaid = key;
+          // An authored fill also opts a plain text button out of native
+          // chrome, just like a button with styled children.
+          if (el.hasAttribute('data-native') && !ex.ex_explicit_style(i)) {
+            delete el.dataset.native;
+            delete el.dataset.buttonStyle;
+            item.display = 'block';
+            el.style.appearance = 'none';
+            el.style.textAlign = 'center';
+          }
+        }
         if (key === 'color-scheme') boundary = true;
         if (!parent && key === 'color-scheme') root.colorScheme = value ||
           (ex.ex_dark(i, +matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');

@@ -178,6 +178,15 @@ writable primary calendar. The editor opens a separate system sheet.
 Full access returns the current status, as in the Android package.
 Each projected response is bounded to 65,535 bytes.
 
+`APP=../apps/map-demo/app.contract` uses the OpenStreetMap template
+and attribution declared for the web in the original app.json. This
+adapter draws the tiles and markers with Canvas, without the original
+Android Google Maps SDK or its key. It supports pan, pinch, arrow keys,
+wheel and +/- keys, the four store markers, selection and price badges.
+It loads visible tiles over HTTPS, honors HTTP cache headers, and keeps
+the controls usable if a tile fails. The background, labels and gestures
+can differ from the Google Maps renderer.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

@@ -11,6 +11,7 @@ static Type imported_shape(Shape s) {
     return (Type)(RECORD + shape_count++);
 }
 #include "compile-services.h"
+#include "compile-map.h"
 static void import_local(char **names,int n);
 static void module_import(void) {
     char *names[MAX_FIELDS];
@@ -34,8 +35,12 @@ static void module_import(void) {
     const char *const calendar[]={"calendarStatus","calendars","calendarEvents","saveEvent","showEventEditor",
         "requestFullCalendarAccess","CalendarStatus","CalendarList","EventPage","CalendarEvent",
         "EventEditorResult",NULL};
+    const char *const maps[]={"MapBadge","MapBadgeColors","MapCamera","MapMarker","MapMarkerImage","MapMarkerAnchor",NULL};
     const char *const *exports;
-    if(take("\"@exact/contacts\"")) {
+    if(take("\"@exact/maps\"")) {
+        exports=maps;
+        import_map();
+    } else if(take("\"@exact/contacts\"")) {
         exports=contacts;
         import_contacts();
     } else if(take("\"@exact/calendar\"")) {

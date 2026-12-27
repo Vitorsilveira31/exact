@@ -403,6 +403,7 @@ static int commit(void) {
 #include "fence-events.h"
 #include "live-events.h"
 #include "service-events.h"
+#include "component-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

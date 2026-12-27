@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **23 of 60 application entry
+C for the selected screen and its actions. **24 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -57,6 +57,11 @@ source files.
   an event on a device. The browser uses the official package adapters,
   including the contact picker where available and iCalendar download.
   Linux shows the substitute statuses and unavailable actions.
+* [Map Demo](../apps/map-demo/app.contract) reads tile settings from
+  `app.json`. The browser embeds the app’s original map component. Linux
+  and Android use those same OpenStreetMap tiles. Android therefore has
+  a different base map from builds using the Google Maps SDK. Normal use
+  downloads tiles from the configured service. Tests supply local tiles.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -234,6 +239,8 @@ uses loopback fixtures or simulated transports.
 Contacts and Calendar checks the September and October UTC bounds,
 contact names, a page of 150 events, revoked or missing access, stale
 responses, save and editor results. Tests use synthetic records only.
+Map Demo covers the four pins, nested price badges, marker and button
+selection, zoom limits and movement callbacks using synthetic map tiles.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

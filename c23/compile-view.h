@@ -15,6 +15,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
+    char *custom[2];
     char *gesture, *dimensions[6], *submit, *media[6];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
@@ -50,12 +51,13 @@ static void insets(Node *n) {
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
+#include "compile-component-events.h"
 #include "compile-device.h"
 #include "compile-video.h"
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
+        "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
@@ -144,7 +146,7 @@ static void attrs(Node *n) {
             *slot=format("act%td(event);",a-actions);
             continue;
         }
-        if (media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
+        if (map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
@@ -870,7 +872,7 @@ static void view(int parent, int level, char *visible) {
             n->asset=asset_decl(false);
             n->text=string();
         } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
-            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") ||
+            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
             n->kind = EX_COLUMN;
             n->tag = tag;

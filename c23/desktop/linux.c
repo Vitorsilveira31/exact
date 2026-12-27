@@ -246,6 +246,9 @@ void drain_requests(void) {
 #endif
 
 static void set_id(GtkWidget *w, const char *id);
+#ifdef EX_MAP_HOST
+#include "gtk-map.h"
+#endif
 #ifdef EX_FLOW_HOST
 #include "gtk-flow.h"
 #endif
@@ -625,6 +628,9 @@ static void refresh(void) {
         }
         switch (ex_kind(i)) {
         case EX_COLUMN:
+#ifdef EX_MAP_HOST
+            if (!strcmp(ex_tag(i), "exact-map")) update_map(i);
+#endif
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
             if (GTK_IS_SPINNER(w)) {
                 if (ex_visible(i)) gtk_spinner_start(GTK_SPINNER(w));
@@ -958,6 +964,12 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_MAP_HOST
+        if (!strcmp(ex_tag(i), "exact-map")) {
+            w = map_widget(i);
+            break;
+        }
+#endif
 #ifdef EX_FLOW_HOST
         if (!strcmp(ex_tag(i), "box") && !ex_absolute(i)) {
             w = flow_widget(i);
@@ -1001,7 +1013,7 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
             }
 #endif
-#ifdef EX_FLOW_HOST
+#if defined(EX_FLOW_HOST) || defined(EX_MAP_HOST)
             g_object_set_data(G_OBJECT(w), "justify", GINT_TO_POINTER(!strcmp(property(i, "justify-content"), "space-between")));
 #else
             if (ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT)
@@ -1186,6 +1198,12 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
     if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
+    if (GTK_IS_FLOW_BOX(w) && ex_padding(i)) {
+        gtk_widget_set_margin_start(w, ex_padding_x(i));
+        gtk_widget_set_margin_end(w, ex_padding_x(i));
+        gtk_widget_set_margin_top(w, ex_padding_top(i));
+        gtk_widget_set_margin_bottom(w, ex_padding(i));
+    }
     if (ex_kind(i) == EX_TEXT && ex_padding(i)) {
         gtk_widget_set_margin_start(w, ex_padding_x(i));
         gtk_widget_set_margin_end(w, ex_padding_x(i));
@@ -1222,7 +1240,7 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST)
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         g_printerr("Could not initialize libcurl\n");
         return 1;
@@ -1268,6 +1286,10 @@ int main(int argc, char **argv) {
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+#ifdef EX_MAP_HOST
+    ex_viewport(900, 700, 0, EX_FINE);
+    gtk_window_set_default_size(GTK_WINDOW(window), 900, 700);
+#endif
 #ifdef EX_FLOW_HOST
     start_flow(window);
 #endif
@@ -1360,10 +1382,13 @@ int main(int argc, char **argv) {
     drain_requests();
     g_free(requests);
 #endif
+#ifdef EX_MAP_HOST
+    stop_map();
+#endif
 #ifdef EX_STREAM_HOST
     shutdown_streams();
 #endif
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST)
     curl_global_cleanup();
 #endif
 #ifdef EX_LISTEN_HOST

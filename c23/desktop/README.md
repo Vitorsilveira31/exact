@@ -109,6 +109,20 @@ The GTK host uses circular arcs for rounded corners. It exposes the
 poster and pad as an image and slider. The rows and handle are painted
 inside those widgets.
 
+Map Demo (`APP=../apps/map-demo/app.contract`) needs libcurl. The
+Linux host draws the web module's Web Mercator map with Cairo, following
+the app's OpenStreetMap tile URL and attribution. While connected it
+requests visible tiles over HTTPS, two at a time, and caches them for a
+week under the user cache directory in `exact/osm`. With no network
+or cached tiles, the markers remain interactive against a plain ground.
+The host never requests device location.
+
+Drag to pan, use the wheel or zoom buttons, or focus the map and use
+arrow keys and +/−. Tap a marker, switch Prices and Pins, then select a
+store with a button. Only a change of selection on the map increments
+the counter. The host renders the example's pins and badge labels.
+It does not implement custom marker images or other tile providers.
+
 Textflow (`APP=../apps/textflow/app.contract`) uses Pango to lay out
 the original paragraphs inside the free spans of each line. Try dragging
 a circle and cycling through all seven scenes. Pause freezes the motion.
@@ -341,6 +355,14 @@ without starting a network request.
   cd c23
   make build/contract
   mkdir -p build/gtk
+  # Synthetic tiles only. Neither test reads the cache or accesses the network.
+  build/contract ../apps/map-demo/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_MAP_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -lm -o build/gtk/map
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/map map-demo
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/map map-demo-dark
+
   build/contract ../apps/textflow/app.contract > build/gtk/app.h
   cc -std=c23 -DEX_GTK_TEST -DEX_FLOW_HOST -I. -Ibuild/gtk \
     desktop/linux.c desktop/linux-test.c exact.c \

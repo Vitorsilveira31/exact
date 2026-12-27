@@ -1092,6 +1092,9 @@ static void check_lab(void) {
 #ifdef EX_HTTP_HOST
 #include "gtk-storm-test.h"
 #endif
+#ifdef EX_MAP_HOST
+#include "gtk-map-test.h"
+#endif
 #ifdef EX_FLOW_HOST
 #include "gtk-flow-test.h"
 #endif
@@ -1180,6 +1183,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_TYPE_HOST
     } else if (!strcmp(fixture, "variable-type")) {
         check_type();
+#endif
+#ifdef EX_MAP_HOST
+    } else if (!strcmp(fixture, "map-demo") || !strcmp(fixture, "map-demo-dark")) {
+        check_map(g_str_has_suffix(fixture, "-dark"));
 #endif
 #ifdef EX_FLOW_HOST
     } else if (!strcmp(fixture, "textflow")) {

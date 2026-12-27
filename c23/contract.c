@@ -393,15 +393,29 @@ static char *list_buffer(void) {
 }
 static Expr primary(void) {
     if (take("match")) return match_option();
+    if(take("none")) return (Expr){OPTIONAL,"NULL"};
+    if(take("some")){
+        need("(");Expr val=expression(0);need(")");
+        if(val.type<RECORD || (val.type&OPTIONAL)) fail("expected a record option");
+        return (Expr){val.type|OPTIONAL,val.code};
+    }
     if (take("[")) {
         int n = 0;
         char *args = "";
+        Type item=STRING;
         if (!take("]")) {
             do {
                 if (++n > EX_ROWS) fail("too many list elements");
-                args = format("%s%s,", args, as(expression(0), STRING));
+                Expr element=expression(0);
+                if(n==1) item=element.type;
+                if(item!=STRING && (item<RECORD || item>=ARRAY)) fail("expected strings or records");
+                args = format("%s%s,", args, as(element,item));
             } while (take(","));
             need("]");
+        }
+        if(item>=RECORD){
+            if(builder_count==256) fail("too many literals");
+            return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
         }
         return (Expr){LIST, format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args)};
     }
@@ -570,6 +584,8 @@ static Expr expression(int prec) {
         Expr yes = expression(0);
         need(":");
         Expr no = expression(0);
+        if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
+        if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
         x = (Expr){yes.type, format("(%s?%s:%s)", x.code, yes.code, as(no, yes.type))};
     }
     --depth;
@@ -917,7 +933,20 @@ static void parse(void) {
             for (int j = 0; j < declared; ++j)
                 if (eq(decls[j].id, id)) fail("duplicate name '%s'", id);
             need("=");
-            decls[declared++] = (Derive){id, p, line, false};
+            space();
+            if(eq(p,"[")) {
+                char *begin=p;
+                int start=line;
+                do {
+                    p+=strlen(p);next();
+                    if(indent<level) fail("unclosed list literal");
+                    char *stop=strstr(p,"//");
+                    if(stop && !strchr(p,'"')) *stop=0;
+                }while(*p!=']');
+                char *end=p+strlen(p);
+                for(char *q=begin;q<end;++q) if(!*q) *q=' ';
+                decls[declared++] = (Derive){id,begin,start,false};
+            } else decls[declared++] = (Derive){id, p, line, false};
             p += strlen(p);
             next();
             continue;
@@ -976,6 +1005,7 @@ static void generate(void) {
     emit_sources();
     emit_providers();
     emit_services();
+    emit_map_config();
     printf("static Node nodes[%d];\n", count);
     if (template_count) {
         printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
@@ -1032,6 +1062,7 @@ static void generate(void) {
     emit_media_events();
     emit_gestures();
     emit_tools();
+    emit_component_events();
     if(fence_import) {
         puts("static void crossing(int inside,const Json *event){(void)event;if(inside){");
         if(fence_enter) puts(fence_enter);

@@ -9,6 +9,14 @@ typedef struct {
     o->root = provider_object(count ? o->cells : NULL, count);
     return &o->root;
 }
+[[maybe_unused]] static const Json *record_list(ObjectStorage *o, const Json **items, int n) {
+    for(int i=0;i<n;++i) {
+        o->cells[i]=*items[i];
+        o->cells[i].next=i+1<n?&o->cells[i+1]:NULL;
+    }
+    o->root=(Json){.kind=J_ARRAY,.first=n?o->cells:NULL,.count=n};
+    return &o->root;
+}
 [[maybe_unused]] static Json nested_object(const char *key, const Json *record) {
     Json obj = record ? *record : (Json){0};
     obj.key = key;

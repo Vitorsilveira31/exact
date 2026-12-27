@@ -241,6 +241,20 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceToken(JNIEnv *, jclass) {
     return ex_fence_token();
 }
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_mapConfig(JNIEnv *env, jclass) {
+    return utf8(env, ex_map_config());
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_event(JNIEnv *env, jclass, jint i, jint kind,
+                                                       jbyteArray bytes) {
+    char data[4096];
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n >= (int)sizeof data) return 0;
+    if (n) (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)data);
+    data[n] = 0;
+    return ex_event(i, kind, data);
+}
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceStatus(JNIEnv *, jclass, jint available, jint state) {
     return ex_fence_status(available, state);
 }

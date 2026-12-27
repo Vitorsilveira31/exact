@@ -56,7 +56,10 @@ static char *field_init(const char *key, Type t) {
     bool optional = t & OPTIONAL;
     if (optional) {
         if (take("none")) return format("{.key=\"%s\",.kind=J_NULL},", key);
-        need("some");
+        if(!take("some")) {
+            if((t&~OPTIONAL)<RECORD) fail("expected optional scalar literal");
+            return format("nested_object(\"%s\",%s),",key,as(expression(0),t));
+        }
         need("(");
         t = (Type)(t & ~OPTIONAL);
     }

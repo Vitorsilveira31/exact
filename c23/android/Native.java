@@ -13,6 +13,9 @@ final class Native {
 
     private static native void init();
     static native int count();
+    static final int CHANGE = 64, MOVEEND = 128;
+    static native byte[] mapConfig();
+    static native int event(int i, int kind, byte[] data);
     static native int serviceCount();
     static native int serviceToken(int slot);
     static native byte[] serviceName(int slot);

@@ -196,6 +196,7 @@ static const Json *json_member(const Json *obj, const char *field) {
 [[maybe_unused]] static const char *json_text(const Json *v) { return v && v->text ? v->text : ""; }
 [[maybe_unused]] static double json_num(const Json *v) { return v ? v->number : 0; }
 
+#ifndef EX_JSON_READER
 [[maybe_unused]] static const List *json_list(List *out, const Json *list) {
     const char *items[EX_ROWS + 1] = {0};
     int count = 0;
@@ -235,3 +236,4 @@ static bool json_shape(const Json *obj, const Schema *fields) {
     }
     return true;
 }
+#endif
