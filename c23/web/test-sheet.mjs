@@ -53,8 +53,10 @@ export async function trySheet(page,id,capture) {
   await tap('redo');
   await value('D2','147');
   await tap('toggle');
-  assert.equal(await id('value-D2').innerText(),'=B2*C2');
+  // The virtual grid repaints on the next animation frame.
+  await id('value-D2').filter({hasText:/^=B2\*C2$/}).waitFor();
   await tap('toggle');
+  await value('D2','147');
   await tap('B2');
   await id('C2').click({modifiers:['Shift']});
   await tap('copy');
