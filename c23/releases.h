@@ -23,6 +23,13 @@ const char *ex_row_key(int i) {
     for (; valid(i);i=ex_parent(i)) if (nodes[i].row_key) return nodes[i].row_key;
     return "";
 }
+#ifdef EX_SCROLL_KEYS
+EX_API(ex_row_key_type) int ex_row_key_type(int i) {
+    if (!ex_visible(i)) return EX_KEY_NONE;
+    for (; valid(i);i=ex_parent(i)) if (nodes[i].row_key) return nodes[i].row_key_type;
+    return EX_KEY_NONE;
+}
+#endif
 
 #ifdef EX_REORDER
 static const char *row_in(int list,const char *key) {

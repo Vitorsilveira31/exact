@@ -1,0 +1,31 @@
+// A mismatched key must do nothing, even when its spelling matches.
+// The outer keys exercise the core engine's row= option separately from
+// ordinary Web reveals. The upstream static Web emitter omits that option.
+component App:
+  action wrong:
+    scrollIntoView("strings", 0)
+    scrollIntoView("numbers", "0")
+    scrollIntoView("flags", "true")
+    scrollIntoView("inner", "true", row="true")
+  action right:
+    scrollIntoView("strings", "0")
+    scrollIntoView("numbers", 0)
+    scrollIntoView("flags", true)
+    scrollIntoView("inner", "true", row=true)
+  view:
+    column:
+      button "Wrong" press=wrong testId="wrong"
+      button "Right" press=right testId="right"
+      list id="strings" virtualized=true height=100:
+        for value in ["0"] key=value:
+          text `str:${value}`
+      list id="numbers" virtualized=true height=100:
+        for value in [0, 1] key=value:
+          text `num:${value}`
+      list id="flags" virtualized=true height=100:
+        for value in [false, true] key=value:
+          text `bool:${value}`
+      for outer in [false, true] key=outer:
+        list id="inner" virtualized=true height=100:
+          for value in ["true"] key=value:
+            text `${outer}:${value}`

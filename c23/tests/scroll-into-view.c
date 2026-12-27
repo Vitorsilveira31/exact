@@ -15,6 +15,16 @@ static int effect(const char *kind,const char *args) {
 int main(void) {
     if (run_script()) return 1;
     ex_init();
+    int rows=0;
+    for (int i=0;i<ex_count();++i) {
+        if (!*ex_row_key(i)) {
+            if (ex_row_key_type(i)!=EX_KEY_NONE) return 1;
+        } else {
+            if (ex_row_key_type(i)!=EX_KEY_STRING || strcmp(ex_row_key(i),ex_text(i))) return 1;
+            ++rows;
+        }
+    }
+    if (rows!=3) return 1;
     const char *scroll="scrollIntoView";
     const char *end="{\"id\":\"rows\",\"key\":\"c\",\"block\":\"end\"}";
     const char *nearest="{\"id\":\"go\",\"block\":\"nearest\"}";

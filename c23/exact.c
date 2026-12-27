@@ -52,6 +52,9 @@ typedef struct {
     const char *row_key;
     int release_mask, text_size;
     int style_count, layer, asset_size, svg, pressable, mask, inset;
+#ifdef EX_SCROLL_KEYS
+    int row_key_type;
+#endif
     const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
 } Node;

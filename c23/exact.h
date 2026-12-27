@@ -137,6 +137,9 @@ enum {
 EX_API(ex_gesture_mask) int ex_gesture_mask(int i);
 EX_API(ex_gesture) int ex_gesture(int i,int kind,double x,double y,double scale,double vx,double vy,double vs);
 EX_API(ex_row_key) const char *ex_row_key(int i);
+// Only apps with EX_SCROLL_KEYS expose the scalar type of the same key.
+enum { EX_KEY_NONE, EX_KEY_STRING, EX_KEY_NUMBER, EX_KEY_BOOL };
+int ex_row_key_type(int i);
 EX_API(ex_reorder) int ex_reorder(int target,const char *item,const char *before,const char *from);
 EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);
 EX_API(ex_key) int ex_key(int i,const char *key,int shift);

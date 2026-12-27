@@ -106,7 +106,7 @@ static char *timed_command(const char *kind) {
 }
 // One positional argument addresses an element. A second addresses a
 // row, even when its key is false or zero. Keep absent options distinct.
-static bool scroll_commands;
+static bool scroll_commands, scroll_rows;
 typedef struct {char *id; int line; bool nested;} ScrollTarget;
 static ScrollTarget scroll_targets[256];
 static int scroll_count;
@@ -162,6 +162,7 @@ static char *scroll_command(void) {
     }
     need(")");
     if (!fields[0] && (fields[4] || fields[5])) fail("scrollIntoView row and offset require a row key");
+    if (fields[0]) scroll_rows=true;
     if (fields[0] && literal_id && *id=='"') {
         if (scroll_count==256) fail("too many scrollIntoView targets");
         scroll_targets[scroll_count++]=(ScrollTarget){id,line,nested};

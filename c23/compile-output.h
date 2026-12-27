@@ -108,6 +108,9 @@ static void generate(void) {
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
+    bool generic_host=!duo && !local_chat && !chat_history && !player && !files_app &&
+        !sheet_app && !input_shape && !caltrain;
+    if (scroll_rows && generic_host) puts("#define EX_SCROLL_KEYS 1");
     puts("#ifndef EX_CONFIG");
     emit_languages();
     emit_cldr();
@@ -115,8 +118,6 @@ static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
     // Dedicated document and media hosts have their own focus consumers.
     // Preserve the order of controls alongside the other host commands.
-    bool generic_host=!duo && !local_chat && !chat_history && !player && !files_app &&
-        !sheet_app && !input_shape && !caltrain;
     bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) && generic_host);
     if (linked) effects_used=true;
     if (effects_used) puts("#define EX_EFFECTS 1");
@@ -398,6 +399,9 @@ static void generate(void) {
         if (n.alternate) printf("if(nodes[%d].visible)nodes[%d].parent=%d;\n",n.alternate-1,i,n.alternate-1);
         if (n.inset) printf("nodes[%d].inset=1;\n",i);
         if (n.row_key) printf("nodes[%d].row_key=%s;\n",i,n.row_key);
+        if (n.row_key && scroll_rows && generic_host)
+            printf("nodes[%d].row_key_type=%s;\n",i,n.row_key_type==NUMBER ? "EX_KEY_NUMBER" :
+                   n.row_key_type==BOOL ? "EX_KEY_BOOL" : "EX_KEY_STRING");
         if (n.release_mask) printf("nodes[%d].release_mask=%d;\n",i,n.release_mask);
         if (n.mask) printf("nodes[%d].mask=%d;\n",i,n.mask);
         if (n.svg) printf("nodes[%d].svg=1;\n",i);

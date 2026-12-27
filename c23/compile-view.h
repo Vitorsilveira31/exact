@@ -54,6 +54,7 @@ typedef struct {
     char *loaded;
     bool frame_source, frame_sandbox;
     char *row_key, *release, *drop;
+    Type row_key_type;
     int release_mask;
     char *gesture, *dimensions[6], *submit, *media[9];
     unsigned long long seen;
@@ -657,6 +658,7 @@ static void view(int parent, int level, char *visible) {
                     for (int j=root+1;j<count;++j)
                         if (nodes[j].parent==parent) fail("expected a single range row");
                     nodes[root].row_key=format("(windows[%d].item?%s:NULL)",slot,text);
+                    nodes[root].row_key_type=key.type;
                     projected_rows[parent]=true;
                     templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
                     continue;
@@ -701,7 +703,10 @@ static void view(int parent, int level, char *visible) {
                     // Re-evaluate retained keys on each commit, including
                     // clock-dependent keys. An absent row has no key to read.
                     keys[j]=format("(%s?%s:NULL)",shown,text);
-                    if (count > root) nodes[root].row_key=keys[j];
+                    if (count > root) {
+                        nodes[root].row_key=keys[j];
+                        nodes[root].row_key_type=key.type;
+                    }
                     bound = before;
                 }
                 retain_rows(parent,row_root,row_state,size,keys);
@@ -849,6 +854,7 @@ static void view(int parent, int level, char *visible) {
                     if (projected) {
                         projected_rows[parent]=true;
                         char *field=positional ? NULL : format("json_member(windows[%d].item,\"%s\")",slot,key);
+                        nodes[start].row_key_type=positional ? NUMBER : s->types[k];
                         nodes[start].row_key=positional ? format("decimal(%s,windows[%d].row)",buffer(),slot) :
                             s->types[k]==NUMBER ? format("decimal(%s,json_num(%s))",buffer(),field) :
                                                   format("json_text(%s)",field);
@@ -1010,10 +1016,12 @@ static void view(int parent, int level, char *visible) {
             as(sequence, LIST);
             bool keyed = !index || (modern && take(item));
             char *dynamic_key=NULL;
+            Type key_type=STRING;
             if (!index) {
                 space();
                 if (digit(*p)) {
                     int key=integer();
+                    key_type=NUMBER;
                     dynamic_key=format("\"%d\"",key);
                 } else if (*p==96) {
                     int outer=bound;
@@ -1043,6 +1051,7 @@ static void view(int parent, int level, char *visible) {
                 int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
                 if (keyed && count>root) {
+                    nodes[root].row_key_type=key_type;
                     nodes[root].row_key=dynamic_key?dynamic_key:format("(%s)->item[%d]", list,i);
                     if (i<EX_ROWS) keys[i]=format("(%s&&%d<(%s)->count?%s:NULL)",visible,i,list,nodes[root].row_key);
                 }

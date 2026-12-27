@@ -1,4 +1,5 @@
 import { describe } from './props.js';
+import { matchesRowKey } from './commands.js';
 
 // A projected row owns its DOM. Bind its C template when reading properties
 // or dispatching an event. An edit can synchronously reorder the result.
@@ -182,12 +183,12 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
   if (virtual && CONTROL_COMMANDS) draw.reveal=({key,block,behavior,offset})=>{
     // A projected key is an expression, not necessarily the row index.
     // Resolve it against the current data, even outside the mounted band.
-    const wanted=String(key), count=ex.ex_list_count(index);
+    const count=ex.ex_list_count(index);
     let n=0;
     try {
       for (;n<count;n++) {
         if (!ex.ex_list_bind(index,n)) return;
-        if (ex.ex_visible(index+1) && read(ex.ex_row_key(index+1))===wanted) break;
+        if (matchesRowKey(ex,read,index+1,key)) break;
       }
     } finally { ex.ex_list_bind(index,-1); }
     if (n===count) return;
