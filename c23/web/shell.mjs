@@ -187,6 +187,7 @@ if (ex.ex_build_page) {
   const defs = {
     READ_BOXES: !!ex.ex_read_boxes,
     EXIT_ROWS: movement.exit,
+    TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     WATCH_SEGMENTS: segments, WATCH_POSTURE: posture,

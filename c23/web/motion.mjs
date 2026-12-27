@@ -41,10 +41,11 @@ function layouts() {
   // Use the browser to normalize the shorthand, including ms, s and delays.
   const timings=`new Proxy(Object.create(null),{get(_,value) {
     const style=document.createElement('span').style;
-    style.transition=value;
+    const spring=value.startsWith('spring:');
+    style.transition=spring ? value.slice(7) : value;
     const ms=time=>parseFloat(time)*(time.endsWith('ms')?1:1000);
     const duration=ms(style.transitionDuration), delay=ms(style.transitionDelay);
-    if (duration+delay>0) return [duration,delay,style.transitionTimingFunction];
+    if (duration+delay>0) return [duration,delay,style.transitionTimingFunction,spring];
   }})`;
   return template('layout-motion',['page']).replace('/*root*/null','document.body')
     .replace('/*timings*/[]',timings);
@@ -105,5 +106,6 @@ export function motionPlan(ex,read,indices) {
       css+='[data-exact-active-'+key+']:active{'+key+':var(--exact-active-'+key+')!important}';
   }
   const exit=styles.has('-exact-exit-animation');
-  return {css,exit,before:exit?exits():'',after:styles.has('-exact-layout-transition')?'\n'+layouts():''};
+  const transitions=styles.has('transition') || styles.has('-exact-layout-transition');
+  return {css,exit,transitions,before:exit?exits():'',after:styles.has('-exact-layout-transition')?'\n'+layouts():''};
 }

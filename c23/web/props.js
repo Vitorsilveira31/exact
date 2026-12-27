@@ -1,3 +1,5 @@
+import {transitionCss} from './springs.js';
+
 // The same projection produces a static document at build time or updates a
 // live DOM. The C model owns the tree, bindings, navigation and event state.
 export function binding(ex) {
@@ -144,7 +146,12 @@ export function describe(ex, read, i) {
     else if (key === 'border' && value.endsWith(' -exact-separator'))
       style.border=value.replace('-exact-separator','light-dark(#3c3c431f,#54545880)');
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
-    else if (key === '-exact-layout-transition') attrs['data-exact-move']=value;
+    else if (key==='transition' || key==='-exact-layout-transition') {
+      // Shell generation runs without browser bundle definitions.
+      const css=typeof TRANSITION_ROWS==='undefined' || TRANSITION_ROWS ? transitionCss(value) : value;
+      if (key==='transition') style.transition=css;
+      else attrs['data-exact-move']=css===value ? value : 'spring:'+css;
+    }
     else if (key === '-exact-exit-animation') attrs['data-exact-exit']=value;
     else if (key.startsWith('active-')) {
       attrs['data-exact-'+key]='';

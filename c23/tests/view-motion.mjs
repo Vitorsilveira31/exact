@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {transitionCss} from '../web/springs.js';
 
 export async function keyframes(get) {
   const frames=el=>el.evaluate(node=>node.getAnimations().map(a=>[a.animationName,a.effect.getKeyframes()]));
@@ -48,4 +49,48 @@ export async function presence(get,page) {
   await page.emulateMedia({reducedMotion:'reduce'});
   await get('toggle').click();
   assert.equal(await page.evaluate(()=>document.getAnimations().length),0);
+}
+
+// Reference samples from the upstream Web spring solver, sampled with
+// the segment spacing of web/src/height_drag.rs.
+export function springChecks() {
+  for (const [params,ticks,count,first,last] of [
+    ['180,12,1',311,242,'0.002525','1.000382'],
+    ['',346,206,'0.002392','0.999297'],
+    ['100,20,1',281,205,'0.001570','0.999895'],
+    ['100,35,1',624,558,'0.001029','0.999683'],
+    ['10,0,1',2400,320,'0.004879','0.021317'],
+  ]) {
+    const css=transitionCss('scale -exact-spring('+params+')');
+    const [duration,curve]=css.slice(6,-1).split('s linear(');
+    const stops=curve.split(',');
+    assert.equal(Number(duration),ticks/240);
+    assert.equal(stops.length,count+2);
+    assert.equal(stops[1],first);
+    assert.equal(stops.at(-2),last+' 100%');
+    assert.equal(stops.at(-1),'1 100%');
+  }
+  const peer='opacity 200ms cubic-bezier(0.32, 0.72, 0, 1)';
+  assert.equal(transitionCss(peer),peer);
+  assert.ok(transitionCss(peer+', translate 0s -exact-spring() 150ms').startsWith(peer+',translate '));
+  assert.ok(transitionCss('0s -exact-spring() 150ms').endsWith(') 150ms'));
+  for (const invalid of ['-exact-spring(1,2)','-exact-spring(0,1,1)','-exact-spring(1,-1,1)',
+    '-exact-spring(1,1,0)','1s -exact-spring()','0s -exact-spring() -1ms',
+    '-exact-spring(100,1e200,1)','-exact-spring(1000000,0.01,1)'])
+    assert.throws(()=>transitionCss('scale '+invalid));
+}
+
+export async function spring(get) {
+  const timing=await get('hello').evaluate(el=>{
+    const css=getComputedStyle(el);
+    return [css.transitionProperty,css.transitionDuration,css.transitionTimingFunction];
+  });
+  assert.deepEqual(timing[0].split(', '),['scale','opacity']);
+  const [duration,fade]=timing[1].split(', ').map(parseFloat);
+  assert.ok(Math.abs(duration-311/240)<.0001);
+  assert.equal(fade,.2);
+  assert.ok(timing[2].startsWith('linear('));
+  await get('toggle').click();
+  assert.equal(await get('hello').evaluate(el=>el.style.scale),'1.5');
+  assert.equal(await get('hello').evaluate(el=>el.style.opacity),'0.5');
 }

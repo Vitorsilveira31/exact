@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
-import {keyframes, motionFeel, presence} from './view-motion.mjs';
+import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
 import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 
@@ -173,6 +173,14 @@ try {
     assert.equal(await get('label').textContent(),'big 30');
   });
   await check('segments',viewportSegments);
+  springChecks();
+  await check('spring',spring);
+  await check('transition',async get=>{
+    const properties=await get('hello').evaluate(el=>getComputedStyle(el).transitionProperty);
+    assert.deepEqual(properties.split(', '),['opacity','translate']);
+    await get('toggle').click();
+    assert.equal(await css(get('hello'),'opacity'),'0');
+  });
   await check('keyframes',keyframes);
   await check('motion-feel',motionFeel);
   await check('presence',presence);
