@@ -60,6 +60,25 @@ int ex_event(int i, int kind, const char *data) {
         if (!record) return 0;
     }
 #endif
+#ifdef EX_SNAP_EVENTS
+    if (kind==EX_SNAP) {
+        static char bytes[CAP];
+        static Json values[7];
+        record=json_read_into(bytes,CAP,values,7,data,len);
+        if (!record || record->kind!=J_ARRAY || record->count!=2) return 0;
+        values[0].kind=J_OBJECT;
+        for (Json *f=record->first;f;f=f->next) {
+            f->key=f==record->first ? "snapTargetBlock" : "snapTargetInline";
+            if (f->kind==J_NULL) continue;
+            if (f->kind!=J_ARRAY || f->count!=2 || f->first->kind!=J_STRING) return 0;
+            Json *key=f->first->next;
+            if (key->kind!=J_STRING && key->kind!=J_NULL) return 0;
+            f->kind=J_OBJECT;
+            f->first->key="id";
+            key->key="key";
+        }
+    }
+#endif
 #ifdef EX_FOCUS_EVENTS
     if (kind==(EX_CHANGE<<13) || kind==(EX_CHANGE<<14) ||
         kind==(EX_CHANGE<<15) || kind==(EX_CHANGE<<16)) {

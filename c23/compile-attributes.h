@@ -367,6 +367,13 @@ static void attrs(Node *n) {
             n->styles[n->style_count++].value=as(expression(0),STRING);
             need(")");continue;
         }
+        if (web_target && eq(k,"scrollsnapchange")) {
+            need("=");
+            if (n->snapped) fail("duplicate snap listener");
+            n->snapped=handler(SNAP_INPUT);
+            n->mask|=EX_SNAP;
+            continue;
+        }
         if (web_target && eq(k,"resize")) {
             need("=");
             space();

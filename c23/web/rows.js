@@ -46,6 +46,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   }
   function create(row,i,name) {
     const el=document.createElement(name);
+    if (SNAP_EVENTS) snapKeys.set(el,()=>row.key);
     const kind=ex.ex_kind(i);
     if (kind===3 || ex.ex_pressable(i)) el.addEventListener('click',event=>{
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;

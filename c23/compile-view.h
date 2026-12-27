@@ -51,7 +51,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[22], *pointer[4], *limit_check;
+    char *custom[22], *snapped, *pointer[4], *limit_check;
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded, *resized;

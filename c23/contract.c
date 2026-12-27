@@ -1120,60 +1120,6 @@ static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT };
-static char *action_invocation(int event, bool direct) {
-    char *id = name();
-    ActionCall call={find_action(id),0,""};
-    if (!call.action) {
-        Binding *callback=lookup(id);
-        if(callback && callback->value.type==CALLBACK) call=callback_call(callback->value);
-    }
-    Action *a=call.action;
-    if(!a && direct && (modern || live_list) && (event==PRESS || event==FOCUS_INPUT))
-        return forward(id,take("("));
-    if (!a) fail("unknown action '%s'", id);
-    if (take("(")) action_arguments(&call,direct);
-    if (!direct) return callback_value(call).code;
-    int n=call.count;
-    char *args=call.args;
-    if ((files_app || sheet_app) && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
-        args=format("%s%s&shortcut_event",args,n?",":"");
-        ++n;
-    }
-    if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT) {
-        // A listener may accept a final event record after authored arguments.
-        if (n<a->count) {
-            Type type=event==FOCUS_INPUT ? focus_event_type :
-                      event==POINTER_INPUT ? pointer_event_type : wheel_event_type;
-            if (!type || a->types[n]!=type)
-                fail("expected %s in '%s'",event==FOCUS_INPUT?"FocusEvent":event==POINTER_INPUT?"PointerEvent":"WheelEvent",id);
-            args=format("%s%scamera",args,n?",":"");
-            if (event==FOCUS_INPUT) focus_events=true;
-            ++n;
-        }
-    } else if (event==RESIZE_INPUT) {
-        if (n+2!=a->count || a->types[n]!=NUMBER || a->types[n+1]!=NUMBER)
-            fail("expected resize(width: number, height: number)");
-        args=format("%s%swidth,height",args,n?",":"");
-        n+=2;
-    } else if (event==HOVER_INPUT) {
-        if (n==a->count || a->types[n]!=BOOL) fail("expected hover(bool)");
-        args=format("%s%sequal(data,\"true\")",args,n?",":"");
-        ++n;
-    } else if (event != PRESS) {
-        if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
-            fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
-        args = format("%s%s%s", args, n ? "," : "", event==RANGE_INPUT?"range_value(value)":event == CHANGE ? "!nodes[i].checked" : "value");
-        ++n;
-    }
-    if (n != a->count) fail("wrong argument count for '%s'", id);
-    if (property_path) return format("pending.property_action=%td; act%td(%s);", a-actions+1, a-actions, args);
-    return format("act%td(%s);", a - actions, args);
-}
-
-static char *handler(int event) {
-    return action_invocation(event, true);
-}
 #include "compile-media.h"
 static Expr derived_values[MAX_LINES];
 #include "compile-view.h"

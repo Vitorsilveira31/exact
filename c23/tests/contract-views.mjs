@@ -91,6 +91,28 @@ try {
     await page.setViewportSize({width:1200,height:810});
     await page.waitForFunction(()=>document.querySelector('[data-testid=rtl-description]').offsetWidth===360);
   },'web/tests');
+  await check('fixtures/snap-change',async (_,page)=>{
+    const books=page.getByLabel('Books');
+    const frame=()=>page.evaluate(()=>new Promise(resolve=>
+      requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+    async function settle() {
+      await frame();
+      const label=books.locator('xpath=preceding-sibling::*[1]');
+      assert.equal(await label.textContent(),'');
+      for (const [left,id] of [[200,'b'],[0,'a']]) {
+        await books.evaluate((el,x)=>el.scrollTo(x,0),left);
+        await page.waitForFunction(expected=>
+          document.querySelector('[aria-label="Books"]').previousElementSibling.textContent===expected,id);
+      }
+    }
+    await settle();
+    await page.addInitScript(()=>{
+      for (const type of [Element,HTMLElement,Document,Window]) delete type.prototype.onscrollsnapchange;
+    });
+    await page.reload();
+    assert.equal(await books.evaluate(el=>'onscrollsnapchange' in el),false);
+    await settle();
+  },'web/tests');
   await geometry(check);
   await pointerRows(check);
   await rangeViews(check);

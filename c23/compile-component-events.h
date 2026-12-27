@@ -56,6 +56,7 @@ static void emit_component_events(void) {
     if (resize) puts("default:return 0;}}");
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
+    if (snap_event_type) puts("#define EX_SNAP_EVENTS 1");
     if (key_events) puts("#define EX_KEY_EVENTS 1\nstatic DeviceEvent shortcut_event;");
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
     if (wheel_events || pointer_events) puts("typedef struct {const char *key;int kind;} EventField;");
@@ -71,6 +72,9 @@ static void emit_component_events(void) {
             if (nodes[i].custom[j])
                 printf("if(i==%d && kind==%d){%s return 1;}\n", i, EX_CHANGE<<j,
                        nodes[i].custom[j]);
+    for (int i=0; i<count; ++i)
+        if (nodes[i].snapped)
+            printf("if(i==%d && kind==EX_SNAP){%s return 1;}\n",i,nodes[i].snapped);
     if (pointer_events) for (int i=0; i<count; ++i)
         for (int j=0; j<4; ++j)
             if (nodes[i].pointer[j])

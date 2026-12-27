@@ -214,6 +214,14 @@ function mount(i, previous) {
       refresh();
     }
   });
+  if (SNAP_EVENTS) {
+    snapKeys.set(el,()=>read(ex.ex_row_key(i))||null);
+    if (ex.ex_event_mask(i)&(1<<29)) attachSnap(el,({snapped})=>{
+      if (!el.isConnected || items[i]?.el!==el) return;
+      const ptr=write(JSON.stringify(snapped));
+      if (ptr && ex.ex_event(i,1<<29,ptr)) refresh();
+    });
+  }
   if (POINTER_EVENTS) {
     const dispatch=(mask,event)=>{
       const ptr=write(JSON.stringify(pointerPayload(event)));

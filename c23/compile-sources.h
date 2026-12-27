@@ -41,7 +41,7 @@ static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
-static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type;
+static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
 static bool read_frame, read_measure;
 static Type geometry_shape(void) {
     if (!geometry_type) {
@@ -61,6 +61,16 @@ static Type record_type(void) {
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
     if (web_target && eq(ref.name,"Geometry")) return geometry_shape();
+    if (web_target && eq(ref.name,"SnapEvent")) {
+        if (shape_count>MAX_SHAPES-2) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="SnapTarget",.count=2,.fields={"id","key"},
+            .types={STRING,STRING|OPTIONAL}};
+        Type target=(Type)((RECORD+shape_count++)|OPTIONAL);
+        shapes[shape_count]=(Shape){.name="SnapEvent",.count=2,
+            .fields={"snapTargetBlock","snapTargetInline"},.types={target,target}};
+        snap_event_type=(Type)(RECORD+shape_count++);
+        return snap_event_type;
+    }
     if (web_target && eq(ref.name,"PointerEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");
         // See web/src/pointer-payload.js. Text selection ranges need a separate record.

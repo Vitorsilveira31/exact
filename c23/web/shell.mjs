@@ -173,6 +173,16 @@ if (app.web_shortcuts!==undefined) {
       (_,j)=>read(ex.ex_style_key(i,j))).includes('aria-keyshortcuts')))
     shortcuts='\n{const policy='+policy+';\n'+source+'\n}\n';
 }
+const snapEvents=indices.some(i=>ex.ex_event_mask(i)&(1<<29));
+if (snapEvents) {
+  // Snap targets in this host use the compiler's row key. Preserve the
+  // upstream native and scrollend paths for choosing both target elements.
+  const source=readFileSync('../web/src/snap-change.js','utf8');
+  const start=source.indexOf('function snapTargets(');
+  if (start<0) throw Error('Missing snapTargets in web/src/snap-change.js');
+  resize+='\nconst snapKeys=new WeakMap();\n'+
+    'function snapTarget(el){return el?[el.id,snapKeys.get(el)?.()??null]:null}\n'+source.slice(start);
+}
 const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
 const resizeEvents=!!ex.ex_resize;
 if (pointerEvents || resizeEvents) resize+='\nconst r=document.body;\n';
@@ -251,7 +261,7 @@ if (ex.ex_build_page) {
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
-    POINTER_EVENTS: pointerEvents,
+    SNAP_EVENTS: snapEvents, POINTER_EVENTS: pointerEvents,
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
