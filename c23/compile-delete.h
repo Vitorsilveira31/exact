@@ -42,7 +42,7 @@ static bool delete_row(const Node *n) {
     if (grouped_section(parent)) {
         // A hand-written grouped swipe owns its trailing actions.
         if (swipe_tag(n,"scroll") && style_value(n,"swipeContent") && !n->padding &&
-            !n->class_name && !style_value(n,"padding-left") && !style_value(n,"padding-inline"))
+            !n->class_name && !n->class_choice && !style_value(n,"padding-left") && !style_value(n,"padding-inline"))
             return false;
         return !swipe_tag(n,"header") && !swipe_tag(n,"footer");
     }

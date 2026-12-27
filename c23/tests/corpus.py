@@ -26,7 +26,7 @@ SHARED = {
                    "deep-derive derive-fn derive-view-shadow fill-state-when fn-binders init-order nested nonfinite-prop-action "
                    "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
                    "prop-sharing-refused props provide-inject provide-view-shadow slot-bindings state-fn value-prop-fn tab-eligibility tab-list tab-order tab-panel-in-list "
-                   "tab-panels tab-rows tail-call"),
+                   "tab-panels tab-rows tail-call view-syntax-names"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",

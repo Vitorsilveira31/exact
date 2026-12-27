@@ -41,7 +41,8 @@ typedef struct {
     char *font, *color;
     int padding_x, asset;
     Mount *mount;
-    char *class_name,*class_arg,*class_if,*class_else,*delete_call;
+    char *class_name,*class_arg,*delete_call;
+    int class_choice;
     int disabled_reads, paint_reads, class_reads;
     struct { char *key, *value; } styles[64];
     int style_count;
@@ -657,8 +658,8 @@ static void view(int parent, int level, char *visible) {
                 }
             }
             bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
-            if (sequence.type == NUMBERS || records) {
-                Type element = records ? (Type)(sequence.type & ~ARRAY) : NUMBER;
+            if (sequence.type == NUMBERS || sequence.type == BOOLS || records) {
+                Type element = records ? (Type)(sequence.type & ~ARRAY) : sequence.type==BOOLS ? BOOL : NUMBER;
                 int size = EX_ROWS;
                 char *length;
                 if (records) {
@@ -1338,7 +1339,7 @@ static void view(int parent, int level, char *visible) {
                 n->label_id=NULL;
                 // Keep separately identified and multi-node labels as child nodes. A plain button keeps
                 // browser chrome and centers all visible parts of its title.
-                n->rich=!web_target || n->icon || n->style_count || n->class_name || n->button_style;
+                n->rich=!web_target || n->icon || n->style_count || n->class_name || n->class_choice || n->button_style;
                 if (!n->rich) {
                     put_style(n,"display","\"flex\"");
                     put_style(n,"align-items","\"center\"");

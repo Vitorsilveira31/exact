@@ -107,6 +107,9 @@ export function describe(ex, read, i) {
     else if (key === 'contextPopover') attrs['data-context']=value;
     else if (key === 'dataTransfer') transfer=value;
     else if (key==='autofocus') { if (value==='true') attrs.autofocus=''; }
+    else if (key==='multiple' || key==='document') {
+      if (value==='true') attrs[key==='document' ? 'data-exact-scroll-document' : key]='';
+    }
     else if ((tag==='audio' || tag==='video') && ['paused','volume','muted','playbackRate','playback'].includes(key))
       attrs['data-'+key.toLowerCase()]=value;
     else if (key==='scrollFollowEnd') attrs['data-follow-end']=value;

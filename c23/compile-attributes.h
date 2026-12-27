@@ -143,6 +143,35 @@ static void dimension(Node *n,int k,int *target) {
     n->dimensions[k]=as(value,NUMBER);
     n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),n->dimensions[k]),"\"px\"");
 }
+// Only the conditions in a class expression read values from the view.
+// Its leaves always name styles, even if a row binding has the same name.
+typedef struct { char *key,*condition; int yes,no; } ClassBranch;
+static ClassBranch class_branches[MAX_LINES];
+static int branch_count;
+static int class_branch(void) {
+    if (branch_count==MAX_LINES-1) fail("too many class branches");
+    int index=++branch_count;
+    ClassBranch *branch=&class_branches[index];
+    space();
+    char *start=p;
+    if (alpha(*p)) {
+        char *id=name();
+        space();
+        if (*p==':' || *p==')') {
+            branch->key=id;
+            return index;
+        }
+        p=start;
+    }
+    enter();
+    branch->condition=as(expression(-1),BOOL);
+    need("?");
+    branch->yes=class_branch();
+    need(":");
+    branch->no=class_branch();
+    --depth;
+    return index;
+}
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
@@ -154,7 +183,7 @@ static void attrs(Node *n) {
                                  "font-size", "appearance", "navigationKey", "navigationBack",
                                  "position", "inset", "display", "flex-direction", "aria-selected",
                                  "aria-controls", "navigate", "font", "font-variant-numeric",
-                                 "color", "message", "class", NULL};
+                                 "color", "message", "class", "multiple", "document", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
@@ -492,6 +521,13 @@ static void attrs(Node *n) {
             toggle = true;
             continue;
         }
+        if (eq(k,"multiple") || eq(k,"document")) {
+            if (eq(k,"document") && (!n->tag || !eq(n->tag,"scroll")))
+                fail("document requires a scroll");
+            char *value=take("=") ? as(atom(),BOOL) : "1";
+            put_style(n,k,format("(%s?\"true\":\"false\")",value));
+            continue;
+        }
         need("=");
         if (eq(k,"class")) {
             if(duo && take("(")) {
@@ -505,11 +541,7 @@ static void attrs(Node *n) {
                 put_style(n,"-exact-additional-safe-area",format("(%s?\"%s\":%s?\"%s\":\"0\")",
                     first,top?"20px 0 0":"0 0 20px 0",second,top?"-20px 0 0":"0 0 -20px 0"));
             } else if (take("(")) {
-                n->class_if=as(expression(-1),BOOL);
-                need("?");
-                n->class_name=name();
-                need(":");
-                n->class_else=name();
+                n->class_choice=class_branch();
                 need(")");
             } else n->class_name=name();
         } else if (eq(k, "message")) {
@@ -718,7 +750,7 @@ static void attrs(Node *n) {
                 need(")");
                 continue;
             }
-            static const char *types[]={"text","search","checkbox","radio","range","email","number","password","date","time","datetime-local",NULL};
+            static const char *types[]={"text","search","checkbox","radio","range","email","number","password","date","time","datetime-local","file",NULL};
             int t=0;
             while(types[t] && !take(format("\"%s\"",types[t]))) ++t;
             if(!types[t]) fail("unsupported input type");
@@ -897,34 +929,44 @@ static char *style_value(const Node *n,const char *key) {
 }
 // Preserve a literal shared by both classes. List admission is decided
 // before the first render, not from the currently active branch.
-static void choose_class(Node *out,const Node *n) {
-    StyleClass *other=style_class(resolve_local(n->class_else));
-    if (!other || other->flag) fail("expected a plain alternate class");
-    const Node *b=&other->defaults;
+static void choose_class(Node *out,int index) {
+    ClassBranch branch=class_branches[index];
+    if (branch.key) {
+        if (eq(branch.key,"none")) { *out=(Node){0}; return; }
+        StyleClass *style=style_class(resolve_local(branch.key));
+        if (!style || style->flag) fail("expected a plain class '%s'",branch.key);
+        *out=style->defaults;
+        return;
+    }
+    choose_class(out,branch.yes);
+    Node other;
+    choose_class(&other,branch.no);
+    const Node *b=&other;
     if (out->width!=b->width || out->height!=b->height || out->gap!=b->gap ||
         out->padding!=b->padding || out->top!=b->top || out->font_size!=b->font_size)
         fail("conditional classes require common fixed dimensions");
     if (out->color || b->color)
-        out->color=format("(%s?%s:%s)",n->class_if,out->color?out->color:"\"\"",b->color?b->color:"\"\"");
+        out->color=format("(%s?%s:%s)",branch.condition,out->color?out->color:"\"\"",b->color?b->color:"\"\"");
     for (int i=0;i<b->style_count;++i)
         if (!style_value(out,b->styles[i].key)) put_style(out,b->styles[i].key,"\"\"");
     for (int i=0;i<out->style_count;++i) {
         char *yes=out->styles[i].value, *no=style_value(b,out->styles[i].key);
         if (!no || !eq(yes,no))
-            out->styles[i].value=format("(%s?%s:%s)",n->class_if,yes,no?no:"\"\"");
+            out->styles[i].value=format("(%s?%s:%s)",branch.condition,yes,no?no:"\"\"");
     }
 }
 static void apply_class(Node *n) {
-    if (!n->class_name) return;
-    StyleClass *style = style_class(resolve_local(n->class_name));
-    if (!style) fail("unknown style class '%s'", n->class_name);
-    if (style->flag != (n->class_arg != NULL)) fail("wrong style argument count");
-    const Node *base = &style->defaults;
+    if (!n->class_name && !n->class_choice) return;
+    const Node *base;
     Node choice;
-    if (n->class_if) {
-        choice=*base;
-        choose_class(&choice,n);
+    if (n->class_choice) {
+        choose_class(&choice,n->class_choice);
         base=&choice;
+    } else {
+        StyleClass *style = style_class(resolve_local(n->class_name));
+        if (!style) fail("unknown style class '%s'", n->class_name);
+        if (style->flag != (n->class_arg != NULL)) fail("wrong style argument count");
+        base=&style->defaults;
     }
     if(duo) {
         if(!n->font)n->font=base->font;
@@ -974,6 +1016,12 @@ static void check_attrs(Node *n) {
     if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");
     if (n->radio && !n->option) n->option = "\"on\"";
     if (toggle && n->radio) fail("radio cannot be a switch");
+    if (toggle && !n->role) n->role="\"switch\"";
+    if (style_value(n,"multiple")) {
+        const char *type=style_value(n,"type");
+        if (n->kind!=EX_INPUT || !type || (!eq(type,"\"file\"") && !eq(type,"\"email\"")))
+            fail("multiple requires a file or email input");
+    }
     if (n->name && !n->radio) fail("name requires a radio input");
     if (n->pressed && n->kind != EX_BUTTON) fail("aria-pressed requires a button");
     if (n->aria_checked) {

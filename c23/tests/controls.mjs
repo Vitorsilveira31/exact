@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function run(path, check) {
-  const app = path.startsWith('edge/') ? '../semantics/corpus/'+path+'.contract' :
+  const app = /^(edge|components)\//.test(path) ? '../semantics/corpus/'+path+'.contract' :
     '../apps/'+(path.startsWith('apple-') ? '' : 'web-fixture/')+path+'/app.contract';
   execFileSync('make', ['web', 'APP='+app]);
   const body = readFileSync('build/web/index.html');
@@ -186,6 +186,22 @@ try {
     assert.equal(await get('accepted').textContent(),'5');
     await get('open-20').click();
     assert.equal(await get('product-id').textContent(),'20');
+  });
+  await run('components/view-syntax-names', async get => {
+    const color = id => get(id).evaluate(el => getComputedStyle(el).color);
+    const red = 'rgb(255, 0, 0)', blue = 'rgb(0, 0, 255)';
+    for (const prefix of ['', 'child-']) {
+      const toggle = get(prefix+'toggle'), files = get(prefix+'files');
+      assert.equal(await toggle.getAttribute('role'), 'switch');
+      assert.equal(await toggle.getAttribute('type'), 'checkbox');
+      assert(await toggle.isChecked());
+      assert.equal(await files.getAttribute('type'), 'file');
+      assert(await files.evaluate(el => el.multiple));
+      assert.equal(await get(prefix+'page').getAttribute('data-exact-scroll-document'), '');
+      assert.equal(await color(prefix+'direct-false'), red);
+      assert.equal(await color(prefix+'choice-true'), prefix ? blue : red);
+      assert.equal(await color(prefix+'choice-false'), prefix ? red : blue);
+    }
   });
   await run('edge/radio-own-value', async get => {
     assert(await get('red').isChecked());
