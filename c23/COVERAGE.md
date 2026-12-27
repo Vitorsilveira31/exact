@@ -268,12 +268,16 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | --- | ---: |
 | hello | 4/4 |
 | apple-alerts | 4/4 |
+| apple-appearance | 0/4 |
 | apple-fields | 4/4 |
+| apple-navigation | 0/4 |
 | apple-text | 4/4 |
 | apple-vectors | 4/4 |
 | forma-starter | 2/4 |
+| tier2-text | 4/4 |
 
-Forma Starter matched at both resized widths. The opening windows
+In total 26 of 36 pairs matched. Apple Appearance and Apple Navigation
+differed in all four windows. Forma Starter matched at both resized widths. The opening windows
 differed in 32 light pixels and 31 dark pixels along the shadow above
 the icon. Product Tabs has an animated progress indicator and did
 not settle for the static-window test.

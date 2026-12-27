@@ -233,7 +233,8 @@ static void apply_theme(GtkWidget *w, int i) {
         g_string_append_printf(css, "padding:%dpx;", MAX(0, pixels(property(i, "padding"))));
     if (ex_kind(i) == EX_BUTTON) g_string_append_printf(css, "padding:%dpx;", ex_padding(i));
 #endif
-    if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
+    if (!g_object_get_data(G_OBJECT(w), "rounded-fill") && paint_color(i, property(i, "background-color"), &color))
+        add_color(css, "background-color", &color);
 #ifdef EX_MOTION_HOST
     if (paused_color(i, "color", &color)) add_color(css, "color", &color);
     if (paused_color(i, "background-color", &color)) add_color(css, "background-color", &color);

@@ -1024,7 +1024,13 @@ static GtkWidget *make_widget(int i) {
         // Keep padding inside the measured box, including on nested cards.
         if (top || padding || horizontal) {
             GtkCssProvider *insets = gtk_css_provider_new();
-            char *css = g_strdup_printf("box { padding: %dpx %dpx %dpx; }", top, horizontal, padding);
+            const char *pattern = "box { padding: %dpx %dpx %dpx; }";
+#ifdef EX_MODERN_HOST
+            // A 100% content box extends by its padding at the far edge.
+            if (content_column(i) && ex_full_width(i))
+                pattern = "box { padding: %dpx %dpx %dpx; margin-right: -%dpx; }";
+#endif
+            char *css = g_strdup_printf(pattern, top, horizontal, padding, 2 * horizontal);
             gtk_css_provider_load_from_data(insets, css, -1, NULL);
             gtk_style_context_add_provider(gtk_widget_get_style_context(w), GTK_STYLE_PROVIDER(insets),
                                            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

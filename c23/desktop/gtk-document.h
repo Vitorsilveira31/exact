@@ -48,10 +48,78 @@ static void update_head(int i) {
     if (!doc->scroll) doc->scroll = g_timeout_add(1, document_scroll, doc);
 }
 
+// Scrolled documents use a content box unless box-sizing says otherwise.
+static bool content_column(int i) {
+    return i > 0 && ex_kind(i) == EX_COLUMN && (ex_width(i) || ex_full_width(i)) &&
+           ex_padding_x(i) > 0 && strcmp(property(i, "box-sizing"), "border-box") &&
+           !strcmp(ex_tag(0), "scroll");
+}
+
+static int column_width(int i) {
+    return ex_width(i) - (content_column(i) ? 0 : 2 * ex_padding_x(i));
+}
+
+static bool document_text(int i) {
+    return !strcmp(ex_tag(0), "scroll") && ex_font_size(i) > 0 && !ex_height(i) &&
+           !*property(i, "line-height") && !*property(i, "min-height") &&
+           !*property(i, "line-clamp");
+}
+
+// The GTK 3 X11 renderer rounds coverage differently at rounded edges.
+// Draw simple, solid document fills once against the existing backdrop.
+static gboolean rounded_fill(GtkWidget *w, cairo_t *dest, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int radius = pixels(property(i, "border-radius"));
+    GdkRGBA color;
+    if (!paint_color(i, property(i, "background-color"), &color)) return FALSE;
+    GtkBorder margin;
+    GtkStyleContext *context = gtk_widget_get_style_context(w);
+    gtk_style_context_get_margin(context, gtk_style_context_get_state(context), &margin);
+    width -= margin.left + margin.right;
+    height -= margin.top + margin.bottom;
+    if (width <= 0 || height <= 0) return FALSE;
+    cairo_save(dest);
+    cairo_translate(dest, margin.left, margin.top);
+    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    cairo_t *cr = layer ? cairo_create(layer) : dest;
+    bool composed = layer && layer_background(cr, dest);
+    if (radius > 0) native_outline(cr, width, height, radius);
+    else cairo_rectangle(cr, 0, 0, width, height);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_fill(cr);
+    if (layer) {
+        if (composed) paint_composed(dest, layer, width, height);
+        else {
+            cairo_set_source_surface(dest, layer, 0, 0);
+            cairo_paint(dest);
+        }
+        cairo_destroy(cr);
+        cairo_surface_destroy(layer);
+    }
+    cairo_restore(dest);
+    return FALSE;
+}
+
 static void configure_document(GtkWidget *w, int i) {
     const char *tag = ex_tag(i);
     int parent = ex_parent(i);
     if (parent < 0 || !widgets[0]) return;
+    if ((GTK_IS_BOX(w) || (GTK_IS_BUTTON(w) && !strcmp(property(i, "appearance"), "none"))) &&
+        !strcmp(ex_tag(0), "scroll") && *property(i, "background-color") &&
+        pixels(property(i, "border-radius")) > 0 && !*property(i, "border-width") && !*property(i, "border") &&
+        !*property(i, "background-image") && !*property(i, "box-shadow") &&
+        !*property(i, "filter") && !*property(i, "transition")) {
+        g_signal_connect(w, "draw", G_CALLBACK(rounded_fill), GINT_TO_POINTER(i));
+        g_object_set_data(G_OBJECT(w), "rounded-fill", GINT_TO_POINTER(1));
+    }
+    // Separate a fixed content width from the outer box carrying padding.
+    if (GTK_IS_BOX(w) && content_column(i) && ex_width(i)) {
+        GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, ex_gap(i));
+        gtk_box_pack_start(GTK_BOX(w), body, TRUE, TRUE, 0);
+        gtk_widget_show(body);
+        g_object_set_data(G_OBJECT(w), "content-column", body);
+    }
     bool nav = !strcmp(tag, "nav");
     bool document = g_object_get_data(G_OBJECT(widgets[0]), "document-state") != NULL;
     if (!document && nav && !strcmp(ex_tag(parent), "header")) {
