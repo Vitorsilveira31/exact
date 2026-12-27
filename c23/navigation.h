@@ -3,7 +3,7 @@
 typedef struct {
     const char *name, *pattern;
     int parent, tab;
-    const char *const *identity;
+    const char *const *identity; // name/default pairs, terminated by NULL
 } Route;
 typedef struct {
     const Route *routes;
@@ -130,6 +130,11 @@ static void nav_url(Visit *entry, const char *s) {
         if (!hash && !query && c == '\\') c = '/';
         bool encode = c <= 32 || c >= 127 || c == '"' || c == '<' || c == '>' ||
                       (c == 96 && (!query || hash)) || (c == 39 && query && !hash);
+#if defined(__wasm__) && defined(EX_QUERY_ROUTES)
+        // web/src/route-codec.js canonicalizes typed query pairs with
+        // decodeURIComponent before searchParam reads them as form values.
+        if (!hash && query && c=='+') encode=true;
+#endif
         if (hash)
             frag = encode ? nav_encode(fragment, frag, c) : nav_write(fragment, frag, c);
         else
@@ -362,13 +367,18 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     return nav_string(nav_query(out,entry,key));
 }
 
-// Replace compares decoded path captures and identity queries. A query
-// default applies to outlet props only, never to raw visit identity.
+// In the Web shell a missing identity query compares as its default.
+// Native routing compares raw search_param_url values (route/src/router.rs).
 static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     if (!equal(a->name,b->name)) return false;
-    for (const char *const *key=route->identity;key && *key;++key) {
+    for (const char *const *key=route->identity;key && *key;key+=2) {
         char l[CAP],r[CAP];
         NavText x=nav_query(l,a,*key),y=nav_query(r,b,*key);
+#ifdef __wasm__
+        // A present but empty value is distinct from a missing key.
+        if (x.bytes!=l) x=nav_default(x,key[1]);
+        if (y.bytes!=r) y=nav_default(y,key[1]);
+#endif
         if (!nav_equals(x.bytes,x.size,y.bytes,y.size)) return false;
     }
     const char *p=a->pattern,*left=a->url,*right=b->url;

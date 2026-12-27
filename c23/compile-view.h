@@ -5,6 +5,7 @@ typedef struct Mount {
     int first, end, parent;
     char *visible;
     struct Mount *next;
+    char *visit;
 } Mount;
 static Mount mounts[MAX_LINES];
 // A keyed group owns consecutive, equally shaped blocks of row state.
@@ -413,7 +414,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     int outer_action=first_action;
     first_action=action_count;
     int first_call = forward_count;
-    int initial_state=states;
+    int initial_state=states, initial_requests=resource_count;
     if(shop_app && eq(id,"ProductScreen")) {
         need("state variantId");skip_line();
         need("state page");skip_line();
@@ -431,14 +432,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     }
     while (indent==member) {
         if (take("resource")) {
-            char *key=name();
-            need("=");
-            char *id=name();
-            if (!eq(id,"exactViewport") && !eq(id,"exactPage"))
-                fail("expected a device fact in this component");
-            int i=provider_count;
-            provider_decl(key,id);
-            after_derive[i]=derives;
+            component_resource(outlet,parent,visible);
         } else if (take("state")) {
             if (in_repeat) fail("large record lists require stateless rows");
             state_decl();
@@ -474,6 +468,12 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     resolve_provided();
     int before=count,before_buffers=buffers;
     view(parent, block(member), visible);
+    if (outlet && initial_requests!=resource_count) {
+        if (action_count!=first_action) fail("route requests require a read-only screen");
+        for (int j=before;j<count;++j)
+            if (nodes[j].call || nodes[j].mask || nodes[j].submit || templates[j].sequence)
+                fail("route requests require a read-only screen");
+    }
     provided_count=provided_start;
     provided_start=outer_provided;
     active_provider=outer_context;
@@ -489,7 +489,8 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     }
     if (before==count) fail("empty component");
     if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
-        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount};
+        char *visit=outlet && initial_requests!=resource_count ? format("(nav_top(%s)->id+1)",active_stack) : NULL;
+        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,visit};
         nodes[before].mount=&mounts[initial_state];
     }
     resolve_calls(first_call);

@@ -60,3 +60,42 @@ static void inject(int level) {
         next();
     }
 }
+
+// Direct screen GETs can read a state initialized from outlet props and
+// derives. Prepare after that state mounts, before the screen reads the
+// answer. A hidden screen must not start a request with stale values.
+static bool screen_request(char **projection,int parent,char *visible) {
+    char *start=p;
+    char *key=name(); need("=");
+    char *id=name();
+    p=start;
+    for (int j=0;j<source_count;++j) {
+        if (!eq(id,sources[j].name)) continue;
+        if (sources[j].post) fail("expected a GET on a route screen");
+        for (int i=0;i<resource_count;++i)
+            if (eq(resources[i].name,key)) fail("duplicate resource '%s'",key);
+        int slot=resource_count;
+        resource_decl();
+        if (resource_count!=slot+1 || resources[slot].family)
+            fail("expected one GET per screen resource");
+        resources[slot].after=-1;
+        char *gate=parent<0 ? "1" : format("nodes[%d].visible",parent);
+        *projection=format("%sif (%s && (%s)) {%s} else source_prepare(&resources[%d],\"\",NULL,false);\n",
+                           *projection ? *projection : "",gate,visible,resources[slot].prepare,slot);
+        return true;
+    }
+    return false;
+}
+
+static void component_resource(const RouteDecl *outlet,int parent,char *visible) {
+    if (web_target && outlet && !in_repeat && count<MAX_NODES &&
+        screen_request(&component_values[count],parent,visible)) return;
+    char *key=name();
+    need("=");
+    char *id=name();
+    if (!eq(id,"exactViewport") && !eq(id,"exactPage"))
+        fail("expected a device fact in this component");
+    int i=provider_count;
+    provider_decl(key,id);
+    after_derive[i]=derives;
+}

@@ -193,7 +193,6 @@ static void parse_routes(void) {
 static void emit_routes(void) {
     if (!router) return;
     emit_build_pages();
-    if (query_count) puts("#define EX_QUERY_ROUTES 1");
     if (fragment_read) puts("#define EX_ROUTE_FRAGMENT 1");
     puts("#define EX_ROUTES 1\nstatic const Route routes[] = {");
     for (int i = 0; i < route_count; ++i) {
@@ -203,7 +202,7 @@ static void emit_routes(void) {
         for (int k=0;k<r.queries;++k) if (r.query[k].identity) {
             if (first) printf("(const char *const[]){");
             first=false;
-            printf("\"%s\",",r.query[k].name);
+            printf("\"%s\",%s,",r.query[k].name,r.query[k].fallback);
         }
         puts(first ? "NULL}," : "NULL}},");
     }

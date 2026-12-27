@@ -71,6 +71,7 @@ static void generate(void) {
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
+    if (query_count) puts("#define EX_QUERY_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     if (number_limit>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_limit);
@@ -232,7 +233,7 @@ static void generate(void) {
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i) {
-        if (mounts[i].end) printf("bool mounted%d;\n",i);
+        if (mounts[i].end) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         puts(field[i]);
     }
     puts("} model, pending, previous;");
@@ -445,12 +446,15 @@ static void generate(void) {
         if (n.row_limit) printf("if(json_count(%s)>%d) overflow=1;\n",n.limit_check,n.row_limit);
         for (RowSet *r=row_start[i];r;r=r->next) emit_row_match(r);
         // Initialize a child only on mount, after its props have settled.
-        // The mount bit lives in Model so a refused commit rolls it back too.
+        // Route requests reinitialize local input on a fresh visit to the
+        // same screen. Zero is the unmounted sentinel. Keep the key in Model
+        // so a refused commit rolls it back along with the local state.
         for (Mount *m=n.mount; m; m=m->next) {
             char *parent=m->parent<0 ? "1" : format("nodes[%d].visible",m->parent);
-            printf("if (%s && (%s)) {\nif (!model.mounted%d) {\n",parent,m->visible,m->first);
+            char *key=m->visit ? m->visit : "true";
+            printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,m->first,key);
             for (int state=m->first;state<m->end;++state) puts(init[state]);
-            printf("model.mounted%d=true;\n}\n} else model.mounted%d=false;\n",m->first,m->first);
+            printf("model.mounted%d=%s;\n}\n} else model.mounted%d=0;\n",m->first,key,m->first);
         }
         if (component_values[i]) puts(component_values[i]);
         printf(
