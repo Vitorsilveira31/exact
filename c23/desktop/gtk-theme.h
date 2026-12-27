@@ -3,6 +3,10 @@
 #include <math.h>
 #include <stdio.h>
 
+#ifdef EX_DUO_HOST
+#include "gtk-duo-icons.h"
+#endif
+
 static bool system_dark;
 
 static const char *property(int i, const char *key) {
@@ -44,6 +48,21 @@ static bool parse_color(int i, const char *name, GdkRGBA *color) {
     if (!strcmp(name, "-exact-system-indigo")) name = dark ? "#5e5ce6" : "#5856d6";
     if (!strcmp(name, "-exact-system-pink")) name = dark ? "#ff375f" : "#ff2d55";
     if (!strcmp(name, "-exact-system-gray")) name = "#8e8e93";
+#ifdef EX_DUO_HOST
+    if (!strcmp(name, "-exact-tertiary-fill")) name = dark ? "#ffffff16" : "#00000010";
+    // Forma has already chosen the light or dark value. GDK 3 only
+    // parses the older comma-separated syntax for RGB colors.
+    if (g_str_has_prefix(name, "rgb(") && strstr(name, " / ")) {
+        int r, g, b, offset = 0;
+        if (sscanf(name, "rgb(%3d %3d %3d / %n", &r, &g, &b, &offset) != 3 || !offset) return false;
+        char *end;
+        double alpha = g_ascii_strtod(name + offset, &end);
+        if (!(*end == ')' && alpha >= 0 && alpha <= 1)) return false;
+        *color = (GdkRGBA){ CLAMP(r, 0, 255) / 255., CLAMP(g, 0, 255) / 255.,
+                            CLAMP(b, 0, 255) / 255., alpha };
+        return true;
+    }
+#endif
     if (!strcmp(name, "-exact-secondary-fill")) name = dark ? "#ffffff1f" : "#00000019";
     if (!strcmp(name, "ButtonFace")) name = dark ? "#303030" : "#e5e5e5";
     if (!strcmp(name, "ButtonText")) name = dark ? "#fff" : "#000";
@@ -257,6 +276,10 @@ static void apply_theme(GtkWidget *w, int i) {
         paint_color(i, property(ex_parent(ex_parent(ex_parent(i))), "background-color"), &color))
         add_color(css, "background-color", &color);
 #endif
+#ifdef EX_DUO_HOST
+    if (!strcmp(ex_role(i), "tab")) g_string_append(css, "padding:6px 2px;");
+    if (GTK_IS_TEXT_VIEW(w)) width = 0;
+#endif
     int bottom = pixels(property(i, "border-bottom-width"));
 #ifdef EX_TYPE_TOUR_HOST
     if (!strcmp(property(i, "border-bottom-width"), "0.5px")) bottom = 1;
@@ -284,6 +307,19 @@ static void apply_theme(GtkWidget *w, int i) {
 #endif
         }
     }
+#ifdef EX_DUO_HOST
+    if (g_str_has_prefix(property(i, "padding-left"), "max(calc(env(-exact-safe-area-"))
+        g_string_append(css, "padding-left:16px; padding-right:16px;");
+    if (!strcmp(ex_tag(i), "header") && g_str_has_prefix(property(i, "padding-top"), "calc(env("))
+        g_string_append(css, "padding:8px 16px;");
+    if (!strcmp(ex_id(i), "note-sheet")) g_string_append(css, "padding:16px; border-radius:20px 20px 0 0;");
+    if (ex_kind(i) == EX_BUTTON && ex_rich_button(i) && *property(i, "background-color"))
+        g_string_append(css, "border:none; background-image:none;");
+    int first, second, end = 0;
+    const char *padding = property(i, "padding");
+    if (sscanf(padding, "%4dpx %4dpx%n", &first, &second, &end) == 2 && end && !padding[end] && first >= 0 && second >= 0)
+        g_string_append_printf(css, "padding:%dpx %dpx;", first, second);
+#endif
     bool plain_entry = ex_kind(i) == EX_INPUT && !strcmp(property(i, "appearance"), "none");
     bool custom_button = ex_kind(i) == EX_BUTTON && !ex_explicit_style(i) &&
                          (ex_rich_button(i) || *property(i, "background-color"));

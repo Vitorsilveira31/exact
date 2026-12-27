@@ -40,6 +40,7 @@ static void route_block(int level, int parent) {
             r->pattern = string();
             if (take("modal")) {
                 r->detents = "\"\"";
+                if(duo && take("sizing")){need("=");string();}
                 if (take("detents")) {
                     need("=");
                     r->detents = string();
@@ -47,6 +48,16 @@ static void route_block(int level, int parent) {
             }
         }
         space();
+        if(duo && (*p && *p!=':')) {
+            if(take("fullscreen")) r->detents="\"large\"";
+            else if(!r->detents)need("split");
+            while(!end()){
+                name();need("=");space();
+                if(*p=='"')string();
+                else if(digit(*p))integer();
+                else name();
+            }
+        }
         if (isupper((unsigned char)*p)) r->component=name();
         if (take("render")) {
             need("=");

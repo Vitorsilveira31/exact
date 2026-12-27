@@ -108,6 +108,7 @@ static void body(int parent) {
             need(")");
             emit("pending.prevented=1;");
         }
+        else if (duo && take("blur")) {need("(");need(")");emit("pending.duo_blur=1;");}
         else if (!caltrain && take("focus")) {
             need("(");
             if (take(")")) {
@@ -194,7 +195,16 @@ static void body(int parent) {
         } else {
             char *id = name();
             if(take("(")) {
-                emit(forward(id,true));
+                Binding *callback=lookup(id);
+                if(duo && callback && callback->value.type==CALLBACK) {
+                    Action *a=&actions[atoi(callback->value.code)];
+                    char *args="";
+                    for(int i=0;i<a->count;++i) {
+                        if(i)need(",");
+                        args=format("%s%s%s",args,i?",":"",as(expression(0),a->types[i]));
+                    }
+                    need(")");emit(format("act%td(%s);",a-actions,args));
+                } else emit(forward(id,true));
                 next();continue;
             }
             if (router && eq(id, router)) {
@@ -288,7 +298,10 @@ static void action(int level) {
     emit(format("[[maybe_unused]] static void act%d(%s) {", action_count++, *args ? args : "void"));
     for (int i = 0; i < a->count; ++i)
         emit(format("(void)a%d;", i));
-    if (!shop_app || !shop_handler(id,level))body(level);
+    if (duo && eq(id,"navigate")) {
+        block(level);while(indent>level)skip_line();
+        emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");
+    } else if (!shop_app || !shop_handler(id,level))body(level);
     emit("}");
     bound = saved;
 }

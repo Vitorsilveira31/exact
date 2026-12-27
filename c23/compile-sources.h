@@ -91,6 +91,7 @@ static Expr project(Type t, char *code) {
 }
 static Expr record_member(Expr obj) {
     char *key = name();
+    if(duo && eq(key,"arrangementAvailable"))return (Expr){BOOL,"0"};
     Shape *s = &shapes[obj.type - RECORD];
     if (eq(key,"id") && !strncmp(obj.code,"json_item(d",11)) {
         int slot,row,n=0;
@@ -105,7 +106,9 @@ static Expr record_member(Expr obj) {
         if (s->numeric_id[i] && eq(key,s->fields[i]))
             return (Expr){STRING,format("decimal(%s,json_num(json_member(%s,\"%s\")))",buffer(),obj.code,key)};
     for (int i = 0; i < s->count; ++i)
-        if (eq(key, s->fields[i]))
+        if (duo && eq(key,s->fields[i]) && eq(obj.code,"NULL") && (s->types[i]&OPTIONAL))
+            return (Expr){s->types[i],"NULL"};
+        else if (eq(key, s->fields[i]))
             return project(s->types[i], format("json_member(%s,\"%s\")", obj.code, key));
     fail("unknown member %s.%s", s->name, key);
 }
@@ -134,9 +137,11 @@ static Expr match_option(void) {
     else {
         Expr fallback=expression(0);
         if(yes.type==OPTIONAL && (fallback.type&OPTIONAL))yes.type=fallback.type;
+        if(fallback.type==OPTIONAL && (yes.type&OPTIONAL))fallback.type=yes.type;
         no=as(fallback,yes.type);
     }
     need("}");
+    if(duo && eq(what.code,"NULL"))return (Expr){yes.type,no};
     return (Expr){yes.type, format("(%s?%s:%s)", what.code, yes.code, no)};
 }
 static void source_decl(void) {

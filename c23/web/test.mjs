@@ -28,12 +28,13 @@ import { tryFiles, mockFiles } from './test-files.mjs';
 import { trySheet, mockSheet } from './test-sheet.mjs';
 import { tryShop } from './test-shop.mjs';
 import { tryTrain } from './test-train.mjs';
+import { tryDuo } from './test-duo.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
   'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
-  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files','sheet','shop','caltrain'];
+  'web-fixture','notes','local-chat','chat','player','sdui-demo','fieldbook','files','sheet','shop','caltrain','duo-lab'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -42,6 +43,9 @@ const reference = process.env.EXACT_REFERENCE;
 async function exercise(sample, directory, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
+  // Duo includes a full-size local photo and thousands of controls. On a
+  // busy build machine its standalone document can take longer to decode.
+  if (sample==='duo-lab') page.setDefaultNavigationTimeout(30000);
   const errors = [];
   const inventory = sample==='navigation-forms' && mockInventory();
   const origin = sample==='sentry' ? 'http://127.0.0.1:48761' :
@@ -80,7 +84,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (['sdui-demo','fieldbook','files','sheet','shop','caltrain'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
+    if (['sdui-demo','fieldbook','files','sheet','shop','caltrain','duo-lab'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
       errors.push('Unexpected request to '+url.origin);
       return route.abort();
     }
@@ -156,6 +160,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (sample==='sheet') await page.getByRole('button',{name:'Stock.tsv'}).waitFor();
     if (sample==='shop') await id('best-seller-0').filter({visible:true}).waitFor();
     if (sample==='caltrain') await id('logo').filter({visible:true}).evaluate(img=>img.decode());
+    if (sample==='duo-lab') await id('fold-title').filter({visible:true}).waitFor();
     if (sample==='sdui-demo') await id('x3rs-meta').filter({hasText:'X3RS binary frame'}).waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
@@ -217,6 +222,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryShop(page,id,capture);
     } else if (sample==='caltrain') {
       await tryTrain(page,id,capture);
+    } else if (sample==='duo-lab') {
+      await tryDuo(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

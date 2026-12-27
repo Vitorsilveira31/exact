@@ -33,16 +33,22 @@ static void check_caltrain(void) {
     tap("sky-toggle");
     tap("scheme-light");
     tap("deck-toggle");
-    modern_idle(500);
     GtkWidget *one = find(window, "card-mv-north-131");
     GtkWidget *two = find(window, "card-mv-north-207");
     GtkWidget *deck = find(window, "deck");
     CHECK(deck && one && two && !find(window, "board-north"));
     if (deck && one && two) {
-        int x, y1, y2;
-        CHECK(gtk_widget_translate_coordinates(one, deck, 0, 0, &x, &y1));
-        CHECK(gtk_widget_translate_coordinates(two, deck, 0, 0, &x, &y2));
-        CHECK(y1 > y2 && y2 > 0);
+        // Under load the first frame can arrive after the old fixed wait.
+        // Check the projected card positions as soon as both are allocated.
+        bool arranged = false;
+        for (int n = 0; n < 100 && !arranged; ++n) {
+            int x, y1, y2;
+            modern_idle(25);
+            arranged = gtk_widget_translate_coordinates(one, deck, 0, 0, &x, &y1)
+                && gtk_widget_translate_coordinates(two, deck, 0, 0, &x, &y2)
+                && y1 > y2 && y2 > 0;
+        }
+        CHECK(arranged);
         tap("card-mv-north-207");
         for (int n = 0; n < 100 && gtk_widget_get_opacity(one) > .87; ++n) modern_idle(20);
         CHECK(gtk_widget_get_opacity(one) < .9 && gtk_widget_get_opacity(two) > .99);

@@ -149,10 +149,16 @@ static void read_design(void) {
         if (*s == '\n' || *s == '\r') *s = *s == '\r' && s[1] == '\n' ? ' ' : 0;
     next();
     need("forma");
-    name();
+    duo=eq(name(),"duolab");
     next();
     while (!indent) {
-        if (take("dials")) {
+        if(duo && take("icons")) {
+            int level=block(0);
+            while(indent==level) {
+                design_name(); need("="); need("icon");need("(");
+                need("sf");string();need(",");need("svg");string();need(")");next();
+            }
+        } else if (take("dials")) {
             int level=block(0);
             while (indent==level) {
                 if (token_count==TOKENS)fail("too many dials");

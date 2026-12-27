@@ -344,6 +344,31 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_duo(JNIEnv *,jclass) {
+#ifdef EX_DUO
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_duoSegments(JNIEnv *,jclass,jint h,jint v) {
+    return ex_duo_segments(h,v);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_duoFocus(JNIEnv *,jclass,jint node,jint focused) {
+    return ex_duo_focus(node,focused);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_duoTakeBlur(JNIEnv *,jclass) {
+    return ex_duo_take_blur();
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_duoFrame(JNIEnv *,jclass,jint node,jdouble x,
+                                                          jdouble y,jdouble width,jdouble height) {
+    ex_duo_frame(node,x,y,width,height);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_caltrain(JNIEnv *,jclass) {
 #ifdef EX_CALTRAIN
     return JNI_TRUE;

@@ -22,6 +22,11 @@ final class Native {
     static native boolean sdui();
     static native boolean fieldbook();
     static native boolean files();
+    static native boolean duo();
+    static native int duoSegments(int horizontal,int vertical);
+    static native int duoFocus(int node,int focused);
+    static native int duoTakeBlur();
+    static native void duoFrame(int node,double x,double y,double width,double height);
     static native boolean caltrain();
     static native int trainFocus(int node, int focused);
     static native boolean shop();

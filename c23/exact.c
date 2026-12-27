@@ -213,6 +213,8 @@ typedef struct {
     char item[26][1040];
 #elif defined(EX_FILES)
     char item[128][256];
+#elif defined(EX_DUO)
+    char item[EX_ROWS][1024];
 #else
     char item[EX_ROWS][256];
 #endif
@@ -226,7 +228,7 @@ typedef struct {
         const char *s = *values++;
         char *item = dst->item[dst->count++];
         int i = 0;
-        while (*s && i < 255)
+        while (*s && i < (int)sizeof dst->item[0]-1)
             item[i++] = *s++;
         item[i] = 0;
         if (*s) overflow = 1;
@@ -351,6 +353,7 @@ static const char *meter_level(char *dst,double value) {
 #include "sheet.h"
 #include "shop.h"
 #include "caltrain.h"
+#include "duo.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -832,7 +835,7 @@ static int text_event(int i, const char *s) {
         if (!s[j]) return event(i, s);
     return 0;
 }
-int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select") || equal(ex_tag(i),"item-entry")) && text_event(i,s); }
+int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select") || equal(ex_tag(i),"item-entry") || equal(ex_tag(i),"guide-query") || equal(ex_tag(i),"guide-segments") || equal(ex_tag(i),"guide-list")) && text_event(i,s); }
 static bool is_meter(int i) {
 #ifdef EX_METER
     return ex_visible(i) && equal(ex_tag(i), "canvas");
@@ -870,3 +873,4 @@ int ex_message(int i, const char *s) {
 #include "sheet-events.h"
 #include "shop-events.h"
 #include "caltrain-events.h"
+#include "duo-events.h"

@@ -4,15 +4,16 @@ CFLAGS ?= -Os -Wall -Wextra -std=c23
 HOSTCC ?= $(CC)
 WINCC ?= x86_64-w64-mingw32-gcc
 WASMCC ?= clang
-WASMFLAGS ?= --target=wasm32 -std=c23 -Oz -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
+WASM_OPT ?= -Oz
+WASMFLAGS ?= --target=wasm32 -std=c23 $(WASM_OPT) -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
 .PHONY: all generate headless web linux windows macos ios ios-device android
 all: headless
 
 build:
 	mkdir -p $@
 
-RUNTIME = releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
-build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
+RUNTIME = releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
+build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -32,15 +33,25 @@ web: build/web/index.html
 web-file: build/web/index.html
 	cp build/web/index.html build/exact.html
 .PHONY: web-file
-build/web/index.html: build/app.wasm ../apps/shop/modules/item-entry/web/index.mjs $(wildcard ../apps/caltrain/deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) web/shell.mjs web/sdui.mjs $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs $(wildcard ../apps/stocktake/modules/*/web/index.mjs)
+DUO_WEB = ../web/src/viewport-segments.js ../apps/duo-lab/app.forma ../apps/duo-lab/native-views.contract \
+          $(wildcard ../apps/duo-lab/assets/icons/*.svg) ../apps/duo-lab/modules/guide-list/web/index.mjs
+build/web/index.html: build/app.wasm $(DUO_WEB) $(wildcard web/*.mjs web/*.css) ../apps/shop/modules/item-entry/web/index.mjs $(wildcard ../apps/caltrain/deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs $(wildcard ../apps/stocktake/modules/*/web/index.mjs)
 	mkdir -p build/web
 	$(BUN) web/shell.mjs "$(APP)" > build/web/index.new
 	mv build/web/index.new $@
-build/app.wasm: $(RUNTIME) build/app.h
+# Keep unchanged builds cached, and recompile after switching optimization.
+.PHONY: check-options
+build/wasm.flags: flags = $(WASMCC) $(WASMFLAGS)
+build/linux.flags: flags = $(CC) $(CFLAGS)
+build/wasm.flags build/linux.flags: check-options | build
+	@printf '%s\n' '$(subst ','"'"',$(flags))' > $@.new
+	@if cmp -s $@.new $@; then $(RM) $@.new; else mv $@.new $@; fi
+
+build/app.wasm: build/wasm.flags $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
+build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
@@ -66,6 +77,7 @@ build/exact-linux: sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv deskto
 	if grep -q '^#define EX_SHEET ' build/app.h; then $(BUN) sheet.mjs build/sheet.js --header; http="$$http -DEX_SHEET_HOST $$(pkg-config --cflags --libs javascriptcoregtk-4.1)"; fi; \
 	if grep -q '^#define EX_SHOP ' build/app.h; then http="$$http -DEX_SHOP_HOST"; fi; \
 	if grep -q '^#define EX_CALTRAIN ' build/app.h; then http="$$http -DEX_CALTRAIN_HOST"; fi; \
+	if grep -q '^#define EX_DUO ' build/app.h; then http="$$http -DEX_DUO_HOST"; fi; \
 	if grep -q '^#define EX_BADGE ' build/app.h; then http="$$http -DEX_BADGE_HOST"; fi; \
 	if grep -q '^#define EX_MODERN ' build/app.h; then http="$$http -DEX_MODERN_HOST"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
@@ -90,7 +102,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web
@@ -129,6 +141,7 @@ test-linux: build/contract
 		if grep -q '^#define EX_SHEET ' "$$dir/app.h"; then $(BUN) sheet.mjs "$$dir/sheet.js" --header; extra="$$extra -DEX_SHEET_HOST"; deps="$$deps javascriptcoregtk-4.1"; fi; \
 		if grep -q '^#define EX_SHOP ' "$$dir/app.h"; then extra="$$extra -DEX_SHOP_HOST"; fi; \
 		if grep -q '^#define EX_CALTRAIN ' "$$dir/app.h"; then extra="$$extra -DEX_CALTRAIN_HOST"; fi; \
+		if grep -q '^#define EX_DUO ' "$$dir/app.h"; then extra="$$extra -DEX_DUO_HOST"; fi; \
 		if grep -q '^#define EX_BADGE ' "$$dir/app.h"; then extra="$$extra -DEX_BADGE_HOST"; fi; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST $$extra \
 			desktop/linux.c desktop/linux-test.c exact.c -o "$$dir/check" \

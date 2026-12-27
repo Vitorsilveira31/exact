@@ -17,7 +17,7 @@ typedef struct {
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
     char *custom[13],*limit_check;
-    char *on_close,*on_cancel;
+    char *on_close,*on_cancel,*focused,*blurred,*change;
     char *row_key, *release, *drop;
     int release_mask;
     char *gesture, *dimensions[6], *submit, *media[9];
@@ -97,7 +97,9 @@ static void skip_line(void) {
 static void index_components(void) {
     Position start = position();
     while (indent >= 0) {
-        if(caltrain && !indent && take("type")) {shape_decl(true);continue;}
+        if(duo && !indent && take("fn")){function();continue;}
+        if(duo && !indent && take("style")){style_decl();continue;}
+        if((duo || caltrain) && !indent && take("type")) {shape_decl(true);continue;}
         if (!indent && take("component")) {
             if (component_count == 256) fail("too many components");
             char *id = name();
@@ -114,7 +116,7 @@ typedef struct Slot {
     struct Slot *outer;
     Position fill;
     int bound, scope;
-    int alternate;
+    int alternate,action_start;
 } Slot;
 static Slot *slot;
 static void view(int parent, int level, char *visible);
@@ -135,6 +137,8 @@ static void children(int parent, int level, char *visible) {
     scope = bound;
     for (int i = first; i < owner->bound; ++i)
         bind(bindings[i].name, bindings[i].value, false);
+    int outer_action=first_action;
+    if(duo)first_action=owner->action_start;
     slot = owner->outer;
     restore(owner->fill);
     int start=count;
@@ -142,6 +146,7 @@ static void children(int parent, int level, char *visible) {
     if(owner->alternate)
         for(int j=start;j<count;++j)
             if(nodes[j].parent==parent)nodes[j].alternate=owner->alternate;
+    first_action=outer_action;
     bound = outer;
     scope = saved_scope;
     restore(after);
@@ -160,6 +165,7 @@ typedef struct {
 static RowGroup group_pool[MAX_NODES];
 static char *arguments[MAX_NODES];
 static RowGroup *groups[MAX_NODES],*last_group;
+#include "compile-duo.h"
 static void component(int parent, int level, char *visible, char *id) {
     Component *def = NULL;
     for (int i = 0; i < component_count; ++i)
@@ -184,7 +190,7 @@ static void component(int parent, int level, char *visible, char *id) {
         need(")");
     }
     next();
-    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0};
+    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0,first_action};
     if (indent <= level) call.fill.indent = -1;
     while (indent > level)
         skip_line();
@@ -239,7 +245,13 @@ static void component(int parent, int level, char *visible, char *id) {
             need(":");
             Type t = type();
             if(take("?")) t|=OPTIONAL;
-            if(t==CALLBACK && take("(")){type();need(")");}
+            if(t==CALLBACK && take("(") && !take(")")){
+                do {
+                    char *start=p;name();if(!take(":"))p=start;
+                    type();
+                }while(take(","));
+                need(")");
+            }
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;
@@ -250,7 +262,7 @@ static void component(int parent, int level, char *visible, char *id) {
                 if(!append) group->fields=format("%s%s a%d;",group->fields,ctype_name(t),arg_index);
                 args[i].code=format("props[row].a%d",arg_index++);
             }
-            bind(key, args[i], false);
+            bind(key, duo_value(args[i]), false);
             --argc;
             keys[i] = keys[argc];
             args[i] = args[argc];
@@ -300,6 +312,14 @@ static void component(int parent, int level, char *visible, char *id) {
         bind("selected",(Expr){shop_type("Variant"),"shop_selected"},false);
         bind("page",(Expr){NUMBER,"shop_page"},false);
     }
+    // Screen state, geometry resources and local actions may interleave.
+    while(duo && indent==member) {
+        if(take("resource"))duo_resource();
+        else if(take("state"))state_decl();
+        else if(take("action"))action(member);
+        else if(take("derive"))duo_derive();
+        else break;
+    }
     while (indent==member && take("state")) {
         if (in_repeat) fail("large record lists require stateless rows");
         state_decl();
@@ -328,7 +348,7 @@ static void component(int parent, int level, char *visible, char *id) {
         in_repeat=false;
     }
     if (before==count) fail("empty component");
-    if (after_states>initial_state) {
+    if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
         nodes[before].state_first=initial_state;
         nodes[before].state_end=after_states;
     }
@@ -449,6 +469,24 @@ static void view(int parent, int level, char *visible) {
             char *list = sequence.code;
             need("key");
             need("=");
+            if(duo && (sequence.type==RANGE || sequence.type==NUMBERS) && digit(*list)) {
+                need(item);
+                int child=block(level), before=bound,start=count,initial=buffers;
+                int rows=atoi(list);
+                if(rows<=0 || rows>150 || in_repeat) fail("expected bounded rows");
+                in_repeat=true;
+                bind(item,(Expr){NUMBER,sequence.type==NUMBERS?"(row+1)":"row"},false);
+                view(parent,child,visible);
+                in_repeat=false;
+                bound=before;
+                int size=count-start;
+                if(size<1 || size>(MAX_NODES-start)/rows)fail("too many row nodes");
+                repeats[start]=(Repeat){start,size,rows,buffers-initial};
+                count=start+size*rows;
+                buffers+=(rows-1)*(buffers-initial);
+                if(buffers>16384)fail("too many string operations");
+                continue;
+            }
             if (sequence.type==NUMBERS) {
                 int size=number_limit;
                 if (!strncmp(list,"((Numbers){.count=",18)) size=atoi(list+18);
@@ -537,6 +575,11 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
+                if(duo && eq(s->name,"Item") && !strncmp(p,"if item.id == selected",22)) {
+                    // IDs in the fixed document index are one-based and consecutive.
+                    bind(item,(Expr){element,format("json_item(%s,(int)%s-1)",list,lookup("selected")->value.code)},false);
+                    view(parent,child,visible);bound=before;continue;
+                }
                 int period=s->period;
                 if (fieldbook && eq(s->name,"Note") && parent>=0) {
                     period=-4;
@@ -568,6 +611,14 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if(duo) {
+                    if(eq(s->name,"Item"))rows=24;
+                    else if(eq(s->name,"KeyboardRow"))rows=40;
+                    else if(eq(s->name,"Block"))rows=155;
+                    else if(eq(s->name,"FeedRow"))rows=200;
+                    else if(eq(s->name,"ImageRow")){while(indent>=child)skip_line();continue;}
+                    else rows=4;
+                }
                 if(caltrain)rows=eq(s->name,"Station")?(eq(list,"&train_nearby")?3:9):(eq(nodes[parent].tag?nodes[parent].tag:"","canvas")?7:35);
                 if (shop_app) {
                     if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:12;
@@ -581,8 +632,8 @@ static void view(int parent, int level, char *visible) {
                 if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
-                bool grid=caltrain && eq(s->name,"Departure");
-                if (!shop_app && modern && !in_repeat && parent>=0)
+                bool grid=(caltrain && eq(s->name,"Departure")) || (duo && rows>20);
+                if (!shop_app && !duo && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
                 if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain) || grid) {
@@ -594,7 +645,7 @@ static void view(int parent, int level, char *visible) {
                     view(parent,child,format("(%s&&row<json_count(%s))",visible,list));
                     bound=before;
                     in_repeat=false;
-                    if (!grid && lists!=initial_lists) fail("unsupported list allocation in row");
+                    if (!duo && !grid && lists!=initial_lists) fail("unsupported list allocation in row");
                     for (int m=start;m<count;++m) {
                         Node *child=&nodes[m];
                         if (!grid && child->call) fail("large record list requires read-only rows");
@@ -608,7 +659,7 @@ static void view(int parent, int level, char *visible) {
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
                     count=start+size*rows;
                     buffers+=(rows-1)*(buffers-initial_buffers);
-                    if (buffers>4096) fail("too many string operations");
+                    if (buffers>(duo?16384:4096)) fail("too many string operations");
                     continue;
                 }
                 for (int j = 0; j < rows; ++j) {
@@ -633,15 +684,15 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
-                bool page = !tabs && (caltrain || strstr(p, "navigationKey=") != NULL);
-                int limit = tabs ? tab_count : page ? 1 : EX_ROWS;
+                bool page = !tabs && (duo || caltrain || strstr(p, "navigationKey=") != NULL);
+                int limit = duo?1:tabs ? tab_count : page ? 1 : EX_ROWS;
                 for (int j = 0; j < limit; ++j) {
                     restore(first);
                     char *show = visible;
                     char *at = format("%d", j);
                     if (tabs) {
-                        tab_context = j;
-                        bind(item, (Expr){TAB, format("(&model.tabs[%d])", j)}, false);
+                        tab_context = duo?-1:j;
+                        bind(item, (Expr){TAB, duo?active_stack:format("(&model.tabs[%d])", j)}, false);
                     } else {
                         if (page) {
                             at = format("((%s)->count-1)", list);
@@ -674,7 +725,7 @@ static void view(int parent, int level, char *visible) {
             int saved_line = line, saved = bound;
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
-            int repetitions=shop_app?3:sheet_app?26:EX_ROWS;
+            int repetitions=(shop_app || duo)?3:sheet_app?26:EX_ROWS;
             for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
             if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
             for (int i = 0; i < repetitions; ++i) {
@@ -819,7 +870,7 @@ static void view(int parent, int level, char *visible) {
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if ((shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
+        } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
                    eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||
@@ -927,12 +978,14 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if ((duo && !strncmp(p,"if ",3)) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;
             }
-            if (take("image")) {
+            if (duo && !strncmp(p,"image \"symbol:",14)) {
+                need("image");n->icon=string();next();if(indent<=level)continue;
+            } else if (take("image")) {
                 need("\"symbol:");
                 char *symbol = name();
                 need("\"");

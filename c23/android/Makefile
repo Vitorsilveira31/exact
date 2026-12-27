@@ -16,6 +16,9 @@ $(error Set ABI to arm64-v8a or x86_64)
 endif
 clang := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/$(host)/bin/$(target)30-clang
 sources := $(wildcard *.java)
+# Duo Lab expands to thousands of nodes. Keep its Android build responsive
+# by skipping costly LLVM optimization of the generated render functions.
+NDK_OPT ?= $(if $(shell grep -s '^.define EX_DUO ' ../build/app.h),-O0,-Oz)
 out := ../build/android
 lib := $(out)/lib/$(ABI)/libexact.so
 
@@ -46,6 +49,14 @@ endif
 .PHONY: apk
 apk: $(out)/$(ABI)/exact.apk
 
+# Changing the optimization level alone must also relink an existing APK.
+ndkflags := $(out)/$(ABI)/ndk-flags
+.PHONY: check-flags
+$(ndkflags): check-flags
+	@mkdir -p $(@D)
+	@if ! printf '%s\n' '$(NDK_OPT)' | cmp -s - $@; then printf '%s\n' '$(NDK_OPT)' > $@; fi
+$(lib): $(ndkflags)
+
 $(java)/dev_exact_c23_Native.h: $(sources) Makefile
 	mkdir -p $(java)/classes
 	javac --release 11 -cp "$(classpath)" -d $(java)/classes -h $(java) $(sources)
@@ -53,9 +64,9 @@ $(java)/dev_exact_c23_Native.h: $(sources) Makefile
 $(java)/classes.dex: $(java)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(java) $(java)/classes/dev/exact/c23/*.class $(extra)
 
-$(lib): bridge.c ../caltrain.h ../caltrain-events.h ../shop.h ../shop-events.h ../sheet.h ../sheet-events.h ../files.h ../files-events.h ../fieldbook.h ../fieldbook-events.h ../sdui.h ../sdui-data.h ../playlist.h ../chat-history.h ../chat-events.h ../local-chat.h ../terminal.h ../report.h ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
+$(lib): bridge.c ../duo.h ../duo-events.h ../caltrain.h ../caltrain-events.h ../shop.h ../shop-events.h ../sheet.h ../sheet-events.h ../files.h ../files-events.h ../fieldbook.h ../fieldbook-events.h ../sdui.h ../sdui-data.h ../playlist.h ../chat-history.h ../chat-events.h ../local-chat.h ../terminal.h ../report.h ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
-	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
+	"$(clang)" -std=c23 -Wall -Wextra $(NDK_OPT) -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(java) bridge.c ../exact.c -o $@ -lm
 
 $(out)/debug.keystore:

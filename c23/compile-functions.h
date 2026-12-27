@@ -1,4 +1,14 @@
 static Expr call(char *id) {
+    if(duo && eq(id,"frame")) {
+        char *key=string();need(")");
+        for(int k=0;k<shape_count;++k)
+            if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
+        fail("missing Frame");
+    }
+    if(duo && eq(id,"encodeURIComponent")) {
+        char *s=as(expression(0),STRING);need(")");
+        return (Expr){STRING,format("duo_encode(%s,%s)",buffer(),s)};
+    }
     if(shop_app && (eq(id,"collectionTitle") || eq(id,"valueOf"))) {
         Expr item=expression(0);
         need(",");char *value=as(expression(0),STRING);need(")");
@@ -67,7 +77,11 @@ static Expr call(char *id) {
     }
     if(router && eq(id,"path")) {
         char *route=as(expression(0),STRING);
-        char *arg=take(",")?as(expression(0),STRING):"NULL";
+        char *arg="NULL";
+        if(take(",")){
+            Expr v=expression(0);
+            arg=duo && v.type==NUMBER?format("decimal(%s,%s)",buffer(),v.code):as(v,STRING);
+        }
         need(")");
         return (Expr){STRING,format("nav_path(%s,route_table,%s,%s)",buffer(),route,arg)};
     }

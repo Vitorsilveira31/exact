@@ -3,7 +3,10 @@
 The experiment compiles one original [app.contract](../apps) into a C header
 and links the UI, state and actions with a native host or WebAssembly.
 Use the Make targets below. The upstream Exact CLI still builds Rust.
-These targets run without Cargo or rustc.
+These targets run without Cargo or rustc. All 39 top-level examples
+outside the three game HUDs launch. See the [coverage list](COVERAGE.md)
+for the behavior exercised in each one. The platform adapters cover
+these examples and only a subset of the full Exact APIs.
 
 ## Build an app
 
@@ -57,9 +60,22 @@ addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
 
 The examples target checks every top-level application except the three
-game HUDs and returns a failure until every entry launches. A launch only
+game HUDs and fails if any entry cannot launch. A launch only
 checks initial rendering. Inspect [coverage](COVERAGE.md) for the distinction
 between launch, behavior and visual comparison.
+
+For faster iteration, disable optimization for the app. Changing these
+flags rebuilds the selected artifact. Build one target at a time.
+
+~~~sh
+make -C c23 web APP=../apps/duo-lab/app.contract WASM_OPT=-O0
+make -C c23 linux APP=../apps/duo-lab/app.contract CFLAGS="-std=c23 -Wall -Wextra -O0"
+make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=-O0
+~~~
+
+Web defaults to -Oz. Android defaults to -Oz except for Duo Lab, whose
+large render functions take longer to optimize. Pass NDK_OPT=-Oz to
+shrink its native library. Linux defaults to -Os.
 
 To measure a clean build, use a new checkout with dependencies installed.
 Measure wall time and both the entire build directory and deployed files.
@@ -203,3 +219,19 @@ bridge. Linux and Android use the original DeckCard fallback. Android
 can show a departure notification. Tests simulate acknowledgments and
 also exercise service alerts at the C boundary. The port omits the
 system widget, service alert delivery and hot updates.
+
+## Duo Lab
+
+The seven tabs use the original screens and deterministic local data.
+Try selecting an article, resize across 700 logical pixels, then open
+Panes and edit the draft. Next and Back preserve it. In Combos, drag
+the Note handle or use Measure positions in Geometry. The frame readings
+come from the current host. UIKit view hierarchies and some system bar
+and keyboard metrics are unavailable. The Images list is empty in the
+public sample. Edge Art still uses the bundled landscape.
+
+Web observes viewport segments and embeds the original guide controls.
+Linux can simulate the two folds with Control+2 and Control+3. Control+1
+restores a continuous view. The Android tests supply the segments. No
+folding hardware was used. See the host guides for differences in the
+safe area probes and native views.

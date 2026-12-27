@@ -40,7 +40,17 @@ static void import_local(char **names, int n) {
         fail("invalid or oversized imports");
     fclose(f);
     used += len + 1;
-    if(shop_app)view_arguments(cursor,len);
+    // Keep the private type and function names in this sibling module
+    // separate from the similarly named safe-area readers.
+    if(duo && eq(name,"scroll-policies.contract")) {
+        const char *local[]={"Controller","Hierarchy","describe","compare"};
+        for(int i=0;i<4;++i) {
+            size_t size=strlen(local[i]);
+            for(char *q=cursor;(q=strstr(q,local[i]));q+=size)
+                if((q==cursor || !part(q-1)) && !part(q+size))*q='_';
+        }
+    }
+    if(shop_app || duo)view_arguments(cursor,len);
     limit = cursor + len;
     for (char *q = cursor; q < limit; ++q)
         if (*q == '\r' && q[1] == '\n')

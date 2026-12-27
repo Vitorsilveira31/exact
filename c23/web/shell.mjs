@@ -36,6 +36,7 @@ const files = flags.includes('#define EX_FILES 1');
 const sheet = flags.includes('#define EX_SHEET 1');
 const shop = flags.includes('#define EX_SHOP 1');
 const train = flags.includes('#define EX_CALTRAIN 1') && await import('./train-deck.mjs');
+const duo = flags.includes('#define EX_DUO 1') && await import('./duo-build.mjs');
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
 const artifact = sdui && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
@@ -60,6 +61,7 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
     const name = read(ex.ex_icon(i)) || (tag(i) === 'image' ? read(ex.ex_text(i)) : '');
     if (!name.startsWith('symbol:')) continue;
     const key = name.slice(7);
+    if (duo && duo.icons[key]) { symbols[name]=duo.icons[key]; continue; }
     const art = table.find(([portable, sf]) => key === portable || key === 'sf/' + sf);
     if (!art) throw Error('Unsupported icon: ' + name);
     symbols[name] = art[2];
@@ -102,6 +104,10 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
+if (duo) {
+  resize += '\n'+readFileSync('../web/src/viewport-segments.js','utf8');
+  if (!gestures) resize += '\n'+readFileSync('../web/src/drag-velocity.js','utf8');
+}
 if (chat || history || player || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
@@ -114,6 +120,7 @@ if (files) css += '[popover=auto]{box-sizing:border-box;padding:5px;border-radiu
 if (sheet) css += 'textarea{resize:none;box-sizing:border-box}body{min-width:636px}';
 if (shop) css += 'html{color-scheme:light}body{background:#fff}a[aria-disabled=true]{display:flex;text-decoration:underline #0b66d6}';
 if (train) css += train.theme+readFileSync('web/train.css','utf8');
+if (duo) css += duo.css;
 if (book) {
   const {minWidth,minHeight}=app.host.linux.window;
   css += 'body{min-width:'+minWidth+'px;min-height:'+minHeight+'px}textarea{font:inherit;box-sizing:border-box;resize:none}'
@@ -138,6 +145,7 @@ if (dynamic) {
     SDUI:!!sdui, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
     SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
+    DUO:!!duo, DUO_THEME:duo ? duo.theme : {},
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -146,12 +154,12 @@ if (dynamic) {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history || player || sdui || book || files || sheet || shop || train) {
+  if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    const frame=sdui || train ? `'sha256-${artifact || train.hash}'` : '';
-    const resources=sdui || train ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
-    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
+    const frame=sdui || train || duo ? `'sha256-${artifact || train.hash || duo.hash}'` : '';
+    const resources=sdui || train || duo ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
+    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train||duo?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';
 } else {

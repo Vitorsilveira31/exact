@@ -458,3 +458,73 @@ static void caltrain(void) {
     ex_set_time(86400000);
     CHECK(ex_timer_fire(2) && text("No more trains today")>=0 && ex_ready());
 }
+
+static int duo_tag(const char *tag) {
+    for (int i=0;i<ex_count();++i)if(ex_visible(i) && EQ(ex_tag(i),tag))return i;
+    return -1;
+}
+static void duo(void) {
+    CHECK(ex_ready() && find("screen-fold")>=0 && find("screen-images")<0);
+    CHECK(EQ(ex_text(find("detail-title")),"The division region"));
+    press("item-24");
+    CHECK(EQ(ex_text(find("detail-title")),"The margins are UIKit's"));
+    CHECK(ex_viewport(900,670,0,1) && ex_duo_segments(2,1));
+    CHECK(EQ(ex_text(find("fact-h")),"2") && EQ(ex_text(find("fact-posture")),"folded"));
+    CHECK(!ex_duo_segments(2,2) && ex_duo_segments(1,2));
+    CHECK(EQ(ex_text(find("fact-v")),"2") && EQ(ex_text(find("detail-title")),"The margins are UIKit's"));
+    CHECK(ex_duo_segments(1,1) && ex_viewport(390,840,0,1));
+    press("tab-panes");
+    CHECK(ex_input(find("panes-workspace-draft"),"draft"));
+    press("panes-workspace-increment");
+    press("panes-next");
+    CHECK(find("pushed-back")>=0);
+    press("pushed-back");
+    CHECK(EQ(ex_text(find("panes-workspace-count")),"1") && EQ(ex_text(find("panes-workspace-echo")),"draft"));
+    press("panes-workspace-clear");
+    CHECK(ex_dialog()>=0);
+    press("panes-workspace-confirm");
+    CHECK(ex_dialog()<0 && EQ(ex_text(find("panes-workspace-echo")),""));
+    press("tab-images");
+    CHECK(find("image-list")>=0 && text("0 rows over four pictures; fold mid-scroll.")>=0);
+    press("tab-reflow");
+    CHECK(find("feed-200")>=0 && find("document")>=0);
+    press("tab-keyboard");
+    press("keyboard-open-search");
+    int search=find("keyboard-search-field");
+    CHECK(ex_input(search,"sample") && ex_duo_focus(search,0) && ex_back());
+    CHECK(text("Last committed search: sample. Blurs: 1.")>=0);
+    press("keyboard-open-form");
+    press("keyboard-focus-last");
+    CHECK(ex_take_focus_target()==find("keyboard-last") && ex_back());
+    press("tab-arrangement");
+    CHECK(find("arrangement-1-primary-row-150")>=0);
+    press("arrangement-1-next");
+    CHECK(find("arrangement-2-screen")>=0 && ex_back());
+    press("tab-combos");
+    press("open-note");
+    int title=find("note-title-input");
+    CHECK(find("tab-bar")<0 && ex_duo_focus(title,1) && ex_input(title,"Project"));
+    CHECK(EQ(ex_text(find("note-state")),"editing"));
+    CHECK(ex_input(find("note-textarea"),"Text") && ex_duo_focus(title,0));
+    CHECK(ex_gesture(find("sheet-handle"),7,0,250,1,0,0,0) && ex_height(find("note-sheet"))==200);
+    press("note-dismiss");
+    CHECK(ex_duo_take_blur() && !ex_duo_take_blur());
+    press("note-back");
+    CHECK(EQ(ex_text(find("draft-echo")),"Draft so far: Project / Text"));
+    press("open-sheet-page");
+    press("sheet-page-open");
+    CHECK(ex_modal()>=0 && ex_back() && ex_modal()<0 && ex_back());
+    press("open-geometry");
+    ex_duo_frame(find("sa-geometry-route"),0,0,390,840);
+    ex_duo_frame(find("sa-geometry-scroll"),0,60,390,780);
+    ex_duo_frame(find("sa-geometry-units"),16,76,195,84);
+    ex_duo_frame(find("sa-geometry-caption"),60,100,107,36);
+    press("sa-geometry-measure");
+    CHECK(EQ(ex_text(find("sa-geometry-units-verdict")),"as expected") && ex_back());
+    press("open-split-search");
+    press("open-cards");
+    CHECK(ex_input(duo_tag("guide-query"),"one + two"));
+    CHECK(EQ(ex_text(find("split-search-text")),"Search: one + two"));
+    CHECK(ex_input(duo_tag("guide-segments"),"true") && find("summary")>=0);
+    CHECK(ex_back() && ex_back() && find("combos-title")>=0 && ex_ready());
+}

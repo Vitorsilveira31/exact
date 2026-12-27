@@ -18,6 +18,8 @@ static Type input_shape, size_shape;
 static void module_import(void) {
     if (shop_app && (take("normalize as normalizeItemCode from \"local/item-code\"") ||
                      take("item-entry from \"local/item-entry\""))) {next();return;}
+    if(duo && take("guide-list from \"local/guide-list\"")){next();return;}
+    if(duo && take("guide-segments, guide-search, guide-query from \"local/guide-list\"")){next();return;}
     bool grouped=take("{");
     if (grouped && end())next();
     char *names[MAX_FIELDS];

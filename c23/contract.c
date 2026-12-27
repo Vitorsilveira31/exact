@@ -8,14 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 1800, MAX_DEPTH = 64, MAX_ARGS = 8 };
+enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path;
 static int line, indent;
-static bool modern, shop_app;
+static bool modern, shop_app, duo;
 static void view_arguments(char *,size_t);
 static char *p;
 static int buffers, lists;
-static char pool[8 << 20];
+static char pool[16 << 20];
 static size_t used;
 
 [[noreturn]] static void fail(const char *fmt, ...) {
@@ -205,7 +205,7 @@ static void enter(void) {
 }
 
 static char *buffer(void) {
-    if (buffers >= 4096) fail("too many string operations");
+    if (buffers >= (duo?16384:4096)) fail("too many string operations");
     return format("buf[%d]", buffers++);
 }
 
@@ -321,11 +321,13 @@ static void function(void) {
             f->params[f->count] = name();
             need(":");
             f->types[f->count++] = type();
+            if(take("?"))f->types[f->count-1]|=OPTIONAL;
         } while (take(","));
         need(")");
     }
     if (!take("->")) need(":");
     f->result = type();
+    if(take("?"))f->result|=OPTIONAL;
     if (take(":")) {
         next();
         if (indent <= 0) fail("missing function body");
@@ -392,6 +394,10 @@ static Expr primary(void) {
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
     if(take("some")){
         need("(");Expr val=expression(0);need(")");
+        if(duo && val.type==NUMBER){
+            if(builder_count==256)fail("too many optional values");
+            return (Expr){OPTIONAL|NUMBER,format("duo_number(&objects[%d].root,%s)",builder_count++,val.code)};
+        }
         if((val.type<RECORD && val.type!=STRING) || (val.type&OPTIONAL)) fail("expected a record option");
         if(caltrain && val.type==STRING) {
             if(builder_count==256)fail("too many options");
@@ -873,6 +879,7 @@ static char *handler(int event) {
 }
 
 #include "compile-media.h"
+static Expr derived_values[MAX_LINES];
 #include "compile-view.h"
 
 // Compile inline corpus steps only into the headless test binary.
@@ -923,7 +930,7 @@ typedef struct {
 } Derive;
 static Derive decls[MAX_LINES];
 static int declared;
-static Expr derived_values[MAX_LINES];
+
 static Binding resolved[MAX_LINES];
 static Binding *resolve(char *id) {
     Binding *b = lookup(id);
@@ -1043,6 +1050,7 @@ static void parse(void) {
     // Caltrain uses the current station in an action declared before its providers.
     if(caltrain)bind("station",(Expr){shop_type("Station"),"train_station"},false);
     while (indent == level) {
+        if (duo && take("resource")) {duo_resource();continue;}
         if (caltrain && take("resource location")) {
             // Resolve the bundled schedule together, once per render.
             skip_line();
@@ -1122,7 +1130,9 @@ static void parse(void) {
                 root->styles[root->style_count].key="color-scheme";
                 root->styles[root->style_count++].value="model.scheme";
             }
-            while (!indent && take("component")) {
+            while(!indent) {
+                if(duo && take("type")){skip_line();continue;}
+                if(!take("component"))break;
                 skip_line();
                 while (indent > 0)
                     skip_line();

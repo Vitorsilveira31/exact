@@ -290,9 +290,11 @@ final class Material {
 
         Tab(String icon) {
             super(context);
-            symbol = navigationGlyph(icon);
+            boolean duo=Native.duo();
+            symbol = duo ? Duo.glyph(icon) : navigationGlyph(icon);
             Matrix scale = new Matrix();
-            scale.setScale(dp(24) / 960f, dp(24) / 960f);
+            float size=dp(24)/(duo?24f:960f);
+            scale.setScale(size,size);
             symbol.transform(scale);
             setStateListAnimator(null);
             setBackgroundTintList(null);

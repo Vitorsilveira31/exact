@@ -107,6 +107,16 @@ static void emit_assets(void) {
     printf("#define EX_ASSETS %d\n", asset_count);
     for (int i = 0; i < asset_count; ++i) {
         const AssetDecl *a = &assets[i];
+        if(duo && a->size>=65536) {
+            // Avoid millions of integer initializer expressions for large PNGs.
+            printf("static const unsigned char image%d[%d]=\n",i+1,a->size);
+            for(int j=0;j<a->size;++j) {
+                if(!(j%4096))putchar('"');
+                printf("\\%03o",(unsigned)media[a->start+j]);
+                if(j%4096==4095 || j+1==a->size)puts("\"");
+            }
+            puts(";");continue;
+        }
         printf("static const unsigned char image%d[]={\n", i + 1);
         for (int j = 0; j < a->size; ++j) {
             printf("%u,", (unsigned)media[a->start + j]);

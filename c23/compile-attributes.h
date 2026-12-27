@@ -1,5 +1,5 @@
 // Parse styles, control bindings, module props and event handlers.
-static void train_style(Node *n,char *key,char *value){
+static void put_style(Node *n,char *key,char *value){
     if(n->style_count==64)fail("too many surface properties");
     n->styles[n->style_count].key=key;
     n->styles[n->style_count++].value=value;
@@ -7,32 +7,40 @@ static void train_style(Node *n,char *key,char *value){
 static void train_surface(Node *n) {
     need("=");
     if(take("glass")) {
-        train_style(n,"surface","\"glass\"");
+        put_style(n,"surface","\"glass\"");
         need("(");
-        train_style(n,"material",as(expression(0),STRING));
+        put_style(n,"material",as(expression(0),STRING));
         need(",");
-        train_style(n,"station",as(expression(0),STRING));
+        put_style(n,"station",as(expression(0),STRING));
     } else if(take("stack")) {
-        train_style(n,"surface","\"stack\"");
+        put_style(n,"surface","\"stack\"");
         need("("); need("northBoard"); need(",");
-        train_style(n,"focus",format("json_text(%s)",as(expression(0),OPTIONAL|STRING)));
+        put_style(n,"focus",format("json_text(%s)",as(expression(0),OPTIONAL|STRING)));
         need(","); need("deck"); need(",");
-        train_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+        put_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
     } else {
         need("allStations");need(".");need("map");need("(");
-        train_style(n,"surface","\"map\"");
-        train_style(n,"station",as(expression(0),STRING));
+        put_style(n,"surface","\"map\"");
+        put_style(n,"station",as(expression(0),STRING));
         need(","); need("northBoard"); need(",");
-        train_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
-        train_style(n,"progress",format("decimal(%s,train_progress)",buffer()));
+        put_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+        put_style(n,"progress",format("decimal(%s,train_progress)",buffer()));
         need(",");
-        train_style(n,"em",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+        put_style(n,"em",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
     }
     need(")");
 }
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "focusGuide","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
+        "-exact-respects-system-minimum-layout-margins","-exact-safe-area-extend","-exact-safe-area-padding",
+        "-exact-scroll-content-inset","-exact-scroll-edge-effect-hidden","-exact-scroll-edge-effect-style",
+        "-exact-scroll-indicator-adjustment","-exact-scroll-inset-adjustment","aria-haspopup",
+        "data-bar-minimization","data-content-scroll","data-edge","data-extend-under-opaque-bars",
+        "data-extended-layout","data-focus-on-show","data-pane-layout","data-safe-area-adjustment",
+        "data-title-display","data-vertical-bar","data-vertical-bar-compression",
+        "navigationDetent","navigationDetentRequest","navigationGrabber","navigationSelectedDetent",
+        "position-area","system-bars-hidden","toolbarPlacement","heightDragFor","data-keyboard-screen","focusGuide","tab-bar-minimize","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
@@ -59,7 +67,8 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
+    bool length_value = eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
+                        eq(key,"border-top-right-radius") || eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
@@ -67,6 +76,7 @@ static bool style_attr(Node *n, char *key) {
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
     if (!length_value && !geometry && !names[k]) return false;
+    if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
         eq(key,"wakelock") || eq(key,"navigationPresentation")) presentation = true;
     for (int j = 0; j < n->style_count; ++j)
@@ -105,7 +115,7 @@ static void dimension(Node *n,int k,int *target) {
         while(digit(*unit))++unit;
     }
     if(*unit=='.' && digit(unit[1])){ ++unit;while(digit(*unit))++unit; }
-    if ((*p=='"' && digit(p[1]) && *unit!='%' && *unit!='r' && *unit!='e') || digit(*p)) { *target=length(); return; }
+    if ((*p=='"' && digit(p[1]) && !strncmp(unit,"px",2)) || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -130,6 +140,31 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if(duo && n->tag && !strncmp(n->tag,"guide-",6)) {
+            if(eq(k,"prompt") || eq(k,"page") || eq(k,"text") || eq(k,"reference") || eq(k,"summary")) {
+                need("=");
+                Expr x=atom();
+                put_style(n,k,x.type==BOOL?format("(%s?\"true\":\"false\")",x.code):as(x,STRING));
+                continue;
+            }
+            if(eq(k,"typed") || eq(k,"picked")) {
+                need("=");n->event=INPUT;
+                if(eq(n->tag,"guide-segments")) {
+                    Action *a=find_action(name());
+                    if(!a || a->count!=1 || a->types[0]!=BOOL)fail("expected picked(bool)");
+                    n->call=format("act%td(equal(value,\"true\"));",a-actions);
+                } else n->call=handler(INPUT);
+                continue;
+            }
+        }
+        if(duo && eq(k,"buttonStyle")) {need("=");n->button_style=as(atom(),STRING);continue;}
+        if(duo && (eq(k,"focus") || eq(k,"blur") || (eq(k,"change") && n->kind==EX_INPUT))) {
+            need("=");
+            if(eq(k,"change"))n->change=handler(INPUT);
+            else if(eq(k,"focus"))n->focused=handler(PRESS);
+            else n->blurred=handler(PRESS);
+            continue;
+        }
         if(caltrain && (eq(k,"focus") || eq(k,"blur"))) {
             need("=");
             char *event=handler(PRESS);
@@ -138,7 +173,9 @@ static void attrs(Node *n) {
         }
         if(caltrain && eq(k,"keydown")){
             need("=");
-            n->custom[10]=format("act%td(data);",find_action(name())-actions);
+            Action *a=find_action(name());
+            if(!a || a->count!=1 || a->types[0]!=STRING)fail("expected key handler");
+            n->custom[10]=format("act%td(data);",a-actions);
             n->mask|=EX_CHANGE<<10;
             presentation=true;
             continue;
@@ -146,7 +183,9 @@ static void attrs(Node *n) {
         if(caltrain && eq(k,"hover")){
             need("=");need("hover");need("(");
             char *key=as(expression(0),STRING);need(")");
-            n->custom[6]=format("act%td(%s,equal(data,\"true\"));",find_action("hoverStation")-actions,key);
+            Action *a=find_action("hoverStation");
+            if(!a || a->count!=2 || a->types[0]!=STRING || a->types[1]!=BOOL)fail("expected station hover handler");
+            n->custom[6]=format("act%td(%s,equal(data,\"true\"));",a-actions,key);
             n->mask|=EX_HOVER;
             continue;
         }
@@ -399,7 +438,17 @@ static void attrs(Node *n) {
         }
         need("=");
         if (eq(k,"class")) {
-            n->class_name=name();
+            if(duo && take("(")) {
+                char *first=as(expression(-1),BOOL);need("?");
+                bool top=take("AddTopInset");
+                if(!top)need("AddBottom");
+                need(":");
+                char *second=as(expression(-1),BOOL);need("?");
+                need(top?"TakeTopInset":"TakeBottom");
+                need(":");need("none");need(")");
+                put_style(n,"-exact-additional-safe-area",format("(%s?\"%s\":%s?\"%s\":\"0\")",
+                    first,top?"20px 0 0":"0 0 20px 0",second,top?"-20px 0 0":"0 0 -20px 0"));
+            } else n->class_name=name();
         } else if (eq(k, "message")) {
             if (!n->tag || !(eq(n->tag,"exact-swatch") || ((meter_used || terminal_surface) && eq(n->tag,"canvas"))) || n->call) fail("expected a native message target");
             n->message = true;
@@ -444,7 +493,11 @@ static void attrs(Node *n) {
             if (length()) fail("only inset=0 is supported");
             n->inset = true;
         } else if (eq(k, "display")) {
-            if(shop_app && take("\"block\"")) {
+            if(duo && *p=='(') {
+                char *display=as(atom(),STRING);
+                n->visible=format("(%s&&!equal(%s,\"none\"))",n->visible,display);
+                put_style(n,k,display);
+            } else if(shop_app && take("\"block\"")) {
                 if(n->style_count==64)fail("too many styles");
                 int j=n->style_count++;n->styles[j].key=k;n->styles[j].value="\"block\"";
             } else if(take("\"grid\"")) {
@@ -615,7 +668,9 @@ static void attrs(Node *n) {
             else if(t==2 || t==3) {n->kind=EX_TOGGLE;n->radio=t==3;}
             else if(t==4) n->tag="range";
         } else if (eq(k, "role")) {
-            if((n->kind==EX_TEXT || (n->tag && eq(n->tag,"image"))) && take("\"status\"")) n->role="\"status\"";
+            if(duo && take("\"button\""))n->role="\"button\"";
+            else if(duo && take("\"toolbar\""))n->role="\"toolbar\"";
+            else if((n->kind==EX_TEXT || (n->tag && eq(n->tag,"image"))) && take("\"status\"")) n->role="\"status\"";
             else if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
             else if(n->kind==EX_COLUMN && (*p=='(' || !strncmp(p,"\"menu\"",6) || !strncmp(p,"\"alertdialog\"",13))) n->role=as(atom(),STRING);
             else if (take("\"alert\"")) n->role="\"alert\"";
@@ -706,7 +761,14 @@ static void style_decl(void) {
             next();continue;
         }
         char *key=take("-")?format("-%s",name()):name();
-        if (eq(key,"appearance") || eq(key,"display")) {
+        if(duo && eq(key,"inset")){need("=");need("0");d->inset=true;}
+        else if (duo && (eq(key,"position") || eq(key,"font") || eq(key,"padding-top"))) {
+            need("=");space();
+            if(eq(key,"position")) {need("\"absolute\"");d->absolute=true;}
+            else if(eq(key,"font"))d->font=string();
+            else if (*p=='"')put_style(d,key,string());
+            else d->top=length()+1;
+        } else if (eq(key,"appearance") || eq(key,"display")) {
             if (d->style_count==64)fail("too many class properties");
             need("=");
             int j=d->style_count++;
@@ -756,6 +818,12 @@ static void apply_class(Node *n) {
             base=&classes[j].defaults;
         }
     if (!base) fail("unknown style class '%s'",n->class_name);
+    if(duo) {
+        if(!n->font)n->font=base->font;
+        n->absolute|=base->absolute;
+        n->inset|=base->inset;
+        n->offsets|=base->offsets;
+    }
     if(!n->top)n->top=base->top;
     if(!n->color)n->color=specialize_style(base->color,n->class_arg);
     if(!n->gap && !n->dimensions[4]) n->gap=base->gap;
@@ -778,7 +846,7 @@ static void apply_class(Node *n) {
 static void check_attrs(Node *n) {
     apply_class(n);
     bool heading = n->is_heading, toggle = n->toggle;
-    if ((n->inset && !n->absolute) || (n->absolute && !n->inset && !n->offsets))
+    if (!duo && ((n->inset && !n->absolute) || (n->absolute && !n->inset && !n->offsets)))
         fail("absolute position requires inset or offsets");
     if (n->heading && !heading) fail("aria-level requires a heading");
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
@@ -792,6 +860,7 @@ static void check_attrs(Node *n) {
         n->checked = n->aria_checked;
     }
     if (shop_app && n->tag && eq(n->tag,"item-entry"))return;
+    if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
     if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))

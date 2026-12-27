@@ -41,11 +41,25 @@
 #include "gtk-caltrain.h"
 #endif
 
+#ifdef EX_DUO_HOST
+#include "gtk-duo.h"
+#endif
+
+static void module_after_update(void) {
+    // Cancel an old draft's timeout before a new GTK frame arrives.
+    if (delays) after_paint(NULL, NULL);
+#ifdef EX_DUO_HOST
+    duo_effects();
+#endif
+}
+
 static GtkWidget *module_position(int i, GtkWidget *w) {
 #ifdef EX_SHOP_HOST
     return shop_layout(i, w);
 #elif defined(EX_CALTRAIN_HOST)
     return train_layout(i, w);
+#elif defined(EX_DUO_HOST)
+    return duo_layout(i, w);
 #else
     (void)i;
     return w;
@@ -57,6 +71,8 @@ static bool module_attach(GtkWidget *item, int i, int parent) {
     return shop_attach(item, i, parent);
 #elif defined(EX_CALTRAIN_HOST)
     return train_attach(item, i, parent);
+#elif defined(EX_DUO_HOST)
+    return duo_attach(item, i, parent);
 #else
     (void)item;
     (void)i;
@@ -84,6 +100,9 @@ static bool module_boot(int argc, char **argv) {
 }
 
 static void module_actions(void) {
+#ifdef EX_DUO_HOST
+    duo_begin();
+#endif
 #ifdef EX_CALTRAIN_HOST
     train_crt = false;
     for (int i = 0; i < ex_count(); ++i) {
@@ -127,6 +146,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_DUO_HOST
+    duo_close();
+#endif
 #ifdef EX_CALTRAIN_HOST
     train_close();
 #endif
@@ -166,6 +188,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
+#ifdef EX_DUO_HOST
+    return "Duo Lab";
+#endif
 #ifdef EX_CALTRAIN_HOST
     return "Caltrain";
 #endif

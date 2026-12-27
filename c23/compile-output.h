@@ -12,6 +12,7 @@ static void generate(void) {
             printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
         }
     }
+    if(duo)puts("#define EX_DUO 1");
     if (caltrain) {
         puts("#define EX_CALTRAIN 1");
         const char *events[]={"recordDeckLoad","recordDeckMessage","focusSearch","blurSearch"};
@@ -76,6 +77,7 @@ static void generate(void) {
             printf("static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
     puts("static struct Model { unsigned char reserved;");
     if (terminal_surface) puts("unsigned newest;");
+    if(duo)puts("int duo_blur;");
     if (mutation_count) printf("Result replies[%d];\n",mutation_count);
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
@@ -137,6 +139,7 @@ static void generate(void) {
     if(album_used)puts("album_init();");
     if (meter_used) puts("model.zoom=1;");
     init_services();
+    if(duo)puts("duo_init();");
     if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
@@ -172,6 +175,16 @@ static void generate(void) {
     emit_media_events();
     emit_gestures();
     emit_releases();
+    if(duo) {
+        puts("static int duo_focus(int i,int on,const char *value){(void)value;switch(i){");
+        for(int j=0;j<count;++j) {
+            Node *n=nodes+j;
+            if(n->focused || n->blurred || n->change)
+                printf("case %d:if(on){%s}else{%s%s}return 1;\n",j,n->focused?n->focused:"",
+                       n->change?n->change:"",n->blurred?n->blurred:"");
+        }
+        puts("default:return 0;}}");
+    }
     emit_tools();
     emit_component_events();
     if(fence_import) {
@@ -183,6 +196,19 @@ static void generate(void) {
     }
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
+    // Keep the optimizer's working set bounded on large screens. Never
+    // split in the middle of a repeated body or a list binding.
+    int chunks=0,chunk_at[MAX_NODES]={0};
+    if(duo && !template_count) {
+        int step=0;
+        for(int j=0;j<count;++j) {
+            if(step++%48==0) {
+                chunk_at[j]=++chunks;
+                printf("static void render_part%d(void);\n",chunks);
+            }
+            if(repeats[j].rows)j+=repeats[j].size*repeats[j].rows-1;
+        }
+    }
     puts("static void render(void) {");
     for (int j=0; j<service_count; ++j) {
         if (!services[j].when) continue;
@@ -214,8 +240,10 @@ static void generate(void) {
         if (resource_count && !modern) fail("unsupported mixed projection with list templates");
         printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
     }
+    for(int j=1;j<=chunks;++j)printf("render_part%d();\n",j);
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
+        if(chunk_at[i])printf("}\nstatic void render_part%d(void){\n",chunk_at[i]);
         if (template_count && !loop.rows) printf("if (first<=%d && %d<last) {\n",i,i);
         if (repeats[i].rows) {
             loop=repeats[i];

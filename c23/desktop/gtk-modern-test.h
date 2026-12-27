@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_DUO_HOST
+#include "gtk-duo-test.h"
+#endif
 #ifdef EX_CALTRAIN_HOST
 #include "gtk-caltrain-test.h"
 #endif
@@ -620,6 +623,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_CALTRAIN_HOST
     else if (!strcmp(fixture, "caltrain")) check_caltrain();
+#endif
+#ifdef EX_DUO_HOST
+    else if (!strcmp(fixture, "duo-lab")) check_duo();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

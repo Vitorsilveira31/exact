@@ -73,6 +73,7 @@ The checks cover the following interactions.
 | `sheet` | Stock table, CSV parsing, aligned columns, range selection, editable formulas, sorting, copy, export and close confirmation |
 | `shop` | Four pages of collections and search, item code entry, carousel, variant and basket changes, local checkout |
 | `caltrain` | Board tick, line map, three materials, sky toggle, fanned departures, deck press and station search by name |
+| `duo-lab` | All seven tabs, two segment layouts, resizing, draft and sheet height, dialog, popover, focus, local guides, scrolling and geometry |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -378,3 +379,22 @@ spring timing. Their labels remain upright because GTK 3 uses rectangular
 controls. Web deck uses the sample's native `DeckCard` fallback, which
 reports a tap and has no web page load event. The tests advance the
 local clock by one minute and exercise the original station picker.
+
+## Duo Lab
+
+The desktop starts with one continuous viewport. Resize across 700
+logical pixels to switch between stacked and side-by-side Fold panes.
+With focus outside text fields, Control+2 sets a horizontal pair of
+segments, Control+3 a vertical pair, and Control+1 restores one viewport.
+The seven tabs use the original contract. Scroll positions and edits
+survive navigation. The Note handle snaps to 200 or 400 logical pixels.
+
+The GTK build uses the sample's empty photo collection. A search field
+and a List or Summary chooser implement the guide controls. The embedded
+safe area page is represented by its text and the four zero insets of
+the GTK client area. No HTML or script runs in that slot. Measure
+positions reads widget bounds relative to the window. iOS-only native
+view hierarchies, system bar measurements, keyboard tracking and panel
+effects remain unavailable. Their diagnostics retain the contract's
+fallback readings. The GTK sheet and pane arrangements use native
+scroll views and rectangular allocations.

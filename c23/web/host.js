@@ -20,6 +20,7 @@ const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
 const rail = CALTRAIN && (await import('./train.js')).railway(ex,write,refresh);
+const duo = DUO && (await import('./duo.js')).duo(ex,read,write,refresh,items);
 const motion = GESTURES && gestures(ex, read, write, refresh);
 const stock = STOCK && (await import('./stock.js')).stock(ex,read,write,refresh);
 const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh);
@@ -41,7 +42,9 @@ function icon(name) {
   svg.setAttribute('height','1em');
   svg.setAttribute('aria-hidden','true');
   const path = document.createElementNS(ns,'path');
-  const filled = name.endsWith('.fill') || name.endsWith('-fill');
+  const local = DUO && name.startsWith('symbol:icon.');
+  const filled = local || name.endsWith('.fill') || name.endsWith('-fill');
+  if (local) path.setAttribute('fill-rule','evenodd');
   path.setAttribute('fill',filled ? 'currentColor' : 'none');
   path.setAttribute('stroke',filled ? 'none' : 'currentColor');
   path.setAttribute('stroke-width','2');
@@ -79,12 +82,13 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     if (ex.ex_press(i)) refresh();
     else el.checked=!!ex.ex_checked(i);
   });
-  if ((kind===4 && tag!=='item-entry') || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
+  const editable=kind===4 && tag!=='item-entry' && !(DUO && tag.startsWith('guide-'));
+  if (editable || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
     if (FIELDBOOK) return book.input(i,el);
     const ptr = write(el.value,0,SHEET ? 65537 : LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
-  if (kind===4 && tag!=='item-entry') el.addEventListener('keydown',e=>{
+  if (editable) el.addEventListener('keydown',e=>{
     if (e.key==='Enter' && !e.isComposing && !e.repeat && ex.ex_submit(i)) {
       e.preventDefault();
       refresh();
@@ -101,6 +105,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   });
   parent.append(el);
   if (CALTRAIN) rail.attach(i,el,tag,attrs);
+  if (DUO) duo.attach(i,el,tag,attrs);
   if (PANES) panes.attach(i,el,tag,attrs);
   if (GESTURES) motion.attach(el,i,tag,attrs);
   const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
@@ -158,9 +163,13 @@ function refresh() {
   for (let i=0; i<items.length; ++i) {
     const item = items[i];
     if (!item) continue;
+    // Duo retains thousands of inspector controls across its routes.
+    // Their attributes will be read again when the route becomes active.
+    if (DUO && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
     if (CALTRAIN) rail.style(node);
+    if (DUO) duo.style(i,node,item);
     if (FILES && name==='img') files.image(i,item);
     // The published Shop fixture has no photo bytes. Empty local data
     // retains the contract's alt text without contacting the demo host.
@@ -206,6 +215,7 @@ function refresh() {
       if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
       else if (FILES && node.markup==='markdown') files.markdown(el,text);
       else if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
+      else if (DUO && node.markup==='markdown') duo.markdown(el,text);
       else if (METADATA && node.markup==='markdown') content.markdown(el,text);
       else el.textContent = text;
     }
@@ -238,6 +248,7 @@ function refresh() {
   if (CHAT_HISTORY) conversation.update();
   if (PLAYER) player.update();
   if (CALTRAIN) rail.update();
+  if (DUO) duo.update();
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();
   if (BADGE) badge.services();

@@ -12,6 +12,7 @@ static gboolean rendering;
 static GtkWidget *overlay, *shade;
 static int presented = -1;
 static void refresh(void);
+static void mount_widgets(GtkWidget *scroll);
 #ifdef EX_STREAM_HOST
 #include "gtk-stream.h"
 #endif
@@ -86,6 +87,9 @@ static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
     cairo_set_line_width(cr, 2);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+#ifdef EX_DUO_HOST
+    if (duo_symbol(cr, source)) return TRUE;
+#endif
     if (!strcmp(source, "symbol:add")) {
         cairo_move_to(cr, 12, 5);
         cairo_line_to(cr, 12, 19);
@@ -310,15 +314,22 @@ static void add_layer(GtkWidget *body, int i) {
     g_object_set_data(G_OBJECT(frame), "body", body);
 }
 
-static void update_layers(void) {
-    if (!overlay) return;
+// The foreground dialog, sheet or cover is shared by all accessibility
+// checks for this render. Finding it for every widget costs two tree walks
+// per control on a screen with modal routes.
+static int top_layer(void) {
+    if (!overlay) return -1;
     int top = ex_dialog() >= 0 ? ex_dialog() : ex_modal();
 #ifdef EX_MODERN_HOST
     if (top < 0)
         for (int i = 0; i < ex_count(); ++i)
             if (ex_visible(i) && modern_cover(i)) top = i;
 #endif
-    if (top == presented) return;
+    return top;
+}
+
+static void update_layers(int top) {
+    if (!overlay || top == presented) return;
     GtkWidget *window = gtk_widget_get_toplevel(overlay);
     GtkWidget *focus = NULL;
     if (presented >= 0 && !ex_visible(presented))
@@ -327,7 +338,7 @@ static void update_layers(void) {
         g_object_set_data(G_OBJECT(widgets[top]), "return-focus", gtk_window_get_focus(GTK_WINDOW(window)));
     gtk_widget_set_sensitive(gtk_bin_get_child(GTK_BIN(overlay)), top < 0);
     for (int i = 0; i < ex_count(); ++i) {
-        if (!is_layer(i)) continue;
+        if (!widgets[i] || !is_layer(i)) continue;
         GtkWidget *frame = g_object_get_data(G_OBJECT(widgets[i]), "frame");
         gtk_widget_set_sensitive(frame, i == top);
         atk_object_notify_state_change(gtk_widget_get_accessible(widgets[i]), ATK_STATE_MODAL, i == top);
@@ -345,6 +356,9 @@ static void update_layers(void) {
     presented = top;
 }
 
+#if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
+#include "gtk-popovers.h"
+#endif
 #ifdef EX_SURFACES_HOST
 #include "gtk-surfaces.h"
 #endif
@@ -393,6 +407,9 @@ static void refresh(void) {
 #ifdef EX_MODERN_HOST
     modern_identity();
     module_actions();
+#ifdef EX_DUO_HOST
+    mount_widgets(NULL);
+#endif
 #endif
 #ifdef EX_STREAM_HOST
     update_streams();
@@ -404,9 +421,13 @@ static void refresh(void) {
     // the module's default status and its position substitute fails.
     int ticket = ex_geo_token();
     if (ticket > 0) ex_geo_reply(ticket, 0, 0, "POSITION_UNAVAILABLE");
+    int layer = top_layer();
     for (int i = 0; i < ex_count(); ++i) {
         GtkWidget *w = widgets[i];
         if (!w) continue;
+#ifdef EX_DUO_HOST
+        if (!ex_visible(i) && !gtk_widget_get_visible(w)) continue;
+#endif
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
@@ -515,7 +536,7 @@ static void refresh(void) {
         const char *name = *label ? label : fallback;
 #ifdef EX_MODERN_HOST
         name = module_label(w, i, name);
-        if (modern_hidden(i)) name = "";
+        if (modern_hidden(i, layer)) name = "";
 #endif
         const char *previous = atk_object_get_name(accessible);
         if (strcmp(previous ? previous : "", name))
@@ -542,7 +563,7 @@ static void refresh(void) {
 #ifdef EX_VIDEO_HOST
     update_player();
 #endif
-    update_layers();
+    update_layers(layer);
 #ifdef EX_SHARED_HOST
     update_shared();
 #endif
@@ -560,8 +581,7 @@ static void refresh(void) {
     perform_effects();
 #endif
 #ifdef EX_MODERN_HOST
-    // Cancel an old draft's timeout before a new GTK frame has to arrive.
-    if (delays) after_paint(NULL, NULL);
+    module_after_update();
 #endif
     if (ex_take_focus()) gtk_window_present(GTK_WINDOW(gtk_widget_get_toplevel(widgets[0])));
 #ifdef EX_HTTP_HOST
@@ -579,8 +599,11 @@ static void activated(GtkWidget *w, gpointer data) {
 #endif
     if (GTK_IS_RADIO_BUTTON(w) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) return;
     int i = GPOINTER_TO_INT(data);
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
     if (GTK_IS_BUTTON(w)) surface_command(w, i);
+#ifdef EX_DUO_HOST
+    duo_sample(i);
+#endif
 #endif
 #ifdef EX_REFLOW_HOST
     reflow_action(i);
@@ -651,6 +674,9 @@ static gboolean tab_key(GtkWidget *w, GdkEventKey *event, gpointer data) {
 }
 
 static gboolean go_back(void) {
+#ifdef EX_DUO_HOST
+    duo_commit_search();
+#endif
     if (!ex_can_back() || !ex_back()) return FALSE;
     refresh();
     return TRUE;
@@ -660,7 +686,7 @@ static gboolean go_back(void) {
 // held through a pop must not consume a second route on autorepeat.
 static gboolean navigation_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
     (void)data;
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
     if (open_popover && event->type == GDK_KEY_PRESS &&
         (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_Back)) {
         hide_popover();
@@ -1109,8 +1135,7 @@ static GtkWidget *make_widget(int i) {
 #ifdef EX_MODERN_HOST
     modern_configure(w, i);
 #endif
-    if (signal)
-        g_signal_connect(w, signal, G_CALLBACK(activated), GINT_TO_POINTER(i));
+    if (signal) g_signal_connect(w, signal, G_CALLBACK(activated), GINT_TO_POINTER(i));
     return w;
 }
 
@@ -1213,6 +1238,8 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #ifdef EX_TYPE_HOST
 #include "gtk-type.h"
 #endif
+
+#include "gtk-tree.h"
 
 int main(int argc, char **argv) {
 #ifdef EX_SENTRY_HOST
@@ -1340,92 +1367,7 @@ int main(int argc, char **argv) {
 
     gtk_container_add(GTK_CONTAINER(window), root);
     widgets = g_new0(GtkWidget *, ex_count());
-    for (int i = 0; i < ex_count(); ++i) {
-        if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
-        int parent = ex_parent(i);
-#ifdef EX_MODERN_HOST
-        if (parent >= 0 && (!widgets[parent] || inline_container(parent))) continue;
-#endif
-#ifdef EX_SURFACES_HOST
-        if (parent >= 0 && GTK_IS_LINK_BUTTON(widgets[parent])) continue;
-#endif
-#ifdef EX_FLOW_HOST
-        if (parent >= 0 && (!widgets[parent] || GTK_IS_LAYOUT(widgets[parent]))) continue;
-#endif
-#ifdef EX_MOTION_HOST
-        if (parent >= 0 && (!widgets[parent] || GTK_IS_DRAWING_AREA(widgets[parent]))) continue;
-#endif
-        widgets[i] = make_widget(i);
-        GtkWidget *item = layout_widget(i, widgets[i]);
-#ifdef EX_MOTION_HOST
-        if (ex_svg(i) && !ex_height(i) && drawing_height(i))
-            gtk_widget_set_size_request(item, ex_width(i), drawing_height(i));
-#endif
-        if (parent < 0)
-            gtk_container_add(GTK_CONTAINER(scroll), item);
-        else if (is_layer(i))
-            add_layer(item, i);
-#ifdef EX_SURFACES_HOST
-        else if (*property(i, "popover"))
-            mount_popover(item, i);
-        else if (GTK_IS_GRID(widgets[parent]))
-            mount_grid(widgets[parent], item, i);
-#endif
-#ifdef EX_MODERN_HOST
-        else if (module_attach(item, i, parent)) { }
-        else if (GTK_IS_LINK_BUTTON(widgets[parent]))
-            gtk_container_add(GTK_CONTAINER(widgets[parent]), item);
-        else if (!strcmp(ex_tag(parent), "label") || !strcmp(ex_tag(parent), "dl")) {
-            gtk_widget_set_valign(item, GTK_ALIGN_CENTER);
-            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, i == parent + 1, TRUE, 0);
-        }
-#endif
-        else if (GTK_IS_FLOW_BOX(widgets[parent])) {
-#ifdef EX_SHARED_HOST
-            gtk_widget_set_halign(item, GTK_ALIGN_FILL);
-#elif defined(EX_MODERN_HOST)
-            bool grid = !strcmp(property(parent, "display"), "grid");
-            if (grid) gtk_widget_set_size_request(item, 16 * 16, -1);
-            gtk_widget_set_halign(item, grid ? GTK_ALIGN_FILL : GTK_ALIGN_START);
-#else
-            gtk_widget_set_halign(item, GTK_ALIGN_START);
-#endif
-            gtk_flow_box_insert(GTK_FLOW_BOX(widgets[parent]), item, -1);
-            gtk_widget_set_can_focus(gtk_widget_get_parent(item), FALSE);
-        } else {
-            // The current route fills the stack. The runtime keeps all
-            // other routes and panels hidden until selected.
-            GtkWidget *box = widgets[parent];
-            if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
-#ifdef EX_TYPE_TOUR_HOST
-            pack_tour(GTK_BOX(box), item, i, parent);
-            continue;
-#endif
-#ifdef EX_SHARED_HOST
-            if (!strcmp(property(parent, "justify-content"), "center"))
-                gtk_box_pack_start(GTK_BOX(box), item, FALSE, TRUE, 0);
-            else
-#endif
-            if (!strcmp(property(parent, "justify-content"), "center") &&
-#ifdef EX_MODERN_HOST
-#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST)
-                ex_kind(parent) == EX_ROW &&
-#endif
-                parent != 0 && !ex_rich_button(parent) &&
-#endif
-                !gtk_box_get_center_widget(GTK_BOX(box)))
-                gtk_box_set_center_widget(GTK_BOX(box), item);
-#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST) || defined(EX_MODERN_HOST)
-            else if (!strcmp(property(parent, "justify-content"), "space-between") && i == parent + 1)
-                gtk_box_pack_start(GTK_BOX(box), item, TRUE, TRUE, 0);
-#endif
-            else
-                gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
-        }
-#ifdef EX_LIST_HOST
-        if (ex_list_end(i)) i = ex_list_end(i) - 1;
-#endif
-    }
+    mount_widgets(scroll);
     gtk_widget_show_all(root);
     if (shade) gtk_widget_hide(shade);
     refresh();

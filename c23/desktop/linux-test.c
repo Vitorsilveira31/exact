@@ -24,7 +24,7 @@ static GtkWidget *find(GtkWidget *w, const char *id) {
     for (GList *p = children; p && !found; p = p->next)
         found = find(p->data, id);
     g_list_free(children);
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
     extern GtkWidget *current_popover(void);
     if (!found && w == window && current_popover()) return find(current_popover(), id);
 #endif
@@ -43,6 +43,7 @@ static void text(const char *id, const char *expected) {
 
 static void tap(const char *id) {
     GtkWidget *w = find(window, id);
+    if (!GTK_IS_BUTTON(w) || !gtk_widget_is_sensitive(w)) g_printerr("Missing or inactive button %s\n", id);
     CHECK(GTK_IS_BUTTON(w) && gtk_widget_is_sensitive(w));
     if (GTK_IS_BUTTON(w) && gtk_widget_is_sensitive(w))
         gtk_button_clicked(GTK_BUTTON(w));

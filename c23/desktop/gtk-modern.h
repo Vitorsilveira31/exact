@@ -35,6 +35,11 @@ static void run_style(PangoAttrList *attrs, int i, guint start, guint end) {
     if (g_str_has_suffix(property(i, "font-size"), "em"))
         size = lround(number(property(i, "font-size"), 1) * 16);
 #endif
+#ifdef EX_DUO_HOST
+    if (!size && !strcmp(ex_font(i), "-exact-title1")) size = 27;
+    if (!size && !strcmp(ex_font(i), "-exact-subheadline")) size = 14;
+    if (!size && !strcmp(ex_font(i), "-exact-footnote")) size = 12;
+#endif
     if (!size && ex_heading(i)) size = ex_heading(i) == 1 ? 27 : 21;
     if (size) run_attr(attrs, pango_attr_size_new_absolute(size * PANGO_SCALE), start, end);
     int weight = pixels(property(i, "font-weight"));
@@ -101,7 +106,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST) || defined(EX_DUO_HOST)
         chat_markdown(label, ex_text(i), attrs);
 #else
         document_code(label, ex_text(i), attrs);
@@ -309,6 +314,9 @@ static gboolean consume_pointer(GtkWidget *w, GdkEventButton *event, gpointer da
 static void modern_back(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
+#ifdef EX_DUO_HOST
+    duo_commit_search();
+#endif
     if (ex_back()) refresh();
 }
 
@@ -330,6 +338,9 @@ static void modern_route(GtkWidget *w, int i) {
     bool header = !strcmp(ex_tag(i), "header") && parent >= 0 && ex_absolute(parent);
     bool bare = ex_absolute(i) && parent >= 0 && !strcmp(ex_tag(parent), "main")
                 && !strcmp(property(i, "navigationBar"), "none") && strcmp(ex_tag(i + 1), "header");
+#ifdef EX_DUO_HOST
+    if (parent >= 0 && !strcmp(ex_tag(i), "header") && *ex_nav_key(parent)) header = true;
+#endif
     if (!header && !bare) return;
     if (header) {
         gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
@@ -340,6 +351,10 @@ static void modern_route(GtkWidget *w, int i) {
             g_object_set_data_full(G_OBJECT(w), "detent", gesture, g_object_unref);
         }
     }
+#ifdef EX_DUO_HOST
+    if (header) for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j)
+        if (ex_parent(j) == i && !strcmp(ex_dom_id(j), "back")) return;
+#endif
     if (header && ex_kind(i + 1) == EX_BUTTON && !strcmp(ex_dom_id(i + 1), "back")) return;
     GtkWidget *back = gtk_button_new_with_label("Back");
     gtk_widget_set_halign(back, GTK_ALIGN_START);
@@ -375,6 +390,9 @@ static bool modern_visible(int i) {
     if (!strcmp(ex_tag(i), "audio")) return false;
 #endif
     if (!strcmp(ex_tag(i), "head")) return false;
+#ifdef EX_DUO_HOST
+    if (!strcmp(property(i, "display"), "none")) return false;
+#endif
 #ifdef EX_CALTRAIN_HOST
     return train_visible(i);
 #endif
@@ -780,6 +798,12 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_DUO_HOST
+    if (g_str_has_prefix(ex_tag(i), "guide-")) return duo_guide(i);
+    if (!strcmp(ex_id(i), "feedback-strip")) return gtk_overlay_new();
+    if (ex_absolute(i) && ex_kind(i) == EX_ROW && !strcmp(ex_id(ex_parent(i)), "feedback-strip"))
+        return gtk_fixed_new();
+#endif
 #ifdef EX_CALTRAIN_HOST
     if (!strcmp(property(i, "surface"), "stack")) return train_stack(i);
 #endif
@@ -937,15 +961,11 @@ static void modern_configure(GtkWidget *w, int i) {
     }
     if (*property(i, "min-height") && !g_str_has_suffix(property(i, "min-height"), "lh"))
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, pixels(property(i, "min-height")));
-    if (ex_kind(i) == EX_ROW && g_str_has_suffix(property(i + 1, "width"), "%"))
+    if (ex_kind(i) == EX_ROW && GTK_IS_BOX(w) && g_str_has_suffix(property(i + 1, "width"), "%"))
         gtk_box_set_homogeneous(GTK_BOX(w), TRUE);
 }
 
-static bool modern_hidden(int i) {
-    int layer = ex_dialog() >= 0 ? ex_dialog() : ex_modal();
-    if (overlay && layer < 0)
-        for (int j = 0; j < ex_count(); ++j)
-            if (ex_visible(j) && modern_cover(j)) layer = j;
+static bool modern_hidden(int i, int layer) {
     int parent = ex_parent(i);
     if (parent >= 0 && ex_kind(parent) == EX_BUTTON && *ex_label(parent)) return true;
     for (int j = i; j >= 0; j = ex_parent(j)) {
@@ -956,6 +976,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_DUO_HOST
+    if (!ex_visible(i)) duo_update(w, i);
+#endif
 #ifdef EX_CALTRAIN_HOST
     if (ex_visible(i)) train_update(w, i);
 #endif
@@ -1039,6 +1062,9 @@ static void modern_update(GtkWidget *w, int i) {
 #endif
         (*property(i, "width") || *property(i, "height") || !strcmp(ex_tag(i), "dialog")))
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
+#ifdef EX_DUO_HOST
+    duo_update(w, i);
+#endif
     AtkObject *a = gtk_widget_get_accessible(w);
     const char *busy = property(i, "aria-busy");
     if (*busy) atk_object_notify_state_change(a, ATK_STATE_BUSY, !strcmp(busy, "true"));

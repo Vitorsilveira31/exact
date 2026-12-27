@@ -572,6 +572,9 @@ static GtkWidget *grip_frame(GtkWidget *w, int i) {
 }
 
 static GtkWidget *gesture_frame(GtkWidget *w, int i) {
+#ifdef EX_DUO_HOST
+    if (*property(i, "heightDragFor")) return NULL;
+#endif
     if (*property(i, "reorderFor")) return grip_frame(w, i);
     if (ex_gesture_mask(i)) return gesture_card(w, i);
     return NULL;

@@ -66,6 +66,8 @@ final class CaltrainFixture {
         assertEquals("Mountain View",label(root,"station-name"));
         assertEquals("28",label(root,"countdown-mv-north-131"));
         assertNotNull(root.findViewWithTag("home-screen"));
+        TextView headline=root.findViewWithTag("aurora-title");
+        assertTrue(android.graphics.Color.alpha(headline.getCurrentTextColor())>0);
         ImageView logo=root.findViewWithTag("logo");
         assertNotNull(logo.getDrawable());
         assertEquals(dp(root,96),logo.getWidth());

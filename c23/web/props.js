@@ -21,7 +21,7 @@ export function describe(ex, read, i) {
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
   const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
-    tag === 'item-entry' ? 'div' :
+    tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
       'nav','article','table','caption','thead','tbody','tr','th','td','textarea','audio','video',

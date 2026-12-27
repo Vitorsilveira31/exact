@@ -5,7 +5,7 @@ top-level app.contract files under apps/. ChronoBounce, Plant Life and
 Vector Swarm front game surfaces and are outside this port. Nested test
 fixtures are separate from these 39 apps.
 
-**38 of 39** apps compile and construct a tree. The C tests exercise each
+**39 of 39** apps compile and construct a tree. The C tests exercise each
 of these directly from its original Contract.
 
 | App | Checks |
@@ -33,6 +33,7 @@ of these directly from its original Contract.
 | sheet | Stock.tsv and local CSV input, formula recalculation, sorting, navigation, editing, undo, redo and export |
 | shop | Browse and paginate the catalog, filter search results, choose a finish and change basket quantities |
 | caltrain | Timetable and countdown, station search, material choices, route changes, alerts and card selection |
+| duo-lab | Seven tabs, fold and resize, article selection, keyboard focus and commit, draft retention, modal sheets and geometry |
 | hello | Text content and tree size |
 | forma-starter | Four controls and the action count |
 | apple-alerts | Confirmation, dismissal, cancel prevention and modal actions |
@@ -54,12 +55,3 @@ use platform controls, metrics and symbols. The Web host uses DOM and
 the upstream CSS assets for alerts and modal routes. The meter draws
 the same solid rectangles directly without loading a GPU shader. Device
 permissions, online services and physical hardware need separate testing.
-
-## Remaining apps
-
-Run make -C c23 examples to get the first diagnostic for each source.
-The command exits nonzero while any in-scope example fails to launch.
-
-| First area requiring work | Apps |
-| --- | --- |
-| Input, gestures and layout | duo-lab |

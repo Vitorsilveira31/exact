@@ -22,6 +22,10 @@ adb shell am start -n dev.exact.c23/.Main
 
 Set `ANDROID_HOME` to the SDK directory before running these commands.
 
+The NDK uses `-Oz` for size. Duo Lab defaults to `-O0` to speed up compilation
+of the generated code for its thousands of nodes. To prioritize APK size for
+that example, run `make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=-Oz`.
+
 ## Exact 3 examples
 
 Pass `APP=../apps/apple-vectors/app.contract` to Make for Apple Vectors.
@@ -218,6 +222,17 @@ The card deck uses the original spring parameters and perspective projection.
 The Android deck route shows the bundled Contract card. Following a departure
 uses the optional notification permission. The service alert has no Android
 notification mapping. No location or Internet permission is needed.
+
+Duo Lab uses a continuous Android viewport by default. Fold and Panes
+switch between stacked and side-by-side layouts at 700 logical pixels.
+The test harness can also supply two horizontal or vertical segments.
+Automatic hardware hinge reporting and UIKit-specific layout policies are
+unavailable. Images has no photo rows in the original public data.
+
+The Note sheet uses the Contract's resize action. Geometry reports measured
+Android positions relative to the viewport. Guide controls use Android
+widgets. Native Views embeds the original local inset probe inside an
+isolated WebView with no file, network or content access.
 
 ## Verification
 

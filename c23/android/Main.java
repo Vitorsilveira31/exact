@@ -86,6 +86,7 @@ public final class Main extends Activity {
     Sheet sheet;
     Shop shop;
     Caltrain train;
+    Duo duo;
     Sheet.Engine calculator;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
@@ -119,7 +120,7 @@ public final class Main extends Activity {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
                 if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null || sheet != null
-                        || shop != null || train != null
+                        || shop != null || train != null || duo != null
                         || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
@@ -135,6 +136,7 @@ public final class Main extends Activity {
                 // responsive children, including auto-height paragraphs.
                 int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
                 int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom();
+                if (duo != null) duo.viewport(width,height);
                 if (type != null && type.viewport(width, height)) refresh();
                 super.onMeasure(widthSpec, heightSpec);
             }
@@ -183,8 +185,10 @@ public final class Main extends Activity {
         if (Native.sheet()) sheet = new Sheet(this,views,forma,calculator);
         if (Native.shop()) shop = new Shop(this,forma);
         if (Native.caltrain()) train = new Caltrain(this,forma,views);
+        if (Native.duo()) duo = new Duo(this,forma,views);
         if (chat != null || playlist != null || sheet != null) documentSave = new DocumentSave(this);
-        if (modern && shop == null && train == null && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
+        if (modern && shop == null && train == null && duo == null
+                && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
         motion = new Motion(page, views.length, this::timer);
@@ -202,7 +206,7 @@ public final class Main extends Activity {
                 panes = new Panes(this, forma, this::refresh);
             if (modern && playlist == null && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
                 gestures = new Gestures(page, views, forma, this::refresh);
-            if (modern && train == null && navigation == null && forma.has(i, "navigationBar"))
+            if (modern && train == null && duo == null && navigation == null && forma.has(i, "navigationBar"))
                 navigation = new Navigation(this, page, views, forma, material);
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
@@ -258,7 +262,8 @@ public final class Main extends Activity {
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
                 if (stacked[i]) {
-                    FrameLayout layer = shop == null ? new FrameLayout(this) : shop.layer(i);
+                    FrameLayout layer = duo != null ? duo.layer(i) :
+                            shop == null ? new FrameLayout(this) : shop.layer(i);
                     if (view instanceof Orientation.Panel) {
                         Orientation.Panel panel = (Orientation.Panel)view;
                         panel.overlay = layer;
@@ -282,6 +287,7 @@ public final class Main extends Activity {
             if (sheet != null) sheet.prepare(i,view);
             if (shop != null) shop.prepare(i,view);
             if (train != null) train.prepare(i,view);
+            if (duo != null) duo.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -311,7 +317,9 @@ public final class Main extends Activity {
                             Gravity.CENTER_HORIZONTAL));
                 } else page.addView(view, width, height);
             } else if (Native.absolute(i) != 0) {
-                if (shop != null) {
+                if (duo != null) {
+                    ((FrameLayout)views[parent]).addView(view,duo.params(i,height));
+                } else if (shop != null) {
                     ((FrameLayout)views[parent]).addView(view,shop.params(i,height));
                 } else if (views[parent] instanceof Orientation.Panel) {
                     Orientation.Panel panel = (Orientation.Panel)views[parent];
@@ -368,7 +376,7 @@ public final class Main extends Activity {
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
                 if (book != null && !row && grow > 0) height = 0;
-                if ((files != null || sheet != null || shop != null) && !row && grow > 0) height = 0;
+                if ((files != null || sheet != null || shop != null || duo != null) && !row && grow > 0) height = 0;
                 if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -530,6 +538,7 @@ public final class Main extends Activity {
         if (playlist != null) playlist.destroy();
         if (files != null) files.destroy();
         if (sheet != null) sheet.destroy();
+        if (duo != null) duo.destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
@@ -660,6 +669,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (duo != null) {
+            View special=duo.create(i);
+            if (special!=null) return special;
+        }
         if (train != null) {
             View special=train.create(i);
             if (special!=null) return special;
@@ -881,6 +894,7 @@ public final class Main extends Activity {
             View view = views[i];
             if (view == null) continue;
             boolean shown = Native.visible(i) != 0 && (shared == null || shared.shown(i));
+            if (duo != null && duo.skipInactive(i,shown)) continue;
             view.setVisibility(shown ? View.VISIBLE : View.GONE);
             // findViewWithTag also visits hidden views. Only expose live testIds.
             String id = shown ? decode(Native.id(i)) : "";
@@ -902,7 +916,7 @@ public final class Main extends Activity {
                     && !(views[parent] instanceof Charts.Rows)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
-                if (hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
+                if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);
                 hasChild[parent] = true;
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
@@ -929,7 +943,7 @@ public final class Main extends Activity {
                     && !forma.prop(i, "transition").startsWith("filter "))
                 SvgEffects.style(view, forma.prop(i, "filter"));
             if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
-            if (gestures == null || !forma.has(i, "gesture")) type.update(i, view, forma);
+            if (duo == null && (gestures == null || !forma.has(i, "gesture"))) type.update(i, view, forma);
             String label = decode(Native.label(i));
             if (view instanceof Fixture.Picture) label = forma.prop(i, "alt");
             view.setContentDescription(label.isEmpty() ? null : label);
@@ -947,6 +961,7 @@ public final class Main extends Activity {
             surfaces.update(i, view);
             if (shop != null) shop.update(i,view);
             if (train != null) train.update(i,view);
+            if (duo != null) duo.update(i,view);
             if (forms != null) forms.update(i, view);
             if (tour != null) tour.update(i, view);
             if (reflow != null) reflow.update(i, view);
@@ -961,7 +976,7 @@ public final class Main extends Activity {
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
-                if ((chat != null || files != null) && "markdown".equals(forma.prop(i, "markup")))
+                if ((chat != null || files != null || duo != null) && "markdown".equals(forma.prop(i, "markup")))
                     LocalChat.format(text, value);
                 else if (book != null && "markdown-preview".equals(view.getTag()))
                     book.format(text,value);
@@ -984,11 +999,12 @@ public final class Main extends Activity {
         if (book != null) book.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
+        if (duo != null) duo.sync();
         int target = playlist == null && files == null && sheet == null ? Native.takeFocusTarget() : -1;
         if (target >= 0) {
             views[target].setFocusableInTouchMode(true);
             views[target].requestFocus();
-            if (chat != null && views[target] instanceof EditText)
+            if ((chat != null || duo != null) && views[target] instanceof EditText)
                 getWindow().getInsetsController().show(WindowInsets.Type.ime());
             else getWindow().getInsetsController().hide(WindowInsets.Type.ime());
         }

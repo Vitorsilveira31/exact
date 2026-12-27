@@ -86,6 +86,13 @@ EX_API(ex_open_document) int ex_open_document(const char *data,int length);
 // Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8) and key repeat (16).
 // Read-only, host-mediated directory and preview requests. Replies carry
 // the token returned by the active request. Stale callbacks are ignored.
+// A frame is relative to the viewport in logical pixels. Set the four
+// Geometry probes before dispatching Measure. A blur commits search text.
+// Segment counts describe one continuous viewport or a single division.
+EX_API(ex_duo_frame) void ex_duo_frame(int node,double x,double y,double w,double h);
+EX_API(ex_duo_focus) int ex_duo_focus(int node,int on);
+EX_API(ex_duo_segments) int ex_duo_segments(int columns,int rows);
+EX_API(ex_duo_take_blur) int ex_duo_take_blur(void);
 EX_API(ex_train_focus) int ex_train_focus(int node,int on);
 EX_API(ex_train_load) int ex_train_load(void);
 EX_API(ex_shop_more) int ex_shop_more(int list);

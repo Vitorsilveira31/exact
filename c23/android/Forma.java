@@ -169,16 +169,18 @@ final class Forma {
                         ? Color.BLACK : Color.WHITE;
                 case "-exact-system-blue": return dark == 1 ? 0xffa8c8ff : 0xff005ac1;
                 case "-exact-system-green": return dark == 1 ? 0xff7fdb82 : 0xff006e1c;
+                case "-exact-system-teal": return dark == 1 ? 0xff68d9cd : 0xff006b60;
                 case "-exact-secondary-fill": return (palette.ink & 0xffffff) | 0x29000000;
+                case "-exact-tertiary-fill": return (palette.ink & 0xffffff) | 0x1f000000;
                 case "-exact-system-gray": return dark == 1 ? 0xffb8b9bf : 0xff61646c;
                 case "-exact-system-pink": return dark == 1 ? 0xffffb1c2 : 0xffac2856;
                 case "-exact-system-orange": return dark == 1 ? 0xffffb783 : 0xff914c00;
                 case "-exact-system-yellow": return dark == 1 ? 0xffe8c344 : 0xff725c00;
                 case "-exact-system-indigo": return dark == 1 ? 0xffbfbeff : 0xff4845a1;
-                case "FieldText":
+                case "CanvasText": case "FieldText":
                 case "-exact-label": return palette.ink;
                 case "-exact-secondary-label": return palette.variant;
-                case "-exact-background": return palette.surface;
+                case "Canvas": case "-exact-background": return palette.surface;
                 case "Field":
                 case "-exact-fill": return palette.field;
                 case "-exact-separator": return palette.outline;
@@ -186,6 +188,15 @@ final class Forma {
             }
         }
         if (value.isEmpty()) return Color.TRANSPARENT;
+        if (value.startsWith("rgb(") && value.endsWith(")")) {
+            String[] components=value.substring(4,value.length()-1).trim().split("[ /]+");
+            if (components.length==3 || components.length==4) {
+                int[] bytes=new int[4];
+                for (int j=0;j<3;j++) bytes[j]=Math.max(0,Math.min(255,Math.round(number(components[j]))));
+                bytes[3]=components.length==3?255:Math.max(0,Math.min(255,Math.round(255*number(components[3]))));
+                return Color.argb(bytes[3],bytes[0],bytes[1],bytes[2]);
+            }
+        }
         if (value.startsWith("#") && value.length() == 9)
             value = "#" + value.substring(7) + value.substring(1, 7);
         try {

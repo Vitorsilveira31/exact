@@ -1,0 +1,27 @@
+html {
+  color-scheme:light dark;
+  --exact-safe-area-inset-top:env(safe-area-inset-top,0px);
+  --exact-safe-area-inset-right:env(safe-area-inset-right,0px);
+  --exact-safe-area-inset-bottom:env(safe-area-inset-bottom,0px);
+  --exact-safe-area-inset-left:env(safe-area-inset-left,0px);
+  --exact-accent:light-dark(#0b66d6,#68a5fe);
+  --exact-on-accent:light-dark(white,black)
+}
+body {margin:0;background:Canvas;color:CanvasText}
+button[data-exact-layout=b],input,textarea {font:inherit}
+textarea {resize:none}
+[popover]:not(:popover-open) {display:none!important}
+[popover] {max-width:100%;max-height:100%;border:1px solid var(--exact-separator);border-radius:12px;background:Canvas;color:CanvasText}
+[role=tablist] {padding-bottom:env(safe-area-inset-bottom,0px);border-top:1px solid var(--exact-separator);overflow-x:auto}
+[role=tablist] [role=tab] {
+  display:flex;align-items:center;justify-content:center;flex-direction:column;
+  min-width:52px;min-height:50px;gap:2px;padding:3px 0;font:11px system-ui,sans-serif;color:var(--exact-secondary-label)
+}
+[role=tablist] [role=tab][aria-selected=true] {color:var(--exact-accent)}
+[role=tab] svg {width:22px;height:22px}
+[data-testid=document] :is(h2,h3,pre,ul) {margin:0}
+[data-testid=document] pre {white-space:pre-wrap;overflow-wrap:anywhere}
+[data-testid=sheet-handle] {user-select:none;touch-action:none;cursor:ns-resize}
+#sa-geometry-route {container-type:size}
+[data-guide] {min-width:0;min-height:0}
+[data-guide]>select,[data-guide]>input {font:inherit}

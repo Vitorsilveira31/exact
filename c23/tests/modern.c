@@ -644,7 +644,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app,"caltrain")) caltrain();
+    if (EQ(app,"duo-lab")) duo();
+    else if (EQ(app,"caltrain")) caltrain();
     else if (EQ(app,"shop")) shop();
     else if (EQ(app,"sheet")) sheet();
     else if (EQ(app,"files")) files();
