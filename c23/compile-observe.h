@@ -68,3 +68,22 @@ static char *test_state_check(bool wait) {
     }
     return format("(!boot_refused && (%s))",as(expression(0),BOOL));
 }
+
+static char *test_sound_check(void) {
+    observe_sounds=true;
+    bool has=take("has");
+    if (!has) need("missing");
+    char *src=string(), *at=NULL;
+    bool cancelled=false;
+    while (!end()) {
+        if (!at && take("at")) {
+            space();
+            if (!digit(*p)) fail("expected a sound start time");
+            at=number_literal();
+        } else if (!cancelled && take("by")) {
+            need("cancelled");
+            cancelled=true;
+        } else fail("unsupported or duplicate sound observation");
+    }
+    return format("%stest_sound(%s,%s,%d)",has?"":"!",src,at?at:"-1",cancelled);
+}

@@ -1152,6 +1152,7 @@ static void test_cases(void) {
                 char *check;
                 if (take("state"))
                     check = test_state_check(false);
+                else if (take("sound")) check=test_sound_check();
                 else if (take("tree")) {
                     bool has = take("has");
                     if (!has) need("missing");
@@ -1293,6 +1294,7 @@ static void parse(void) {
         else if (take("type")) shape_decl(true);
         else if (take("enum")) variant_decl();
         else if (take("source")) source_decl();
+        else if (take("sound")) sound_decl();
         else if(shop_app && take("api")) {
             need("shopApi");block(0);
             while(indent>0)skip_line();

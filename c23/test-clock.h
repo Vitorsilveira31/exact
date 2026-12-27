@@ -57,12 +57,64 @@ static bool test_precedes(int i, int j) {
 static void test_deadlines(void) {}
 #endif
 
+#ifdef EX_TEST_SOUNDS
+// Record commands only as the headless host receives them after commit.
+// This models explicit cancellation, not audio playback or clip duration.
+typedef struct {
+    char src[CAP], group[CAP];
+    double at;
+    bool cancelled;
+} TestSound;
+static TestSound test_sounds[64];
+static int test_sound_count;
+static void test_sound_command(const char *kind,const char *args) {
+    if (!equal(kind,"playSound") && !equal(kind,"stopSounds")) return;
+    static char buffer[4096];
+    static Json values[16];
+    int length=0;
+    while (args[length]) ++length;
+    const Json *command=json_read_into(buffer,sizeof buffer,values,16,args,length);
+    if (!command) { ++test_clock_failures; return; }
+    const Json *group=json_member(command,"group");
+    if (equal(kind,"stopSounds")) {
+        for (int i=0; i<test_sound_count; ++i)
+            if (!group || equal(test_sounds[i].group,json_text(group)))
+                test_sounds[i].cancelled=true;
+        return;
+    }
+    const char *src=json_text(json_member(command,"src"));
+    int i=0;
+    while (test_sound_files[i] && !equal(src,test_sound_files[i])) ++i;
+    if (!test_sound_files[i]) return;
+    if (test_sound_count==64) { ++test_clock_failures; return; }
+    double at=json_num(json_member(command,"at"));
+    TestSound *sound=&test_sounds[test_sound_count++];
+    sound->cancelled=false;
+    sound->at=at>clock_ms ? at : clock_ms;
+    copy_text(sound->src,src);
+    copy_text(sound->group,json_text(group));
+}
+static bool test_sound(const char *src,double at,bool cancelled) {
+    for (int i=0; i<test_sound_count; ++i) {
+        const TestSound *sound=&test_sounds[i];
+        if (equal(sound->src,src) && (at<0 || sound->at==at) && (!cancelled || sound->cancelled))
+            return true;
+    }
+    return false;
+}
+#endif
+
 static void test_sync(void) {
     test_deadlines();
     // Simulate a host that consumes each committed batch before the next
     // action. Headless tests never invoke the external operations.
 #ifdef EX_EFFECTS
-    while (*ex_effect_kind()) ex_effect_pop();
+    while (*ex_effect_kind()) {
+#ifdef EX_TEST_SOUNDS
+        test_sound_command(ex_effect_kind(),ex_effect_args());
+#endif
+        ex_effect_pop();
+    }
 #endif
 }
 
@@ -102,6 +154,9 @@ static int test_continue(int i) {
 #endif
 
 [[maybe_unused]] static void test_clock_start(void) {
+#ifdef EX_TEST_SOUNDS
+    test_sound_count=0;
+#endif
 #ifdef EX_ORACLE_MUTATIONS
     test_cursor = 0;
 #endif

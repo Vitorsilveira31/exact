@@ -57,7 +57,7 @@ SHARED = {
 # Keep these assertions in the C suite and report their count separately.
 INLINE = {
     "": "counter",
-    "actions": "commands refused-taps",
+    "actions": "commands play-sound refused-taps send-midi set-mode/app",
     "actions/calls": "trap",
     "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",

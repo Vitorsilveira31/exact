@@ -166,8 +166,8 @@ static void generate(void) {
         puts(field[i]);
     }
     puts("} model, pending, previous;");
+    if (linked || timed_commands) puts("#define EX_CONTROL_COMMANDS 1");
     if (linked) {
-        puts("#define EX_CONTROL_COMMANDS 1");
         puts("static void control_effect(const char *kind,const char *key,const char *value){"
              "Json arg={.key=key,.kind=J_STRING,.text=value};"
              "emit_effect(&pending.effects,kind,&(Json){.kind=J_OBJECT,.first=key?&arg:NULL,.count=!!key});}");
@@ -504,7 +504,14 @@ static void generate(void) {
         if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
     }
     puts("default: return 0;\n}\n}");
-    puts("#ifdef EX_TEST\nstatic bool test_pending_providers(void) {");
+    puts("#ifdef EX_TEST");
+    if (observe_sounds) {
+        puts("#define EX_TEST_SOUNDS 1\nstatic bool test_sound(const char *,double,bool);");
+        puts("static const char *const test_sound_files[]={");
+        for (int i=0;i<sound_count;++i) printf("%s,\n",declared_sounds[i]);
+        puts("NULL};");
+    }
+    puts("static bool test_pending_providers(void) {");
     for (int i = 0; i < provider_count; ++i)
         if (pending_reads[i] && !eq(pending_reads[i], "0"))
             printf("if (!!(%s)) return true;\n", pending_reads[i]);

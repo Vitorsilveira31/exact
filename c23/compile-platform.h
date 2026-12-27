@@ -55,7 +55,64 @@ static Expr word_method(Expr x) {
     need(")");
     return (Expr){INDICES, format("&(%s)->indices", x.code)};
 }
+// These commands only publish data. Optional fields use null in the
+// runner's order, so a missing deadline differs from an explicit zero.
+static char *declared_sounds[64];
+static int sound_count;
+static bool observe_sounds, timed_commands;
+static void sound_decl(void) {
+    if (sound_count==64) fail("too many sound declarations");
+    char *src=string();
+    for (int i=0;i<sound_count;++i)
+        if (eq(src,declared_sounds[i])) fail("duplicate sound");
+    declared_sounds[sound_count++]=src;
+    next();
+}
+static char *timed_command(const char *kind) {
+    bool play=eq(kind,"playSound"), midi=eq(kind,"sendMIDI");
+    const char *keys[]={"at","gain","group","playbackRate","pan","loop"};
+    Type types[]={NUMBER,NUMBER,STRING,NUMBER,NUMBER,BOOL};
+    char *entries="", *args[6]={0};
+    int count=0, first=play || midi ? 0 : 2, end=play ? 6 : midi ? 1 : 3;
+    need("(");
+    if (play || midi) {
+        entries=field_init(midi?"output":"src",STRING);
+        ++count;
+        if (midi) {
+            need(",");
+            entries=format("%s%s",entries,field_init("data",NUMBERS));
+            ++count;
+        }
+    }
+    bool comma=count>0;
+    while (!take(")")) {
+        if (comma) need(",");
+        char *key=name();
+        int i=first;
+        while (i<end && !eq(key,keys[i])) ++i;
+        if (i==end || args[i]) fail("unexpected or duplicate %s argument",kind);
+        need("=");
+        args[i]=field_init(keys[i],types[i]);
+        comma=true;
+    }
+    if (play && !args[5]) --end;
+    for (int i=first;i<end;++i) {
+        char *value=args[i] ? args[i] : format("{.key=\"%s\",.kind=J_NULL},",keys[i]);
+        entries=format("%s%s",entries,value);
+        ++count;
+    }
+    timed_commands=effects_used=true;
+    return format("emit_effect(&pending.effects,\"%s\",%s);",kind,object_call(entries,count));
+}
 static char *platform_action(void) {
+    if (take("playSound")) return timed_command("playSound");
+    if (take("stopSounds")) return timed_command("stopSounds");
+    if (take("sendMIDI")) return timed_command("sendMIDI");
+    if (take("requestMIDIAccess")) {
+        need("(");need(")");
+        timed_commands=effects_used=true;
+        return "emit_effect(&pending.effects,\"requestMIDIAccess\",&(Json){.kind=J_OBJECT});";
+    }
     const char *kind;
     if (sheet_app && take("setRangeText")) {
         effects_used=true;

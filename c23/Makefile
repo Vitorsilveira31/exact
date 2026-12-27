@@ -214,6 +214,7 @@ test-web:
 	$(BUN) tests/reach.mjs
 	$(BUN) tests/long-list.mjs
 	$(BUN) tests/commands.mjs
+	$(BUN) tests/timed-commands.mjs
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
 	$(BUN) tests/controls.mjs
