@@ -88,6 +88,9 @@ final class NotesFixture {
         tap(root, "save");
         save(requests, "2", "Ideas, sorted").reply(500, "{}");
         awaitTag(root, "error");
+        read(requests, "/notes").reply(200, data("notes"));
+        await(() -> Native.requestToken(0) == 0);
+        assertNotNull(root.findViewWithTag("error"));
         tap(root, "save");
         save(requests, "2", "Ideas, sorted").reply(200, data("note-2-saved"));
         await(() -> Native.requestToken(2) == 0);
@@ -105,6 +108,8 @@ final class NotesFixture {
         save(requests, "1", "").reply(500, "{}");
         loading.reply(200, data("note-1"));
         awaitTag(root, "error");
+        read(requests, "/notes").reply(200, data("notes-saved"));
+        await(() -> Native.requestToken(0) == 0 && Native.requestToken(1) == 0);
         assertEquals("", label(root, "title"));
         go(main, "/unknown");
         tap(root, "not-found-home");

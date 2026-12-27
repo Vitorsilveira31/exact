@@ -123,7 +123,15 @@ static void mutation_decl(void) {
                 char *target = name();
                 int slot = test_oracle ? oracle_index(target) : -1;
                 if (slot >= 0) m->oracle_refresh = format("%soracle[%d].dirty=true;", m->oracle_refresh, slot);
-                else refresh_after[index] |= 1u << resource_index(target);
+                else {
+                    int j=resource_index(target);
+                    refresh_after[index] |= 1u << j;
+                    // The previous accepted read remains visible during reconciliation.
+                    if (!resources[j].family) {
+                        http_members=true;
+                        resources[j].prepare=format("resources[%d].member=true;%s",j,resources[j].prepare);
+                    }
+                }
             }
             while (take(","));
         }
@@ -165,9 +173,9 @@ static char *send_stmt(void) {
         if (!eq(op,s->name)) continue;
         if (t!=s->result) fail("mutation type mismatch");
         int slot = resource_count;
-        if (mutations[i].queue)
-            for (int k = 0; k < resource_count; ++k)
-                if (resources[k].completion == i + 1 && resources[k].source == s) { slot = k; break; }
+        // Sending the same operation from another branch supersedes its old token.
+        for (int k = 0; k < resource_count; ++k)
+            if (resources[k].completion == i + 1 && resources[k].source == s) { slot = k; break; }
         if (slot == resource_count) {
             if (resource_count == MAX_REQUESTS) fail("too many requests");
             ++resource_count;
@@ -178,8 +186,11 @@ static char *send_stmt(void) {
         r->refresh=refresh_after[i];
         r->name=key;
         r->prepare=format("if(model.refresh[%d]) publish_url(&resources[%d],model.urls[%d]);",slot,slot,slot);
-        if (mutations[i].queue)
-            r->prepare = format("%s else resources[%d].changed=0;", r->prepare, slot);
+        r->prepare = format("%s else resources[%d].changed=0;", r->prepare, slot);
+        if (!mutations[i].queue) {
+            http_members=true;
+            r->prepare=format("resources[%d].member=true;%s",slot,r->prepare);
+        }
         char *args="", *body="";
         for (int k=0;k<s->count;++k) {
             if(k) need(",");
@@ -206,10 +217,10 @@ static char *send_stmt(void) {
                           i);
         }
         return format("source_url(pending.urls[%d],%s,(const SourceArg[]){%s{0}});"
-                      "%spending.refresh[%d]=1;pending.replies[%d]=(Result){.pending=1};",
+                      "%spending.refresh[%d]=1;pending.replies[%d].pending=1;pending.replies[%d].failed=0;",
                       slot,s->url,args,s->compound ?
                       format("encoded(pending.bodies[%d],4*CAP,%s);",slot,object_call(body,s->count)) :
-                      s->json ? format("source_body(pending.bodies[%d],(const BodyArg[]){%s{0}});",slot,body) : "",slot,i);
+                      s->json ? format("source_body(pending.bodies[%d],(const BodyArg[]){%s{0}});",slot,body) : "",slot,i,i);
     }
     if(eq(op,"capture") || eq(op,"captureRust")) {
         provider_shape(t,"Captured",2);

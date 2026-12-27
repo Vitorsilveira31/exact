@@ -76,10 +76,12 @@ static void check_forms(void) {
     CHECK(!gtk_widget_is_sensitive(title) && !gtk_widget_is_sensitive(find(window, "save")));
     drain_requests();
     text("save-error", "Could not save. Try again.");
+    CHECK(g_atomic_int_get(&inventory_lists) == 2 && g_atomic_int_get(&inventory_items) == 2);
+    inventory_entry("title", "Pens");
     tap("save");
     drain_requests();
     CHECK(!find(window, "save-error"));
-    CHECK(g_atomic_int_get(&inventory_lists) == 2 && g_atomic_int_get(&inventory_items) == 2);
+    CHECK(g_atomic_int_get(&inventory_lists) == 3 && g_atomic_int_get(&inventory_items) == 3);
     inventory_entry("title", "Pens");
     edit("title", "Unsaved", FALSE);
     tap("other-item");

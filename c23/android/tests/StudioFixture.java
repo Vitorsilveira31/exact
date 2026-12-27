@@ -69,7 +69,9 @@ final class StudioFixture extends LoopbackFixture {
         tap(root, "select-blue sky");
         pending("POST /select/blue%20sky").reply(409, "{}");
         await(() -> Native.requestToken(1) == 0);
-        assertEquals("HTTP 409", label(root, "refused-message"));
+        assertEquals("select: HTTP 409 from http://127.0.0.1:4740", label(root, "refused-message"));
+        board(false, true);
+        assertEquals("select: HTTP 409 from http://127.0.0.1:4740", label(root, "refused-message"));
         assertTrue(calls.isEmpty());
 
         tap(root, "select-notes");

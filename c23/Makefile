@@ -157,6 +157,10 @@ test-compiler: build/contract
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-members exact.c tests/http-members.c -o build/http-members/check -lm; \
 		build/http-members/check "$$fixture"; \
 	done
+	mkdir -p build/http-post
+	build/contract --web ../apps/web-fixture/requests/branches.contract > build/http-post/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-post exact.c tests/http-post.c -o build/http-post/check -lm
+	build/http-post/check branches
 	mkdir -p build/dates
 	build/contract tests/dates.contract > build/dates/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/dates exact.c headless.c -o build/dates/check -lm

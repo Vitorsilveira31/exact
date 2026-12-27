@@ -105,6 +105,12 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 // Keep the accepted value while a refresh is pending. Decode its replacement
 // in one shared document and exchange storage only on successful publication.
 static Document spare_response, *incoming=&spare_response;
+static void source_accept(Resource *r) {
+    if (!r->member || r->failed || !r->value) return;
+    Document *prior=r->accepted ? r->accepted : &r->doc;
+    r->accepted=incoming;
+    incoming=prior;
+}
 typedef struct {
     Json value, rows[EX_ROWS];
     bool pending, current;

@@ -23,8 +23,8 @@ long test_note(const char *url, bool patch, const char *body, curl_write_callbac
         int n = g_atomic_int_add(&note_lists, 1);
         if (n == 0) return 503;
         if (n == 1) one = "{\"id\":1,\"title\":\"Groceries\",\"pinned\":true}";
-        g_snprintf(list, sizeof list, "[%s,%s]", one, n == 1 ? two :
-                   n == 2 ? saved : "{\"id\":2,\"title\":\"\"}");
+        g_snprintf(list, sizeof list, "[%s,%s]", one, n <= 2 ? two :
+                   n == 3 ? saved : "{\"id\":2,\"title\":\"\"}");
         reply = list;
     } else if (!patch && !*body && !strcmp(suffix, "/1")) {
         if (g_atomic_int_add(&note_reads, 1) == 0) return 503;
@@ -82,11 +82,11 @@ static void check_notes(void) {
     edit("title", "Ideas, sorted", false);
     tap("save");
     drain_requests();
-    CHECK(find(window, "error"));
+    CHECK(find(window, "error") && g_atomic_int_get(&note_lists) == 3);
     inventory_entry("title", "Ideas, sorted");
     tap("save");
     drain_requests();
-    CHECK(!find(window, "error") && g_atomic_int_get(&note_lists) == 3);
+    CHECK(!find(window, "error") && g_atomic_int_get(&note_lists) == 4);
     key(window, GDK_KEY_Back, 0);
     CHECK(named_widget(window, "Ideas, sorted"));
     tap("row-2");

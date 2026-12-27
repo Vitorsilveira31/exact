@@ -402,6 +402,10 @@ static void forms(void) {
     CHECK(EQ(ex_request_method(2),"PATCH"));
     CHECK(EQ(ex_request_body(2),"{\"id\":\"1\",\"title\":\"Pens\",\"quantity\":4}"));
     CHECK(ex_respond_status(2,ex_request_token(2),409,"{}",2));
+    CHECK(ex_request_token(0)>0 && ex_request_token(1)>0);
+    respond(0,list);
+    respond(1,pencils);
+    CHECK(EQ(ex_text(find("title")),"Pens") && EQ(ex_text(find("quantity")),"4"));
     CHECK(find("save-error")>=0 && !ex_disabled(find("save")));
     press("save");
     respond(2,pens);
@@ -629,7 +633,9 @@ static void studio(void) {
     CHECK(text("Full")>=0 && text("Remove")>=0);
     press("select-Ink");
     answer(1,409,"{}");
-    CHECK(text("HTTP 409")>=0 && text("Full")<0 && text("Remove")<0);
+    CHECK(text("select: HTTP 409 from http://127.0.0.1:4740")>=0 && text("Full")<0 && text("Remove")<0);
+    CHECK(ex_request_token(0) && EQ(ex_request_url(0),"http://127.0.0.1:4740/board"));
+    answer(0,200,ready);
     CHECK(!ex_request_token(0) && ex_input(find("colour"),"in\"digo"));
     press("edit");
     CHECK(EQ(ex_request_body(3),"{\"token\":\"note.ink\",\"value\":\"in\\\"digo\"}"));

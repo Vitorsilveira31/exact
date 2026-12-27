@@ -180,28 +180,27 @@ static void source_decl(void) {
     s->url = string();
     s->pointer = "\"\"";
     next();
-    // All HTTP hosts already request JSON. Do not silently ignore other headers.
-    if (indent==level && take("header")) {
-        need("\"Accept\"");
-        need("\"application/json\"");
+    bool pointer=false, accept=false;
+    while (indent==level) {
+        if (!accept && take("header")) {
+            // The default on every host. Refuse unsupported custom headers.
+            need("\"Accept\"");
+            need("\"application/json\"");
+            accept=true;
+        } else if (!pointer && take("pointer")) {
+            s->pointer=string();
+            pointer=true;
+        } else if (!s->post && take("method")) {
+            if (take("\"PATCH\"")) s->patch=true;
+            else need("\"POST\"");
+            s->post=true;
+        } else if (!s->json && take("body")) {
+            need("json");
+            s->json=true;
+        } else fail("duplicate or unsupported source directive");
         next();
     }
-    if (indent == level && take("pointer")) {
-        s->pointer = string();
-        next();
-    }
-    if (indent == level && take("method")) {
-        if (take("\"PATCH\"")) s->patch = true;
-        else need("\"POST\"");
-        s->post=true;
-        next();
-    }
-    if (indent == level && take("body")) {
-        if (!s->post) fail("expected POST before body");
-        need("json");
-        s->json=true;
-        next();
-    }
+    if (s->json && !s->post) fail("expected POST for body");
     if (s->compound && !s->json)
         for (int k=0;k<s->count;++k)
             if (s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
@@ -378,7 +377,6 @@ static void emit_sources(void) {
     for(int i=0;i<resource_count;++i)
         if(resources[i].source->url_literal)remote=true;
     if (remote_mutations) {
-        puts("#define EX_REMOTE_MUTATIONS 1");
         printf("static const unsigned char posts[%d]={",resource_count);
         for(int i=0;i<resource_count;++i)printf("%d,",resources[i].source->patch ? 2 : resources[i].source->post);
         puts("};");
@@ -398,7 +396,7 @@ static void emit_sources(void) {
         }
     }
     if (source_problems) printf("static Result request_failures[%d];\n", resource_count);
-    if (source_problems || http_sends) {
+    if (source_problems || remote_mutations) {
         puts("static const char *const request_names[]={");
         for (int i = 0; i < resource_count; ++i) printf("\"%s\",", resources[i].source->name);
         puts("};");

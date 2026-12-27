@@ -79,6 +79,7 @@ static void generate(void) {
     if(album_used)puts("#define EX_SHARED 1");
     live_config();
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
+    if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);

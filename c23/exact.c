@@ -513,7 +513,7 @@ static const char *sample_reply(int slot, const char *url) {
     int index=equal(url,"https://notes.example/notes/1") ? 0 :
               equal(url,"https://notes.example/notes/2") ? 1 : -1;
     if (index < 0 && !equal(url,"https://notes.example/notes")) return NULL;
-    Document *doc=&resources[slot].doc;
+    Document *doc=source_document(&resources[slot]);
     if (equal(ex_request_method(slot),"PATCH")) {
         const char *body=ex_request_body(slot);
         const Json *update=json_read(doc,body,sample_bytes(body));
@@ -786,19 +786,18 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
 #ifdef EX_HTTP_QUEUES
         if (queue_ids[i] >= 0) return http_finish(i, status, bytes, length);
 #endif
-        model.replies[action - 1] = (Result){.external=r->value,.failed=r->failed};
-        if (r->failed) {
-            char *error=model.replies[action - 1].message;
-            if (status>0 && !ok) {
-                copy_text(error,"HTTP ");
-                decimal(error+5,status);
-            } else copy_text(error,ok ? "Invalid response" : "Network error");
+        Result *reply=&model.replies[action-1];
+        reply->pending=0;
+        if (r->failed) http_problem(reply,i,status,bytes,length);
+        else {
+#ifdef EX_HTTP_MEMBERS
+            source_accept(r);
+#endif
+            *reply=(Result){.external=r->value};
         }
-        pending = model;
-        if (r->value)
-            for (int k=0; k<EX_SOURCES; ++k)
-                if (invalidate[i] & (1u << k)) pending.refresh[k]=1;
-        complete_action(action);
+        pending=model;
+        http_refresh(i,!r->failed);
+        if (!r->failed) complete_action(action);
         return commit();
     }
 #endif
@@ -815,11 +814,7 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
         render();
     }
 #ifdef EX_HTTP_MEMBERS
-    else if (r->member && !r->failed && r->value) {
-        Document *prior=r->accepted ? r->accepted : &r->doc;
-        r->accepted=incoming;
-        incoming=prior;
-    }
+    else source_accept(r);
 #endif
     return 1;
 }

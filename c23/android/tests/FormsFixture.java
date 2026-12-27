@@ -84,7 +84,11 @@ final class FormsFixture extends LoopbackFixture {
         assertFalse(title.isEnabled());
         assertFalse(root.findViewWithTag("save").isEnabled());
         respond("PATCH /api/items/1", 409, "{}");
+        String reconciled = respond(null, 200, PENCILS);
+        assertNotEquals(reconciled, respond(null, 200, PENCILS));
         loaded();
+        assertEquals("Pens", title.getText().toString());
+        assertEquals("4", qty.getText().toString());
         assertTrue(title.isEnabled());
         assertNotNull(root.findViewWithTag("save-error"));
         tap(root, "save");

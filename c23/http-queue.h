@@ -1,4 +1,4 @@
-#if defined(EX_SOURCE_PROBLEMS) || defined(EX_HTTP_QUEUES)
+#if defined(EX_SOURCE_PROBLEMS) || defined(EX_REMOTE_MUTATIONS)
 static void http_problem(Result *out, int i, int status, const char *bytes, int length) {
     out->failed = 1;
     out->failure_code = "error";
@@ -47,6 +47,9 @@ static void http_prepare(void) {
     }
 }
 
+#endif
+
+#ifdef EX_REMOTE_MUTATIONS
 static void http_refresh(int i, bool success) {
     unsigned mask = invalidate[i];
     // A failed write reconciles only the resources without outstanding writers.
@@ -58,6 +61,9 @@ static void http_refresh(int i, bool success) {
         if (mask & (1u << k)) pending.refresh[k] = 1;
 }
 
+#endif
+
+#ifdef EX_HTTP_QUEUES
 // Commit the answer before its continuation. The continuation may send
 // again or be refused. Neither case may replace an older waiting request.
 static int http_finish(int i, int status, const char *bytes, int length) {
