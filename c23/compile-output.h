@@ -50,6 +50,8 @@ static void generate(void) {
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     if (number_limit>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_limit);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
+    if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
+    if (viewport_posture) puts("#define EX_VIEWPORT_POSTURE 1");
     if (derive_budget) puts("#define EX_DERIVE_BUDGET 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
     if (ordered_projection) {
@@ -180,6 +182,7 @@ static void generate(void) {
     if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
+    if (viewport_segments || viewport_posture) puts("ViewportSegments segments;");
     if (online_used) puts("bool online;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");

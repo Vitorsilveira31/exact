@@ -469,6 +469,9 @@ static void source_post(Resource *r,QueryBody *query,const char *pattern,const J
 #include "platform.h"
 #include "capture.h"
 #include "layout.h"
+#if defined(EX_VIEWPORT_SEGMENTS) || defined(EX_VIEWPORT_POSTURE)
+#include "viewport-segments.h"
+#endif
 typedef struct { const char *family; const unsigned char *data; int size,weight,italic; } Face;
 #include "coins.h"
 #include "live-store.h"

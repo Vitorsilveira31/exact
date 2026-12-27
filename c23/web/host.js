@@ -1,4 +1,5 @@
 import { binding, describe } from './props.js';
+import { segmentedViewport } from './segments.js';
 import { deliverCommands } from './commands.js';
 import { sources } from './requests.js';
 import { attachMeter } from './meter.js';
@@ -20,10 +21,11 @@ if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
   const transparency=ex.ex_media && matchMedia('(prefers-reduced-transparency:reduce)');
-  const sample=()=>(ex.ex_media || ex.ex_viewport)(innerWidth,innerHeight,+reduced.matches,
+  const update=WATCH_SEGMENTS || WATCH_POSTURE ? segmentedViewport(ex,changed) : ex.ex_media || ex.ex_viewport;
+  const sample=()=>update(innerWidth,innerHeight,+reduced.matches,
     none.matches ? 2 : +coarse.matches,+!!transparency?.matches);
   sample();
-  const changed=()=>{ if (sample()) refresh(); };
+  function changed() { if (sample()) refresh(); }
   transparency?.addEventListener('change',changed);
   window.addEventListener('resize',changed);
   for (const query of [reduced,coarse,none]) query.addEventListener('change',changed);

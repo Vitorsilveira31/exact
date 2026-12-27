@@ -10,7 +10,7 @@ int ex_page_online(int online) { (void)online; return 0; }
 #endif
 #ifdef EX_VIEWPORT
 int ex_wants_viewport(void) { return 1; }
-static int sample_viewport(int width, int height, int reduced, int pointer, int transparency) {
+static int prepare_viewport(int width, int height, int reduced, int pointer, int transparency) {
     if (overflow || width <= 0 || height <= 0 || width > 32768 || height > 32768 || pointer < 0 ||
         pointer > 2)
         return 0;
@@ -21,14 +21,24 @@ static int sample_viewport(int width, int height, int reduced, int pointer, int 
 #else
     (void)transparency;
 #endif
-    return commit();
+    return 1;
 }
 int ex_viewport(int width, int height, int reduced, int pointer) {
-    return sample_viewport(width,height,reduced,pointer,0);
+    return prepare_viewport(width,height,reduced,pointer,0) && commit();
 }
 #ifdef EX_TRANSPARENCY
 EX_API(ex_media) int ex_media(int width, int height, int reduced, int pointer, int transparency) {
-    return sample_viewport(width,height,reduced,pointer,transparency);
+    return prepare_viewport(width,height,reduced,pointer,transparency) && commit();
+}
+#endif
+#if defined(EX_VIEWPORT_SEGMENTS) || defined(EX_VIEWPORT_POSTURE)
+// Commit the size and its segment counts together, never a partial fold.
+EX_API(ex_segments) int ex_segments(int width,int height,int reduced,int pointer,int transparency,
+                                    int folded,double horizontal,double vertical) {
+    if ((folded!=0 && folded!=1) || !segment_count_valid(horizontal) || !segment_count_valid(vertical) ||
+        !prepare_viewport(width,height,reduced,pointer,transparency)) return 0;
+    pending.segments=(ViewportSegments){(uint32_t)horizontal,(uint32_t)vertical,!!folded};
+    return commit();
 }
 #endif
 #else

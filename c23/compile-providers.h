@@ -11,6 +11,7 @@ static char *storm_counter;
 static int provider_count;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
+static bool viewport_segments, viewport_posture;
 static bool device_binding(char *name) {
     Binding *b=lookup(name);
     if (!b) return false;
@@ -359,6 +360,7 @@ static void provider_decl(char *binding, char *id) {
     } else if (eq(id,"exactViewport")) {
         result=provider_result();
         Shape *s=&shapes[result-RECORD];
+        bool topology=false;
         for (int j=0;j<s->count;++j) {
             char *key=s->fields[j];
             Type t=s->types[j];
@@ -366,12 +368,22 @@ static void provider_decl(char *binding, char *id) {
             if (eq(key,"prefersReducedTransparency") && t==BOOL) { transparency_used=true; continue; }
             if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
             if (eq(key,"pointer") && t==STRING) continue;
+            if (web_target && eq(key,"devicePosture") && t==STRING) {
+                topology=viewport_posture=true;
+                continue;
+            }
+            if (web_target && t==NUMBER &&
+                (eq(key,"horizontalViewportSegments") || eq(key,"verticalViewportSegments"))) {
+                topology=viewport_segments=true;
+                continue;
+            }
             fail("unsupported viewport property '%s'",key);
         }
         viewport_used=true;
         device_fact[i]=true;
         pending_reads[i]=failed_reads[i]="0";
-        provider_reads[i]="viewport_record(&model.viewport)";
+        provider_reads[i]=topology ? "segmented_viewport(&model.viewport,&model.segments)" :
+                                     "viewport_record(&model.viewport)";
     } else if (fixture_location && eq(id,"watchPosition")) {
         result=provider_result();
         provider_shape(result,"GeolocationPosition",1);
