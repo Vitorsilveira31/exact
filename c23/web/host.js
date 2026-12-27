@@ -226,6 +226,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     e.preventDefault();
     if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
   });
+  // Browsers collect autofocus candidates when they enter the document.
+  if ('autofocus' in attrs && ex.ex_visible(i)) el.setAttribute('autofocus','');
   parent.append(el);
   if (CALTRAIN) rail.attach(i,el,tag,attrs);
   if (DUO) duo.attach(i,el,tag,attrs);

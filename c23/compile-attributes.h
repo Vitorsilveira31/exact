@@ -1071,9 +1071,12 @@ static void check_attrs(Node *n) {
     disabled_look(n);
     bool heading = n->is_heading, toggle = n->toggle;
     if (!duo && n->inset && !n->absolute) fail("inset requires absolute position");
-    if (n->heading && !heading) n->heading=0;
+    if (n->heading && !heading) {
+        if (web_target) put_style(n,"aria-level",format("\"%d\"",n->heading));
+        n->heading=0;
+    }
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
-    if (heading && !n->heading) n->heading = 1;
+    if (heading && !n->heading) n->heading = 2;
     if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");
     if (n->radio && !n->option) n->option = "\"on\"";
     if (toggle && n->radio) fail("radio cannot be a switch");

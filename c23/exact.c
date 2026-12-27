@@ -781,6 +781,7 @@ int ex_text_length(int i) {
     return length;
 }
 const char *ex_label(int i) { return valid(i) && nodes[i].label ? nodes[i].label : ""; }
+int ex_has_label(int i) { return valid(i) && nodes[i].label != NULL; }
 const char *ex_placeholder(int i) {
     return valid(i) && nodes[i].placeholder ? nodes[i].placeholder : "";
 }

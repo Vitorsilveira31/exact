@@ -338,6 +338,7 @@ EX_API(ex_checked) int ex_checked(int i);
 EX_API(ex_text_length) int ex_text_length(int i);
 EX_API(ex_text) const char *ex_text(int i);   // text, button title, or current input value
 EX_API(ex_label) const char *ex_label(int i); // accessibility name
+EX_API(ex_has_label) int ex_has_label(int i); // includes an explicitly empty name
 EX_API(ex_placeholder) const char *ex_placeholder(int i);
 EX_API(ex_id) const char *ex_id(int i);                 // testId or ""
 EX_API(ex_press) int ex_press(int i);                   // button or toggle. Returns 1 if handled.

@@ -9,9 +9,9 @@ import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function check(name, run) {
+async function check(name, run, dir='contract/corpus') {
   if (process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
-  execFileSync('make',['-s','web','APP=../contract/corpus/'+name+'.contract'],{stdio:'inherit'});
+  execFileSync('make',['-s','web','APP=../'+dir+'/'+name+'.contract'],{stdio:'inherit'});
   const body=readFileSync('build/web/index.html');
   const page=await browser.newPage({viewport:{width:390,height:810}});
   const errors=[];
@@ -24,7 +24,7 @@ async function check(name, run) {
     await page.goto(url);
     await run(id=>page.getByTestId(id),page);
     assert.deepEqual(errors,[]);
-    console.log('PASS contract/corpus/'+name);
+    console.log('PASS '+dir+'/'+name);
   } finally { await page.close(); }
 }
 const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
@@ -91,12 +91,18 @@ try {
   });
   await check('accessibility',async get=>{
     await get('first').waitFor();
+    assert.ok(await get('first').evaluate(async el=>{
+      await new Promise(requestAnimationFrame);
+      return el===document.activeElement && el.matches(':focus-visible');
+    }));
     assert.equal(await get('first').getAttribute('autofocus'),'');
     assert.equal(await get('toggle').getAttribute('autofocus'),null);
     assert.equal(await get('mixed').getAttribute('aria-pressed'),'mixed');
     assert.equal(await get('inert-box').evaluate(e=>e.inert),true);
     assert.equal(await get('heading').evaluate(e=>e.localName),'h2');
     assert.equal(await get('level-only').evaluate(e=>e.localName),'div');
+    assert.equal(await get('level-only').getAttribute('aria-level'),'2');
+    assert.equal(await get('unnamed').getAttribute('aria-label'),'');
     assert.equal(await get('guide').evaluate(el=>el.localName),'a');
     assert.equal(await get('guide').getAttribute('href'),'https://example.com/');
     assert.equal(await get('guide').evaluate(el=>el.tabIndex),0);
@@ -108,6 +114,14 @@ try {
     assert.equal(await get('unnamed').getAttribute('aria-label'),'Add');
     assert.equal(await get('live-count').getAttribute('aria-live'),'polite');
   });
+  await check('routes/history-commits-split',async get=>{
+    const route=get('route');
+    assert.equal(await route.textContent(),'List');
+    assert.equal(await route.evaluate(el=>el.localName),'h2');
+    await get('detail').click();
+    assert.equal(await route.textContent(),'Detail');
+    assert.equal(await route.evaluate(el=>el.localName),'h2');
+  },'web/tests');
   await check('tabs',async(get,page)=>{
     const location=()=>new URL(page.url()).pathname;
     await get('home-title').waitFor();

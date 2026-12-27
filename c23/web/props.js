@@ -48,7 +48,7 @@ export function describe(ex, read, i, roles) {
   put('data-testid', read(ex.ex_id(i)));
   if (surface) attrs['data-exact-surface']=tag.split('-')[0];
   put('role',role || (tag==='list' ? 'list' : ''));
-  put('aria-label', read(ex.ex_label(i)));
+  if (ex.ex_has_label(i)) attrs['aria-label'] = read(ex.ex_label(i));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));
   put('aria-controls', read(ex.ex_controls(i)));
   if (role === 'radio') attrs['aria-checked'] = String(!!ex.ex_checked(i));
