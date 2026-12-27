@@ -39,7 +39,7 @@ SHARED = {
     "routes": "tabs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
-    "typescript": "lowercase operators",
+    "typescript": "lowercase methods operators",
     "views": "nested-regions testid-dynamic when-else",
     "text": ("calendar-add calendar-diff combining compare concat controls encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),

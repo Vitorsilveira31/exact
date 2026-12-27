@@ -659,12 +659,7 @@ static Expr atom(void) {
                 need(")");
                 x.code=format("slice_numbers(%s,%s,%s)",x.code,start,end);
             } else if (take("filter")) {
-                need("(");
-                char *param=name();
-                need("=>"); need(param); need("!=");
-                char *value=as(expression(0),item);
-                need(")");
-                x.code=format("without_number(%s,%s)",x.code,value);
+                x=project_items(x,true);
             } else {
                 need("length");
                 x=(Expr){NUMBER,format("(%s).count",x.code)};
