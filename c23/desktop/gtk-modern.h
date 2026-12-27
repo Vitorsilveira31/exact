@@ -223,7 +223,7 @@ static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
     }
     int x, y;
     gtk_label_get_layout_offsets(label, &x, &y);
-    gtk_render_layout(gtk_widget_get_style_context(w), cr, x - box.x + overhang, y - box.y, layout);
+    render_document_text(w, cr, layout, x - box.x + overhang, y - box.y, overhang);
     bool painted = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
     if (painted) paint_composed(dest, layer, width, box.height);
     cairo_restore(dest);
@@ -325,9 +325,9 @@ static void modern_label(GtkWidget *w, int i) {
         if (previous != used) gtk_widget_set_size_request(w, used, height);
     }
     if (body_minimum(i) || document) gtk_label_set_yalign(label, .5);
-    if (document && !g_object_get_data(G_OBJECT(w), "document-line")) {
+    if (document && !g_object_get_data(G_OBJECT(w), "document-paint")) {
         g_signal_connect(w, "size-allocate", G_CALLBACK(measure_document), GINT_TO_POINTER(i));
-        g_object_set_data(G_OBJECT(w), "document-line", GINT_TO_POINTER(1));
+        g_object_set_data_full(G_OBJECT(w), "document-paint", g_new0(DocumentPaint, 1), free_document_paint);
     }
     if (clamp || g_str_has_suffix(property(i, "min-height"), "lh")) {
         if (!g_object_get_data(G_OBJECT(w), "line-minimum")) {

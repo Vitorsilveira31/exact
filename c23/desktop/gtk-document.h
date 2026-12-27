@@ -266,3 +266,87 @@ int gtk_test_visit(const char *path) {
     return 1;
 }
 #endif
+
+// GTK 4 invalidates changed glyph runs independently. Cairo rounds the
+// coverage of a run at a clip boundary differently from an unclipped run.
+typedef struct {
+    GdkRectangle viewport;
+    size_t start, end;
+    char *text;
+} DocumentPaint;
+
+static void free_document_paint(gpointer data) {
+    DocumentPaint *last = data;
+    g_free(last->text);
+    g_free(last);
+}
+
+static cairo_region_t *document_damage(DocumentPaint *last, GdkRectangle view, PangoLayout *layout, int x, int y) {
+    const char *text = pango_layout_get_text(layout);
+    if (!gdk_rectangle_equal(&last->viewport, &view)) {
+        last->viewport = view;
+        last->start = last->end = 0;
+        g_clear_pointer(&last->text, g_free);
+    }
+    if (!last->text) last->text = g_strdup(text);
+    else if (strcmp(last->text, text)) {
+        // Locate the changed byte range in Pango's UTF-8 indices.
+        size_t start = 0, end = strlen(text), old = strlen(last->text);
+        while (text[start] && text[start] == last->text[start]) ++start;
+        while (end > start && old > start && text[end - 1] == last->text[old - 1]) {
+            --end;
+            --old;
+        }
+        last->start = start;
+        last->end = end;
+        g_free(last->text);
+        last->text = g_strdup(text);
+    }
+    if (last->start >= last->end) return cairo_region_create_rectangle(&view);
+    cairo_region_t *damage = cairo_region_create();
+    PangoLayoutIter *it = pango_layout_get_iter(layout);
+    do {
+        PangoLayoutRun *run = pango_layout_iter_get_run_readonly(it);
+        if (!run || (size_t)run->item->offset >= last->end ||
+            (size_t)(run->item->offset + run->item->length) <= last->start) continue;
+        PangoRectangle ink;
+        pango_layout_iter_get_run_extents(it, &ink, NULL);
+        pango_extents_to_pixels(&ink, NULL);
+        // GSK includes one logical pixel around each run for antialiasing.
+        GdkRectangle area = {x + ink.x - 1, y + ink.y - 1, ink.width + 2, ink.height + 2};
+        cairo_region_union_rectangle(damage, &area);
+    } while (pango_layout_iter_next_run(it));
+    pango_layout_iter_free(it);
+    cairo_region_intersect_rectangle(damage, &view);
+    return damage;
+}
+
+static void render_document_text(GtkWidget *w, cairo_t *cr, PangoLayout *layout, int x, int y, int overhang) {
+    GtkStyleContext *style = gtk_widget_get_style_context(w);
+    DocumentPaint *last = g_object_get_data(G_OBJECT(w), "document-paint");
+    GtkWidget *port = last ? gtk_widget_get_ancestor(w, GTK_TYPE_VIEWPORT) : NULL;
+    GdkRectangle view, all;
+    if (port && gtk_widget_translate_coordinates(port, w, 0, 0, &view.x, &view.y) &&
+        gdk_cairo_get_clip_rectangle(cr, &all)) {
+        view.x += overhang;
+        view.width = gtk_widget_get_allocated_width(port);
+        view.height = gtk_widget_get_allocated_height(port);
+        cairo_region_t *damage = document_damage(last, view, layout, x, y);
+        if (cairo_region_contains_rectangle(damage, &all) == CAIRO_REGION_OVERLAP_PART) {
+            // Paint the changed part and its complement separately. The
+            // complement includes GtkViewport's offscreen scroll cache.
+            cairo_save(cr);
+            gdk_cairo_region(cr, damage);
+            cairo_clip(cr);
+            gtk_render_layout(style, cr, x, y, layout);
+            cairo_restore(cr);
+            cairo_region_t *rest = cairo_region_create_rectangle(&all);
+            cairo_region_subtract(rest, damage);
+            gdk_cairo_region(cr, rest);
+            cairo_clip(cr);
+            cairo_region_destroy(rest);
+        }
+        cairo_region_destroy(damage);
+    }
+    gtk_render_layout(style, cr, x, y, layout);
+}

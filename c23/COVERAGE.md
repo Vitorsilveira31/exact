@@ -429,9 +429,11 @@ address with no server listening. Product Tabs has an animated progress
 indicator and did not settle for the static-window test.
 
 The Tier2 Text row covers the initial and resized windows. After selecting
-the 190, 270 and 330 pt widths at 390 × 810 in light mode, 31, 29 and
-12 pixels differed. Resizing away and back changed only the Rust captures.
-The differences then measured 2, 0 and 0 pixels, respectively.
+the 190, 270 and 330 pt widths at 390 × 810 in light mode, **18, 14 and
+0 pixels** differed in the latest comparison. All three widths matched
+after resizing away and back. The differing pixels lie on a single scan
+line at y=347 where the Rust capture also changes across repaints.
+These post-click samples are outside the 44-pair table.
 
 All twelve additional comparisons at `--scale 2` matched for Apple
 Text, Apple Images and Web Fixture. The Web Fixture comparison used

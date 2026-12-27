@@ -225,6 +225,42 @@ static void check_product_tabs(void) {
     CHECK(!named_widget(window, "This cannot be undone."));
 }
 
+// Compare a partially visible text run with native Pango drawn directly
+// into a surface the size of the viewport, without GtkViewport's cache.
+static void check_clipped_text(GtkWidget *label) {
+    GtkWidget *port = gtk_widget_get_ancestor(label, GTK_TYPE_VIEWPORT);
+    if (!port) { CHECK(false); return; }
+    GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(port));
+    double start = gtk_adjustment_get_value(scroll);
+    GtkAllocation box;
+    int x, y, dx, dy;
+    gtk_widget_get_allocation(label, &box);
+    gtk_label_get_layout_offsets(GTK_LABEL(label), &dx, &dy);
+    PangoLayout *layout = gtk_label_get_layout(GTK_LABEL(label));
+    PangoRectangle ink;
+    pango_layout_get_pixel_extents(layout, &ink, NULL);
+    CHECK(gtk_widget_translate_coordinates(label, port, 0, 0, &x, &y));
+    int end = gtk_widget_get_allocated_height(port);
+    int visible = dy - box.y + ink.y + 3;
+    gtk_adjustment_set_value(scroll, start + y + visible - end);
+    CHECK(gtk_widget_translate_coordinates(label, port, 0, 0, &x, &y) && end - y == visible);
+    cairo_surface_t *direct = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width, visible);
+    cairo_surface_t *widget = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width, box.height);
+    cairo_t *cr = cairo_create(direct);
+    gtk_render_layout(gtk_widget_get_style_context(label), cr, dx - box.x, dy - box.y, layout);
+    cairo_destroy(cr);
+    cr = cairo_create(widget);
+    gtk_widget_draw(label, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(direct);
+    cairo_surface_flush(widget);
+    CHECK(!memcmp(cairo_image_surface_get_data(direct), cairo_image_surface_get_data(widget),
+                  (size_t)cairo_image_surface_get_stride(direct) * visible));
+    cairo_surface_destroy(direct);
+    cairo_surface_destroy(widget);
+    gtk_adjustment_set_value(scroll, start);
+}
+
 static void check_tier2(void) {
     GtkWidget *paragraph = named_widget(window, "Inline runs: bold, serif italic");
     CHECK(paragraph && gtk_label_get_selectable(GTK_LABEL(paragraph)));
@@ -234,6 +270,7 @@ static void check_tier2(void) {
     for (size_t i = 0; i < G_N_ELEMENTS(buttons); ++i) {
         click_name(buttons[i]);
         modern_idle(50);
+        if (i == 0) check_clipped_text(paragraph);
         if (gtk_widget_get_allocated_width(column) != atoi(buttons[i])) {
             ++failures;
             g_printerr("Column %s got %d px\n", buttons[i], gtk_widget_get_allocated_width(column));
