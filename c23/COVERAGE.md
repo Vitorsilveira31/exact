@@ -5,7 +5,7 @@ top-level app.contract files under apps/. ChronoBounce, Plant Life and
 Vector Swarm front game surfaces and are outside this port. Nested test
 fixtures are separate from these 39 apps.
 
-**28 of 39** apps compile and construct a tree. The C tests exercise each
+**29 of 39** apps compile and construct a tree. The C tests exercise each
 of these directly from its original Contract.
 
 | App | Checks |
@@ -23,6 +23,7 @@ of these directly from its original Contract.
 | live-video | Synthetic MJPEG stream, pause and resume, errors, pointer events and fallback without an input relay |
 | surface-terminal | Independent 10,000-line panes, scroll, zoom, measurement and fifth-pane refusal |
 | web-fixture | Original SVG assets, metadata, filter, cart, form validation and packing feed |
+| notes | Nested routes, offline failures, draft recovery, PATCH, pinning and discard confirmation |
 | hello | Text content and tree size |
 | forma-starter | Four controls and the action count |
 | apple-alerts | Confirmation, dismissal, cancel prevention and modal actions |
@@ -54,5 +55,5 @@ The command exits nonzero while any in-scope example fails to launch.
 | --- | --- |
 | Input, gestures and layout | duo-lab, sheet |
 | Host components and modules | shop |
-| Navigation, components and imports | caltrain, notes, sdui-demo |
+| Navigation, components and imports | caltrain, sdui-demo |
 | Records, arrays, actions and sources | chat, fieldbook, files, local-chat, player |

@@ -12,7 +12,7 @@ build:
 	mkdir -p $@
 
 RUNTIME = releases.h report.h terminal.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
-build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
+build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -81,7 +81,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web

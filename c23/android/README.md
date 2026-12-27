@@ -140,6 +140,11 @@ title from the active page metadata. The two bundled SVG drawings use
 Android paths, solid fills and strokes. The lazy illustration is parsed
 when first drawn. The feed and the address check stay local.
 
+Notes uses the declared `https://notes.example/notes` catalogue. The
+Android transport permits PATCH with a JSON body only for an individual
+numeric note on this reserved example domain. Back cancels the previous
+read. The widget tests inject the original JSON data over mock connections.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

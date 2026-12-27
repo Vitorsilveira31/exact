@@ -132,6 +132,12 @@ static Type type(void) {
         need(">");
         return (Type)(OPTIONAL | v);
     }
+    if (take("Id")) {
+        need("<"); name(); need(",");
+        if (!take("number")) need("string");
+        need(">");
+        return STRING;
+    }
     if (take("action")) return CALLBACK;
     if(take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
@@ -326,6 +332,11 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"formatId")) {
+        char *v=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,v};
+    }
     if (eq(id,"searchParam")) {
         char *entry=as(expression(0),ENTRY);
         need(",");
@@ -504,6 +515,13 @@ static Expr primary(void) {
         return (Expr){NUMBER, format("%d", n)};
     }
     char *id = name();
+    if (eq(id,"parseId")) {
+        need("<"); name(); need(","); need("string"); need(">"); need("(");
+        char *v=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,v};
+    }
+    if (enum_decl.type && eq(id,enum_decl.name)) return make_variant();
     if (take("(")) return call(id);
     if (router && eq(id, router)) {
         need(".");
@@ -753,7 +771,7 @@ static void emit(char *s) {
     statement[statements++] = s;
 }
 static char *assign(char *lhs, Expr rhs) {
-    if (rhs.type & ARRAY)
+    if ((rhs.type & ARRAY) || (enum_decl.type && rhs.type==enum_decl.type))
         return format("%s=save_rows(%s_storage,%s,%s);",lhs,lhs+strlen("pending."),lhs,rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
     return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
@@ -902,6 +920,7 @@ static void parse(void) {
         else if (take("keyframes")) keyframes_decl();
         else if (take("shape")) shape_decl(false);
         else if (take("type")) shape_decl(true);
+        else if (take("enum")) variant_decl();
         else if (take("source")) source_decl();
         else if (take("fn")) function();
         else break;
@@ -956,7 +975,9 @@ static void parse(void) {
         if (declared>derives)
             for (int j = 0; j < declared; ++j)
                 resolve(decls[j].id);
+        if (take("provide")) { provide(level); continue; }
         if (take("view")) {
+            resolve_provided();
             view(-1, block(level), "1");
             if (scheme_used) {
                 Node *root=&nodes[0];
@@ -994,6 +1015,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
+    if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
     if (browser_module) puts("#define EX_WEBVIEW 1");
     if (check_page) puts("#define EX_CHECK_PAGE 1");

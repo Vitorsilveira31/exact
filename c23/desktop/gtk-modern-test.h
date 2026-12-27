@@ -519,6 +519,7 @@ static void check_studio(void) {
 #include "gtk-koma-test.h"
 #endif
 #include "gtk-forms-test.h"
+#include "gtk-notes-test.h"
 #ifdef EX_FRAME_HOST
 #include "gtk-frame-test.h"
 #endif
@@ -589,6 +590,8 @@ static void check_modern(const char *fixture) {
     } else if (!strcmp(fixture, "apple-list")) {
         check_apple_list();
 #endif
+    } else if (!strcmp(fixture, "notes")) {
+        check_notes();
     } else if (!strcmp(fixture, "navigation-forms")) {
         check_forms();
     } else if (!strcmp(fixture, "studio")) {

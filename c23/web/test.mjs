@@ -18,11 +18,13 @@ import { tryCheck, tryReading } from './test-panes.mjs';
 import { tryViewer, mockVideo } from './test-viewer.mjs';
 import { tryTerminal } from './test-terminal.mjs';
 import { tryFixture } from './test-fixture.mjs';
+import { tryNotes, mockNotes } from './test-notes.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
   'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
-  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal','web-fixture'];
+  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room','live-video','surface-terminal',
+  'web-fixture','notes'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -41,6 +43,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   if (sample === 'koma') await mockDisplay(page);
   if (sample === 'live-video') await mockVideo(page);
   const reports=sample==='sentry' && mockReports();
+  const notes=sample==='notes' && mockNotes();
   const requests = [];
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
@@ -59,6 +62,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (notes && url.origin==='https://notes.example') return notes.request(route,url);
     if (reports && url.href===reports.url) return reports.request(route);
     if (inventory && url.origin===origin && url.pathname.startsWith('/api/')) return inventory.request(route,url);
     if (url.origin === 'https://list.example' && sample === 'apple-list') {
@@ -83,6 +87,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       return route.fulfill({path:resolve('../apps/apple-images/assets/sample.png')});
     }
     let path=url.pathname==='/' ? '/index.html' : url.pathname;
+    if (notes && route.request().isNavigationRequest() && url.pathname!=='/')
+      path=variant==='c23' ? '/index.html' : /^\/notes\/[^/]+$/.test(url.pathname) ? '/routes/1.html' : '/404.html';
     if (sample==='web-fixture' && route.request().isNavigationRequest()) {
       // C emits a single document, the optional reference emits a route manifest.
       path='/index.html';
@@ -121,6 +127,7 @@ async function exercise(sample, directory, width, scheme, variant) {
       await page.frameLocator('#reference iframe').locator('h1').waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
     if (sample==='web-fixture') await id('hero-image').evaluate(el=>el.decode());
+    if (notes) await id('row-2').waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
       await page.getByText('Remote image: error').waitFor();
@@ -161,6 +168,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryTerminal(page,id,capture);
     } else if (sample === 'web-fixture') {
       await tryFixture(page,id,capture,variant);
+    } else if (notes) {
+      await tryNotes(page,id,notes,capture,variant);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

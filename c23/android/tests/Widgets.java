@@ -163,6 +163,9 @@ public final class Widgets {
                 case "web-fixture":
                     WebFixture.exercise(activity.get(), root);
                     break;
+                case "notes":
+                    NotesFixture.exercise(activity.get(), root, requests);
+                    break;
                 case "live-video":
                     viewer.exercise(root, requests);
                     break;
@@ -1016,6 +1019,7 @@ public final class Widgets {
     static final class Reply extends HttpURLConnection {
         final BlockingQueue<Reply> requests;
         final CountDownLatch ready = new CountDownLatch(1);
+        final java.io.ByteArrayOutputStream sent = new java.io.ByteArrayOutputStream();
         byte[] bytes;
 
         Reply(URL url, BlockingQueue<Reply> requests) {
@@ -1026,6 +1030,12 @@ public final class Widgets {
         @Override public void connect() {}
         @Override public void disconnect() {}
         @Override public boolean usingProxy() { return false; }
+        @Override public void setRequestMethod(String method) throws java.net.ProtocolException {
+            // The desktop JDK's HttpURLConnection lacks Android's PATCH option.
+            if ("PATCH".equals(method)) this.method = method;
+            else super.setRequestMethod(method);
+        }
+        @Override public java.io.OutputStream getOutputStream() { return sent; }
         @Override public int getResponseCode() throws IOException {
             requests.add(this);
             try {

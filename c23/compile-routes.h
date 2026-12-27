@@ -1,7 +1,7 @@
 // Contract router declarations and expressions. Names are validated identifiers.
 // URL literals use the same escaping as other Contract strings.
 typedef struct {
-    char *name, *pattern, *detents;
+    char *name, *pattern, *detents, *component;
     int parent, tab;
 } RouteDecl;
 static RouteDecl routes[256];
@@ -43,6 +43,8 @@ static void route_block(int level, int parent) {
                 }
             }
         }
+        space();
+        if (isupper((unsigned char)*p)) r->component=name();
         if (take("render")) {
             need("=");
             if (!take("request")) need("build");

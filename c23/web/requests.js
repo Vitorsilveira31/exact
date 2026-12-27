@@ -12,13 +12,16 @@ export function sources(ex, read, refresh) {
       const readBoard = studio && url.pathname === '/board';
       const items = url.origin==='http://127.0.0.1:43189' && !url.search && !url.hash;
       const item = items && /^\/api\/items\/[^/]+$/.test(url.pathname);
+      const note = NOTES && url.origin==='https://notes.example' && !url.search && !url.hash &&
+        /^\/notes\/[^/]+$/.test(url.pathname);
       const operation = (studio && method === 'POST' &&
         (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname))) ||
-        (item && method==='PATCH');
+        ((item || note) && method==='PATCH');
       const local = readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
         (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
-      const get = method === 'GET' && (local || diagnostics || url.protocol === 'https:');
+      const get = method === 'GET' && (NOTES ? note || url.href==='https://notes.example/notes' :
+        local || diagnostics || url.protocol === 'https:');
       if (url.username || url.password || !(get || operation))
         throw Error('Invalid source URL');
       bytes = new Uint8Array(65535);

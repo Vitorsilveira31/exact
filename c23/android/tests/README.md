@@ -98,7 +98,7 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture; do
+            navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -109,6 +109,9 @@ The Surface Terminal and Web Fixture checks draw the sample log and
 the two bundled SVGs with Android's native graphics library. The suite
 also checks four-pane capacity, zoom, scroll, the measurement grid,
 query and fragment navigation, local validation and all five feed updates.
+Notes reads its test responses from `apps/notes/data`. Its mock connections
+cover retries, drafts, edited and empty PATCH bodies, failed saves, the
+list refresh and cancellation on Back without resolving the example host.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

@@ -54,6 +54,56 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void notes(void) {
+    const char *one="{\"id\":1,\"title\":\"Groceries\"}";
+    const char *two="{\"id\":2,\"title\":\"Ideas\"}";
+    const char *list="[{\"id\":1,\"title\":\"Groceries\",\"pinned\":true},{\"id\":2,\"title\":\"Ideas\"}]";
+    respond(0,list);
+    CHECK(find("pinned-1")>=0 && find("pinned-2")<0);
+    press("row-1");
+    CHECK(EQ(ex_location(),"/notes/1"));
+    CHECK(EQ(ex_request_url(1),"https://notes.example/notes/1"));
+    press("save");
+    CHECK(ex_request_token(2)==0);
+    int stale=ex_request_token(1);
+    CHECK(ex_back());
+    CHECK(!ex_respond(1,stale,one,(int)strlen(one)));
+    press("row-2");
+    CHECK(EQ(ex_text(find("title")),""));
+    respond(1,two);
+    CHECK(EQ(ex_text(find("title")),"Ideas"));
+    CHECK(ex_input(find("title"),"Ideas, sorted"));
+    press("save");
+    CHECK(EQ(ex_request_method(2),"PATCH") && EQ(ex_request_url(2),"https://notes.example/notes/2"));
+    CHECK(EQ(ex_request_body(2),"{\"id\":\"2\",\"title\":\"Ideas, sorted\"}"));
+    CHECK(ex_respond_status(2,ex_request_token(2),500,"{}",2) && find("error")>=0);
+    press("save");
+    respond(2,"{\"id\":2,\"title\":\"Ideas, sorted\"}");
+    CHECK(find("error")<0 && ex_request_token(0)>0);
+    respond(0,list);
+    CHECK(ex_back());
+    press("row-1");
+    CHECK(EQ(ex_text(find("title")),""));
+    CHECK(ex_input(find("title"),"New title") && ex_input(find("title"),""));
+    press("save");
+    CHECK(EQ(ex_request_body(2),"{\"id\":\"1\",\"title\":\"\"}"));
+    ex_init();
+    CHECK(ex_go("/notes/1"));
+    CHECK(ex_respond_status(0,ex_request_token(0),500,"{}",2));
+    CHECK(ex_respond_status(1,ex_request_token(1),500,"{}",2));
+    CHECK(find("retry-list")>=0 && find("retry-detail")>=0);
+    CHECK(ex_input(find("title"),"Remember this"));
+    press("retry-detail");
+    CHECK(find("retry-list")>=0 && find("retry-detail")<0);
+    press("retry-list");
+    CHECK(find("retry-list")<0);
+    respond(0,list);
+    respond(1,one);
+    CHECK(EQ(ex_text(find("title")),"Remember this"));
+    CHECK(ex_go("/unknown") && find("not-found")>=0);
+    press("not-found-home");
+    CHECK(EQ(ex_location(),"/"));
+}
 static void fixture(void) {
     CHECK(find("marketing-page")>=0 && ex_asset_size(find("hero-image"))>0);
     press("nav-counter");
@@ -527,7 +577,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "web-fixture")) fixture();
+    if (EQ(app, "notes")) notes();
+    else if (EQ(app, "web-fixture")) fixture();
     else if (EQ(app, "surface-terminal")) terminal();
     else if (EQ(app, "live-video")) viewer();
     else if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));

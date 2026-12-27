@@ -5,6 +5,14 @@ static void state_decl(void) {
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     need("=");
+    if (enum_decl.type && take(enum_decl.name)) {
+        need("."); need(enum_decl.empty);
+        char *key=format("s%d",states);
+        field[states]=format("const Json *%s;",key);
+        init[states++]=format("model.%s=NULL;",key);
+        bind(id,(Expr){enum_decl.type,format("model.%s",key)},true);
+        next(); return;
+    }
     if (typed && (t & ARRAY) && !(t & OPTIONAL)) {
         need("["); need("]");
         char *key=format("s%d",states);

@@ -25,6 +25,7 @@ const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
   {length:ex.ex_style_count(i)}, (_,j)=>read(ex.ex_style_key(i,j))).includes('reorderFor'));
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
+const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -96,7 +97,7 @@ css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 let markup = '';
 if (dynamic) {
   const defs = {
-    SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity,
+    SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, SYMBOLS: symbols, DATA: wasm.toString('base64'),

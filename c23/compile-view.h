@@ -85,6 +85,7 @@ static void skip_line(void) {
     p += strlen(p);
     next();
 }
+#include "compile-context.h"
 static void index_components(void) {
     Position start = position();
     while (indent >= 0) {
@@ -213,6 +214,7 @@ static void component(int parent, int level, char *visible, char *id) {
             next();
         }
     }
+    if (take("inject")) inject(member);
     if (argc) fail("unknown prop '%s'", keys[0]);
     if(share) {
         if(group->start+group->argc>=MAX_NODES) fail("too many row components");
@@ -583,6 +585,20 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         char *tag = name();
+        if (eq(tag,"outlet") && router) {
+            Position start=position();
+            for (int j=0; j<route_count; ++j) {
+                RouteDecl route=routes[j];
+                if (!route.component) continue;
+                restore(start);
+                p=eq(route.name,"notfound") ? format("url=top(%s).url)",router) : ")";
+                component(parent,level,format("(%s&&equal(nav_top(%s)->name,\"%s\"))",
+                                              visible,active_stack,route.name),route.component);
+            }
+            restore(start);
+            next();
+            continue;
+        }
         if (eq(tag,"head")) {
             if (count==MAX_NODES || parent<0) fail("expected nested page metadata");
             Node *meta=&nodes[count++];

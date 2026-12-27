@@ -480,11 +480,21 @@ public final class Main extends Activity {
     // The compiler provides the complete URL. Only response bytes cross JNI.
     // A server cannot redirect a declared source to another endpoint.
     byte[] download(String address) throws IOException {
+        return download(address, "GET", new byte[0]);
+    }
+
+    byte[] download(String address, String method, byte[] body) throws IOException {
+        boolean patch = modern && "PATCH".equals(method)
+                && address.matches("https://notes[.]example/notes/[0-9]{1,20}")
+                && body.length > 0 && body.length <= Native.MAX_RESPONSE;
+        if (!patch && (!"GET".equals(method) || body.length != 0)) return null;
         if (modern && "local:processIdentity".equals(address)) return ProcessIdentity.JSON;
         if (modern && Images.ROWS.equals(address)) return Images.rows(sockets);
         URL url = new URL(address);
         if (!"https".equals(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null)
             return null;
+        if ("notes.example".equalsIgnoreCase(url.getHost())
+                && !address.matches("https://notes[.]example/notes(/[0-9]{1,20})?")) return null;
         HttpURLConnection connection = connections.open(url);
         try {
             connection.setConnectTimeout(10000);
@@ -492,17 +502,24 @@ public final class Main extends Activity {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setRequestProperty("Accept", "application/json");
+            if (patch) {
+                connection.setRequestMethod("PATCH");
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(body.length);
+                try (var out = connection.getOutputStream()) { out.write(body); }
+            }
             if (connection.getResponseCode() / 100 != 2 || connection.getContentLengthLong() > Native.MAX_RESPONSE)
                 return null;
             try (InputStream input = connection.getInputStream()) {
-                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                ByteArrayOutputStream reply = new ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];
                 for (;;) {
                     if (Thread.currentThread().isInterrupted()) return null;
                     int n = input.read(chunk);
-                    if (n == -1) return body.toByteArray();
-                    if (n > Native.MAX_RESPONSE - body.size()) return null;
-                    body.write(chunk, 0, n);
+                    if (n == -1) return reply.toByteArray();
+                    if (n > Native.MAX_RESPONSE - reply.size()) return null;
+                    reply.write(chunk, 0, n);
                 }
             }
         } finally {
@@ -538,7 +555,7 @@ public final class Main extends Activity {
                 }
                 byte[] response;
                 try {
-                    response = "GET".equals(method) && body.length == 0 ? download(url) : null;
+                    response = download(url, method, body);
                 } catch (IOException | SecurityException e) {
                     response = null;
                 }

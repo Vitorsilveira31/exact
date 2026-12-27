@@ -63,6 +63,7 @@ The checks cover the following interactions.
 | `live-video` | Chunked MJPEG, letterboxing, pointer events, pause, timeout and reconnect |
 | `surface-terminal` | Generated log, drag, pinch, follow latest, pane limit and measurement grid |
 | `web-fixture` | Original SVGs, guide fragments, product filters, cart, local form and timed packing feed |
+| `notes` | Independent retry, retained draft, pin, cancelled read, failed and successful PATCH, cleared title and Back |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -211,3 +212,12 @@ monospace code blocks and table cells. Follow a section link to jump to
 its heading. Use Alt+Left or a mouse Back button to return through the
 contract's visit stack. The reply form performs local validation only.
 The packing feed adds one row per second until it reaches five.
+
+## Notes
+
+The network transport uses the example's reserved HTTPS origin
+`https://notes.example`. It accepts GET on `/notes`, GET or PATCH on
+`/notes/<numeric ID>` and no redirects. The GTK test substitutes the
+responses from the Notes fixtures and checks failed reads and saves,
+including Back during a delayed detail request. It never contacts the
+reserved host.

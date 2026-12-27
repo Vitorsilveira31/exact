@@ -4,6 +4,7 @@ enum { MAX_SHAPES = 128, MAX_FIELDS = 96, MAX_REQUESTS = 32 };
 typedef struct {
     char *name, *fields[MAX_FIELDS];
     Type types[MAX_FIELDS];
+    bool numeric_id[MAX_FIELDS], default_false[MAX_FIELDS];
     int count, rows, period;
 } Shape;
 typedef struct {
@@ -47,8 +48,17 @@ static void shape_decl(bool object) {
             if (eq(key, s->fields[i])) fail("duplicate member '%s'", key);
         s->fields[s->count] = key;
         need(":");
+        space();
+        if (!strncmp(p,"Id<",3)) {
+            char *number=strstr(p,", number>");
+            s->numeric_id[s->count]=number && !memchr(p,'>',(size_t)(number-p));
+        }
         s->types[s->count++] = type();
         if (object) {
+            if (s->types[s->count-1]==BOOL && take("=")) {
+                need("false");
+                s->default_false[s->count-1]=true;
+            }
             if(take("?")) s->types[s->count-1]|=OPTIONAL;
             if(!take(",") && inline_type)break;
         }
@@ -69,13 +79,18 @@ static Expr project(Type t, char *code) {
 static Expr record_member(Expr obj) {
     char *key = name();
     Shape *s = &shapes[obj.type - RECORD];
+    for (int i=0;i<s->count;++i)
+        if (s->numeric_id[i] && eq(key,s->fields[i]))
+            return (Expr){STRING,format("decimal(%s,json_num(json_member(%s,\"%s\")))",buffer(),obj.code,key)};
     for (int i = 0; i < s->count; ++i)
         if (eq(key, s->fields[i]))
             return project(s->types[i], format("json_member(%s,\"%s\")", obj.code, key));
     fail("unknown member %s.%s", s->name, key);
 }
+#include "compile-variant.h"
 static Expr match_option(void) {
     Expr what = expression(0);
+    if (enum_decl.type && what.type==enum_decl.type) return match_variant(what);
     if (!(what.type & OPTIONAL)) fail("expected an optional value");
     need("{");
     need("case");
@@ -199,6 +214,7 @@ static void resource_decl(void) {
     if (take("?")) result |= OPTIONAL;
     if (result != s->result) fail("incorrect response type for '%s'", id);
     if (take("else")) { need("empty"); need("("); need(")"); }
+    take("keep");
     r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
                         i, active, s->url, args, i);
     bind(r->name,project(s->result,format("source_value(&resources[%d])",i)),false);
@@ -211,7 +227,7 @@ static void emit_sources(void) {
     for(int i=0;i<resource_count;++i)
         if(resources[i].source->result!=STRING)remote=true;
     for (int i=0; i<source_count; ++i)
-        if (sources[i].patch) { puts("#define EX_FORMS 1"); break; }
+        if (sources[i].patch && !enum_decl.type) { puts("#define EX_FORMS 1"); break; }
     if (remote_mutations) {
         puts("#define EX_REMOTE_MUTATIONS 1");
         printf("static const unsigned char posts[%d]={",resource_count);
@@ -230,11 +246,11 @@ static void emit_sources(void) {
         Shape *s = &shapes[i];
         printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);
         for (int j = 0; j < s->count; ++j) {
-            Type t = s->types[j];
+            Type t = s->numeric_id[j] ? NUMBER : s->types[j];
             int base = t & ~(ARRAY | OPTIONAL);
             const char *kind = base == STRING || base == LIST ? "J_STRING" :
                                base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
-            printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL),
+            printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],
                    base == LIST || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
         }
         puts("{0}};");
