@@ -8,6 +8,7 @@ import {spring, springChecks, keyframes, motionFeel, presence} from './view-moti
 import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 import {wheel} from './wheel.mjs';
+import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
@@ -44,6 +45,7 @@ async function check(name, run, dir='contract/corpus') {
 const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
 
 try {
+  await rangeViews(check);
   await fieldsets(check);
   await selects(check);
   await boundDialogs(check);

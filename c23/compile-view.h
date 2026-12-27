@@ -782,8 +782,13 @@ static void view(int parent, int level, char *visible) {
                 Position first=position();
                 int limit=EX_ROWS;
                 if (digit(*list) && strspn(list,"0123456789")==strlen(list)) {
-                    limit=atoi(list);
-                    if(limit<1 || limit>EX_ROWS) fail("range must fit the view capacity");
+                    long rows=strtol(list,NULL,10);
+                    if (web_target && rows>EX_ROWS && rows<=MAX_NODES) {
+                        repeated_indices(parent,child,item,visible,(int)rows);
+                        continue;
+                    }
+                    if (rows<1 || rows>EX_ROWS) fail("range must fit the view capacity");
+                    limit=(int)rows;
                 }
                 for(int r=0;r<limit;++r) {
                     restore(first);
