@@ -72,6 +72,9 @@ static int append_text(char *out, int capacity, int n, const char *text) {
 typedef struct {
     char *out;
     int n, cap;
+#ifdef EX_HTTP_PAYLOAD
+    bool canonical;
+#endif
 } JsonWriter;
 static void json_emit(JsonWriter *w, char c) {
     if (w->n >= w->cap - 1) {
@@ -89,6 +92,13 @@ static void json_quote(JsonWriter *w, const char *s) {
     json_emit(w, '"');
     for (; *s; ++s) {
         unsigned char c = *s;
+#ifdef EX_HTTP_PAYLOAD
+        if (w->canonical && c>=8 && c<=13 && c!=11) {
+            json_emit(w,'\\');
+            json_emit(w,"btn fr"[c-8]);
+            continue;
+        }
+#endif
         if (c < 32) {
             json_raw(w, "\\u00");
             json_emit(w, hex[c >> 4]);
@@ -99,6 +109,23 @@ static void json_quote(JsonWriter *w, const char *s) {
         }
     }
     json_emit(w, '"');
+}
+// Structured HTTP bodies order record keys lexically, recursively, without
+// rearranging the expression's shared records or sorting any arrays.
+static const Json *json_next(const JsonWriter *w,const Json *container,const Json *previous) {
+#ifdef EX_HTTP_PAYLOAD
+    if(w->canonical && container->kind==J_OBJECT) {
+        const Json *best=NULL;
+        for(const Json *v=container->first;v;v=v->next) {
+            if (previous && compare(v->key,previous->key)<=0) continue;
+            if (!best || compare(v->key,best->key)<0) best=v;
+        }
+        return best;
+    }
+#else
+    (void)w;
+#endif
+    return previous ? previous->next : container->first;
 }
 static void json_encode(JsonWriter *w, const Json *value, int depth) {
     if (depth > JSON_DEPTH) {
@@ -120,8 +147,9 @@ static void json_encode(JsonWriter *w, const Json *value, int depth) {
     case J_ARRAY: {
         bool record = value->kind == J_OBJECT;
         json_emit(w, record ? '{' : '[');
-        for (const Json *v = value->first; v; v = v->next) {
-            if (v != value->first) json_emit(w, ',');
+        const Json *first=json_next(w,value,NULL);
+        for (const Json *v=first;v;v=json_next(w,value,v)) {
+            if (v!=first) json_emit(w, ',');
             if (record) {
                 json_quote(w, v->key);
                 json_emit(w, ':');

@@ -422,6 +422,33 @@ typedef struct { const char *name, *value; bool numeric; } BodyArg;
     json_emit(&w,'}');
     out[w.n]=0;
 }
+#ifdef EX_HTTP_PAYLOAD
+// Use the same values to substitute scalar URL parts and to encode the body.
+static void source_payload(char *url,char *body,const char *pattern,const Json *params) {
+    enum { max_fields=sizeof ((ObjectStorage *)0)->cells/sizeof(Json) };
+    SourceArg args[max_fields+1]={0};
+    char numbers[max_fields][32];
+    int count=0;
+    for(const Json *v=params->first;v;v=v->next) {
+        if(count==max_fields) {overflow=1;return;}
+        const char *s=v->kind==J_STRING ? v->text : v->kind==J_NUMBER ? decimal(numbers[count],v->number) :
+                      v->kind==J_BOOL ? (v->number?"true":"false") : NULL;
+        if (s) args[count++]=(SourceArg){v->key,s};
+    }
+    source_url(url,pattern,args);
+    JsonWriter writer={.out=body,.cap=4*CAP,.canonical=true};
+    json_encode(&writer,params,0);
+    body[writer.n]=0;
+}
+#endif
+#ifdef EX_HTTP_READS
+static void source_post(Resource *r,QueryBody *query,const char *pattern,const Json *params,bool refresh) {
+    r->post=query;
+    if (*pattern) source_payload(r->desired,query->staged,pattern,params);
+    else r->desired[0]=query->staged[0]=0;
+    r->changed=refresh || !source_same(r);
+}
+#endif
 #include "platform.h"
 #include "capture.h"
 #include "layout.h"
@@ -729,7 +756,23 @@ int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
 static int commit(void);
 #include "http-queue.h"
+#if defined(EX_HTTP_HEADERS) || !defined(__wasm__)
+EX_API(ex_request_header) const char *ex_request_header(int i, int pair, int value) {
+#ifdef EX_HTTP_HEADERS
+    if (ex_request_token(i) && pair>=0 && pair<EX_HTTP_HEADERS) {
+        const char *s=request_headers[i][pair][!!value];
+        if (s) return s;
+    }
+#else
+    (void)i; (void)pair; (void)value;
+#endif
+    return "";
+}
+#endif
 const char *ex_request_body(int i) {
+#ifdef EX_HTTP_READS
+    if (ex_request_token(i) && resources[i].post) return resources[i].post->body;
+#endif
 #ifdef EX_REMOTE_MUTATIONS
     if (ex_request_token(i) && posts[i]) return model.bodies[i];
 #else
@@ -739,6 +782,9 @@ const char *ex_request_body(int i) {
 }
 #ifndef EX_STORM
 const char *ex_request_method(int i) {
+#ifdef EX_HTTP_READS
+    if (i>=0 && i<EX_SOURCES && resources[i].post) return "POST";
+#endif
 #ifdef EX_REMOTE_MUTATIONS
     if (i>=0 && i<EX_SOURCES && posts[i]) return posts[i] == 2 ? "PATCH" : "POST";
 #else

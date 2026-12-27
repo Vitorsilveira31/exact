@@ -1,12 +1,19 @@
 // HTTPS source bindings. Hosts supply bytes asynchronously. The same
 // completion protocol is used by native hosts, Wasm and headless tests.
 #include "json.h"
+#ifdef EX_HTTP_READS
+typedef struct {char body[4*CAP], staged[4*CAP];} QueryBody;
+static QueryBody query_bodies[EX_HTTP_READS];
+#endif
 typedef struct {
     char url[CAP], desired[CAP];
     int token;
     bool changed, failed;
     const Json *value;
     Document doc;
+#ifdef EX_HTTP_READS
+    QueryBody *post;
+#endif
 #ifdef EX_HTTP_MEMBERS
     Document *accepted;
     bool member;
@@ -77,10 +84,16 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     copy_text(r->desired,url);
     r->changed=true;
 }
+[[maybe_unused]] static bool source_same(const Resource *r) {
+#ifdef EX_HTTP_READS
+    if (r->post && !equal(r->post->body,r->post->staged)) return false;
+#endif
+    return equal(r->url,r->desired);
+}
 [[maybe_unused]] static const Json *source_value(const Resource *r) {
     if (!r->value || r->value->kind==J_NULL) return NULL;
 #ifdef EX_HTTP_MEMBERS
-    if (r->member && equal(r->url,r->desired)) return r->value;
+    if (r->member && source_same(r)) return r->value;
 #endif
     return r->changed ? NULL : r->value;
 }
@@ -95,11 +108,17 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
 #ifdef EX_HTTP_MEMBERS
-    if (!r->member || !equal(r->url,r->desired))
+    if (!r->member || !source_same(r))
 #endif
         r->value = NULL;
     r->failed = r->changed = false;
     copy_text(r->url, r->desired);
+#ifdef EX_HTTP_READS
+    if (r->post) {
+        int n=0;
+        do r->post->body[n]=r->post->staged[n]; while (r->post->staged[n++]);
+    }
+#endif
 }
 #ifdef EX_HTTP_MEMBERS
 // Keep the accepted value while a refresh is pending. Decode its replacement

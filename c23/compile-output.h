@@ -86,6 +86,8 @@ static void generate(void) {
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
+    if (http_payload) puts("#define EX_HTTP_PAYLOAD 1");
+    if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
     puts("#ifndef EX_CONFIG");

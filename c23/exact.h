@@ -35,6 +35,9 @@ EX_API(ex_request_count) int ex_request_count(void);
 EX_API(ex_request_token) int ex_request_token(int i);
 EX_API(ex_request_body) const char *ex_request_body(int i);
 EX_API(ex_request_method) const char *ex_request_method(int i);
+// Literal extension headers. Enumerate pairs until the name is empty.
+// Standard JSON headers remain the responsibility of the transport.
+const char *ex_request_header(int i, int pair, int value);
 // Supply arbitrary chunks of a streaming local chat response, 65535 bytes at a time.
 EX_API(ex_chat_feed) int ex_chat_feed(int i,int token,const char *data,int length,int final);
 EX_API(ex_respond_status) int ex_respond_status(int i,int token,int status,const char *bytes,int length);

@@ -192,35 +192,38 @@ static char *send_stmt(void) {
             r->prepare=format("resources[%d].member=true;%s",slot,r->prepare);
         }
         char *args="", *body="";
-        for (int k=0;k<s->count;++k) {
-            if(k) need(",");
-            if (s->compound) {
-                body=format("%s%s",body,field_init(s->params[k],s->types[k]));
-                continue;
+        bool queue=mutations[i].queue;
+        char *url=queue ? "call->url" : format("pending.urls[%d]",slot);
+        char *dest=queue ? "call->body" : format("pending.bodies[%d]",slot);
+        char *work;
+        if (s->payload)
+            work=format("source_payload(%s,%s,%s,%s);",url,dest,s->url,request_fields(s));
+        else {
+            for (int k=0;k<s->count;++k) {
+                if(k) need(",");
+                if (s->compound) {
+                    body=format("%s%s",body,field_init(s->params[k],s->types[k]));
+                    continue;
+                }
+                char *arg=as(expression(0),s->types[k]);
+                if(s->types[k]==NUMBER) arg=format("decimal(%s,%s)",buffer(),arg);
+                if(s->json) body=format("%s{\"%s\",%s,%d},",body,s->params[k],arg,s->types[k]==NUMBER);
+                args=format("%s{\"%s\",%s},",args,s->params[k],arg);
             }
-            char *arg=as(expression(0),s->types[k]);
-            if(s->types[k]==NUMBER) arg=format("decimal(%s,%s)",buffer(),arg);
-            if(s->json) body=format("%s{\"%s\",%s,%d},",body,s->params[k],arg,s->types[k]==NUMBER);
-            args=format("%s{\"%s\",%s},",args,s->params[k],arg);
+            work=format("source_url(%s,%s,(const SourceArg[]){%s{0}});%s",url,s->url,args,
+                        s->compound ? format("encoded(%s,4*CAP,%s);",dest,object_call(body,s->count)) :
+                        s->json ? format("source_body(%s,(const BodyArg[]){%s{0}});",dest,body) : "");
         }
         need(")");
         remote_mutations=true;
-        if (mutations[i].queue) {
-            http_sends = true;
-            int q = http_queue_index(i);
-            return format("{HttpCall *call=http_reserve(&pending.queues[%d],%d,%d);if(call){"
-                          "source_url(call->url,%s,(const SourceArg[]){%s{0}});%s"
-                          "pending.replies[%d].pending=1;}}",
-                          q,q,slot,s->url,args,s->compound ?
-                          format("encoded(call->body,4*CAP,%s);",object_call(body,s->count)) :
-                          s->json ? format("source_body(call->body,(const BodyArg[]){%s{0}});",body) : "",
-                          i);
+        if (queue) {
+            http_sends=true;
+            int q=http_queue_index(i);
+            return format("{HttpCall *call=http_reserve(&pending.queues[%d],%d,%d);if(call){%s"
+                          "pending.replies[%d].pending=1;}}",q,q,slot,work,i);
         }
-        return format("source_url(pending.urls[%d],%s,(const SourceArg[]){%s{0}});"
-                      "%spending.refresh[%d]=1;pending.replies[%d].pending=1;pending.replies[%d].failed=0;",
-                      slot,s->url,args,s->compound ?
-                      format("encoded(pending.bodies[%d],4*CAP,%s);",slot,object_call(body,s->count)) :
-                      s->json ? format("source_body(pending.bodies[%d],(const BodyArg[]){%s{0}});",slot,body) : "",slot,i,i);
+        return format("%spending.refresh[%d]=1;pending.replies[%d].pending=1;pending.replies[%d].failed=0;",
+                      work,slot,i,i);
     }
     if(eq(op,"capture") || eq(op,"captureRust")) {
         provider_shape(t,"Captured",2);

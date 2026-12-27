@@ -15,7 +15,9 @@ typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     const char *url_literal;
     Type types[MAX_ARGS], result;
-    bool post, json, patch, compound;
+    bool post, json, patch, compound, payload;
+    char *headers[8], *values[8], *normalized[8];
+    int header_count;
     int count;
 } SourceDecl;
 typedef struct {
@@ -25,7 +27,8 @@ typedef struct {
     unsigned refresh;
     bool family;
 } ResourceDecl;
-static bool http_members;
+static bool http_members, http_payload;
+static int post_reads;
 static char *remote_name, *remote_section, *remote_active;
 static bool fieldbook, files_app;
 // Fixed "data" literals can specialize a view that selects one icon by ID.
@@ -137,8 +140,10 @@ static void source_decl(void) {
             s->params[i] = name();
             need(":");
             s->types[i] = type();
-            if (s->types[i] != STRING && s->types[i] != NUMBER) {
-                if (s->types[i]!=BOOL && !(s->types[i]&ARRAY)) fail("expected a URL or JSON value");
+            Type t=s->types[i];
+            if (t!=STRING && t!=NUMBER) {
+                if (t==LIST || t==NUMBERS || (t>=RECORD && t<ARRAY)) s->payload=true;
+                else if (t!=BOOL && !(t&ARRAY)) fail("expected a URL or JSON value");
                 s->compound=true;
             }
         } while (take(","));
@@ -182,11 +187,34 @@ static void source_decl(void) {
     next();
     bool pointer=false, accept=false;
     while (indent==level) {
-        if (!accept && take("header")) {
-            // The default on every host. Refuse unsupported custom headers.
-            need("\"Accept\"");
-            need("\"application/json\"");
-            accept=true;
+        if (take("header")) {
+            if (!accept && take("\"Accept\"")) {
+                need("\"application/json\"");
+                accept=true;
+            } else {
+                // Permit printable X-* metadata, never transport overrides.
+                space();
+                int k=s->header_count;
+                if (k==8 || (strncmp(p,"\"X-",3) && strncmp(p,"\"x-",3))) fail("unsupported HTTP header");
+                int n=strspn(p+3,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
+                if (!n || p[3+n]!='"') fail("invalid HTTP header name");
+                char *key=format("%.*s",n,p+3);
+                for (int j=0;j<n;++j) key[j]=(char)tolower((unsigned char)key[j]);
+                if (!strncmp(key,"http-",5) || !strncmp(key,"method-",7) || !strncmp(key,"forwarded",9) ||
+                    !strncmp(key,"original-",9) || !strncmp(key,"rewrite-",8))
+                    fail("unsupported transport header");
+                for (int j=0;j<k;++j)
+                    if (eq(s->normalized[j],key)) fail("duplicate HTTP header");
+                s->normalized[k]=key;
+                s->headers[k]=string();
+                space();
+                if (*p!='"') fail("expected a literal header value");
+                for (const char *v=p+1;*v && *v!='"';++v)
+                    if (*v<' ' || *v>'~' || *v=='\\' || *v=='{' || *v=='}')
+                        fail("expected a static HTTP header");
+                s->values[k]=string();
+                ++s->header_count;
+            }
         } else if (!pointer && take("pointer")) {
             s->pointer=string();
             pointer=true;
@@ -203,7 +231,7 @@ static void source_decl(void) {
     if (s->json && !s->post) fail("expected POST for body");
     if (s->compound && !s->json)
         for (int k=0;k<s->count;++k)
-            if (s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
+            if (s->payload || s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
     if (indent > 0) fail("unsupported source directive");
 }
 static int resource_index(char *id) {
@@ -221,6 +249,16 @@ static Expr resource_status(char *key) {
     if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
     return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
                                              : format("source_failed(&resources[%d])", i)};
+}
+// Evaluate each argument once. The URL and canonical JSON body share the same values.
+static char *request_fields(SourceDecl *s) {
+    http_payload=true;
+    char *fields="";
+    for (int k=0;k<s->count;++k) {
+        if (k) need(",");
+        fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
+    }
+    return object_call(fields,s->count);
 }
 #include "compile-providers.h"
 // read(id) for id in ids: reserve one host slot per distinct, live key.
@@ -285,10 +323,10 @@ static void resource_decl(void) {
         provider_decl(r->name, id);
         return;
     }
-    if (s->post) fail("POST requires send");
+    if (s->post && (!s->json || s->patch)) fail("expected a JSON POST query");
     need("(");
     space();
-    if (s->count==1 && alpha(*p)) {
+    if (!s->post && s->count==1 && alpha(*p)) {
         char *saved=p, *item=name();
         if (take(")") && take("for")) {
             member_resource(i,s,item);
@@ -296,8 +334,8 @@ static void resource_decl(void) {
         }
         p=saved;
     }
-    char *args = "";
-    for (int k = 0; k < s->count; ++k) {
+    char *args = s->post ? request_fields(s) : "";
+    for (int k = 0; !s->post && k < s->count; ++k) {
         if (k) need(",");
         char *value = as(expression(0), s->types[k]);
         if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
@@ -313,7 +351,10 @@ static void resource_decl(void) {
     if (result != s->result) fail("incorrect response type for '%s'", id);
     if (take("else")) { need("empty"); need("("); need(")"); }
     take("keep");
-    r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
+    if (s->post)
+        r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,model.refresh[%d]);",
+                          i,post_reads++,active,s->url,args,i);
+    else r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
                         i, active, s->url, args, i);
     bind(r->name,project(s->result,format("source_value(&resources[%d])",i)),false);
     next();
@@ -399,6 +440,20 @@ static void emit_sources(void) {
     if (source_problems || remote_mutations) {
         puts("static const char *const request_names[]={");
         for (int i = 0; i < resource_count; ++i) printf("\"%s\",", resources[i].source->name);
+        puts("};");
+    }
+    int headers=0;
+    for (int i=0;i<resource_count;++i)
+        if (resources[i].source->header_count>headers) headers=resources[i].source->header_count;
+    if (headers) {
+        printf("#define EX_HTTP_HEADERS %d\n",headers);
+        printf("static const char *const request_headers[%d][%d][2]={\n",resource_count,headers);
+        for (int i=0;i<resource_count;++i) {
+            SourceDecl *s=resources[i].source;
+            puts("{");
+            for (int k=0;k<s->header_count;++k) printf("{%s,%s},\n",s->headers[k],s->values[k]);
+            puts("},");
+        }
         puts("};");
     }
     if (emit_samples()) remote = false;

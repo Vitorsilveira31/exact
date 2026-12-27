@@ -27,6 +27,13 @@ export function sources(ex, read, refresh) {
       bytes = new Uint8Array(RESPONSE_LIMIT);
       timeout = setTimeout(() => controller.abort(), 15000);
       const headers = { Accept: 'application/json' };
+      if (ex.ex_request_header) {
+        for (let j=0;;++j) {
+          const name = read(ex.ex_request_header(i,j,0));
+          if (!name) break;
+          headers[name] = read(ex.ex_request_header(i,j,1));
+        }
+      }
       const body = operation ? read(ex.ex_request_body(i)) || undefined : undefined;
       if (body) headers['Content-Type'] = 'application/json';
       // The Studio server installs a same-origin fetch wrapper in <head>.

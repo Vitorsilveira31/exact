@@ -35,10 +35,19 @@ static void reply(const char *method,const char *url,const char *body,int status
     same("method",ex_request_method(i),method);
     same("url",ex_request_url(i),url);
     same("body",ex_request_body(i),body);
+    if (*body) {
+        same("first header",ex_request_header(i,0,0),"X-Client");
+        same("client",ex_request_header(i,0,1),"page");
+        same("second header",ex_request_header(i,1,0),"X-Schema");
+        same("schema",ex_request_header(i,1,1),"one");
+    }
+    CHECK(!*ex_request_header(i,*body?2:0,0));
+    CHECK(!*ex_request_header(i,-1,0) && !*ex_request_header(-1,0,1));
     char json[128];
     int n=snprintf(json,sizeof json,"{\"data\":{\"answer\":{\"title\":\"%s\"}}}",answer);
     CHECK(ex_respond_status(i,ex_request_token(i),status,json,n));
     CHECK(ex_ready());
+    CHECK(!*ex_request_header(i,0,0));
     ++submitted;
 }
 static void frame(const char *draft,const char *answer,int reading,int busy,int broken,const char *saved) {
