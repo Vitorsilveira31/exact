@@ -49,6 +49,7 @@ const capture = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_serv
 const sentry = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('startReporting');
 const dialogs = indices.some(i => tag(i) === 'dialog');
 const metadata = indices.some(i => tag(i) === 'head');
+const defaultLinks = indices.some(i => tag(i) === 'link' && !read(ex.ex_color(i)));
 const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
 const symbols = {};
@@ -76,8 +77,8 @@ const dynamic = persist || routed || sources || dialogs || photos || meter || ti
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
-if (metadata) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}'
-  + ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
+if (defaultLinks) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
+if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))
   css += '@layer{[data-exact-layout=b]{box-sizing:content-box}button[data-exact-layout=b]:disabled{opacity:.45}}';
 if (indices.some(i => ex.ex_kind(i) === 4))
@@ -114,7 +115,7 @@ if (duo) {
   resize += '\n'+readFileSync('../web/src/viewport-segments.js','utf8');
   if (!gestures) resize += '\n'+readFileSync('../web/src/drag-velocity.js','utf8');
 }
-if (chat || history || player || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+if (chat || history || player || grouped || defaultLinks || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';

@@ -56,6 +56,25 @@ the upstream CSS assets for alerts and modal routes. The meter draws
 the same solid rectangles directly without loading a GPU shader. Device
 permissions, online services and physical hardware need separate testing.
 
+## Language checks
+
+The [corpus selection](tests/corpus.py) runs the original assertions in
+61 programs from `semantics/corpus`. Both engines passed the same 217
+tests with 585 assertions in 50 programs. The C23 runner passed another
+21 tests with 83 assertions in 11 programs. The Rust CLI stops at a
+refused event and its text queries omit SVG tspan content, so those
+11 programs do not count as shared checks.
+
+The shared programs cover action ordering, expressions, UTF-16 strings,
+binary64 arithmetic and decimal formatting, list construction, records
+and view updates. The selection leaves out other language features.
+For example, trigonometric expressions and random draws still have
+uncovered cases. Run both engines from the repository root with
+
+~~~sh
+make -C c23 test-corpus RUST_EXACT=/absolute/path/to/exact
+~~~
+
 ## Build times and output sizes
 
 The [build measurements](PERFORMANCE.md) compare the 14 Web apps below
@@ -68,8 +87,9 @@ All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
 compares a fresh C23 screenshot with a fresh screenshot of the static
 Web build from the Exact 3 Rust publisher. It covers 42 states at
 390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
-An additional four pairs matched for Surface Meter in a separate WebGPU
-run. That brings the total to 88 pairs across 15 apps. The other 24 apps
+Additional comparisons matched all four pairs for Surface Meter, eight
+for Apple Navigation and four for Apple Text. That brings the total to
+100 pairs across 17 apps. The other 22 apps
 lack a complete visual comparison. This comparison covers neither native
 platforms nor other browser configurations.
 
@@ -101,6 +121,30 @@ a name and app identifier alongside the unmodified app.contract.
 cd c23
 EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
   bun web/test.mjs --parity
+~~~
+
+Apple Navigation uses the original Contract with `"web_viewport_fit":"cover"`
+in a copy of app.json. The static Rust publisher requires constant
+document metadata when the view can change fit. Apple Text uses the
+official Rust `--embed` build because it needs a browser at render time.
+Put the emitted index.js alongside this index.html in `apple-text/`.
+The wrapper supplies the document base CSS from `web/src/output.rs`.
+
+~~~html
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;font:1rem system-ui,sans-serif}</style>
+<div id="host"></div>
+<script type="module">
+  import { mount } from "./index.js";
+  mount(document.getElementById("host"));
+</script>
+~~~
+
+~~~sh
+EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
+  bun web/test.mjs apple-navigation apple-text
 ~~~
 
 For Surface Meter, publish the original Rust example under

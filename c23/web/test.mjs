@@ -284,6 +284,7 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
       const modal = page.locator('dialog[open]');
       await modal.waitFor();
       assert.equal(await modal.getAttribute('navigationdetent'),'medium');
+      assert.equal(await page.getByText('1',{exact:true}).count(),1);
       await capture();
       if (width < 840) {
         const before = (await modal.boundingBox()).height;
@@ -300,6 +301,7 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
       await tap('fit');
       await modal.waitFor();
       assert.equal(await modal.getAttribute('navigationdetent'),'fit-content');
+      assert.equal(await page.getByText('2',{exact:true}).count(),1);
       const height = (await modal.boundingBox()).height;
       await click('Resize sheet');
       assert((await modal.boundingBox()).height>height);

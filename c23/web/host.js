@@ -162,9 +162,20 @@ function updateImage(i, item, attrs) {
 }
 
 function refresh() {
+  const modal = SHEETS ? ex.ex_modal() : -1;
+  const outlet = modal >= 0 ? ex.ex_parent(modal) : -1;
   for (let i=0; i<items.length; ++i) {
     const item = items[i];
     if (!item) continue;
+    // Keep the last rendered visit under an open sheet. Apply accumulated
+    // changes once the visit is exposed again, including when Back closes it.
+    if (SHEETS && modal >= 0) {
+      const parent = ex.ex_parent(i);
+      item.covered = parent === outlet
+        ? i !== modal && ex.ex_visible(i) && item.old && item.old.style.display !== 'none' && !!read(ex.ex_nav_key(i))
+        : items[parent]?.covered;
+      if (item.covered) continue;
+    }
     // Inactive visits and inspectors keep their controls mounted.
     // Their attributes will be read again when the route becomes active.
     if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
