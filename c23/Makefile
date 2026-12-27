@@ -15,7 +15,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = http-queue.h test-clock.h lowercase-data.h decimal.h parse-number.h trig.h persist.h releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
+RUNTIME = dates.h http-queue.h test-clock.h lowercase-data.h decimal.h parse-number.h trig.h persist.h releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
 build/contract: Makefile contract.c compile-oracle.h exact.h decimal.h compile-symbols.h compile-persist.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-manifest.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-disabled-look.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -149,6 +149,10 @@ test-compiler: build/contract
 	build/contract ../apps/web-fixture/saves/app.contract > build/http-queue/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/http-queue exact.c tests/http-queue.c -o build/http-queue/check -lm
 	build/http-queue/check
+	mkdir -p build/dates
+	build/contract tests/dates.contract > build/dates/app.h
+	$(HOSTCC) $(CFLAGS) -DEX_TEST -I. -Ibuild/dates exact.c headless.c -o build/dates/check -lm
+	build/dates/check
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

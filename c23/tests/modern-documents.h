@@ -240,7 +240,7 @@ static void files(void) {
     ex_effect_pop();
     press("clear-range");
     press("newest");
-    CHECK(ex_list_bind(list,0) && text("2024-02-29 00:00 UTC")>=0 && text("3.1 GiB")>=0);
+    CHECK(ex_list_bind(list,0) && text("2024-02-29 12:00 AM UTC")>=0 && text("3.1 GiB")>=0);
     CHECK(ex_event(list+1,256,""));
     press("preview");
     CHECK(strstr(ex_files_args(2),"\"p\""));
@@ -410,7 +410,7 @@ static void caltrain(void) {
     CHECK(find("caltrain-main")>=0 && EQ(ex_location(),"/"));
     CHECK(EQ(ex_text(find("station-name")),"Mountain View"));
     CHECK(EQ(ex_text(find("countdown-mv-north-131")),"28"));
-    CHECK(text("min · 11:38 · Train 131 · Local to San Francisco")>=0);
+    CHECK(text("min · 11:38 AM · Train 131 · Local to San Francisco")>=0);
     CHECK(ex_timer_delay(2)==1000 && EQ(style(find("line-map"),"progress"),"0"));
     ex_set_time(60000.8);
     CHECK(ex_timer_fire(2) && EQ(ex_text(find("countdown-mv-north-131")),"27"));

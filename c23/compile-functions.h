@@ -169,6 +169,71 @@ static Expr typed_empty(Expr x, Type expected) {
     return x;
 }
 
+static bool dates_used;
+static const char *date_style(bool range) {
+    if (take("\"medium\"")) return "DATE_MEDIUM";
+    if (take("\"month-year\"")) return "DATE_MONTH_YEAR";
+    if (take("\"month-day\"")) return "DATE_MONTH_DAY";
+    if (!range) {
+        if (take("\"iso\"")) return "DATE_ISO";
+        if (take("\"full\"")) return "DATE_FULL";
+        if (take("\"month\"")) return "DATE_MONTH";
+        if (take("\"month-short\"")) return "DATE_MONTH_SHORT";
+        if (take("\"weekday\"")) return "DATE_WEEKDAY";
+        if (take("\"weekday-short\"")) return "DATE_WEEKDAY_SHORT";
+        if (take("\"weekday-narrow\"")) return "DATE_WEEKDAY_NARROW";
+    }
+    fail("expected a date format");
+}
+static Expr date_call(char *id) {
+    dates_used = true;
+    Expr first = expression(0);
+    need(",");
+    Expr second = expression(0);
+    need(",");
+    if (eq(id, "calendarAdd") || eq(id, "calendarDiff")) {
+        bool add = eq(id, "calendarAdd");
+        char *a = as(first, STRING), *b = as(second, add ? NUMBER : STRING);
+        const char *unit = take("\"years\"") ? "DATE_YEARS" : take("\"months\"") ? "DATE_MONTHS" :
+                           take("\"days\"") ? "DATE_DAYS" : NULL;
+        if (!unit) fail("expected a calendar unit");
+        need(")");
+        if (builder_count >= 256) fail("too many calendar values");
+        int i = builder_count++;
+        if (add) return (Expr){STRING | OPTIONAL,
+            format("calendar_add(&objects[%d].root,%s,%s,%s,%s)",i,buffer(),a,b,unit)};
+        return (Expr){NUMBER | OPTIONAL,format("calendar_diff(&objects[%d].root,%s,%s,%s)",i,a,b,unit)};
+    }
+    if (eq(id, "formatDateRange")) {
+        const char *style = date_style(true);
+        need(")");
+        return (Expr){STRING,format("calendar_range(%s,%s,%s,%s)",buffer(),as(first,STRING),as(second,STRING),style)};
+    }
+    char *offset = as(second, NUMBER);
+    if (eq(id, "formatDate")) {
+        bool key = string_type(first.type);
+        const char *style = date_style(false);
+        need(")");
+        return (Expr){STRING,format("calendar_date(%s,%s(%s,%s),%s)",buffer(),
+            key ? "calendar_key" : "calendar_wall",as(first,key ? STRING : NUMBER),offset,style)};
+    }
+    char *stamp = as(first, NUMBER);
+    if (eq(id, "formatTime")) {
+        bool padded = take("\"2-digit\"");
+        if (!padded) need("\"short\"");
+        need(")");
+        return (Expr){STRING,format("calendar_time(%s,calendar_wall(%s,%s),%d)",buffer(),stamp,offset,padded)};
+    }
+    char *now = offset;
+    offset = as(expression(0), NUMBER);
+    need(",");
+    const char *mode = take("\"day\"") ? "DAY_LABEL" : take("\"day-time\"") ? "DAY_TIME" :
+                       take("\"section\"") ? "DAY_SECTION" : take("\"list\"") ? "DAY_LIST" : NULL;
+    if (!mode) fail("expected a day format");
+    need(")");
+    return (Expr){STRING,format("calendar_day(%s,%s,%s,%s,%s)",buffer(),stamp,now,offset,mode)};
+}
+
 static bool trig_used;
 static Expr call(char *id) {
     if (eq(id, "sin") || eq(id, "cos")) {
@@ -192,12 +257,9 @@ static Expr call(char *id) {
         need(",");char *value=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("%s(%s,%s)",eq(id,"valueOf")?"shop_option":"shop_title",item.code,value)};
     }
-    if (eq(id,"formatDate") || eq(id,"formatTime")) {
-        char *ms=as(expression(0),NUMBER);need(",");need("0");need(",");
-        bool date=eq(id,"formatDate");
-        need(date?"\"iso\"":"\"short\"");need(")");
-        return (Expr){STRING,format("files_datetime(%s,%s,%d)",buffer(),ms,date)};
-    }
+    if (eq(id, "formatDate") || eq(id, "formatTime") || eq(id, "formatDay") ||
+        eq(id, "formatDateRange") || eq(id, "calendarAdd") || eq(id, "calendarDiff"))
+        return date_call(id);
     if (eq(id,"sortBy")) {
         Expr list=expression(0);
         if (!files_app && !chat_history && !player) {

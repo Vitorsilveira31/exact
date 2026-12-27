@@ -423,6 +423,7 @@ static const char *meter_level(char *dst,double value) {
 #include "playlist.h"
 #include "sdui.h"
 #include "fieldbook.h"
+#include "dates.h"
 #include "files.h"
 #include "sheet.h"
 #include "shop.h"

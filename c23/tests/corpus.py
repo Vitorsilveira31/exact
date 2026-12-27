@@ -29,7 +29,7 @@ SHARED = {
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions records-options",
     "lists": "construct positions",
-    "format": "format-decimal to-fixed",
+    "format": "date-iso date-key format-day format-decimal time-date to-fixed",
     "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
                 "print-stress random-draws sin-branch sin-cos-sum"),
     "options": "compare match-expr match-stmt match-view",
@@ -41,7 +41,7 @@ SHARED = {
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase operators",
     "views": "nested-regions testid-dynamic when-else",
-    "text": ("combining compare concat controls encode length parse-number replace-all search "
+    "text": ("calendar-add calendar-diff combining compare concat controls encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
 

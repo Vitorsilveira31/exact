@@ -145,26 +145,3 @@ static const Json *files_directory(const char *id,int page,const char *term,int 
     return &directory;
 }
 #endif
-#if defined(EX_FILES) || defined(EX_CALTRAIN)
-static void file_pair(char *dst,int n) {dst[0]='0'+n/10;dst[1]='0'+n%10;}
-static const char *files_datetime(char *out,double ms,int date) {
-    if(ms<0 || ms>=253402300800000.)return "";
-    long long stamp=(long long)ms;
-    if (!date) {
-        file_pair(out,(stamp/3600000)%24);out[2]=':';file_pair(out+3,(stamp/60000)%60);
-        out[5]=0;return out;
-    }
-    // Gregorian 400-year cycles, with March as the first month.
-    int day=(int)(stamp/86400000)+719468;
-    int cycle=day/146097, rem=day%146097;
-    int year=(rem-rem/1460+rem/36524-rem/146096)/365;
-    day=rem-(365*year+year/4-year/100);
-    int month=(5*day+2)/153;
-    day-=(153*month+2)/5;
-    year+=400*cycle+(month>9);
-    integer_text(out,year);
-    out[4]='-';file_pair(out+5,month>9?month-9:month+3);
-    out[7]='-';file_pair(out+8,day+1);out[10]=0;
-    return out;
-}
-#endif

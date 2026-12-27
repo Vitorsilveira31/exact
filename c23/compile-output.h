@@ -24,6 +24,7 @@ static void generate(void) {
             header = nodes[i].tag && eq(nodes[i].tag, "dialog");
         if (header) puts("#define EX_HEADER_BAR 1");
     }
+    if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
     if(modern) puts("#define EX_MODERN 1");

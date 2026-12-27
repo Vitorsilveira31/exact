@@ -1,0 +1,33 @@
+component App:
+  state stamp = 0
+  state day = "2024-02-29"
+  action move:
+    stamp = 43200000
+    day = "0000-02-29"
+  view:
+    column:
+      text `${formatTime(stamp, 0, "short")} | ${formatTime(stamp, 330, "2-digit")} | ${formatTime(stamp - 0.5, 0, "short")} | ${formatTime(stamp - 1, 0, "short")}` testId="hours"
+      text `${formatDate(day, 1080, "full")} / ${formatDate(day, 0, "month-day")}` testId="label"
+      text `${formatDate(day, -330, "weekday")} ${formatDate(day, 0, "weekday-short")} ${formatDate(day, 0, "weekday-narrow")} ${formatDate(day, 0, "month")} ${formatDate(day, 0, "month-short")}` testId="names"
+      text `${formatDateRange(day, "2024-02-29", "medium")} / ${formatDateRange("2024-02-27", day, "medium")}` testId="same"
+      text `${formatDateRange(day, "2024-04-01", "month-year")} / ${formatDateRange(day, "2025-01-01", "month-day")}` testId="span"
+      text `${calendarDiff(day, "2024-03-01", "days") ?? -1} / ${calendarDiff("2024-03-01", day, "days") ?? -1}` testId="difference"
+      text `${calendarAdd(day, -1, "years") ?? "-"} / ${calendarAdd(day, 12, "months") ?? "-"}` testId="shift"
+      text `[${formatTime(0, 59.99999999999999, "short")}][${formatDate(0, -0.0001, "iso")}][${formatTime(0, 1 / 0, "short")}]` testId="offsets"
+      button "Move" press=move testId="move"
+
+test "fixed-offset times and calendar keys":
+  expect text "hours" == "12:00 AM | 05:30 AM | 12:00 AM | 11:59 PM"
+  expect text "offsets" == "[12:59 AM][1969-12-31][]"
+  expect text "label" == "Thursday, February 29, 2024 / Feb 29"
+  expect text "names" == "Thursday Thu T February Feb"
+  expect text "same" == "Feb 29, 2024 / Feb 27 – 29, 2024"
+  expect text "span" == "February – April 2024 / Feb 29, 2024 – Jan 1, 2025"
+  expect text "difference" == "1 / -1"
+  expect text "shift" == "2023-02-28 / 2025-02-28"
+  tap "move"
+  expect text "hours" == "12:00 PM | 05:30 PM | 11:59 AM | 11:59 AM"
+  expect text "label" == " / "
+  expect text "same" == " / "
+  expect text "difference" == "739252 / -739252"
+  expect text "shift" == "- / 0001-02-28"
