@@ -11,6 +11,10 @@ static void label_metrics(GtkWidget *w) {
 }
 
 #ifdef EX_MODERN_HOST
+static bool inset_section(int i) {
+    return i >= 0 && !strcmp(ex_tag(i), "section") && !strcmp(property(ex_parent(i), "listStyle"), "inset-grouped");
+}
+
 // Commands accepted by contract/lower/src/controls.rs::check_native_button.
 // Others, e.g. request-close, use a pressable with a plain caption.
 static bool custom_command(int i) {
@@ -20,13 +24,18 @@ static bool custom_command(int i) {
 }
 
 static bool native_appearance(int i) {
+    if (inset_section(ex_parent(i))) return false;
+    // A fixed caption can still use the native face if it fits GTK's minima.
+    int width = ex_width(i), height = ex_height(i);
+    if ((width || height) && (ex_rich_button(i) || *ex_icon(i) ||
+        (width && width < 64) || (height && height < 34))) return false;
     if (ex_explicit_style(i) || *ex_role(i) || (*ex_icon(i) && *ex_text(i)) || ex_list_rows(ex_parent(i)) ||
-        ex_padding(i) || ex_padding_x(i) || ex_padding_top(i) || ex_width(i) || ex_height(i) ||
+        ex_padding(i) || ex_padding_x(i) || ex_padding_top(i) ||
         ex_font_size(i) || ex_pressed(i) >= 0 ||
         (*ex_color(i) && !ex_inherited_dial(i, ex_color(i), system_dark))) return false;
     for (int n = 0; n < ex_style_count(i); ++n) {
         const char *key = ex_style_key(i, n);
-        if (!strcmp(key, "commandfor") || !strcmp(key, "command")) continue;
+        if (!strcmp(key, "commandfor") || !strcmp(key, "command") || !strcmp(key, "pointer-events")) continue;
         if (!strcmp(key, "border-radius") && ex_inherited_dial(i, ex_style_value(i, n), system_dark)) continue;
         return false;
     }

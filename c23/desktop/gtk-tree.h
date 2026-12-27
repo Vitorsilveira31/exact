@@ -73,6 +73,7 @@ static void mount_widgets(GtkWidget *scroll) {
 #ifdef EX_MODERN_HOST
             GtkWidget *body = g_object_get_data(G_OBJECT(box), "content-column");
             if (body) box = body;
+            else box = inset_content(box, i);
 #endif
             if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
 #ifdef EX_TYPE_TOUR_HOST

@@ -776,6 +776,7 @@ static void neutral_look(GtkWidget *window) {
         " margin:0; border-radius:100px; -gtk-icon-shadow:none; color:inherit; }"
         ".exact headerbar button.titlebutton:hover { background: @tertiary; }"
 #endif
+        INSET_LIST_RULES
         ".exact viewport > box.page { background-color: @page; }"
         ".exact button.content { border:none; padding:0; min-height:0; min-width:0; color:inherit; font-weight:normal; }"
         ".exact entry.native-field { font-size:10pt; background-color:@field; }"

@@ -1,6 +1,7 @@
 // Contract 3 additions to the Linux host. Keep optional typography,
 // sticky section headers and local notifications out of smaller hosts.
 #include "gtk-document.h"
+#include "gtk-grouped.h"
 #ifdef EX_SDUI_HOST
 #include "gtk-sdui.h"
 #endif
@@ -793,8 +794,11 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
     if (!s->vertical && !ex_inset(i))
         gtk_scrolled_window_set_propagate_natural_height(frame, TRUE);
 #endif
+    // GtkScrolledWindow adds the horizontal scrollbar minimum to the
+    // child's request under POLICY_NEVER. Honor an explicit viewport height.
+    GtkPolicyType cross = ex_height(i) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER;
     gtk_scrolled_window_set_policy(frame, s->vertical ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
-                                  s->vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+                                  s->vertical ? GTK_POLICY_AUTOMATIC : cross);
     gtk_container_add(GTK_CONTAINER(frame), w);
     GtkWidget *outer = s->frame;
     if (list) {
@@ -804,6 +808,10 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
         s->pin = gtk_event_box_new();
         s->caption = gtk_label_new(NULL);
         gtk_label_set_xalign(GTK_LABEL(s->caption), 0);
+        if (!strcmp(property(i, "listStyle"), "inset-grouped")) {
+            label_metrics(s->caption);
+            gtk_style_context_add_class(gtk_widget_get_style_context(s->caption), "inset-heading");
+        }
         gtk_container_add(GTK_CONTAINER(s->pin), s->caption);
         gtk_widget_set_valign(s->pin, GTK_ALIGN_START);
         gtk_overlay_add_overlay(GTK_OVERLAY(outer), s->pin);
@@ -1196,10 +1204,7 @@ static void modern_configure(GtkWidget *w, int i) {
         gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
         gtk_box_set_spacing(GTK_BOX(w), 12);
     }
-    if (!strcmp(ex_tag(i), "section") && !strcmp(property(ex_parent(i), "listStyle"), "inset-grouped")) {
-        gtk_box_set_spacing(GTK_BOX(w), 12);
-        gtk_container_set_border_width(GTK_CONTAINER(w), 12);
-    }
+    configure_inset(w, i);
     modern_route(w, i);
 #if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
     module_layout(w, i);
@@ -1292,6 +1297,11 @@ static void modern_update(GtkWidget *w, int i) {
         return;
     }
     if (!strcmp(ex_tag(i), "head")) update_head(i);
+    if (!strcmp(ex_tag(i), "header") && inset_section(ex_parent(i))) {
+        GtkStyleContext *context = gtk_widget_get_style_context(w);
+        if (!strcmp(property(i, "position"), "sticky")) gtk_style_context_add_class(context, "background");
+        else gtk_style_context_remove_class(context, "background");
+    }
     if (g_object_get_data(G_OBJECT(w), "rounded-fill")) gtk_widget_queue_draw(w);
     GtkWidget *body = g_object_get_data(G_OBJECT(w), "content-column");
     if (body) gtk_widget_set_size_request(body, ex_width(i), -1);

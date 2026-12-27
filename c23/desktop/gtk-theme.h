@@ -257,6 +257,8 @@ static void apply_theme(GtkWidget *w, int i) {
     if (!strcmp(property(i, "appearance"), "none"))
         g_string_append(css, "border:none; background-image:none; box-shadow:none; min-width:0; min-height:0;");
     if (ex_kind(i) == EX_BUTTON && !strcmp(property(i, "appearance"), "none") &&
+        (source < 0 || !*ex_color(source))) g_string_append(css, "color:inherit;");
+    if (ex_kind(i) == EX_BUTTON && !strcmp(property(i, "appearance"), "none") &&
         !ex_padding_x(i) && !ex_padding(i) && !ex_padding_top(i))
         g_string_append(css, "min-height:24px; padding:0; font-weight:normal;");
     if (!strcmp(property(i, "appearance"), "none") && !*property(i, "background-color"))
