@@ -99,7 +99,58 @@ final class Material {
         return glyph;
     }
 
-    Button button(String style, String icon, boolean noTitle, int pressed) {
+    // CanvasPrimitives draws the measured text at a fractional center. TextView's
+    // Layout rounds its alignment offsets before handing the line to Skia.
+    private static void drawCaption(Canvas canvas, TextView text) {
+        var paint = text.getPaint();
+        paint.setColor(text.getCurrentTextColor());
+        int width = text.getWidth() - text.getPaddingLeft() - text.getPaddingRight();
+        int height = text.getHeight() - text.getPaddingTop() - text.getPaddingBottom();
+        String label = android.text.TextUtils.ellipsize(text.getText(), paint, width,
+                android.text.TextUtils.TruncateAt.END).toString();
+        float x = text.getPaddingLeft() + (width - paint.measureText(label)) / 2;
+        float y = text.getPaddingTop() + (height - paint.ascent() - paint.descent()) / 2;
+        canvas.drawText(label, x, y, paint);
+    }
+
+    final class Caption extends TextView {
+        Caption() {
+            super(context);
+            setGravity(Gravity.CENTER);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (getLineCount() == 1 && getGravity() == Gravity.CENTER) drawCaption(canvas, this);
+            else super.onDraw(canvas);
+        }
+    }
+
+    private Button caption(int color) {
+        Button button = new Button(context) {
+            @Override protected void onDraw(Canvas canvas) {
+                drawCaption(canvas, this);
+            }
+        };
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(fade(color, .1f)), null,
+                new android.graphics.drawable.ColorDrawable(color)));
+        button.setTextColor(states(color, fade(color, .38f)));
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setTypeface(Typeface.create(Typeface.SANS_SERIF, 400, false));
+        button.setIncludeFontPadding(false);
+        button.setPadding(0, 0, 0, 0);
+        button.setLetterSpacing(0);
+        button.setGravity(Gravity.CENTER);
+        return button;
+    }
+
+    Button button(String style, String icon, boolean noTitle, int pressed, Forma forma) {
+        if (style.isEmpty()) {
+            if (forma.simpleColors) return caption(forma.ink);
+            style = "bordered";
+        }
         boolean add = icon.equals("symbol:add");
         if (add && noTitle) return new IconButton(style, pressed);
         boolean filled = style.equals("filled"), tonal = style.equals("tinted"), plain = style.equals("plain");
@@ -374,6 +425,36 @@ final class Material {
 
     // A row's children supply its visible and accessible title. Keep them
     // inside a single clickable target and retain each authored text style.
+    // LinearLayout truncates every share to whole pixels. A row of
+    // percentage-sized captions still needs the exact center of each share.
+    final class Row extends LinearLayout {
+        Row() {
+            super(context);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (getWeightSum() != 100 || getOrientation() != HORIZONTAL) return;
+            float width = getWidth() - getPaddingLeft() - getPaddingRight();
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() == GONE) continue;
+                LayoutParams lp = (LayoutParams)child.getLayoutParams();
+                if (lp.weight <= 0 || lp.width != 0 || lp.leftMargin != 0 || lp.rightMargin != 0) return;
+            }
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            float x = rtl ? getWidth() - getPaddingRight() : getPaddingLeft();
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                float size = width * ((LayoutParams)v.getLayoutParams()).weight / 100;
+                float step = rtl ? -size : size;
+                v.setX(x + (step - v.getWidth()) / 2);
+                x += step;
+            }
+        }
+    }
+
     final class RichButton extends LinearLayout {
         TextView inline;
         RichButton() {

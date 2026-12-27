@@ -159,7 +159,7 @@ public final class Main extends Activity {
         else if (Native.hasService("captureScreens")) koma = new Koma(this, this::refresh);
         else if (Native.hasService("startReporting")) sentry = new Sentry(sockets, this::refresh);
         else if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
-        page.setBackgroundColor(material.surface);
+        page.setBackgroundColor(forma.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
             Insets safe = system.getInsets(WindowInsets.Type.systemBars()
@@ -361,10 +361,13 @@ public final class Main extends Activity {
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (!row && "flex-start".equals(forma.prop(i, "align-self"))) w = WRAP_CONTENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
+                if (view instanceof Material.Caption) w = MATCH_PARENT;
                 if (row && Native.kind(i) == Native.BUTTON && Native.wantsViewport() == 0) {
                     String percent = forma.prop(i, "width");
-                    if (percent.endsWith("%"))
-                        grow = Math.round(Forma.number(percent.substring(0, percent.length() - 1)));
+                    if (percent.endsWith("%")) {
+                        grow = Forma.number(percent.substring(0, percent.length() - 1));
+                        if (container instanceof Material.Row) container.setWeightSum(100);
+                    }
                 }
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
@@ -382,7 +385,8 @@ public final class Main extends Activity {
                 if ((files != null || sheet != null || shop != null || duo != null) && !row && grow > 0) height = 0;
                 if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
-                        && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
+                        && !(container instanceof Orientation.Wrap)
+                        && !(view instanceof Material.Caption)) height = MATCH_PARENT;
                 if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
                     boolean fixed = book != null && Native.width(i) > 0;
@@ -756,7 +760,9 @@ public final class Main extends Activity {
                 if (!sdui && "header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
                 if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));
-                LinearLayout box = segments ? new RadioGroup(this) : new LinearLayout(this);
+                LinearLayout box = segments ? new RadioGroup(this)
+                        : Native.kind(i) == Native.ROW && forma.simpleColors ? material.new Row()
+                        : new LinearLayout(this);
                 if (segments) box.setMeasureWithLargestChildEnabled(true);
                 box.setOrientation(Native.kind(i) == Native.ROW
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -816,7 +822,7 @@ public final class Main extends Activity {
                             : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
                             : "radio".equals(role) ? material.new Segment()
                             : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
-                                    decode(Native.text(i)).isEmpty(), Native.pressed(i));
+                                    decode(Native.text(i)).isEmpty(), Native.pressed(i), forma);
                 } else if (Native.radio(i) != 0) text = material.new Radio();
                 else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
                 text.setOnClickListener(v -> {
@@ -826,8 +832,13 @@ public final class Main extends Activity {
                 });
                 break;
             case Native.TEXT:
-                text = new TextView(this);
-                text.setTextColor(material.ink);
+                int owner = Native.parent(i);
+                boolean caption = modern && owner >= 0 && views[owner] instanceof Material.RichButton
+                        && "none".equals(forma.prop(owner, "appearance"))
+                        && i == owner + 1 && (i + 1 == views.length || Native.parent(i + 1) != owner);
+                text = caption ? material.new Caption() : new TextView(this);
+                text.setTextColor(forma.ink);
+                if (modern) text.setIncludeFontPadding(false);
                 text.setTextSize(16);
                 int level = Native.heading(i);
                 if (level > 0) {

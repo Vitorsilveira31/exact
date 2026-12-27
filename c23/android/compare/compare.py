@@ -1,0 +1,50 @@
+"""Compare the complete Android content viewport and its labels and test IDs."""
+
+from collections import Counter
+from pathlib import Path
+import sys
+
+from PIL import Image
+
+PHASES = {
+    "hello": ("initial",),
+    "apple-tabs": ("initial", "loaded", "detail", "search", "saved", "return", "back", "covered", "uncovered"),
+}
+
+
+def capture(directory, phase):
+    with Image.open(directory / (phase + ".png")) as image:
+        if image.size != (402, 920):
+            raise ValueError(f"Wrong viewport {image.size} in {directory}/{phase}")
+        pixels = image.convert("RGBA")
+        if len(pixels.getcolors(1) or []) == 1:
+            raise ValueError(f"Blank frame in {directory}/{phase}")
+        rgba = pixels.tobytes()
+    labels, tags = Counter(), Counter()
+    for line in (directory / (phase + ".tsv")).read_text().splitlines():
+        tag, label, *_ = line.split("\t")
+        if tag:
+            tags[tag] += 1
+        if label:
+            labels[label] += 1
+    return memoryview(rgba).cast("I"), labels, tags
+
+
+def compare(frames):
+    failed = 0
+    for app, phases in PHASES.items():
+        for phase in phases:
+            left, labels, tags = capture(frames / app / "rust", phase)
+            right, actual_labels, actual_tags = capture(frames / app / "c23", phase)
+            count = sum(a != b for a, b in zip(left, right, strict=True))
+            print(app, phase, f"{count}/{len(left)} pixels differ ({100*count/len(left):.4f}%)")
+            for field, rust, c23 in (("labels", labels, actual_labels), ("tags", tags, actual_tags)):
+                if rust != c23:
+                    print(f"  {field} in Rust only {rust-c23}, C23 only {c23-rust}")
+            failed += bool(count or labels != actual_labels or tags != actual_tags)
+    print(f"{failed} frames differ")
+    return int(failed > 0)
+
+
+if __name__ == "__main__":
+    sys.exit(compare(Path(sys.argv[1])))

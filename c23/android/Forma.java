@@ -35,6 +35,8 @@ final class Forma {
     private final ArrayList<HashMap<String, Integer>> styles = new ArrayList<>();
     private final String[] foreground;
     private final Charts charts = new Charts();
+    final boolean simpleColors;
+    final int surface, ink;
 
     Forma(Context context, Material material, boolean dark) {
         this.context = context;
@@ -50,6 +52,25 @@ final class Forma {
             for (int j = 0; j < n; j++) names.put(decode(Native.styleKey(i, j)), j);
             styles.add(names);
         }
+        // ExactDynamicPaletteStub.kt supplies these colors for canvas
+        // plans without semantic roles, even on Android 14 and later.
+        simpleColors = Native.modern() && !hasRoles();
+        surface = simpleColors ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
+        ink = simpleColors ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
+    }
+
+    private boolean hasRoles() {
+        if (!tokens.isEmpty()) return true;
+        for (int i = 0; i < foreground.length; i++) {
+            if (has(i, "accent-color") || role(decode(Native.color(i)))) return true;
+            if (styles.get(i) != null) for (String key : styles.get(i).keySet())
+                if (key.endsWith("color") && role(prop(i, key))) return true;
+        }
+        return false;
+    }
+
+    private static boolean role(String value) {
+        return value.contains("-exact-") || !value.isEmpty() && Character.isUpperCase(value.charAt(0));
     }
 
     String prop(int node, String key) {

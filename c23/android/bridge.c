@@ -1006,6 +1006,9 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_captureDone(JNIEnv *, jclass, j
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, jclass, jint i) {
+    // Preserve the distinction between a plain canvas caption and an
+    // explicitly requested border. Older hosts default both to bordered.
+    if (ex_modern() && !ex_explicit_style(i) && !*ex_icon(i)) return utf8(env, "");
     return utf8(env, ex_button_style(i));
 }
 

@@ -146,7 +146,15 @@ final class ModernFixture {
         displayed(bag, "Canvas bag");
         displayed(get(root, "row-45"), "Flask");
         assertEquals(dp(root, 60), bag.getHeight());
-        assertEquals(dp(root, 134), get(root, "tab-home").getWidth());
+        // Each tab requests 33%, leaving 1% of the row unallocated. At mdpi
+        // the Rust scene gives each tab 132.65625 px of the 402 px row.
+        String[] tabs = {"tab-home", "tab-search", "tab-saved"};
+        float share = dp(root, 402) * .33f;
+        for (int i = 0; i < tabs.length; i++) {
+            View tab = get(root, tabs[i]);
+            assertTrue(tab.getWidth() == (int)share || tab.getWidth() == Math.ceil(share));
+            assertEquals((i + .5f) * share, tab.getX() + tab.getWidth() / 2f, .02f);
+        }
         tap(root, "row-31");
         assertEquals("Product detail", label(root, "detail-title"));
         tap(root, "tab-search");

@@ -28,6 +28,9 @@ that example, run `make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=
 
 ## Exact 3 examples
 
+See [Android rendering comparisons](compare/README.md) to run the original
+Rust and C23 implementations on the same Robolectric content surface.
+
 Pass `APP=../apps/apple-vectors/app.contract` to Make for Apple Vectors.
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog

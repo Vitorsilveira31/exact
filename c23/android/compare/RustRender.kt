@@ -1,0 +1,101 @@
+package exact.android
+
+import android.app.Activity
+import android.os.SystemClock
+import capture.SurfaceCapture.*
+import exact.android.images.ImageStore
+import java.io.File
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE, qualifiers = QUALIFIERS)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class RustRender {
+    @Test fun render() {
+        Native.ensureLoaded()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val dm = activity.resources.displayMetrics
+        val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
+        val scene = SceneState()
+        val measurer = TextMeasurer(dm.density)
+        val vectors = ExactVectorRenderer(activity.assets)
+        val theme = ExactThemeState()
+        val plan = File(checkNotNull(System.getProperty("plan"))).readBytes()
+        val handle = Native.createWithKept(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
+            windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer)
+        check(handle != 0L) { "JNI boot rejected" }
+        try {
+            val canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
+                { rev, id, gen -> check(Native.press(handle, rev, id, gen, SystemClock.uptimeMillis())) },
+                { _, _ -> }, { _, _, _, _, _ -> error("Unexpected gesture") }, {})
+            canvas.becomeGround()
+            vectors.attach(scene)
+            activity.setContentView(canvas)
+            layout(canvas)
+
+            fun capture(phase: String, label: String) {
+                var count = 0
+                while (true) {
+                    val delta = Native.takeDelta(handle) ?: break
+                    check(++count <= 32) { "Scene failed to settle" }
+                    val flight = Native.inFlightSeq(handle)
+                    canvas.syncAccessibilityTrackingBeforeDelta()
+                    scene.applyDelta(delta)
+                    canvas.onSceneUpdated()
+                    check(Native.acknowledgeDelta(handle, flight, scene.revision, scene.generation))
+                }
+                val error = Native.lastError(handle)
+                check(error.isEmpty()) { error }
+                check(count > 0) { "No scene delta for $phase" }
+                // ExactCanvasView skips a covered route and its descendants.
+                val nodes = scene.nodes.values.filter { node ->
+                    generateSequence(node) { scene.nodes[it.parentId] }
+                        .none { it.isCovered || it.opacity <= 0f }
+                }.sortedBy { it.id }
+                val data = nodes.joinToString("") {
+                    "${it.testId}\t${it.text}\t${it.x}\t${it.y}\t${it.width}\t${it.height}\n"
+                }
+                check(nodes.any { it.text == label }) { "No label '$label': $data" }
+                draw(canvas, phase, data)
+            }
+
+            fun press(tag: String) {
+                val node = scene.nodes.values.single { it.testId == tag }
+                check(Native.press(handle, scene.revision, node.id, node.generation, SystemClock.uptimeMillis())) {
+                    "press $tag: ${Native.lastError(handle)}"
+                }
+            }
+            if (APP == "hello") {
+                capture("initial", "Hello world")
+            } else {
+                check(APP == "apple-tabs")
+                capture("initial", "Products")
+                val requests = checkNotNull(Native.takeHttpRequests(handle))
+                val req = HttpTransport.decodeRequestsFrame(requests).single()
+                check(req.url == "https://products.example/items" && req.method == "GET")
+                val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
+                check(Native.completeHttp(handle, req.id, 200, headers, REPLY.toByteArray(), SystemClock.uptimeMillis()))
+                capture("loaded", "Canvas bag")
+                press("row-31"); capture("detail", "Product detail")
+                press("tab-search"); capture("search", "Search products")
+                press("tab-saved"); capture("saved", "Saved products")
+                press("tab-home"); capture("return", "Product detail")
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("back", "Canvas bag")
+                press("cover"); capture("covered", "Covered products")
+                press("uncover"); capture("uncovered", "Canvas bag")
+            }
+            check(Native.takeHttpRequests(handle) == null)
+        } finally {
+            controller.pause().stop().destroy()
+            images.shutdown()
+            Native.destroy(handle)
+        }
+    }
+}
