@@ -241,7 +241,9 @@ minute, then shows frame count, missed updates and longest gap.
 ## Web Fixture
 
 GTK opens Foldroom at its home route. The original SVGs are bundled in
-the executable. The guide uses native selectable labels, headings,
+the executable. GTK records fixed-size SVGs with the system librsvg
+when available and rasterizes them at the monitor scale. The fallback
+uses the GdkPixbuf loader. The guide uses native selectable labels, headings,
 monospace code blocks and table cells. Follow a section link to jump to
 its heading. Use Alt+Left or a mouse Back button to return through the
 contract's visit stack. The reply form performs local validation only.

@@ -176,7 +176,10 @@ not preserve embedded zeroes.
 The [command tests](tests/commands.c) check issue order and rollback.
 [Scroll tests](tests/scroll-into-view.mjs) check ordered dispatch to
 elements and keyed rows on Web. A virtual list can locate an unmounted
-row by evaluating its key against the current data.
+row by evaluating its key against the current data. Numeric, boolean
+and string keys are distinct, including `0` and `"0"`. The C23 Web
+host also accepts an explicit outer row, which the Rust Web publisher
+refused in this check.
 [Timed commands](tests/timed-commands.mjs) check argument encoding and
 cancellation without an audio or MIDI device. Passing them does not
 establish playback, hardware delivery or timing on a real device.
@@ -195,8 +198,9 @@ Web resource list supports up to 1,024 sorted rows. The text checks cover
 UTF-16 positions and substitutions, plus Unicode 17 default case
 conversions including final sigma and uppercase expansions. The [mapping generator](lowercase-data.mjs)
 is only needed to update the checked-in tables. Materialized
-ranges are bounded by `EX_ROWS`, which defaults to 16. Direct range
-templates can represent up to 65,536 rows.
+ranges default to 16 rows. Apps with an explicit numeric list capacity
+can request up to 1,024. Direct range templates can represent up to
+65,536 rows. Large record literals support up to 256 entries.
 Run both engines from the repository root with
 
 ~~~sh
@@ -212,6 +216,37 @@ rejects them in real builds, as the Rust Web publisher does. The separate
 [browser checks](tests/timers.mjs) use published original contracts to
 test elapsed time at a button press, cancellation and rearming of animation
 frames, and a deadline that still fires while frames are withheld.
+
+## Standalone compiler fixtures
+
+The upstream `contract/corpus` is separate from both the example apps
+and the inline semantics suite. It includes helper files with no app
+root, tests that expect a refused boot, and apps requiring test services.
+The following command attempts to publish every `.contract` file in
+that directory as its own Web app, then initializes each generated Wasm
+module. It reports failed builds separately from failed initializations.
+
+~~~sh
+make -C c23 audit-contract-web WASM_OPT=-O0
+~~~
+
+* [Browser checks](tests/contract-views.mjs) use the original files for
+  conditional styles and dimensions, nested scroll offsets, responsive
+  widths, accessibility, keyboard focus, inline image layout, stacking,
+  popovers, dialogs and per-tab navigation history. They do not compare
+  screenshots. The inline image test verifies attributes and layout,
+  without loading the unbundled `app:/` images.
+* [Both forms](tests/derive.c) exercise 19 sections and 152 records.
+  The test checks the visible labels after each of 100 edits per form.
+* [Selection counts](tests/selection.c) cover a 256-item page with empty,
+  complete and partial selections. [Record edits](tests/records.c) use
+  the test runner's echo function. That test double is absent from
+  published apps.
+* [Surface arguments](tests/surface-names.c) check the additional
+  `semantics/corpus/components/view-surface-names.contract` file, which
+  has no inline test. It uses the same identifier for a renderer,
+  local state and row and match bindings. The headless host observes
+  the arguments without drawing a custom surface.
 
 ## Build times and output sizes
 
@@ -386,8 +421,9 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | apple-vectors | 4/4 |
 | forma-starter | 4/4 |
 | tier2-text | 4/4 |
+| web-fixture | 4/4 |
 
-All **40 of 40** pairs matched. Apple Images checks the bundled PNG,
+All **44 of 44** pairs matched. Apple Images checks the bundled PNG,
 the themed symbol and a failed request to the original loopback
 address with no server listening. Product Tabs has an animated progress
 indicator and did not settle for the static-window test.
@@ -397,8 +433,9 @@ the 190, 270 and 330 pt widths at 390 × 810 in light mode, 31, 29 and
 12 pixels differed. Resizing away and back changed only the Rust captures.
 The differences then measured 2, 0 and 0 pixels, respectively.
 
-All eight additional Apple Text and Apple Images comparisons with
-`--scale 2` also matched.
+All twelve additional comparisons at `--scale 2` matched for Apple
+Text, Apple Images and Web Fixture. The Web Fixture comparison used
+the system librsvg library to render vector artwork at device scale.
 These runs are separate from the default scale table.
 
 Android's [Robolectric tests](android/tests/README.md) exercise the C23
