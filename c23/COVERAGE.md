@@ -11,10 +11,10 @@ imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
 An app can have multiple blockers after it.
 
-Separately, `make -C c23 specimens` launches **21 of 24** original
+Separately, `make -C c23 specimens` launches **all 24** original
 [Material controls](../apps/material-specimens/specimens).
-`navigation-bar`, `top-app-bar` and `top-app-bar-up` need routes.
-Both inventory commands fail while entries remain unsupported.
+The three route-based screens now handle tab selection or pushing and
+returning from a detail page. The app inventory still exits nonzero.
 
 | Original source | First result |
 | --- | --- |
@@ -23,8 +23,8 @@ Both inventory commands fail while entries remain unsupported.
 | [apps/auth-fixture](../apps/auth-fixture/app.contract) | Line 22 · `use … from "@exact/passkeys"` |
 | [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
 | [apps/caltrain](../apps/caltrain/app.contract) | Line 1 · `use … from "./activities.contract"` |
-| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 14 · `routes nav` |
-| [apps/carousel](../apps/carousel/app.contract) | Line 10 · `routes nav` |
+| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 18 · `font "Exposure Sans"` |
+| [apps/carousel](../apps/carousel/app.contract) | Line 13 · `shape Card` |
 | [apps/completion-storm](../apps/completion-storm/app.contract) | Line 2 · `shape Settings` |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
 | [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |
@@ -50,27 +50,27 @@ Both inventory commands fail while entries remain unsupported.
 | [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
 | [apps/module-fixture](../apps/module-fixture/app.contract) | Line 7 · `use … from "@exact/geolocation"` |
 | [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |
-| [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 13 · `routes nav` |
-| [apps/native-fixture](../apps/native-fixture/app.contract) | Line 12 · `routes nav` |
+| [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 16 · `style Tile` |
+| [apps/native-fixture](../apps/native-fixture/app.contract) | Line 27 · `shape Row` |
 | [apps/oauth-fixture](../apps/oauth-fixture/app.contract) | Line 8 · `use … from "@exact/oauth"` |
-| [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Line 9 · `routes nav` |
+| [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Line 34 · `orientationlock=rootLock` |
 | [apps/photo-editor](../apps/photo-editor/app.contract) | Line 24 · `use … from "@exact/media-capture"` |
 | [apps/photos-fixture](../apps/photos-fixture/app.contract) | Line 11 · `use … from "@exact/photos"` |
-| [apps/realworld](../apps/realworld/app.contract) | Line 8 · `routes nav` |
+| [apps/realworld](../apps/realworld/app.contract) | Line 9 · `tab home "/" render=cached` |
 | [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
 | [apps/reflow](../apps/reflow/app.contract) | Line 14 · `font "Exposure Sans"` |
 | [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
-| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 27 · `routes nav` |
+| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 37 · `keyframes fade-in` |
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
-| [apps/spark](../apps/spark/app.contract) | Line 16 · `routes nav` |
-| [apps/sparkline](../apps/sparkline/app.contract) | Line 12 · `routes nav` |
+| [apps/spark](../apps/spark/app.contract) | Line 19 · `shape Viewport` |
+| [apps/sparkline](../apps/sparkline/app.contract) | Line 15 · `shape Coin` |
 | [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 8 · `keyframes turn` |
-| [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 9 · `routes nav` |
+| [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 12 · `style Tile` |
 | [apps/textflow](../apps/textflow/app.contract) | Line 5 · `shape Viewport` |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | Line 11 · `setMode("dark-style", "dim")` |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
-| [apps/unsaid](../apps/unsaid/app.contract) | Line 45 · `routes nav` |
+| [apps/unsaid](../apps/unsaid/app.contract) | Line 74 · `derive ten = "0 1 2 3 4 5 6 7 8 9".split(" ")` |
 | [apps/update-lab](../apps/update-lab/app.contract) | Line 2 · `shape Probe` |
 | [apps/variable-type](../apps/variable-type/app.contract) | Line 13 · `font "Roboto Flex" = "assets/RobotoFlex.ttf"` |
 | [apps/video-player](../apps/video-player/app.contract) | Line 4 · `shape Viewport` |

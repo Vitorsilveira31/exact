@@ -14,7 +14,7 @@ source files.
   It writes no file.** File dialogs, changing the editor font and pinning
   an OS window belong to the original Windows presenter.
 * [Material Specimens](../apps/material-specimens/app.contract) displays
-  its launch instructions. Select one of the 21 supported controls at
+  its launch instructions. Select one of the 24 supported controls at
   compile time. The C23 path cannot load plans through `x_plan`.
 
 The compiler and runtime build without Cargo, Rust, a game engine or a
@@ -91,7 +91,7 @@ a fallback.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
   plans, `app.json`, external components, modules, resources, persistence,
-  networking, routes, TypeScript logic, full CSS, SVG or motion. Larger
+  networking, TypeScript logic, full CSS, SVG or motion. Larger
   examples including Calendar and Shelf cannot run yet. The Material
   launcher displays its original prompt. Build an individual specimen
   directly to exercise a control.
@@ -153,6 +153,29 @@ executable uses shared GTK libraries. An Android package includes the
 selected ABI. Toolchains, dependency caches and checkout size are separate
 costs. Compare identical features and build profiles before inferring a
 speed or size improvement.
+
+## Navigation
+
+The C23 router holds one stack of up to 16 visits per tab, for up to 16
+tabs. The host projects the current page, and actions implement push,
+replace, open, go, back and select. Parameter matching and fragment
+handling cover the original tabs, verbs and fragment fixtures. URL
+canonicalization, redirects, history restoration and transitions still
+need more work.
+
+```sh
+make -C c23 specimens
+make -C c23 headless APP=../apps/material-specimens/specimens/top-app-bar-up.contract
+c23/build/exact tap push
+c23/build/exact tap push back
+make -C c23 web APP=../apps/material-specimens/specimens/navigation-bar.contract
+```
+
+All 24 Material sources launch separately. The new bar tests passed on
+GTK and Android 15 Robolectric, and 14 Chromium frames matched the
+original across both viewport sizes. The 15 inline routing tests bring
+the headless suite to 72 cases. The [inventory](COVERAGE.md) tracks app
+entry points separately.
 
 ## Results for 16201887
 
