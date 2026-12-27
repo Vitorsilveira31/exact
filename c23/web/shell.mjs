@@ -39,7 +39,8 @@ const shop = flags.includes('#define EX_SHOP 1');
 const train = flags.includes('#define EX_CALTRAIN 1') && await import('./train-deck.mjs');
 const duo = flags.includes('#define EX_DUO 1') && await import('./duo-build.mjs');
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
-const artifact = sdui && sdui.artifactHash(ex);
+const connected = !!sdui && sdui.connected;
+const artifact = sdui && !connected && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -76,10 +77,10 @@ const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_c
   read(ex.ex_persist_key(i)).split(':').at(-1)));
 const dynamic = persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
-if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
+if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
-if (defaultLinks) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
+if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
 if (indices.some(i=>tag(i)==='fieldset')) css+='fieldset{border:0;margin:0;padding:0;min-inline-size:0}';
 if (indices.some(i=>tag(i)==='header')) css+='header>button:not([data-exact-layout=b]){display:flex}';
 if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
@@ -171,7 +172,7 @@ if (dynamic) {
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
-    SDUI:!!sdui, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
     SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
     DUO:!!duo, DUO_THEME:duo ? duo.theme : {},
@@ -186,8 +187,9 @@ if (dynamic) {
   if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    const frame=sdui || train || duo ? `'sha256-${artifact || train.hash || duo.hash}'` : '';
-    const resources=sdui || train || duo ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
+    const frame=artifact || train || duo ? `'sha256-${artifact || train.hash || duo.hash}'` : '';
+    const resources=connected ? "connect-src 'self'; frame-src 'none'; " :
+      sdui || train || duo ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
     policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train||duo?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';

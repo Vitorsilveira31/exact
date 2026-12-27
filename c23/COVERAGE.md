@@ -88,8 +88,8 @@ All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
 compares a fresh C23 screenshot with a fresh screenshot of the static
 Web build from the Exact 3 Rust publisher. It covers 42 states at
 390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
-Another 42 pairs matched across seven more apps, for a total of
-**126 identical pairs across 21 apps**. The other 18 apps lack a
+Another 54 pairs matched across eight more apps, for a total of
+**138 identical pairs across 22 apps**. The other 17 apps lack a
 complete Web comparison. These results apply to the tested views
 and browser configurations.
 
@@ -119,6 +119,7 @@ and browser configurations.
 | product-tabs | 4/4 |
 | navigation-forms | 10/10 |
 | surface-meter | 4/4 |
+| sdui-demo | 12/12 |
 
 Install the [Web test dependencies](README.md#test-and-measure) and
 [Stocktake dependencies](README.md#stocktake-dependencies). Set
@@ -206,6 +207,29 @@ a Rust thread in this browser, so it has no matched pairs. The
 `apps/surface-terminal/src/source.rs`. Enabling cross-origin isolation
 and SharedArrayBuffer produced the same unsupported operation error.
 
+SDUI Demo uses the original demo client and the companion server from
+the Rust repository. Build the server once from the repository root.
+The test starts it afresh on the same loopback ports for each version.
+Both pages receive the real stream snapshots, revisions and sandbox
+address. The C23 page replaces only the root document. This test uses
+EXACT_REFERENCE to select comparison mode and needs no static reference
+directory for SDUI.
+
+~~~sh
+cargo build --locked -p exact-sdui-server --example sdui_demo_server
+cd c23
+EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
+  EXACT_SDUI_SERVER="$PWD/../target/debug/examples/sdui_demo_server" \
+  bun web/test.mjs sdui-demo
+~~~
+
+The six views are the initial feed, Study at the top and scrolled to
+its data, the changed loan amount, the completed quiz and the closed
+artifact panel. Both versions also reject four invalid origins. The
+reference document forbids frames, so there is no comparison of the
+running pendulum. The standalone test exercises its offline sandbox.
+Offline and connected runs have different sandbox addresses.
+
 ## Native comparisons
 
 The [Linux window check](desktop/README.md#compare-the-native-windows)
@@ -238,9 +262,8 @@ checks run for every app in the table.
 | local-chat | Streaming NDJSON posts depend on a native provider |
 | caltrain, duo-lab | Runtime station arguments and unsupported system bar controls |
 
-Two more references published. Surface Terminal has the startup
-failure described above. SDUI Demo requires its companion server to
-attach the demo client and serve data.
+Surface Terminal is the seventeenth missing comparison. Its published
+reference has the startup failure described above.
 
 ## Screenshot method
 

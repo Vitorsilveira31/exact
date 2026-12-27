@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function trySdui(page,id,capture) {
+export async function trySdui(page,id,capture,server) {
   const button=name=>page.getByRole('button',{name,exact:true}).click();
   const revision=(section,version,clicks)=>page.getByText(
     'Section: '+section+' | Server revision: v'+version+' | Server action clicks: '+clicks,{exact:true}).waitFor();
@@ -14,12 +14,16 @@ export async function trySdui(page,id,capture) {
   await button('Test Unknown Component Fallback');
   await page.getByText(/Fallback: FutureChartV9 is unknown/).waitFor();
   await button('Hide Unknown Component');
+  await revision('overview',5,1);
+  // Each stream has its own last published snapshot.
   for (const section of ['finance','study']) {
     await id('section-'+section).click();
-    await revision(section,5,1);
+    await revision(section,1,0);
   }
   assert.equal(await id('island-draft').inputValue(),'local draft');
   assert.equal(await id('island-counter-btn').innerText(),'Local clicks: 1');
+  await capture();
+  await id('x3rs-meta').evaluate(el=>el.scrollIntoView({block:'start'}));
   await capture();
 
   await id('nav-widgets').click();
@@ -41,6 +45,17 @@ export async function trySdui(page,id,capture) {
 
   await id('nav-artifacts').click();
   await id('artifact-status').filter({hasText:'Live sandbox iframes: 0'}).waitFor();
+  await capture();
+  if (server) {
+    // The upstream page forbids opening frames. Keep testing the
+    // independent, network-free srcdoc implementation below.
+    assert((await id('artifact-status').innerText()).endsWith(server.sandbox));
+    await id('artifact-origin-probe-btn').click();
+    const log=await id('artifact-log').innerText();
+    for (const label of ['same-origin','plaintext-http','blob-url','about-blank'])
+      assert(log.includes(label+': REFUSED'),log);
+    return;
+  }
   await id('artifact-open-btn').click();
   const iframe=page.locator('iframe');
   assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts');

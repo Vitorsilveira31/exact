@@ -1,6 +1,7 @@
 import {start} from 'exact-sdui/client';
 
 export function showcase(ex,read) {
+  if (SDUI_SERVER) return start();
   const bytes=i=>new Uint8Array(ex.memory.buffer,ex.ex_demo_data(i),ex.ex_demo_size(i)).slice();
   const text=i=>new TextDecoder().decode(bytes(i));
   const path=()=>read(ex.ex_location()).split(/[?#]/)[0];

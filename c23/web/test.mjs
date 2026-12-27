@@ -44,7 +44,7 @@ const parityFrames = {
 };
 const additionalFrames = {
   'apple-navigation':4, 'apple-text':2, 'apple-gestures':3, sentry:3,
-  'product-tabs':2, 'surface-meter':2, 'navigation-forms':5,
+  'product-tabs':2, 'surface-meter':2, 'navigation-forms':5, 'sdui-demo':6,
 };
 const parity = process.argv[2]==='--parity';
 const reference = process.env.EXACT_REFERENCE;
@@ -69,11 +69,11 @@ const browser = await chromium.launch({
   args,
 });
 
-async function exercise(sample, directory, width, scheme, variant, identities, reportIds) {
+async function exercise(sample, directory, width, scheme, variant, identities, reportIds, server) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   // Building Shop's local catalog in unoptimized Wasm can take more
   // than 10 seconds while the native test suites are also compiling.
-  page.setDefaultTimeout(sample==='shop' ? 60000 : 10000);
+  page.setDefaultTimeout(server || sample==='shop' ? 60000 : 10000);
   // Duo includes a full-size local photo and thousands of controls. On a
   // busy build machine its standalone document can take longer to decode.
   if (sample==='duo-lab') page.setDefaultNavigationTimeout(30000);
@@ -86,7 +86,7 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
   },identities);
   const errors = [];
   const inventory = sample==='navigation-forms' && mockInventory();
-  const origin = sample==='sentry' ? 'http://127.0.0.1:48761' :
+  const origin = server ? server.origin : sample==='sentry' ? 'http://127.0.0.1:48761' :
     inventory ? inventory.origin : sample === 'studio' ? studioOrigin : 'https://exact.test';
   const control = sample === 'studio' && await board(page);
   if (sample === 'stocktake') await mockDevices(page);
@@ -122,6 +122,9 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (server && !(variant==='c23' && url.href===origin+'/')) {
+      return url.origin===server.origin ? route.continue() : route.abort();
+    }
     if (['sdui-demo','fieldbook','files','sheet','shop','caltrain','duo-lab'].includes(sample) && variant==='c23' && url.href!==origin+'/') {
       errors.push('Unexpected request to '+url.origin);
       return route.abort();
@@ -262,7 +265,7 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
     } else if (sample==='player') {
       await tryPlayer(page,id,capture);
     } else if (sample==='sdui-demo') {
-      await trySdui(page,id,capture);
+      await trySdui(page,id,capture,server);
     } else if (sample==='fieldbook') {
       await tryFieldbook(page,id,capture);
     } else if (sample==='files') {
@@ -521,7 +524,9 @@ try {
   for (const sample of selected.length ? selected : apps) {
     try {
       const dir = 'build/web';
-      execFileSync('make',['web','APP=../apps/'+sample+'/app.contract']);
+      const connected = reference && sample==='sdui-demo';
+      execFileSync('make',['web','APP=../apps/'+sample+'/app.contract',
+        'SDUI_BACKEND='+(connected ? 'server' : 'local')]);
       for (const [width, scheme] of [[390,'light'],[1024,'dark']]) {
         const identities = sample==='process-identity' && reference
           ? [crypto.randomUUID(), crypto.randomUUID()] : null;
@@ -529,9 +534,11 @@ try {
         // receipts without depending on its internal allocation order.
         const reportIds = sample==='sentry' && reference ? [] : null;
         const reports = reportIds && await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities,reportIds);
-        const actual = await exercise(sample,dir,width,scheme,'c23',identities,reportIds);
+        const pair = connected && await (await import('./test-server.mjs')).demoPair(
+          (variant,server)=>exercise(sample,dir,width,scheme,variant,null,null,server));
+        const actual = pair ? pair[0] : await exercise(sample,dir,width,scheme,'c23',identities,reportIds);
         if (reference) {
-          const expected = reports ?? await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
+          const expected = pair ? pair[1] : reports ?? await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
           const count = parityFrames[sample] ?? additionalFrames[sample];
           if (count) assert.equal(expected.length,count,sample+' frame count at '+width);
           assert.equal(actual.length,expected.length);

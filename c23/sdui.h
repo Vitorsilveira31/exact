@@ -3,6 +3,13 @@
 #ifdef EX_SDUI
 #include "sdui-data.h"
 static const char *demo_section;
+// The demo server increments one global counter but publishes each
+// stream update only in the channel on which the action was sent.
+typedef struct { int version, clicks, fallback; } DemoChannel;
+static DemoChannel demo_channels[3];
+static DemoChannel *demo_channel(void) {
+    return &demo_channels[equal(demo_section,"finance") ? 1 : equal(demo_section,"study") ? 2 : 0];
+}
 static struct {
     int version, clicks, fallback, question, score, reported;
     double loan, apr, years;
@@ -12,6 +19,7 @@ static struct {
 } demo;
 static void demo_init(void) {
     demo_section="overview";
+    for (int i=0;i<3;i++) demo_channels[i]=(DemoChannel){.version=1};
     demo.version=1;
     demo.clicks=demo.fallback=demo.question=demo.score=demo.reported=0;
     demo.loan=400000;
@@ -27,10 +35,10 @@ static const char *demo_join(char *out,int capacity,const char **parts) {
     out[n]=0;
     return out;
 }
-static const char *demo_text(int i) {
+static const char *demo_content(int i,int version,int actions) {
     char rev[14], clicks[14], position[14], score[14];
-    integer_text(rev,demo.version);
-    integer_text(clicks,demo.clicks);
+    integer_text(rev,version);
+    integer_text(clicks,actions);
     integer_text(position,demo.question+1);
     integer_text(score,demo.score);
     const char *section=demo_name();
@@ -71,7 +79,7 @@ static double demo_payment(void) {
 #endif
 const char *ex_demo_text(int i) {
 #ifdef EX_SDUI
-    return demo_text(i);
+    return demo_content(i,demo.version,demo.clicks);
 #else
     (void)i;
     return "";
@@ -116,7 +124,10 @@ int ex_demo_action(int kind) {
         if (demo.version==2147483647) return 0;
         ++demo.version;
         if (kind==1)++demo.clicks;
-        if (kind==3)demo.fallback=!demo.fallback;
+        DemoChannel *channel=demo_channel();
+        channel->version=demo.version;
+        channel->clicks=demo.clicks;
+        if (kind==3) channel->fallback=demo.fallback=!demo.fallback;
         return 1;
     }
     if (kind==4 || kind==5) {
@@ -146,11 +157,12 @@ static bool demo_starts(const unsigned char *p,int n,const char *s) {
 }
 static void demo_build(void) {
     const char *name=demo_name();
+    const DemoChannel *channel=demo_channel();
     int n;
     const unsigned char *src;
 #define TEMPLATE(section) do { \
-    src=demo.fallback?demo_##section##_true:demo_##section##_false; \
-    n=(int)(demo.fallback?sizeof demo_##section##_true:sizeof demo_##section##_false)-1; \
+    src=channel->fallback?demo_##section##_true:demo_##section##_false; \
+    n=(int)(channel->fallback?sizeof demo_##section##_true:sizeof demo_##section##_false)-1; \
 } while (0)
     if (equal(name,"finance")) TEMPLATE(finance);
     else if (equal(name,"study")) TEMPLATE(study);
@@ -161,13 +173,13 @@ static void demo_build(void) {
     for(int j=0;j<n;) {
         if(out>=(int)sizeof demo.frame)return;
         if (j>=14 && j<18) {
-            demo.frame[out++]=(unsigned char)((unsigned)demo.version>>(8*(j-14)));
+            demo.frame[out++]=(unsigned char)((unsigned)channel->version>>(8*(j-14)));
             ++j;
             continue;
         }
         if (j+2<n && seen<2 && demo_starts(src+j+2,n-j-2,seen?"Server slot updated -> ":"Section: ")) {
             int old=src[j]+256*src[j+1];
-            const char *replacement=demo_text(++seen);
+            const char *replacement=demo_content(++seen,channel->version,channel->clicks);
             int length=0;
             while (replacement[length])++length;
             if (j+old+2>n || out+length+2>(int)sizeof demo.frame)return;

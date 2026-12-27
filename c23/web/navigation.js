@@ -3,7 +3,16 @@
 export function navigation(ex, items, read, write, refresh) {
   const online = /^https?:$/.test(location.protocol);
   const route = () => read(ex.ex_location());
-  let sheet, current;
+  let sheet, current, visit;
+  // A keyed page can reuse a scroll node across visits. Preserve the
+  // position of independent panes and sheets when switching the root.
+  const scrollers = [];
+  for (let i=0; i<ex.ex_count(); ++i) {
+    if (read(ex.ex_tag(i))!=='scroll') continue;
+    let parent=ex.ex_parent(i);
+    while (parent>0 && !read(ex.ex_nav_key(parent))) parent=ex.ex_parent(parent);
+    if (parent===0) scrollers.push(i);
+  }
   // An unkeyed outlet keeps previous visits painted under the active
   // visit. Only the front page participates in focus and hit testing.
   const frames = [];
@@ -54,6 +63,11 @@ export function navigation(ex, items, read, write, refresh) {
   }
   function update() {
     if (STACK_FRAMES) updateFrames();
+    const key = read(ex.ex_nav_key(0));
+    if (key && key !== visit && visit) {
+      for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+    }
+    visit = key;
     const closing = sheet?.open;
     if (SHEETS) {
       const next = items[ex.ex_modal()]?.el;

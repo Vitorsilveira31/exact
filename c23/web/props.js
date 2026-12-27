@@ -20,7 +20,8 @@ export function describe(ex, read, i) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
-  const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
+  const surface = tag==='remote-surface' || tag==='widget-surface';
+  const name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
@@ -42,6 +43,7 @@ export function describe(ex, read, i) {
   };
   put('id', read(ex.ex_dom_id(i)));
   put('data-testid', read(ex.ex_id(i)));
+  if (surface) attrs['data-exact-surface']=tag.split('-')[0];
   put('role', role);
   put('aria-label', read(ex.ex_label(i)));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));

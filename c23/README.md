@@ -179,8 +179,9 @@ Omit SAMPLE_DATA for the upstream network behavior and normal host tests.
 
 ## SDUI showcase
 
-The experimental build runs the original sdui-demo Contract offline. The
-screen revision, fallback toggle and counter run in C. The Web adapter
+The default build runs the original sdui-demo Contract offline. The
+screen revision, fallback toggle and counter run in C. Each stream
+retains the last screen published to its own section. The Web adapter
 uses the original surface, diagram and chart modules with the original
 demo client and CSS. No pushes or remote server actions are sent. Strings
 about Rust and HTTP in the original UI describe the upstream demo.
@@ -194,6 +195,13 @@ pendulum simulation runs in a sandboxed frame on request. This offline
 copy omits the network probe. The native adapters show the preview and
 support the specific showcase interactions implemented in C. They do
 not implement a general remote SDUI engine.
+
+For a connected Web build, run `make -C c23 web APP=../apps/sdui-demo/app.contract SDUI_BACKEND=server`.
+Serve the generated page at the root of the demo server's origin so
+the original Web client can use its API and streams. The C23 build
+does not compile the server. The [comparison test](COVERAGE.md#web-pixel-comparison)
+starts the Rust companion server and serves the generated document
+through a browser route for the duration of the check.
 
 ## Fieldbook
 
