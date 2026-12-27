@@ -40,8 +40,7 @@ static void inject(int level) {
         int i=0;
         while (i<provided_count && !eq(provided[i].key,key)) ++i;
         if (i==provided_count) fail("missing provider %s",key);
-        Expr e=provided[i].value;
-        as(e,t);
+        Expr e = typed_argument(provided[i].value, t);
         if (t==CALLBACK && take("(")) {
             Action *a=&actions[atoi(e.code)];
             for (int j=0;j<a->count;++j) {

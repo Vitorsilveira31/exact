@@ -229,8 +229,7 @@ static void component(int parent, int level, char *visible, char *id) {
                 if(!take(")")){do {type();}while(take(","));need(")");}
             }
             if (at==argc) fail("expected argument '%s'",key);
-            as(args[at],t);
-            if (vocabulary(t)) args[at].type = t;
+            args[at] = typed_argument(args[at], t);
             bind(key,args[at],false);
             keys[at]=keys[--argc];
             args[at]=args[argc];
@@ -273,8 +272,7 @@ static void component(int parent, int level, char *visible, char *id) {
             while (i < argc && !eq(keys[i], key))
                 ++i;
             if (i == argc) fail("missing prop '%s'", key);
-            as(args[i], t);
-            if (vocabulary(t)) args[i].type = t;
+            args[i] = typed_argument(args[i], t);
             if(share) {
                 values=format("%s,%s",values,args[i].code);
                 if(!append) group->fields=format("%s%s a%d;",group->fields,ctype_name(t),arg_index);

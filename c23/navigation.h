@@ -55,6 +55,18 @@ static int nav_encode(char *buf, int at, unsigned char c) {
     return nav_write(buf, at, hex[c & 15]);
 }
 
+[[maybe_unused]] static const char *encode_uri_component(char *out, const char *s) {
+    int n=0;
+    out[0]=0;
+    for(;*s && !overflow;++s) {
+        unsigned char c=*s;
+        bool safe=(c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9');
+        for(const char *ok="-_.!~*'()";*ok;++ok)if(c==*ok)safe=true;
+        n=safe?nav_write(out,n,c):nav_encode(out,n,c);
+    }
+    return out;
+}
+
 static void nav_arrive(Visit *entry, const char *fragment) {
     copy_text(entry->fragment, fragment);
     if (*fragment) {

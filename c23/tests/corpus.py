@@ -19,29 +19,29 @@ CORPUS = C23.parent / "semantics/corpus"
 # Every case and assertion from each file runs. Keep the selection explicit
 # so losing a fixture or its tests fails the check.
 SHARED = {
-    "actions": "else-if if-else input-change last-write-wins let params swap",
+    "actions": "else-if if-else input-change last-write-wins let params record-param swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
                    "deep-derive fill-state-when init-order nested nonfinite-prop-action "
-                   "own-state prop-event-time props tail-call"),
+                   "own-state prop-event-time prop-guarded props tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
-    "fns": "basic in-actions",
+    "fns": "basic in-actions records-options",
     "lists": "construct positions",
     "format": "format-decimal to-fixed",
     "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
                 "print-stress random-draws sin-branch sin-cos-sum"),
-    "options": "compare",
+    "options": "compare match-expr match-stmt match-view",
     "persist": "records",
     "properties": "settle",
-    "records": "build-copy equality",
+    "records": "build-copy equality nested-equality option-fields",
     "routes": "tabs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase operators",
     "views": "nested-regions testid-dynamic when-else",
-    "text": ("combining compare concat controls length parse-number replace-all search "
+    "text": ("combining compare concat controls encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
 
@@ -55,7 +55,7 @@ INLINE = {
     "actions/calls": "trap",
     "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",
-    "edge": ("input-attrs row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
+    "edge": ("argument-nonfinite input-attrs row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
              "timer-fire-limit timer-refused-midway"),
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
@@ -78,11 +78,13 @@ ORACLE = {
     "lists": "at-index",
     "mutations": ("queue-then queue-timer-sends queue-two-sends refused-send send then "
                   "then-chain then-refused then-timer-race timer-send two-sends"),
+    "options": "first-match",
     "properties": "land",
     "resources": "gate gate-status-count-first gate-status-more-first pending-failed",
-    "shell": "refused-answer",
+    "shell": "boot-answer refused-answer",
     "timers": "timer-rows",
     "trace": "queue",
+    "views": "each-empty",
 }
 
 

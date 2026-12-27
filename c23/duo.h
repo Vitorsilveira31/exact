@@ -144,17 +144,6 @@ static const Json *duo_viewport(const Viewport *v) {
     obj=provider_object(data,6);
     return &obj;
 }
-static const char *duo_encode(char *out,const char *s) {
-    int n=0;
-    out[0]=0;
-    for(;*s;++s) {
-        unsigned char c=*s;
-        bool safe=(c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9');
-        for(const char *ok="-_.!~*'()";*ok;++ok)if(c==*ok)safe=true;
-        n=safe?nav_write(out,n,c):nav_encode(out,n,c);
-    }
-    return out;
-}
 static void duo_go(RouteTable table,Navigation *nav,NavStack *tabs,const char *location) {
     Visit v={0};nav_url(&v,location);
     int i=nav_match(table,v.url);

@@ -86,9 +86,9 @@ static Expr call(char *id) {
             if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
         fail("missing Frame");
     }
-    if(duo && eq(id,"encodeURIComponent")) {
+    if (eq(id, "encodeURIComponent")) {
         char *s=as(expression(0),STRING);need(")");
-        return (Expr){STRING,format("duo_encode(%s,%s)",buffer(),s)};
+        return (Expr){STRING,format("encode_uri_component(%s,%s)",buffer(),s)};
     }
     if(shop_app && (eq(id,"collectionTitle") || eq(id,"valueOf"))) {
         Expr item=expression(0);
@@ -277,8 +277,7 @@ static Expr call(char *id) {
             need(",");char *n=as(expression(0),NUMBER);need(")");
             return (Expr){STRING,format("row_word(&(%s)->indices,%s)",args[i].code,n)};
         }
-        as(args[i], f->types[i]);
-        if (vocabulary(f->types[i])) args[i].type = f->types[i];
+        args[i] = typed_argument(args[i], f->types[i]);
     }
     need(")");
     // Lower the multi-row reductions and indexed cell lookup to bounded

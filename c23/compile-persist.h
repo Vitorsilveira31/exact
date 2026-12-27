@@ -12,18 +12,28 @@ static int persisted_count;
 static void keep_state(char *id, char *target, Type t, bool typed, char *initial) {
     if (depth) fail("only root state can use persist; move '%s' to the root component", id);
     int bound = typed ? declared_limit : t & ARRAY ? -1 : t == NUMBERS || t == LIST ? EX_ROWS : 0;
-    bool infer = !typed && t == OPTIONAL && eq(initial, "NULL");
+    bool infer = !typed && t == OPEN_OPTION && eq(initial, "NULL");
     persisted[persisted_count++] = (struct Persisted){id, target, t, bound, typed && declared_flags, infer};
 }
 
-static void infer_persisted_option(Binding *b, Type t) {
-    if (b->value.type != OPTIONAL) return;
-    for (int i = 0; i < persisted_count; ++i) {
-        struct Persisted *slot = &persisted[i];
-        if (!slot->infer || !eq(slot->target, b->value.code)) continue;
-        slot->infer = false;
-        slot->type = b->value.type = t;
-        if (t & ARRAY) slot->bound = -1;
+// A state initialized with untyped none has no element type yet. A
+// concrete write or a typed parameter can fix it. The payload and the
+// option share a Json pointer until a scalar projection is requested.
+static void constrain_option(Expr value, Type type) {
+    if (type == OPEN_OPTION) return;
+    for (int j = bound; j-- > 0;) {
+        Binding *binding = &bindings[j];
+        if (!binding->writable || !eq(binding->value.code, value.code)) continue;
+        if (binding->value.type != OPEN_OPTION && binding->value.type != type)
+            fail("inconsistent option type for '%s'", binding->name);
+        binding->value.type = type;
+        for (int i = 0; i < persisted_count; ++i) {
+            struct Persisted *slot = &persisted[i];
+            if (!slot->infer || !eq(slot->target, binding->value.code)) continue;
+            slot->infer = false;
+            slot->type = type;
+            if (type & ARRAY) slot->bound = -1;
+        }
         return;
     }
 }

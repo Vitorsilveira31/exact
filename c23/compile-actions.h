@@ -22,7 +22,8 @@ static void state_decl(void) {
     if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
         e=(Expr){NUMBERS,"((Numbers){0})"};
     if (typed) as(e, t);
-    if(caltrain && e.type==OPTIONAL)e.type|=STRING;
+    if (!typed && e.type == OPTIONAL && eq(e.code, "NULL"))
+        e.type = caltrain ? STRING | OPTIONAL : OPEN_OPTION;
     Type binding_type = typed ? t : e.type;
     char *key = format("s%d", states);
     char *target = format("model.%s", key);
@@ -232,7 +233,7 @@ static void body(int parent) {
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
             if (rhs.type & OPTIONAL) {
                 if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
-                else infer_persisted_option(b, rhs.type);
+                else if (b->value.type == OPEN_OPTION) constrain_option(b->value, rhs.type);
             }
             as(rhs, b->value.type);
             const char *key = b->value.code + strlen("model.") + (rhs.type == LIST);
@@ -305,7 +306,8 @@ static void action(int level) {
     }
     emit(format("[[maybe_unused]] static void act%d(%s) {", action_count++, *args ? args : "void"));
     for (int i = 0; i < a->count; ++i)
-        emit(format("(void)a%d;", i));
+        emit(format(a->types[i] == NUMBER ? "(void)slot_number(a%d);if(overflow)return;"
+                                           : "(void)a%d;", i));
     if (duo && eq(id,"navigate")) {
         block(level);while(indent>level)skip_line();
         emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");

@@ -150,7 +150,8 @@ static int block(int parent) {
 typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
     WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, VOCAB,
-    RECORD = 128, ARRAY = 256, OPTIONAL = 512
+    RECORD = 128, ARRAY = 256, OPTIONAL = 512,
+    OPEN_VALUE = 1024, OPEN_OPTION = OPEN_VALUE | OPTIONAL
 } Type;
 typedef struct {
     Type type;
@@ -233,7 +234,10 @@ static Type type(void) {
     }
     return t;
 }
+static Expr project(Type, char *);
+static void constrain_option(Expr value, Type type);
 static char *as(Expr e, Type t) {
+    if ((t & OPTIONAL) && e.type == OPTIONAL && eq(e.code, "NULL")) return e.code;
     if (t == STRING && vocabulary(e.type)) return e.code;
     if (vocabulary(t) && accepts_literal(t, e)) return e.code;
     if (e.type != t)
@@ -242,6 +246,20 @@ static char *as(Expr e, Type t) {
                                             : t == LIST ? "string[]"
                                                         : "string");
     return e.code;
+}
+// Convert a range where the receiving parameter requires a concrete list.
+// Keep the code at its use site so hidden branches remain lazy.
+static Expr typed_argument(Expr e, Type t) {
+    if (e.type == RANGE && t == NUMBERS)
+        return (Expr){NUMBERS, format("number_range(%s)", e.code)};
+    if (e.type == OPEN_VALUE || e.type == OPEN_OPTION) {
+        if ((e.type == OPEN_OPTION) != !!(t & OPTIONAL)) fail("expected matching optionality");
+        constrain_option(e, t | OPTIONAL);
+        return project(t, e.code);
+    }
+    as(e, t);
+    if (vocabulary(t) || (t & OPTIONAL)) e.type = t;
+    return e;
 }
 typedef struct {
     char *name;
@@ -868,10 +886,20 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             if (rank == 3 && y.type == RANGE)
                 y = (Expr){NUMBERS, format("number_range(%s)", y.code)};
         }
+        if (x.type == OPEN_VALUE && y.type != OPEN_VALUE) x = typed_argument(x, y.type);
+        if (y.type == OPEN_VALUE && x.type != OPEN_VALUE) y = typed_argument(y, x.type);
         if (vocabulary(x.type)) x.type = STRING;
         // NUMBER has value zero, so the type of some(1) alone cannot
         // distinguish it from untyped none. Infer only the literal's type.
         if (rank == 3 && (x.type & OPTIONAL) && (y.type & OPTIONAL)) {
+            if (x.type == OPEN_OPTION && y.type != OPEN_OPTION && !eq(y.code,"NULL")) {
+                constrain_option(x, y.type);
+                x.type = y.type;
+            }
+            if (y.type == OPEN_OPTION && x.type != OPEN_OPTION && !eq(x.code,"NULL")) {
+                constrain_option(y, x.type);
+                y.type = x.type;
+            }
             if (eq(x.code, "NULL")) x.type = y.type;
             if (eq(y.code, "NULL")) y.type = x.type;
         }
