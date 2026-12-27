@@ -572,6 +572,39 @@ static char *panel_children(int i) {
     panel_sites[panel_count++]=(PanelSite){i,root,s};
     return format("model.s%d",s);
 }
+// As in Web's native_caption.rs, a row of controls and text keeps its
+// flex captions. With a taller neighbour, the browser itself centers a
+// stretched button's single label. Inspect the row once, after its children.
+static bool stretches(const char *align,bool inherited) {
+    if (!align) return inherited;
+    if (*align!='"' || style_literal(align,"stretch")) return true;
+    return inherited && (style_literal(align,"normal") || style_literal(align,"auto"));
+}
+static void row_captions(int index) {
+    const Node *row=&nodes[index];
+    if (!web_target || row->kind!=EX_ROW || row->tag || (!row->height && !row->dimensions[1])) return;
+    bool taller=false;
+    for (int i=index+1;i<count;++i) {
+        const Node *child=&nodes[i];
+        if (child->parent!=index || !child->visible) continue;
+        if (child->kind==EX_COLUMN || child->kind==EX_ROW || child->instance!=row->instance ||
+            (child->tag && (eq(child->tag,"link") || eq(child->tag,"image"))) ||
+            child->repeated!=row->repeated) {
+            taller=true;
+            break;
+        }
+    }
+    if (!taller) return;
+    bool stretch=stretches(style_value(row,"align-items"),true);
+    for (int i=index+1;i<count;++i) {
+        Node *child=&nodes[i];
+        if (child->parent==index && child->kind==EX_BUTTON && !child->tag && !child->rich &&
+            child->text && !child->flex && !child->width && !child->height &&
+            !child->full_height && !child->full_width && stretches(style_value(child,"align-self"),stretch))
+            child->tag="stretched-caption";
+    }
+}
+
 // Keep the native button face while laying out a symbol and title, or
 // several caption lines. A changing direction has no fixed alignment axis.
 static bool native_caption(Node *n,int child) {
@@ -1432,6 +1465,7 @@ static void view(int parent, int level, char *visible) {
         if (indent > level) {
             if (n->kind != EX_ROW && n->kind != EX_COLUMN) fail("unexpected children under '%s'", tag);
             view(index, indent, panel_children(index));
+            row_captions(index);
         }
     }
     --depth;

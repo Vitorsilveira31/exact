@@ -257,7 +257,7 @@ export function describe(ex, read, i, roles) {
     style['align-items'] ||= !column ? 'center' : side==='left' ? 'start' : side==='right' ? 'end' : side;
   }
   // Simple native captions use the browser's own centering when sized.
-  // Unsized buttons keep flex placement in block containers and in rows.
+  // An unsized caption still uses flex in a row that cannot stretch it.
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
@@ -270,7 +270,8 @@ export function describe(ex, read, i, roles) {
       const inset=style.left && style.right || style.top && style.bottom;
       style.display=sized || grid || inset ? 'block' : 'flex';
     }
-    else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
+    else if (!sized && tag!=='stretched-caption' && !parentTag &&
+      ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   if (markup==='markdown') style.position ||= 'relative';
   const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
