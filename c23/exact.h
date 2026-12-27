@@ -14,15 +14,33 @@ EX_API(ex_buffer) char *ex_buffer(void);
 enum { EX_ROWS = 16 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 EX_API(ex_init) void ex_init(void);
+EX_API(ex_ready) int ex_ready(void);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);
+EX_API(ex_commit_only) int ex_commit_only(int i);
 EX_API(ex_start) int ex_start(int i);
 EX_API(ex_width) int ex_width(int i);
+EX_API(ex_height) int ex_height(int i);
+EX_API(ex_full_height) int ex_full_height(int i);
+EX_API(ex_font_size) int ex_font_size(int i);
+EX_API(ex_margin_top) int ex_margin_top(int i);
+EX_API(ex_min_zero) int ex_min_zero(int i); // bit 0 width, bit 1 height
+EX_API(ex_tag) const char *ex_tag(int i);
+EX_API(ex_dom_id) const char *ex_dom_id(int i);
+EX_API(ex_option) const char *ex_option(int i);
 EX_API(ex_switch) int ex_switch(int i);
+EX_API(ex_radio) int ex_radio(int i);
+EX_API(ex_role) const char *ex_role(int i);
+EX_API(ex_name) const char *ex_name(int i);
+EX_API(ex_pressed) int ex_pressed(int i); // -1 if aria-pressed was omitted
+EX_API(ex_icon) const char *ex_icon(int i);
+EX_API(ex_explicit_style) int ex_explicit_style(int i);
 EX_API(ex_button_style) const char *ex_button_style(int i);
 EX_API(ex_label_id) const char *ex_label_id(int i);
 EX_API(ex_gap) int ex_gap(int i); // logical pixels
+EX_API(ex_full_width) int ex_full_width(int i);
+EX_API(ex_padding_top) int ex_padding_top(int i);
 EX_API(ex_padding) int ex_padding(int i);
 EX_API(ex_flex) int ex_flex(int i);       // grow weight
 EX_API(ex_heading) int ex_heading(int i); // 0 for ordinary text

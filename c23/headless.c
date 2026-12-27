@@ -5,6 +5,10 @@
 int find(const char *id) {
     for (int i = 0; i < ex_count(); ++i)
         if (*id && !strcmp(ex_id(i), id) && ex_visible(i)) return i;
+#ifndef EX_TEST
+    for (int i = 0; i < ex_count(); ++i)
+        if (*id && !strcmp(ex_dom_id(i), id) && ex_visible(i)) return i;
+#endif
     return -1;
 }
 
@@ -14,6 +18,10 @@ int main(void) { return ex_tests() != 0; }
 #else
 int main(int argc, char **argv) {
     ex_init();
+    if (!ex_ready()) {
+        fprintf(stderr, "%s\n", ex_text(0));
+        return 1;
+    }
     for (int a = 1; a < argc;) {
         const char *cmd = argv[a++];
         if (a == argc) goto usage;
@@ -33,7 +41,8 @@ int main(int argc, char **argv) {
         if (!ex_visible(i)) continue;
         for (int j = ex_parent(i); j >= 0; j = ex_parent(j))
             fputs("  ", stdout);
-        printf("%s [%s] %s%s%s\n", names[ex_kind(i)], ex_id(i),
+        const char *tag = *ex_tag(i) ? ex_tag(i) : ex_radio(i) ? "radio" : names[ex_kind(i)];
+        printf("%s [%s] %s%s%s\n", tag, *ex_id(i) ? ex_id(i) : ex_dom_id(i),
                ex_kind(i) == EX_TOGGLE ? ex_label(i) : ex_text(i), ex_checked(i) ? " (checked)" : "",
                ex_disabled(i) ? " (disabled)" : "");
     }

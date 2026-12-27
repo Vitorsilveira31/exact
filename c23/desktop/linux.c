@@ -12,32 +12,143 @@ static void set_id(GtkWidget *w, const char *id) {
         gtk_buildable_set_name(GTK_BUILDABLE(w), id);
 }
 
+// GTK always selects one button in a group. Keep an unmounted member
+// for an unchecked radio or a group without a current selection.
+static GtkWidget *radio_button(int i, bool segment) {
+    GtkWidget *none = NULL;
+    for (int j = i - 1; j >= 0 && !none; --j) {
+        if (!GTK_IS_RADIO_BUTTON(widgets[j])) continue;
+        if (segment ? ex_kind(j) == EX_BUTTON && ex_parent(j) == ex_parent(i)
+                    : ex_radio(j) && *ex_name(i) && !strcmp(ex_name(j), ex_name(i)))
+            none = g_object_get_data(G_OBJECT(widgets[j]), "unchecked");
+    }
+    if (!none) none = gtk_radio_button_new(NULL);
+    GtkWidget *w = gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(none));
+    g_object_set_data_full(G_OBJECT(w), "unchecked", g_object_ref_sink(none), g_object_unref);
+    if (segment) gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(w), FALSE);
+    return w;
+}
+
+static void check_radio(GtkWidget *w, int checked) {
+    if (checked)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), TRUE);
+    else if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) {
+        GtkWidget *none = g_object_get_data(G_OBJECT(w), "unchecked");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(none), TRUE);
+    }
+}
+
+// The 24-unit "add" path in kernel/tables/schema.json.
+static gboolean draw_add(GtkWidget *w, cairo_t *cr, gpointer data) {
+    (void)data;
+    GtkStyleContext *context = gtk_widget_get_style_context(w);
+    GdkRGBA color;
+    gtk_style_context_get_color(context, gtk_style_context_get_state(context), &color);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_set_line_width(cr, 2);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_move_to(cr, 12, 5);
+    cairo_line_to(cr, 12, 19);
+    cairo_move_to(cr, 5, 12);
+    cairo_line_to(cr, 19, 12);
+    cairo_stroke(cr);
+    return TRUE;
+}
+
+static void add_icon(GtkWidget *button) {
+    GtkWidget *face = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(face, GTK_ALIGN_CENTER);
+    GtkWidget *icon = gtk_drawing_area_new();
+    gtk_widget_set_size_request(icon, 24, 24);
+    gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
+    atk_object_set_role(gtk_widget_get_accessible(icon), ATK_ROLE_REDUNDANT_OBJECT);
+    g_signal_connect(icon, "draw", G_CALLBACK(draw_add), NULL);
+    gtk_container_add(GTK_CONTAINER(face), icon);
+    GtkWidget *caption = gtk_label_new(NULL);
+    gtk_container_add(GTK_CONTAINER(face), caption);
+    gtk_container_add(GTK_CONTAINER(button), face);
+    g_object_set_data(G_OBJECT(button), "caption", caption);
+}
+
+static void update_button(GtkWidget *w, int i, const char *text) {
+    GtkWidget *caption = g_object_get_data(G_OBJECT(w), "caption");
+    if (caption) {
+        GtkStyleContext *context = gtk_widget_get_style_context(w);
+        if (*text) gtk_style_context_remove_class(context, "icon-only");
+        else gtk_style_context_add_class(context, "icon-only");
+        gtk_label_set_text(GTK_LABEL(caption), text);
+        gtk_widget_set_visible(caption, *text != 0);
+    } else {
+        if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)), text))
+            gtk_button_set_label(GTK_BUTTON(w), text);
+        caption = gtk_bin_get_child(GTK_BIN(w));
+    }
+    set_id(caption, ex_label_id(i));
+    if (GTK_IS_RADIO_BUTTON(w))
+        check_radio(w, ex_checked(i));
+    else if (GTK_IS_TOGGLE_BUTTON(w))
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), ex_pressed(i) == 1);
+}
+
+static char *buffer_text(GtkTextBuffer *buffer) {
+    GtkTextIter begin, end;
+    gtk_text_buffer_get_bounds(buffer, &begin, &end);
+    return gtk_text_buffer_get_text(buffer, &begin, &end, TRUE);
+}
+
+// The options are rows of the native combo box, not separate GTK controls.
+static void update_options(GtkComboBoxText *combo, int i) {
+    char *selected = g_strdup(gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)));
+    gtk_combo_box_text_remove_all(combo);
+    for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
+        if (ex_visible(j)) gtk_combo_box_text_append(combo, ex_option(j), ex_text(j));
+    }
+    if (!selected || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), selected))
+        gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+    g_free(selected);
+}
+
 static void refresh(void) {
     rendering = TRUE;
     for (int i = 0; i < ex_count(); ++i) {
         GtkWidget *w = widgets[i];
+        if (!w) continue;
         const char *label = ex_label(i);
         const char *text = ex_text(i);
-        set_id(w, ex_id(i));
+        set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
         switch (ex_kind(i)) {
+        case EX_COLUMN:
+            if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
+            break;
         case EX_INPUT: {
-            GtkEntry *entry = GTK_ENTRY(w);
-            // Updating an unchanged entry also resets its caret and composition.
-            if (strcmp(gtk_entry_get_text(entry), text))
-                gtk_entry_set_text(entry, text);
-            gtk_entry_set_placeholder_text(entry, ex_placeholder(i));
+            // Writing even unchanged text resets the caret and composition.
+            if (!ex_visible(i) || ex_disabled(i))
+                g_object_set_data(G_OBJECT(w), "editing", NULL);
+            if (GTK_IS_TEXT_VIEW(w)) {
+                gtk_widget_set_visible(gtk_widget_get_parent(w), ex_visible(i));
+                if (g_object_get_data(G_OBJECT(w), "editing")) break;
+                GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
+                char *current = buffer_text(buffer);
+                if (strcmp(current, text)) gtk_text_buffer_set_text(buffer, text, -1);
+                g_free(current);
+            } else {
+                GtkEntry *entry = GTK_ENTRY(w);
+                if (!g_object_get_data(G_OBJECT(w), "editing") && strcmp(gtk_entry_get_text(entry), text))
+                    gtk_entry_set_text(entry, text);
+                gtk_entry_set_placeholder_text(entry, ex_placeholder(i));
+            }
             break;
         }
         case EX_TEXT:
             gtk_label_set_text(GTK_LABEL(w), text);
             break;
         case EX_BUTTON:
-            if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(w)), text))
-                gtk_button_set_label(GTK_BUTTON(w), text);
-            set_id(gtk_bin_get_child(GTK_BIN(w)), ex_label_id(i));
+            update_button(w, i, text);
             break;
         case EX_TOGGLE:
-            if (ex_switch(i))
+            if (ex_radio(i))
+                check_radio(w, ex_checked(i));
+            else if (ex_switch(i))
                 gtk_switch_set_active(GTK_SWITCH(w), ex_checked(i));
             else
                 gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), ex_checked(i));
@@ -58,8 +169,13 @@ static void refresh(void) {
 
 static void activated(GtkWidget *w, gpointer data) {
     if (rendering) return;
+    if (GTK_IS_RADIO_BUTTON(w) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) return;
     int i = GPOINTER_TO_INT(data);
-    if (ex_kind(i) == EX_INPUT)
+    if (GTK_IS_TEXT_VIEW(w)) {
+        char *value = buffer_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w)));
+        ex_input(i, value);
+        g_free(value);
+    } else if (ex_kind(i) == EX_INPUT)
         ex_input(i, gtk_entry_get_text(GTK_ENTRY(w)));
     else
         ex_press(i);
@@ -70,6 +186,36 @@ static void activated(GtkWidget *w, gpointer data) {
 static void switch_changed(GtkWidget *w, GParamSpec *property, gpointer data) {
     (void)property;
     activated(w, data);
+}
+
+// An input= binding receives each edit. A change= binding commits only
+// when the user presses Enter or leaves an edited field.
+static void edited(GtkEntry *entry, gpointer data) {
+    (void)data;
+    if (!rendering)
+        g_object_set_data(G_OBJECT(entry), "editing", GINT_TO_POINTER(1));
+}
+
+static void buffer_changed(GtkTextBuffer *buffer, gpointer data) {
+    (void)buffer;
+    if (rendering) return;
+    int i = GPOINTER_TO_INT(data);
+    if (ex_commit_only(i))
+        g_object_set_data(G_OBJECT(widgets[i]), "editing", GINT_TO_POINTER(1));
+    else
+        activated(widgets[i], data);
+}
+
+static void commit(GtkWidget *w, gpointer data) {
+    if (rendering || !g_object_get_data(G_OBJECT(w), "editing")) return;
+    g_object_set_data(G_OBJECT(w), "editing", NULL);
+    activated(w, data);
+}
+
+static gboolean focus_out(GtkWidget *w, GdkEventFocus *event, gpointer data) {
+    (void)event;
+    commit(w, data);
+    return FALSE;
 }
 
 // Neutral column of kernel/tables/schema.json, as painted by
@@ -93,6 +239,8 @@ static void neutral_look(GtkWidget *window) {
         "  border: 1px solid alpha(@ink,.45); border-radius: 8px; background: transparent;"
         "  box-shadow: none; text-shadow: none; color: @ink; font-size: 16px; }"
         ".exact button { font-weight: 500; }"
+        ".exact button.icon-only { padding: 0 5px; }"
+        ".exact button.toggle:checked { background: alpha(@accent,.12); color: @accent; }"
         ".exact button.bordered:hover { background: alpha(@ink,.04); }"
         ".exact button.bordered:active { background: @tertiary; }"
         ".exact button.filled { background: @accent; color: @page; border-color: transparent; }"
@@ -107,11 +255,21 @@ static void neutral_look(GtkWidget *window) {
         ".exact entry { padding: 0 12px; background: @field; }"
         ".exact entry:focus { border-color: @accent; }"
         ".exact entry:disabled { color: @gray; background: @surface; border-color: @edge; }"
-        ".exact checkbutton { padding: 0; }"
-        ".exact checkbutton check { margin: 0; min-width: 18px; min-height: 18px; padding: 0;"
+        ".exact combobox button { min-height: 30px; padding: 0 12px; }"
+        ".exact .textarea { border: 1px solid alpha(@ink,.45); border-radius: 8px; padding: 7px 12px; }"
+        ".exact textview text { background: @field; color: @ink; font-size: 16px; }"
+        ".exact checkbutton, .exact radiobutton { padding: 0; }"
+        ".exact checkbutton check, .exact radiobutton radio { margin: 0; min-width: 18px; min-height: 18px; padding: 0;"
         "  border: 1px solid alpha(@ink,.45); border-radius: 4px; background: @field;"
         "  box-shadow: none; }"
-        ".exact checkbutton check:checked { background: @accent; border-color: transparent; color: @page; }";
+        ".exact checkbutton check:checked { background: @accent; border-color: transparent; color: @page; }"
+        ".exact radiobutton radio { border-radius: 50%; }"
+        ".exact radiobutton radio:checked { color: @accent; border-color: @accent; }"
+        ".exact .segments { background: @tertiary; padding: 3px; border-radius: 8px; }"
+        ".exact .segments button { min-height: 28px; padding: 0 12px; border-color: transparent;"
+        "  border-radius: 6px; color: alpha(@ink,.72); }"
+        ".exact .segments button:checked { background: @page; color: @ink;"
+        "  box-shadow: 0 1px 2px rgba(0,0,0,.16); }";
     GtkCssProvider *sheet = gtk_css_provider_new();
     char *css = g_strconcat(colors, rules, NULL);
     gtk_css_provider_load_from_data(sheet, css, -1, NULL);
@@ -128,19 +286,46 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+        if (!strcmp(ex_tag(i), "select")) {
+            w = gtk_combo_box_text_new();
+            break;
+        }
         GtkOrientation axis = ex_kind(i) == EX_ROW ? GTK_ORIENTATION_HORIZONTAL
                                                     : GTK_ORIENTATION_VERTICAL;
         w = gtk_box_new(axis, ex_gap(i));
-        gtk_container_set_border_width(GTK_CONTAINER(w), ex_padding(i));
+        if (!strcmp(ex_role(i), "radiogroup")) {
+            gtk_style_context_add_class(gtk_widget_get_style_context(w), "segments");
+            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_GROUPING);
+        }
+        int padding = ex_padding(i), top = ex_padding_top(i);
+        // Keep padding inside the measured box, including on nested cards.
+        if (top || padding) {
+            GtkCssProvider *insets = gtk_css_provider_new();
+            char *css = g_strdup_printf("box { padding: %dpx %dpx %dpx; }", top, padding, padding);
+            gtk_css_provider_load_from_data(insets, css, -1, NULL);
+            gtk_style_context_add_provider(gtk_widget_get_style_context(w), GTK_STYLE_PROVIDER(insets),
+                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(insets);
+            g_free(css);
+        }
         break;
     }
     case EX_BUTTON:
-        w = gtk_button_new();
+        if (!strcmp(ex_role(i), "radio"))
+            w = radio_button(i, true);
+        else if (ex_pressed(i) >= 0)
+            w = gtk_toggle_button_new();
+        else
+            w = gtk_button_new();
+        if (!strcmp(ex_icon(i), "symbol:add")) add_icon(w);
         gtk_style_context_add_class(gtk_widget_get_style_context(w), ex_button_style(i));
         signal = "clicked";
         break;
     case EX_TOGGLE:
-        if (ex_switch(i)) {
+        if (ex_radio(i)) {
+            w = radio_button(i, false);
+            signal = "toggled";
+        } else if (ex_switch(i)) {
             w = gtk_switch_new();
             gtk_widget_set_halign(w, GTK_ALIGN_START);
             g_signal_connect(w, "notify::active", G_CALLBACK(switch_changed), GINT_TO_POINTER(i));
@@ -150,13 +335,24 @@ static GtkWidget *make_widget(int i) {
         }
         break;
     case EX_INPUT:
+        if (!strcmp(ex_tag(i), "textarea")) {
+            w = gtk_text_view_new();
+            gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(w), GTK_WRAP_WORD_CHAR);
+            g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w)), "changed",
+                             G_CALLBACK(buffer_changed), GINT_TO_POINTER(i));
+            if (ex_commit_only(i))
+                g_signal_connect(w, "focus-out-event", G_CALLBACK(focus_out), GINT_TO_POINTER(i));
+            break;
+        }
         w = gtk_entry_new();
         gtk_entry_set_width_chars(GTK_ENTRY(w), 8);
-        if (ex_width(i)) {
-            gtk_widget_set_size_request(w, ex_width(i), -1);
-            gtk_widget_set_halign(w, GTK_ALIGN_START);
+        if (ex_commit_only(i)) {
+            g_signal_connect(w, "changed", G_CALLBACK(edited), NULL);
+            g_signal_connect(w, "activate", G_CALLBACK(commit), GINT_TO_POINTER(i));
+            g_signal_connect(w, "focus-out-event", G_CALLBACK(focus_out), GINT_TO_POINTER(i));
+        } else {
+            signal = "changed";
         }
-        signal = "changed";
         break;
     case EX_TEXT: {
         w = gtk_label_new(NULL);
@@ -172,6 +368,8 @@ static GtkWidget *make_widget(int i) {
             pango_attr_list_insert(attrs, pango_attr_scale_new(
                 ex_heading(i) == 1 ? PANGO_SCALE_XX_LARGE : PANGO_SCALE_LARGE));
         }
+        if (ex_font_size(i))
+            pango_attr_list_insert(attrs, pango_attr_size_new_absolute(ex_font_size(i) * PANGO_SCALE));
         gtk_label_set_attributes(GTK_LABEL(w), attrs);
         pango_attr_list_unref(attrs);
         break;
@@ -179,15 +377,38 @@ static GtkWidget *make_widget(int i) {
     default:
         g_error("Unknown node kind %d", ex_kind(i));
     }
+    if (signal)
+        g_signal_connect(w, signal, G_CALLBACK(activated), GINT_TO_POINTER(i));
+    return w;
+}
+
+static GtkWidget *layout_widget(int i, GtkWidget *w) {
+    if (GTK_IS_TEXT_VIEW(w)) {
+        GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+        gtk_style_context_add_class(gtk_widget_get_style_context(scroll), "textarea");
+        gtk_container_add(GTK_CONTAINER(scroll), w);
+        w = scroll;
+    }
     int parent = ex_parent(i);
+    if (parent < 0 && !ex_full_height(i)) gtk_widget_set_valign(w, GTK_ALIGN_START);
+    if (ex_width(i) || ex_height(i))
+        gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
+    if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
+    if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
     if (parent >= 0 && ex_start(parent)) {
         if (ex_kind(parent) == EX_ROW)
             gtk_widget_set_valign(w, GTK_ALIGN_START);
         else
             gtk_widget_set_halign(w, GTK_ALIGN_START);
     }
-    if (signal)
-        g_signal_connect(w, signal, G_CALLBACK(activated), GINT_TO_POINTER(i));
+    if (ex_full_width(i)) {
+        gtk_widget_set_hexpand(w, TRUE);
+        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+    }
+    if (ex_full_height(i)) {
+        gtk_widget_set_vexpand(w, TRUE);
+        gtk_widget_set_valign(w, GTK_ALIGN_FILL);
+    }
     return w;
 }
 
@@ -197,19 +418,25 @@ int main(int argc, char **argv) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     neutral_look(window);
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
-    gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
+    // Use the Windows Desk opening size for full-height desktop layouts.
+    if (ex_full_height(0))
+        gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
+    else
+        gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_container_add(GTK_CONTAINER(window), scroll);
-    widgets = g_new(GtkWidget *, ex_count());
+    widgets = g_new0(GtkWidget *, ex_count());
     for (int i = 0; i < ex_count(); ++i) {
+        if (!strcmp(ex_tag(i), "option")) continue;
         int parent = ex_parent(i);
         widgets[i] = make_widget(i);
+        GtkWidget *item = layout_widget(i, widgets[i]);
         if (parent < 0)
-            gtk_container_add(GTK_CONTAINER(scroll), widgets[i]);
+            gtk_container_add(GTK_CONTAINER(scroll), item);
         else
-            gtk_box_pack_start(GTK_BOX(widgets[parent]), widgets[i], ex_flex(i) > 0, TRUE, 0);
+            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, ex_flex(i) > 0, TRUE, 0);
     }
     gtk_widget_show_all(scroll);
     refresh();

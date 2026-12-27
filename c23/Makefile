@@ -18,7 +18,7 @@ build/contract: contract.c exact.h | build
 # stable when the program is unchanged.
 generate: build/contract
 	build/contract "$(APP)" > build/app.new
-	@cmp -s build/app.new build/app.h || mv build/app.new build/app.h
+	@if cmp -s build/app.new build/app.h; then $(RM) build/app.new; else mv build/app.new build/app.h; fi
 
 build/app.h: generate
 	@test -f $@
@@ -27,9 +27,20 @@ headless: build/exact
 build/exact: exact.c exact.h headless.c build/app.h
 	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@
 
-web: build/web/app.wasm
-	$(BUN) web/shell.mjs > build/web/index.html
-	cp web/host.js build/web/
+web: build/web/index.html build/web/host.js
+.PHONY: web-file
+web-file: build/exact.html
+build/exact.html: build/web/index.html
+	$(BUN) web/shell.mjs --inline > $@.new
+	mv $@.new $@
+
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/shell.mjs \
+                      ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
+                      ../host/web/index.html ../host/web/look.mjs \
+                      ../host/web/neutral.css ../host/web/scheme.js ../kernel/tables/schema.json \
+                      ../host/web-js/page-style.mjs ../scripts/scheme-colours.mjs
+	$(BUN) web/shell.mjs > build/web/index.new
+	mv build/web/index.new build/web/index.html
 build/web/app.wasm: exact.c exact.h build/app.h
 	mkdir -p build/web
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
@@ -52,7 +63,7 @@ CORPUS = ../semantics/corpus
 CASES = counter actions/if-else actions/last-write-wins actions/let actions/params \
         actions/refused-taps actions/swap actions/input-change views/when-else \
         text/length text/trim text/templates text/concat text/search text/compare actions/else-if derives/chain \
-        views/testid-dynamic fns/basic fns/in-actions text/template-escapes text/controls
+        views/testid-dynamic components/props fns/basic fns/in-actions text/template-escapes text/controls
 .PHONY: test
 test: build/contract
 	@errors=0; for f in $(addprefix $(CORPUS)/,$(CASES)) tests/limits tests/lists; do \
@@ -62,3 +73,20 @@ test: build/contract
 		$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/tests exact.c headless.c -o build/tests/test && \
 		build/tests/test || errors=1; \
 	done; exit $$errors
+
+# Inventory the original entry points without substituting a demo when a
+# feature is missing. Exit with a failure if any source cannot run.
+.PHONY: examples specimens
+examples: sources = ../apps/*/app.contract ../examples/*/app.contract
+specimens: sources = ../apps/material-specimens/specimens/*.contract
+examples specimens: build/contract
+	@mkdir -p build/$@
+	@passed=0; total=0; for f in $(sources); do \
+		total=$$((total + 1)); \
+		if build/contract "$$f" > build/$@/app.h && \
+		   $(HOSTCC) $(CFLAGS) -Ibuild/$@ exact.c headless.c -o build/$@/run && \
+		   build/$@/run > build/$@/tree; then \
+			echo "Headless launch: $$f"; \
+			passed=$$((passed + 1)); \
+		fi; \
+	done; echo "$$passed/$$total entry points launched"; test "$$passed" -eq "$$total"

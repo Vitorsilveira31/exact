@@ -1,0 +1,80 @@
+# Application coverage
+
+Run `make -C c23 examples` from the repository root to compile and launch
+each top-level `app.contract` in `apps/` and `examples/` with the headless
+C23 host. The command reports failures together and exits nonzero until
+every entry point launches. It leaves the selected platform build alone.
+
+The current result is **4 of 60 entry points**. A launch means compilation
+and initial tree construction. It does not count embedded stub projects,
+imported files, or individual control and semantics fixtures as apps.
+The first unsupported construct is a starting point for the next change.
+An app can have multiple blockers after it.
+
+Separately, `make -C c23 specimens` launches **21 of 24** original
+[Material controls](../apps/material-specimens/specimens).
+`navigation-bar`, `top-app-bar` and `top-app-bar-up` need routes.
+Both inventory commands fail while entries remain unsupported.
+
+| Original source | First result |
+| --- | --- |
+| [apps/activity-fixture](../apps/activity-fixture/app.contract) | Line 1 · `use … from "./activities.contract"` |
+| [apps/agents](../apps/agents/app.contract) | Line 6 · `use … from "exact:content"` |
+| [apps/auth-fixture](../apps/auth-fixture/app.contract) | Line 22 · `use … from "@exact/passkeys"` |
+| [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
+| [apps/caltrain](../apps/caltrain/app.contract) | Line 1 · `use … from "./activities.contract"` |
+| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 14 · `routes nav` |
+| [apps/carousel](../apps/carousel/app.contract) | Line 10 · `routes nav` |
+| [apps/completion-storm](../apps/completion-storm/app.contract) | Line 2 · `shape Settings` |
+| [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Line 7 · `use … from "@exact/contacts"` |
+| [apps/design-tool](../apps/design-tool/app.contract) | Line 5 · `use … from "./shapes.contract"` |
+| [apps/duo-lab](../apps/duo-lab/app.contract) | Line 1 · `use … from "./arrangement.contract"` |
+| [apps/exact-live](../apps/exact-live/app.contract) | Line 6 · `shape Theme` |
+| [apps/expose](../apps/expose/app.contract) | Line 18 · `use … from "./parts.contract"` |
+| [apps/fieldnotes](../apps/fieldnotes/app.contract) | Line 2 · `use … from "@exact/pedometer"` |
+| [apps/forma-host](../apps/forma-host/app.contract) | Line 16 · `setMode("tone", "cool")` |
+| [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Line 7 · `use … from "@exact/geofencing"` |
+| [apps/hello](../apps/hello/app.contract) | Shows “Hello world” |
+| [apps/interaction-gallery](../apps/interaction-gallery/app.contract) | Line 9 · `fn sheetFullOf(bay: Geometry, last: number): number = bay.unav…` |
+| [apps/large-live-list](../apps/large-live-list/app.contract) | Line 1 · `shape Message` |
+| [apps/library-gate](../apps/library-gate/app.contract) | Line 14 · `use … from "@exact/cards"` |
+| [apps/lights](../apps/lights/app.contract) | Line 4 · `use … from "@exact/local-network"` |
+| [apps/listen-fixture](../apps/listen-fixture/app.contract) | Line 6 · `shape Line` |
+| [apps/llp](../apps/llp/app.contract) | Line 19 · `theme` |
+| [apps/map-demo](../apps/map-demo/app.contract) | Line 8 · `use … from "@exact/maps"` |
+| [apps/markdown](../apps/markdown/app.contract) | Line 20 · `theme` |
+| [apps/markdown-stress](../apps/markdown-stress/app.contract) | Line 9 · `theme` |
+| [apps/material-specimens](../apps/material-specimens/app.contract) | Shows launcher prompt only. Compile each specimen separately |
+| [apps/messages](../apps/messages/app.contract) | Line 1 · `use … from "./shapes.contract"` |
+| [apps/messages-stress](../apps/messages-stress/app.contract) | Line 2 · `shape Message` |
+| [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
+| [apps/module-fixture](../apps/module-fixture/app.contract) | Line 7 · `use … from "@exact/geolocation"` |
+| [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |
+| [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 13 · `routes nav` |
+| [apps/native-fixture](../apps/native-fixture/app.contract) | Line 12 · `routes nav` |
+| [apps/oauth-fixture](../apps/oauth-fixture/app.contract) | Line 8 · `use … from "@exact/oauth"` |
+| [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Line 9 · `routes nav` |
+| [apps/photo-editor](../apps/photo-editor/app.contract) | Line 24 · `use … from "@exact/media-capture"` |
+| [apps/photos-fixture](../apps/photos-fixture/app.contract) | Line 11 · `use … from "@exact/photos"` |
+| [apps/realworld](../apps/realworld/app.contract) | Line 8 · `routes nav` |
+| [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
+| [apps/reflow](../apps/reflow/app.contract) | Line 14 · `font "Exposure Sans"` |
+| [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
+| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 27 · `routes nav` |
+| [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
+| [apps/spark](../apps/spark/app.contract) | Line 16 · `routes nav` |
+| [apps/sparkline](../apps/sparkline/app.contract) | Line 12 · `routes nav` |
+| [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 8 · `keyframes turn` |
+| [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 9 · `routes nav` |
+| [apps/textflow](../apps/textflow/app.contract) | Line 5 · `shape Viewport` |
+| [apps/theme-fixture](../apps/theme-fixture/app.contract) | Line 11 · `setMode("dark-style", "dim")` |
+| [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
+| [apps/ui-gallery](../apps/ui-gallery/app.contract) | Line 1 · `use … from "./gallery.contract"` |
+| [apps/unsaid](../apps/unsaid/app.contract) | Line 45 · `routes nav` |
+| [apps/update-lab](../apps/update-lab/app.contract) | Line 2 · `shape Probe` |
+| [apps/variable-type](../apps/variable-type/app.contract) | Line 13 · `font "Roboto Flex" = "assets/RobotoFlex.ttf"` |
+| [apps/video-player](../apps/video-player/app.contract) | Line 4 · `shape Viewport` |
+| [apps/weather-now](../apps/weather-now/app.contract) | Line 6 · `shape Current` |
+| [apps/weatherlight](../apps/weatherlight/app.contract) | Line 8 · `use … from "@exact/geolocation"` |
+| [apps/windows-desk](../apps/windows-desk/app.contract) | Edits text and switches documents. Save only clears the dirty flag. No file dialogs, font changes or window pinning |
+| [examples/calendar](../examples/calendar/app.contract) | Line 1 · `use … from "./src/app.contract"` |

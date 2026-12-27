@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const reference = process.env.EXACT_REFERENCE;
@@ -11,17 +11,33 @@ const samples = [
   ['counter', 'semantics/corpus/counter.contract'],
   ['inputs', 'semantics/corpus/actions/input-change.contract'],
   ['visibility', 'semantics/corpus/views/when-else.contract'],
+  ['testid-dynamic', 'semantics/corpus/views/testid-dynamic.contract'],
+  ['slots', 'apps/select-walk-fixture/app.contract'],
+  ['windows-desk', 'apps/windows-desk/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
   ['checked', 'apps/material-specimens/specimens/checkbox-checked.contract'],
+  ...[
+    'checkbox-unchecked', 'filled-button-disabled', 'filled-button-icon',
+    'icon-button', 'icon-button-outlined', 'icon-button-tonal', 'icon-toggle-checked',
+    'outlined-button', 'radio-selected', 'radio-unselected', 'segmented-buttons',
+    'text-button-icon', 'text-button', 'text-field-empty', 'text-field-filled',
+    'text-field-focused', 'tonal-button-disabled', 'tonal-button',
+  ].map(name => [name, 'apps/material-specimens/specimens/' + name + '.contract']),
 ];
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+for (const name of process.argv.slice(2))
+  assert(samples.some(([key]) => key === name), 'Unknown sample ' + name);
+// A partial redraw of a formerly hovered button can leave different
+// antialiasing at its border. Compare complete rasters on both paths.
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH, args: ['--disable-partial-raster'],
+});
 let failures = 0;
 
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -53,17 +69,66 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await id('msg').innerText(), 'hi!: 7 (14)');
     } else if (sample === 'inputs') {
       await id('first').fill('João');
+      assert.equal(await id('full').innerText(), '');
       await id('last').fill('李 😀');
+      await id('last').press('Enter');
+      assert.equal(await id('meta').innerText(), 'last 2');
       assert.equal(await id('full').innerText(), 'João 李 😀');
-      await id('last').fill('x'.repeat(1024));
-      assert.equal(await id('last').inputValue(), '李 😀');
+      if (variant === 'c23') {
+        await id('last').fill('x'.repeat(1024));
+        await id('last').blur();
+        assert.equal(await id('last').inputValue(), '李 😀');
+      }
       await id('first').fill('<img>');
+      await id('first').blur();
+      assert.equal(await id('full').innerText(), '<img> 李 😀');
       assert.equal(await page.locator('img').count(), 0);
     } else if (sample === 'visibility') {
       assert.equal(await id('reset').isVisible(), false);
       await id('inc').click();
+      assert.equal(await id('nonzero').innerText(), 'n=1');
+      assert(await id('few').isVisible());
+      await id('inc').click();
+      assert.equal(await id('reset').isVisible(), false);
+      await id('inc').click();
+      assert(await id('many').isVisible());
+      assert.equal(await id('few').isVisible(), false);
+      await capture();
       await id('reset').click();
       assert(await id('zero').isVisible());
+    } else if (sample === 'testid-dynamic') {
+      assert.equal(await id('btn-a').count(), 2);
+      await id('btn-a').first().click();
+      assert.equal(await id('hits').innerText(), '1');
+      await id('flip').click();
+      await id('btn-a').click();
+      await id('btn-b').click();
+      assert.equal(await id('hits').innerText(), '121');
+    } else if (sample === 'slots') {
+      for (const [name, text] of [['body', 'body'], ['glyph', 'g'], ['panel-fill', 'panel fill'], ['wrapped', 'wrapped']]) {
+        assert.equal(await id(name).innerText(), text);
+      }
+      assert.equal((await id('post').boundingBox()).y, 240);
+      assert.equal((await id('root').boundingBox()).width, width);
+    } else if (sample === 'windows-desk') {
+      const field = key => page.locator('#' + key);
+      assert.equal(await field('title').inputValue(), 'Welcome to Windows Desk');
+      assert.equal(await field('status').innerText(), 'Ready');
+      assert.equal(await field('font').locator('option').count(), 3);
+      await capture();
+      await field('checklist').click();
+      assert.equal(await field('title').inputValue(), "Today's checklist");
+      assert.match(await field('body').inputValue(), /^TODAY/);
+      await field('pin').check();
+      await field('body').fill('Primeira linha\nSegunda linha');
+      assert.equal(await field('status').innerText(), 'Unsaved changes');
+      await field('body').blur();
+      await capture();
+      await field('new').click();
+      assert.equal(await field('pin').isChecked(), false);
+      assert.equal(await field('body').inputValue(), '');
+      assert.equal(await field('title').inputValue(), 'Untitled');
+      assert.equal(await field('status').innerText(), 'Ready');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'disabled') {
@@ -75,6 +140,30 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await id('specimen').getAttribute('data-button-style'), 'filled');
     } else if (sample === 'checked') {
       assert(await page.getByRole('checkbox', { name: 'Done' }).isChecked());
+    } else if (sample === 'checkbox-unchecked') {
+      assert.equal(await page.getByRole('checkbox', { name: 'Done' }).isChecked(), false);
+    } else if (sample.startsWith('radio-')) {
+      assert.equal(await page.getByRole('radio', { name: 'Choice' }).isChecked(), sample === 'radio-selected');
+      assert.equal(await id('specimen').getAttribute('name'), 'choice');
+    } else if (sample === 'segmented-buttons') {
+      const group = page.getByRole('radiogroup', { name: 'Choice' });
+      assert.deepEqual(await group.getByRole('radio').allTextContents(), ['One', 'Two', 'Three']);
+      assert(await group.getByRole('radio', { name: 'Two' }).isChecked());
+    } else if (sample.startsWith('text-field-')) {
+      assert.equal(await id('specimen').inputValue(), sample === 'text-field-empty' ? '' : 'Moby-Dick');
+      assert.equal(await id('specimen').getAttribute('placeholder'), 'Title');
+      if (sample.endsWith('-focused')) await id('specimen').focus();
+    } else if (sample.includes('icon')) {
+      const btn = page.getByRole('button', { name: 'Add' });
+      const image = btn.locator('img[data-symbol-source="symbol:add"]');
+      await image.evaluate(el => el.decode());
+      if (sample === 'icon-toggle-checked') assert.equal(await btn.getAttribute('aria-pressed'), 'true');
+      if (sample.endsWith('-icon')) assert.equal(await id('label').innerText(), 'Add');
+    } else {
+      const btn = page.getByRole('button', { name: 'Save' });
+      assert.equal(await btn.isDisabled(), sample.endsWith('-disabled'));
+      const styles = { tonal: 'tinted', filled: 'filled', text: 'plain', outlined: 'bordered' };
+      assert.equal(await btn.getAttribute('data-button-style'), styles[sample.split('-')[0]]);
     }
     await capture();
     assert.deepEqual(errors, []);
@@ -86,11 +175,26 @@ async function exercise(dir, sample, width, scheme, variant) {
 
 try {
   for (const [sample, path] of samples) {
+    if (process.argv.length > 2 && !process.argv.slice(2).includes(sample)) continue;
     try {
+      if (process.env.EXACT_BUILD_REFERENCE === '1') {
+        if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
+        // Keep the production Rust compiler strictly on the reference side.
+        // Minimal manifests isolate the screen from unrelated app data and shells.
+        const stage = resolve('build/reference-input', sample);
+        mkdirSync(stage, { recursive: true });
+        copyFileSync('../' + path, resolve(stage, 'app.contract'));
+        writeFileSync(resolve(stage, 'app.json'), JSON.stringify({
+          name: sample, app: { name: sample, id: 'com.exact.' + sample },
+        }));
+        execFileSync(process.execPath, ['host/web-js/build.mjs', stage, '--out',
+          resolve(reference, sample), '--render', 'none', '--production'],
+        { cwd: process.env.EXACT_REFERENCE_ROOT || '..', stdio: 'inherit' });
+      }
       execFileSync('make', ['web', 'APP=../' + path], { stdio: 'inherit' });
       for (const [width, scheme] of [[390, 'light'], [1024, 'dark']]) {
         const actual = await exercise('build/web', sample, width, scheme, 'c23');
-        if (reference && ['hello', 'counter'].includes(sample)) {
+        if (reference) {
           const expected = await exercise(resolve(reference, sample), sample, width, scheme, 'reference');
           assert.equal(expected.length, actual.length);
           for (let i = 0; i < actual.length; ++i) {

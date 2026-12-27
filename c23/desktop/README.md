@@ -18,6 +18,19 @@ c23/build/exact-linux
 
 The first command builds the original `apps/hello/app.contract`. In the
 counter, click Inc and then Add. The label should read `hi!: 7 (14)`.
+To check text editing, build with
+`APP=../semantics/corpus/actions/input-change.contract`. Type Ada, press
+Tab, type Lovelace and press Tab again. The labels should read
+`Ada Lovelace` and `last 2`. A field with `change=` commits the edit on
+Enter or loss of focus. A field with `input=` sends each edit. For nested
+components and slots use `APP=../apps/select-walk-fixture/app.contract`.
+
+With `APP=../apps/windows-desk/app.contract`, try a sample, New document,
+or editing the title and body. Save As clears the unsaved flag in the
+Contract. It writes no file. Opening files, applying the font, making the
+window stay on top and the Windows shortcuts belong to the original
+Win32 adapter and are unavailable here. The C23 runtime accepts up to
+1,023 UTF-8 bytes per input, including the multiline editor.
 
 The Linux painter uses the neutral column of `kernel/tables/schema.json`
 as described in `host/painted/src/paint/look.rs`. The GTK host mirrors a
@@ -36,8 +49,8 @@ Install `xvfb` and `xauth`. This loop compiles unmodified Contract sources
 and drives the GTK window. It checks text, UTF-8 input, button actions,
 dynamic IDs, visibility, accessibility and geometry. It compares widget
 values with the original fixtures' expectations. There is no screenshot
-comparison with the Rust Linux renderer. Hello declares only Apple hosts,
-and the semantics corpus has no Linux app shells.
+comparison with the Rust Linux renderer. Hello and Select Walk declare
+only Apple hosts, and the semantics corpus has no Linux app shells.
 
 ```sh
 (
@@ -50,12 +63,16 @@ and the semantics corpus has no Linux app shells.
   cc -std=c23 $(pkg-config --cflags gtk+-3.0) \
     -c desktop/linux-test.c -o "$out/test.o" || exit 1
   errors=0
-  for name in hello material-specimens counter input-change testid-dynamic when-else \
-              text-field-disabled checkbox-checked filled-button-disabled \
-              text-button tonal-button outlined-button
+  for name in hello select-walk-fixture material-specimens windows-desk \
+              counter input-change testid-dynamic when-else \
+              checkbox-checked checkbox-unchecked filled-button filled-button-disabled filled-button-icon \
+              icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
+              radio-selected radio-unselected segmented-buttons text-button text-button-icon \
+              text-field-disabled text-field-empty text-field-filled text-field-focused \
+              tonal-button tonal-button-disabled
   do
     case "$name" in
-      hello|material-specimens) file=../apps/$name/app ;;
+      hello|select-walk-fixture|material-specimens|windows-desk) file=../apps/$name/app ;;
       counter) file=../semantics/corpus/counter ;;
       input-change) file=../semantics/corpus/actions/$name ;;
       testid-dynamic|when-else) file=../semantics/corpus/views/$name ;;

@@ -9,16 +9,22 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -50,20 +56,35 @@ public final class Main extends Activity {
 
         views = new View[Native.count()];
         for (int i = 0; i < views.length; i++) {
+            int parent = Native.parent(i);
+            if (parent >= 0 && views[parent] instanceof Spinner) continue;
             View view = views[i] = create(i);
             int pad = dp(Native.padding(i));
-            if (pad > 0) view.setPadding(pad, pad, pad, pad);
-            int parent = Native.parent(i);
+            int top = dp(Native.paddingTop(i));
+            if (pad > 0 || top > 0) view.setPadding(pad, top, pad, pad);
+            if ((Native.minZero(i) & 1) != 0) view.setMinimumWidth(0);
+            if ((Native.minZero(i) & 2) != 0) view.setMinimumHeight(0);
+            if (view instanceof TextView && Native.fontSize(i) > 0)
+                ((TextView) view).setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
+            int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
+            if (Native.height(i) > 0) height = dp(Native.height(i));
             if (parent < 0) {
-                page.addView(view, MATCH_PARENT, WRAP_CONTENT);
+                int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
+                page.addView(view, width, height);
             } else {
                 boolean row = Native.kind(parent) == Native.ROW;
                 int grow = Native.flex(i);
                 int w = row || Native.start(parent) != 0 ? WRAP_CONTENT : MATCH_PARENT;
+                if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
-                ((LinearLayout) views[parent]).addView(view,
-                        new LinearLayout.LayoutParams(w, WRAP_CONTENT, grow));
+                if (row && Native.start(parent) == 0 && height == WRAP_CONTENT) height = MATCH_PARENT;
+                LinearLayout container = (LinearLayout) views[parent];
+                if (container instanceof RadioGroup) {
+                    container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1));
+                } else {
+                    container.addView(view, new LinearLayout.LayoutParams(w, height, grow));
+                }
             }
         }
         refresh();
@@ -77,31 +98,59 @@ public final class Main extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void commit(int i, Material.Field field) {
+        if (refreshing || !field.edited) return;
+        field.edited = false;
+        Native.input(i, field.getText().toString().getBytes(StandardCharsets.UTF_8));
+        refresh();
+    }
+
     private View create(int i) {
         TextView text;
         switch (Native.kind(i)) {
             case Native.COLUMN:
             case Native.ROW:
-                LinearLayout box = new LinearLayout(this);
+                if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
+                boolean segments = "radiogroup".equals(decode(Native.role(i)));
+                LinearLayout box = segments ? new RadioGroup(this) : new LinearLayout(this);
+                if (segments) box.setMeasureWithLargestChildEnabled(true);
                 box.setOrientation(Native.kind(i) == Native.ROW
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
-                EditText field = material.new Field();
+                Material.Field field = material.new Field();
+                if ("textarea".equals(decode(Native.tag(i)))) {
+                    field.setSingleLine(false);
+                    field.setGravity(Gravity.TOP | Gravity.START);
+                    field.setVerticalScrollBarEnabled(true);
+                }
+                boolean onCommit = Native.commitOnly(i) != 0;
+                field.setOnFocusChangeListener((v, focused) -> {
+                    if (!focused) commit(i, field);
+                    field.label(decode(Native.placeholder(i)));
+                });
+                field.setOnEditorActionListener((v, action, event) -> {
+                    commit(i, field);
+                    return false; // Let Android move focus or dismiss the keyboard.
+                });
                 field.addTextChangedListener(new TextWatcher() {
                     public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     public void onTextChanged(CharSequence s, int start, int before, int count) {}
                     public void afterTextChanged(Editable value) {
                         if (refreshing) return;
-                        Native.input(i, value.toString().getBytes(StandardCharsets.UTF_8));
-                        refresh();
+                        field.edited = true;
+                        if (!onCommit) commit(i, field);
                     }
                 });
                 text = field;
                 break;
             case Native.BUTTON:
             case Native.TOGGLE:
-                if (Native.kind(i) == Native.BUTTON) text = material.button(decode(Native.buttonStyle(i)));
+                if (Native.kind(i) == Native.BUTTON) {
+                    text = "radio".equals(decode(Native.role(i))) ? material.new Segment()
+                            : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
+                                    decode(Native.text(i)).isEmpty(), Native.pressed(i));
+                } else if (Native.radio(i) != 0) text = material.new Radio();
                 else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
                 text.setOnClickListener(v -> {
                     Native.press(i);
@@ -125,42 +174,65 @@ public final class Main extends Activity {
         return text;
     }
 
+    // Each option belongs to its Spinner's adapter instead of the parent layout.
+    private void options(Spinner spinner, int i) {
+        ArrayList<String> choices = new ArrayList<>();
+        for (int j = i + 1; j < views.length && Native.parent(j) == i; j++) {
+            if (Native.visible(j) != 0) choices.add(decode(Native.text(j)));
+        }
+        boolean changed = spinner.getAdapter() == null || spinner.getCount() != choices.size();
+        for (int j = 0; !changed && j < choices.size(); j++)
+            changed = !choices.get(j).equals(spinner.getItemAtPosition(j));
+        if (!changed) return;
+        var adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, choices);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+    }
+
     private void refresh() {
         refreshing = true;
         boolean[] hasChild = new boolean[views.length];
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
+            if (view == null) continue;
             boolean shown = Native.visible(i) != 0;
             view.setVisibility(shown ? View.VISIBLE : View.GONE);
             // findViewWithTag also visits hidden views. Only expose live testIds.
             String id = shown ? decode(Native.id(i)) : "";
+            if (shown && id.isEmpty()) id = decode(Native.domId(i));
             view.setTag(id.isEmpty() ? null : id);
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
+                if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 hasChild[parent] = true;
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
                 boolean row = Native.kind(parent) == Native.ROW;
-                if ((row ? lp.getMarginStart() : lp.topMargin) != gap) {
+                int top = dp(Native.marginTop(i)) + (row ? 0 : gap);
+                if ((row && lp.getMarginStart() != gap) || lp.topMargin != top) {
                     if (row) lp.setMarginStart(gap);
-                    else lp.topMargin = gap;
+                    lp.topMargin = top;
                     view.setLayoutParams(lp);
                 }
             }
             view.setEnabled(Native.disabled(i) == 0);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
+            if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));
                 // Keep the active IME span and cursor when the event echoes the edit.
-                if (!TextUtils.equals(value, text.getText())) {
+                boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
+                if (!editing && !TextUtils.equals(value, text.getText())) {
                     text.setText(value);
                     if (text instanceof EditText) ((EditText) text).setSelection(text.length());
                 }
                 if (text instanceof Material.Field) ((Material.Field) text).label(decode(Native.placeholder(i)));
                 if (text instanceof CompoundButton) ((CompoundButton) text).setChecked(Native.checked(i) != 0);
+                if (text instanceof Material.Segment) ((Material.Segment) text).update();
+                if (text instanceof Material.IconButton) ((Material.IconButton) text).update(Native.pressed(i));
             }
         }
         refreshing = false;

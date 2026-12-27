@@ -16,7 +16,8 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All eight Contracts come directly from this checkout.
+All 29 Contracts come directly from this checkout, including the 21 Material
+specimens that do not require routes.
 
 ```sh
 make build/contract
@@ -28,10 +29,10 @@ javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" 
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens) source="../apps/$1/app.contract" ;;
+        hello|material-specimens|select-walk-fixture|windows-desk) source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
-        testid-dynamic) source=../semantics/corpus/views/testid-dynamic.contract ;;
+        testid-dynamic|when-else) source="../semantics/corpus/views/$1.contract" ;;
         *) source="../apps/material-specimens/specimens/$1.contract" ;;
     esac
     dir="$out/$1"
@@ -44,8 +45,13 @@ run_widget_test() {
         org.junit.runner.JUnitCore dev.exact.c23.Widgets
 }
 errors=0
-for name in hello counter input-change testid-dynamic material-specimens \
-            checkbox-checked text-field-disabled filled-button; do
+for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
+            material-specimens checkbox-checked checkbox-unchecked \
+            text-field-disabled text-field-empty text-field-filled text-field-focused \
+            filled-button filled-button-disabled tonal-button tonal-button-disabled \
+            outlined-button text-button \
+            radio-selected radio-unselected segmented-buttons icon-button icon-button-outlined \
+            icon-button-tonal icon-toggle-checked filled-button-icon text-button-icon; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

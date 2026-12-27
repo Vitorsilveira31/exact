@@ -7,8 +7,11 @@ enum { CAP = 1024 };
 typedef struct {
     int parent, kind, padding, gap, flex, heading;
     const char *text, *label, *placeholder, *id;
-    int disabled, checked, visible, start, width, toggle;
-    const char *button_style, *label_id;
+    int disabled, checked, visible, start, width, toggle, commit, full_width, top;
+    const char *button_style, *label_id, *role, *name, *icon;
+    int radio, pressed;
+    int height, full_height, font_size, margin_top, min_zero;
+    const char *tag, *dom_id, *option;
 } Node;
 
 #ifdef __wasm__
@@ -194,18 +197,37 @@ void ex_init(void) {
                           .text = "Exact: invalid arithmetic or oversized text at startup"};
     }
 }
+int ex_ready(void) { return !overflow; }
 int ex_count(void) { return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]); }
 static int valid(int i) { return i >= 0 && i < ex_count(); }
 int ex_parent(int i) { return valid(i) ? nodes[i].parent : -1; }
 int ex_kind(int i) { return valid(i) ? nodes[i].kind : -1; }
+int ex_commit_only(int i) { return valid(i) && nodes[i].commit; }
 int ex_start(int i) { return valid(i) && nodes[i].start; }
 int ex_width(int i) { return valid(i) ? nodes[i].width : 0; }
+int ex_height(int i) { return valid(i) ? nodes[i].height : 0; }
+int ex_full_height(int i) { return valid(i) && nodes[i].full_height; }
+int ex_font_size(int i) { return valid(i) ? nodes[i].font_size : 0; }
+int ex_margin_top(int i) { return valid(i) ? nodes[i].margin_top : 0; }
+int ex_min_zero(int i) { return valid(i) ? nodes[i].min_zero : 0; }
+const char *ex_tag(int i) { return valid(i) && nodes[i].tag ? nodes[i].tag : ""; }
+const char *ex_dom_id(int i) { return valid(i) && nodes[i].dom_id ? nodes[i].dom_id : ""; }
+const char *ex_option(int i) { return valid(i) && nodes[i].option ? nodes[i].option : ""; }
 int ex_switch(int i) { return valid(i) && nodes[i].toggle; }
+int ex_radio(int i) { return valid(i) && nodes[i].radio; }
+const char *ex_role(int i) { return valid(i) && nodes[i].role ? nodes[i].role : ""; }
+const char *ex_name(int i) { return valid(i) && nodes[i].name ? nodes[i].name : ""; }
+const char *ex_icon(int i) { return valid(i) && nodes[i].icon ? nodes[i].icon : ""; }
+int ex_pressed(int i) { return valid(i) ? nodes[i].pressed - 1 : -1; }
+int ex_explicit_style(int i) { return valid(i) && nodes[i].button_style; }
 const char *ex_button_style(int i) {
-    return valid(i) && nodes[i].button_style ? nodes[i].button_style : "bordered";
+    if (ex_explicit_style(i)) return nodes[i].button_style;
+    return *ex_icon(i) && !*ex_text(i) ? "plain" : "bordered";
 }
 const char *ex_label_id(int i) { return valid(i) && nodes[i].label_id ? nodes[i].label_id : ""; }
 int ex_gap(int i) { return valid(i) ? nodes[i].gap : 0; }
+int ex_padding_top(int i) { return valid(i) ? nodes[i].top : 0; }
+int ex_full_width(int i) { return valid(i) && nodes[i].full_width; }
 int ex_padding(int i) { return valid(i) ? nodes[i].padding : 0; }
 int ex_flex(int i) { return valid(i) ? nodes[i].flex : 0; }
 int ex_heading(int i) { return valid(i) ? nodes[i].heading : 0; }

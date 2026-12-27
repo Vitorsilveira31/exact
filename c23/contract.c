@@ -519,6 +519,30 @@ static void body(int parent) {
     --depth;
 }
 
+// A parameter without an annotation can get its scalar type from a direct
+// state assignment. The normal expression pass still checks every use.
+static Type inferred_type(int level, const char *param) {
+    char *saved = p, *after = cursor;
+    int old_line = line, old_indent = indent;
+    Type t = STRING;
+    for (;;) {
+        p += strlen(p);
+        next();
+        if (indent <= level) break;
+        if (!alpha(*p)) continue;
+        Binding *target = lookup(name());
+        if (target && target->writable && take("=") && take(param) && end()) {
+            t = target->value.type;
+            break;
+        }
+    }
+    p = saved;
+    cursor = after;
+    line = old_line;
+    indent = old_indent;
+    return t;
+}
+
 static void action(int level) {
     char *id = name();
     if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
@@ -531,7 +555,7 @@ static void action(int level) {
             if (a->count >= MAX_ARGS) fail("too many action parameters");
             int i = a->count++;
             a->params[i] = name();
-            a->types[i] = take(":") ? type() : STRING;
+            a->types[i] = take(":") ? type() : inferred_type(level, a->params[i]);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", types[a->types[i]], arg);
             bind(a->params[i], (Expr){a->types[i], arg}, false);
@@ -575,8 +599,11 @@ static char *handler(int event) {
 }
 
 typedef struct {
-    int parent, kind, padding, gap, flex, heading, event, start, width, toggle;
-    char *button_style, *label_id;
+    int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
+    char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
+    bool radio;
+    int height, full_height, font_size, margin_top, min_zero;
+    char *tag, *dom_id, *option;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
@@ -590,19 +617,23 @@ static int length(void) {
 }
 static void attrs(Node *n) {
     bool heading = false, toggle = false;
-    unsigned seen = 0;
-    static const char *keys[] = {
-        "testId",  "gap",    "padding",     "flex",  "aria-label",  "placeholder", "disabled",
-        "checked", "value",  "type",        "role",  "aria-level",  "press",       "input",
-        "change",  "switch", "align-items", "width", "buttonStyle", "box-sizing",  NULL};
+    unsigned long long seen = 0;
+    static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
+                                 "placeholder", "disabled",    "checked", "value",       "type",
+                                 "role",        "aria-level",  "press",   "input",       "change",
+                                 "switch",      "align-items", "width",   "buttonStyle", "box-sizing",
+                                 "padding-top", "name", "aria-checked", "aria-pressed",
+                                 "height", "min-height", "min-width", "margin-top", "id",
+                                 "font-size", "appearance", NULL};
+    static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = name();
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
         if (!keys[key]) fail("unsupported attribute '%s'", k);
-        if (seen & (1u << key)) fail("duplicate attribute '%s'", k);
-        seen |= 1u << key;
+        if (seen & (1ull << key)) fail("duplicate attribute '%s'", k);
+        seen |= 1ull << key;
         if (eq(k, "switch")) {
             toggle = true;
             continue;
@@ -610,11 +641,33 @@ static void attrs(Node *n) {
         need("=");
         if (eq(k, "testId"))
             n->id = as(atom(), STRING);
-        else if (eq(k, "align-items")) {
+        else if (eq(k, "id"))
+            n->dom_id = as(atom(), STRING);
+        else if (eq(k, "font-size"))
+            n->font_size = length();
+        else if (eq(k, "margin-top"))
+            n->margin_top = length();
+        else if (eq(k, "min-width") || eq(k, "min-height")) {
+            if (length()) fail("only zero minimums supported");
+            n->min_zero |= eq(k, "min-width") ? 1 : 2;
+        } else if (eq(k, "height")) {
+            if (take("\"100%\""))
+                n->full_height = 1;
+            else
+                n->height = length();
+        } else if (eq(k, "appearance")) {
+            if (!n->tag || !eq(n->tag, "list")) fail("appearance only supported on lists");
+            need("\"none\"");
+        } else if (eq(k, "align-items")) {
             need("\"flex-start\"");
             n->start = 1;
-        } else if (eq(k, "width"))
-            n->width = length();
+        } else if (eq(k, "width")) {
+            if (take("\"100%\""))
+                n->full_width = 1;
+            else
+                n->width = length();
+        } else if (eq(k, "padding-top"))
+            n->top = length() + 1;
         else if (eq(k, "box-sizing"))
             need("\"border-box\"");
         else if (eq(k, "buttonStyle")) {
@@ -642,18 +695,37 @@ static void attrs(Node *n) {
             n->disabled = as(atom(), BOOL);
         else if (eq(k, "checked"))
             n->checked = as(atom(), BOOL);
+        else if (eq(k, "aria-checked"))
+            n->aria_checked = as(atom(), BOOL);
+        else if (eq(k, "aria-pressed"))
+            n->pressed = as(atom(), BOOL);
+        else if (eq(k, "name"))
+            n->name = string();
         else if (eq(k, "value")) {
+            if (n->tag && eq(n->tag, "option")) {
+                n->option = as(atom(), STRING);
+                continue;
+            }
             if (n->kind != EX_INPUT) fail("value requires a text input");
             n->text = as(atom(), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
             if (take("\"checkbox\""))
                 n->kind = EX_TOGGLE;
-            else
+            else if (take("\"radio\"")) {
+                n->kind = EX_TOGGLE;
+                n->radio = true;
+            } else
                 need("\"text\"");
         } else if (eq(k, "role")) {
-            need("\"heading\"");
-            heading = true;
+            if (n->kind == EX_ROW && take("\"radiogroup\""))
+                n->role = "\"radiogroup\"";
+            else if (n->kind == EX_BUTTON && take("\"radio\""))
+                n->role = "\"radio\"";
+            else {
+                need("\"heading\"");
+                heading = true;
+            }
         } else if (eq(k, "aria-level")) {
             n->heading = integer();
             if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");
@@ -665,7 +737,10 @@ static void attrs(Node *n) {
                 char *save = p;
                 Action *a = find_action(name());
                 p = save;
-                if (a && a->count && a->types[a->count - 1] == STRING) n->event = INPUT;
+                if (a && a->count && a->types[a->count - 1] == STRING) {
+                    n->commit = 1;
+                    n->event = INPUT;
+                }
             }
             n->call = handler(n->event);
         }
@@ -674,17 +749,158 @@ static void attrs(Node *n) {
     if (heading && n->kind != EX_TEXT) fail("expected text heading");
     if (heading && !n->heading) n->heading = 1;
     if ((n->checked || toggle) && n->kind != EX_TOGGLE) fail("expected checkbox");
+    if (toggle && n->radio) fail("radio cannot be a switch");
+    if (n->name && !n->radio) fail("name requires a radio input");
+    if (n->pressed && n->kind != EX_BUTTON) fail("aria-pressed requires a button");
+    if (n->aria_checked) {
+        if (n->kind != EX_BUTTON || !n->role) fail("aria-checked requires a radio button");
+        n->checked = n->aria_checked;
+    }
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
     if (n->call && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
-    if (n->width && n->kind != EX_INPUT) fail("width requires input");
     if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN) fail("align-items requires a stack");
-    if (n->kind == EX_TOGGLE && !n->checked) fail("expected checked");
+    if (n->kind == EX_TOGGLE && !n->checked && !n->radio) fail("expected checked");
     if ((n->padding || n->gap) && n->kind != EX_ROW && n->kind != EX_COLUMN)
         fail("padding and gap require a container");
+}
+typedef struct {
+    char *p, *cursor;
+    int line, indent;
+} Position;
+static Position position(void) { return (Position){p, cursor, line, indent}; }
+static void restore(Position at) {
+    p = at.p;
+    cursor = at.cursor;
+    line = at.line;
+    indent = at.indent;
+}
+typedef struct {
+    char *id;
+    Position at;
+} Component;
+static Component components[256];
+static int component_count;
+static void skip_line(void) {
+    p += strlen(p);
+    next();
+}
+static void index_components(void) {
+    Position start = position();
+    while (indent >= 0) {
+        if (!indent && take("component")) {
+            if (component_count == 256) fail("too many components");
+            char *id = name();
+            for (int i = 0; i < component_count; ++i)
+                if (eq(id, components[i].id)) fail("duplicate component '%s'", id);
+            components[component_count++] = (Component){id, position()};
+        }
+        skip_line();
+    }
+    restore(start);
+}
+
+typedef struct Slot {
+    struct Slot *outer;
+    Position fill;
+    int bound, scope;
+} Slot;
+static Slot *slot;
+static void view(int parent, int level, char *visible);
+static void children(int parent, int level, char *visible) {
+    if (!slot) fail("children outside a slot component");
+    Slot *owner = slot;
+    next();
+    if (owner->fill.indent < 0) return;
+    Position after = position();
+    int saved_scope = scope;
+    // A forwarded fill sees only the caller's bindings. Preserve the
+    // callee's local names while compiling a slot inside another slot.
+    int outer = bound;
+    int first = owner->scope < 0 ? 0 : owner->scope;
+    scope = bound;
+    for (int i = first; i < owner->bound; ++i)
+        bind(bindings[i].name, bindings[i].value, false);
+    slot = owner->outer;
+    restore(owner->fill);
+    view(parent, indent, visible);
+    bound = outer;
+    scope = saved_scope;
+    restore(after);
+    slot = owner;
+    if (indent > level) fail("children cannot have a body");
+}
+
+static void component(int parent, int level, char *visible, char *id) {
+    Component *def = NULL;
+    for (int i = 0; i < component_count; ++i)
+        if (eq(id, components[i].id)) def = &components[i];
+    if (!def) fail("unknown component '%s'", id);
+    char *keys[MAX_ARGS];
+    Expr args[MAX_ARGS];
+    int argc = 0;
+    if (!take(")")) {
+        do {
+            if (argc == MAX_ARGS) fail("too many component arguments");
+            keys[argc] = name();
+            need("=");
+            args[argc++] = expression(0);
+        } while (take(","));
+        need(")");
+    }
+    next();
+    Slot call = {slot, position(), bound, scope};
+    if (indent <= level) call.fill.indent = -1;
+    while (indent > level)
+        skip_line();
+    Position after = position();
+    restore(def->at);
+    int member = block(0);
+    scope = bound;
+    if (take("props")) {
+        int prop = block(member);
+        while (indent == prop) {
+            char *key = name();
+            need(":");
+            Type t = type();
+            int i = 0;
+            while (i < argc && !eq(keys[i], key))
+                ++i;
+            if (i == argc) fail("missing prop '%s'", key);
+            as(args[i], t);
+            bind(key, args[i], false);
+            --argc;
+            keys[i] = keys[argc];
+            args[i] = args[argc];
+            next();
+        }
+    }
+    if (argc) fail("unknown prop '%s'", keys[0]);
+    if (take("slot")) {
+        slot = &call;
+        next();
+    } else {
+        slot = NULL;
+        if (call.fill.indent >= 0) fail("component '%s' has no slot", id);
+    }
+    while (indent == member && take("derive")) {
+        char *key = name();
+        need("=");
+        Expr value = expression(0);
+        bind(key, value, false);
+        next();
+    }
+    if (indent != member) fail("expected view in '%s'", id);
+    need("view");
+    view(parent, block(member), visible);
+    if (indent > 0) fail("unexpected content after component view");
+    slot = call.outer;
+    bound = call.bound;
+    scope = call.scope;
+    restore(after);
 }
 static void view(int parent, int level, char *visible) {
     enter();
@@ -729,14 +945,36 @@ static void view(int parent, int level, char *visible) {
             }
             continue;
         }
+        char *tag = name();
+        if (eq(tag, "children")) {
+            children(parent, level, visible);
+            continue;
+        }
+        if (isupper((unsigned char)*tag) && take("(")) {
+            component(parent, level, visible, tag);
+            continue;
+        }
         if (count == MAX_NODES) fail("too many nodes");
         if (parent == -1 && count) fail("expected a single view root");
         int index = count++;
         Node *n = &nodes[index];
         n->parent = parent;
         n->visible = visible;
-        char *tag = name();
-        if (eq(tag, "column") || eq(tag, "main") || eq(tag, "view"))
+        if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
+            fail("expected an option");
+        if (eq(tag, "list") || eq(tag, "select")) {
+            n->kind = EX_COLUMN;
+            n->tag = tag;
+        } else if (eq(tag, "option")) {
+            if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag, "select"))
+                fail("option outside select");
+            n->kind = EX_TEXT;
+            n->tag = tag;
+            n->text = as(atom(), STRING);
+        } else if (eq(tag, "textarea")) {
+            n->kind = EX_INPUT;
+            n->tag = tag;
+        } else if (eq(tag, "column") || eq(tag, "main") || eq(tag, "view"))
             n->kind = EX_COLUMN;
         else if (eq(tag, "row"))
             n->kind = EX_ROW;
@@ -752,9 +990,18 @@ static void view(int parent, int level, char *visible) {
         } else
             fail("unsupported tag '%s'", tag);
         attrs(n);
+        if (n->tag && eq(n->tag, "option") && !n->option) n->option = n->text;
         next();
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
+            int child = indent;
+            if (take("image")) {
+                need("\"symbol:add\"");
+                n->icon = "\"symbol:add\"";
+                next();
+                if (indent <= level) continue;
+                if (indent != child) fail("expected a title beside the image");
+            }
             need("text");
             n->text = as(atom(), STRING);
             if (take("testId")) {
@@ -846,6 +1093,7 @@ static void parse(void) {
     if (indent != 0) fail("expected component");
     while (indent == 0 && take("fn"))
         function();
+    index_components();
     need("component");
     name();
     int level = block(0);
@@ -867,6 +1115,11 @@ static void parse(void) {
                 resolve(decls[j].id);
         if (take("view")) {
             view(-1, block(level), "1");
+            while (!indent && take("component")) {
+                skip_line();
+                while (indent > 0)
+                    skip_line();
+            }
             test_cases();
             if (indent != -1) fail("unexpected content after view");
             return;
@@ -926,18 +1179,34 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
-        printf("if (%s && %s) {\n", n.parent < 0 ? "1" : format("nodes[%d].visible", n.parent),
-               n.visible);
-        printf("nodes[%d].visible=1;\n", i);
+        if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
+        if (n.height) printf("nodes[%d].height=%d;\n", i, n.height);
+        if (n.full_height) printf("nodes[%d].full_height=1;\n", i);
+        if (n.min_zero) printf("nodes[%d].min_zero=%d;\n", i, n.min_zero);
+        if (n.font_size) printf("nodes[%d].font_size=%d;\n", i, n.font_size);
+        if (n.margin_top) printf("nodes[%d].margin_top=%d;\n", i, n.margin_top);
+        if (n.tag) printf("nodes[%d].tag=\"%s\";\n", i, n.tag);
+        if (n.dom_id) printf("nodes[%d].dom_id=%s;\n", i, n.dom_id);
+        if (n.option) printf("nodes[%d].option=%s;\n", i, n.option);
+        printf("nodes[%d].top=%d;\n", i, n.top ? n.top - 1 : n.padding);
+        if (n.commit) printf("nodes[%d].commit=1;\n", i);
         if (n.start) printf("nodes[%d].start=1;\n", i);
         if (n.toggle) printf("nodes[%d].toggle=1;\n", i);
+        if (n.radio) printf("nodes[%d].radio=1;\n", i);
+        if (n.role) printf("nodes[%d].role=%s;\n", i, n.role);
+        if (n.name) printf("nodes[%d].name=%s;\n", i, n.name);
+        if (n.icon) printf("nodes[%d].icon=%s;\n", i, n.icon);
         if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
         if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
         if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
+        printf("if (%s && %s) {\n", n.parent < 0 ? "1" : format("nodes[%d].visible", n.parent),
+               n.visible);
+        printf("nodes[%d].visible=1;\n", i);
         if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
         if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
         if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
         if (n.disabled) printf("nodes[%d].disabled=%s;\n", i, n.disabled);
+        if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
     }

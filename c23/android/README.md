@@ -2,8 +2,10 @@
 
 The Activity creates Android views for the compiled Contract. Taps and edits
 run the C23 actions through JNI on the UI thread. One process owns one document.
-Rotating the device recreates the views and keeps the C state. Process death
-resets it. Rows and columns use LinearLayout inside a vertical ScrollView.
+An `input` handler runs on each edit. A `change` handler runs on the editor
+action or loss of focus. Rotating the device recreates the views and keeps
+the committed C state. Process death resets it. Rows and columns use
+LinearLayout inside a vertical ScrollView.
 The default app comes from the original `apps/hello/app.contract`.
 
 On Linux or macOS, install a JDK (17 or 21), Make, zip, a host C23 compiler,
@@ -20,6 +22,15 @@ adb shell am start -n dev.exact.c23/.Main
 Set `ANDROID_HOME` to the SDK directory before running these commands.
 Pass `APP=../semantics/corpus/counter.contract` to Make for the original
 counter. Its two buttons run the same Contract actions as the corpus test.
+Use `APP=../apps/select-walk-fixture/app.contract` to check nested components,
+slot content and the root's 240 dp top padding.
+The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
+a tablet or in landscape. The sample actions, multiline editor, document
+title, dirty state, pin state and New action run in C. The font selector
+keeps its selection but has no handler to change the typeface. The Windows
+presenter's file dialogs, persistence, menus and always-on-top behavior
+are absent. Save As runs only the Contract's `saved` action, which clears
+the dirty indicator without writing a file.
 For an Intel emulator, pass `ABI=x86_64` to Make and install
 `c23/build/android/x86_64/exact.apk`. Both builds target Android 11 or newer.
 
@@ -32,8 +43,9 @@ This is a development package only.
 
 The [Rust host](../../host/android/README.md) records a paint stream for
 the Kotlin reader and shapes its own text. The C23 host uses Android
-widgets. It uses the original Material geometry for checkbox marks,
-filled text fields and button defaults, plus Android 14's system palette
+widgets. It uses the original Material geometry for radio and checkbox marks,
+segmented buttons, the add icon, filled text fields and button defaults,
+plus Android 14's system palette
 roles when available. Earlier versions use Exact's baseline palette.
 Android measures text, places the cursor and animates presses. Font metrics,
 touch areas, focus transitions and wrapping can differ. A button and its

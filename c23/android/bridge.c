@@ -14,15 +14,22 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_count(JNIEnv *, jclass) {
     return ex_count();
 }
 
-#define INT_METHOD(name)                                                               \
+#define INT_AS(name, fn)                                                               \
     JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_##name(JNIEnv *, jclass, jint i) { \
-        return ex_##name(i);                                                          \
+        return ex_##fn(i);                                                            \
     }
+#define INT_METHOD(name) INT_AS(name, name)
 
 INT_METHOD(kind)
 INT_METHOD(parent)
 INT_METHOD(start)
 INT_METHOD(width)
+INT_METHOD(height)
+INT_AS(fullWidth, full_width)
+INT_AS(fullHeight, full_height)
+INT_AS(fontSize, font_size)
+INT_AS(marginTop, margin_top)
+INT_AS(minZero, min_zero)
 INT_METHOD(gap)
 INT_METHOD(padding)
 INT_METHOD(flex)
@@ -30,11 +37,13 @@ INT_METHOD(heading)
 INT_METHOD(visible)
 INT_METHOD(disabled)
 INT_METHOD(checked)
+INT_METHOD(radio)
+INT_METHOD(pressed)
 INT_METHOD(press)
 
-JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_isSwitch(JNIEnv *, jclass, jint i) {
-    return ex_switch(i);
-}
+INT_AS(isSwitch, switch)
+INT_AS(commitOnly, commit_only)
+INT_AS(paddingTop, padding_top)
 
 static jbyteArray utf8(JNIEnv *env, const char *s) {
     jsize size = (jsize)strlen(s);
@@ -52,6 +61,13 @@ STRING_METHOD(text)
 STRING_METHOD(label)
 STRING_METHOD(placeholder)
 STRING_METHOD(id)
+STRING_METHOD(role)
+STRING_METHOD(icon)
+STRING_METHOD(tag)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_domId(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_dom_id(i));
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_button_style(i));
