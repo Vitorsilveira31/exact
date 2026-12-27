@@ -112,7 +112,6 @@ if (indices.some(i=>tag(i)==='fieldset')) {
   css+=':is(fieldset,legend)>button:not([data-exact-layout=b]){display:flex;justify-content:center;box-sizing:border-box;appearance:auto}';
 }
 if (indices.some(i=>tag(i)==='header')) css+='header>button:not([data-exact-layout=b]){display:flex}';
-if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))
   css += '@layer{[data-exact-layout=b]{box-sizing:content-box}button[data-exact-layout=b]:disabled{opacity:.45}}';
 if (indices.some(i => ex.ex_kind(i) === 4))

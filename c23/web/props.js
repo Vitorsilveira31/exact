@@ -22,7 +22,8 @@ export function binding(ex) {
 export function describe(ex, read, i, roles) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
-  const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
+  const parentTag = parent >= 0 ? read(ex.ex_tag(parent)) : '';
+  const inline = ['paragraph','strong','em'].includes(parentTag);
   const surface = tag==='remote-surface' || tag==='widget-surface';
   let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
@@ -197,5 +198,16 @@ export function describe(ex, read, i, roles) {
     delete style['disabled-opacity'];
   }
   if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
+  // A literal link has the same line box as a link with a text child.
+  const block=parentTag==='main' || parentTag==='section';
+  if (name==='a' && kind===2 && block && !style.display) style.display='block';
+  // Simple native captions use the browser's own centering when sized.
+  // Unsized buttons keep flex placement in block containers and in rows.
+  if (name==='button' && !bare && !style.display && parent>=0) {
+    const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
+      style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
+    if (block) style.display=sized ? 'block' : 'flex';
+    else if (!sized && !parentTag && ex.ex_kind(parent)===1) style.display='flex';
+  }
   return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
 }
