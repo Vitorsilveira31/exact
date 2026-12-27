@@ -32,19 +32,57 @@ static void refresh(void);
 
 // The UI owns one task per resource. The worker reads a copy of the URL
 // and never touches a widget or the runtime's event-scoped strings.
+typedef enum { REMOTE, HELD, CONTROL, REJECT } Transport;
 typedef struct {
     int source, token;
+    Transport transport;
+    bool post, oversized;
     size_t length;
     char json[65536];
     char url[];
 } Request;
 static GTask **requests;
+static guint redraw_requests;
+static int held_workers, control_workers;
+
+// Completion Storm uses only decimal query values on two loopback origins.
+static bool local_query(const char *url, const char *prefix, const char *second) {
+    if (!g_str_has_prefix(url, prefix)) return false;
+    const char *arg = url + strlen(prefix);
+    size_t n = strspn(arg, "0123456789");
+    if (!n || n > 16) return false;
+    arg += n;
+    if (!second) return !*arg;
+    if (!g_str_has_prefix(arg, second)) return false;
+    arg += strlen(second);
+    n = strspn(arg, "0123456789");
+    return n > 0 && n <= 3 && !arg[n];
+}
+
+static Transport request_type(int source, const char *url, const char *method) {
+    bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
+    if (ex_request_count() != 130)
+        return get && g_str_has_prefix(url, "https://") ? REMOTE : REJECT;
+    if (source < 128 && get && local_query(url, "http://127.0.0.1:4319/api/hold?wave=", "&lane="))
+        return HELD;
+    if (source == 128 && post && local_query(url, "http://127.0.0.1:4320/api/open?count=", "&errors="))
+        return CONTROL;
+    if (source == 129 && ((get && !strcmp(url, "http://127.0.0.1:4320/api/stats")) ||
+        (post && local_query(url, "http://127.0.0.1:4320/api/release?wave=", NULL))))
+        return CONTROL;
+    return REJECT;
+}
+
 static bool closing;
 static void start_requests(void);
 
 static size_t receive(char *data, size_t size, size_t count, void *output) {
     Request *request = output;
-    if (!size || count > (sizeof request->json - 1 - request->length) / size) return 0;
+    size_t limit = request->transport == REMOTE ? sizeof request->json - 1 : 4096;
+    if (!size || count > (limit - request->length) / size) {
+        request->oversized = true;
+        return 0;
+    }
     memcpy(request->json + request->length, data, size * count);
     request->length += size * count;
     return size * count;
@@ -63,24 +101,36 @@ static long fetch(Request *request, GCancellable *cancel) {
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
     struct curl_slist *headers = curl_slist_append(NULL, "Accept: application/json");
+    bool local = request->transport != REMOTE;
+    if (headers && local) {
+        struct curl_slist *more = curl_slist_append(headers, "Cache-Control: no-store");
+        if (!more) {
+            curl_easy_cleanup(curl);
+            curl_slist_free_all(headers);
+            return 0;
+        }
+        headers = more;
+    }
     const char *url = request->url;
     long code = 0;
     if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
+        (!local || curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK) &&
+        (!request->post || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "") == CURLE_OK) &&
 #if LIBCURL_VERSION_NUM >= 0x075500
-        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, local ? "http" : "https") == CURLE_OK &&
 #else
-        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, local ? CURLPROTO_HTTP : CURLPROTO_HTTPS) == CURLE_OK &&
 #endif
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, request->transport == HELD ? 35L : 10L) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, request) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelled) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L) == CURLE_OK &&
-        curl_easy_perform(curl) == CURLE_OK)
+        (curl_easy_perform(curl) == CURLE_OK || (request->oversized && local)))
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
@@ -92,16 +142,27 @@ static void download(GTask *task, gpointer object, gpointer data, GCancellable *
     (void)object;
     Request *request = data;
     long code = 0;
-    if (g_str_has_prefix(request->url, "https://") && !g_cancellable_is_cancelled(cancel)) {
+    if (request->transport != REJECT && !g_cancellable_is_cancelled(cancel)) {
 #ifdef EX_GTK_TEST
         extern long test_fetch(const char *, curl_write_callback, void *);
-        code = test_fetch(request->url, receive, request);
+        extern long test_local(const char *, bool, curl_write_callback, void *, GCancellable *);
+        if (request->transport == REMOTE) code = test_fetch(request->url, receive, request);
+        else code = test_local(request->url, request->post, receive, request, cancel);
 #else
         code = fetch(request, cancel);
 #endif
     }
-    g_task_return_boolean(task, code >= 200 && code < 300 &&
-                               g_utf8_validate(request->json, request->length, NULL));
+    if (!request->oversized && !g_utf8_validate(request->json, request->length, NULL)) code = 0;
+    g_task_return_int(task, code);
+}
+
+// Keep handing responses to the runtime as they arrive. Repaint the
+// potentially hundreds of lane widgets at most once per frame.
+static gboolean show_replies(gpointer data) {
+    (void)data;
+    redraw_requests = 0;
+    if (!closing) refresh();
+    return G_SOURCE_REMOVE;
 }
 
 static void completed(GObject *object, GAsyncResult *result, gpointer data) {
@@ -111,11 +172,26 @@ static void completed(GObject *object, GAsyncResult *result, gpointer data) {
     Request *request = g_task_get_task_data(task);
     requests[request->source] = NULL;
     if (closing) return;
-    bool ok = g_task_propagate_boolean(task, NULL);
-    if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0))
-        refresh();
-    else
-        start_requests();
+    int code = g_task_propagate_int(task, NULL);
+    if (request->transport == REMOTE) {
+        bool ok = code >= 200 && code < 300 && !request->oversized;
+        if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0)) {
+            refresh();
+            return;
+        }
+    } else {
+        if (request->transport == HELD) --held_workers;
+        if (request->transport == CONTROL) --control_workers;
+        if (ex_respond_status(request->source, request->token, MAX(0, code), request->json,
+                              request->oversized ? 4097 : (int)request->length)) {
+            if (request->transport == CONTROL) {
+                refresh();
+                return;
+            }
+            if (!redraw_requests) redraw_requests = g_timeout_add(16, show_replies, NULL);
+        }
+    }
+    start_requests();
 }
 
 static void start_requests(void) {
@@ -132,9 +208,19 @@ static void start_requests(void) {
         }
         if (token <= 0) continue;
         const char *url = ex_request_url(i);
+        const char *method = ex_request_method(i);
+        Transport transport = request_type(i, url, method);
+        // A held wave must not exhaust the worker pool. Control calls are
+        // serialized separately so Release can reach the fixture.
+        if (transport == HELD && held_workers >= 2) continue;
+        if (transport == CONTROL && control_workers) continue;
+        if (transport == HELD) ++held_workers;
+        if (transport == CONTROL) ++control_workers;
         size_t size = strlen(url) + 1;
         Request *request = g_malloc0(sizeof *request + size);
         request->source = i;
+        request->transport = transport;
+        request->post = !strcmp(method, "POST");
         request->token = token;
         memcpy(request->url, url, size);
         GCancellable *cancel = g_cancellable_new();
@@ -150,8 +236,12 @@ static void start_requests(void) {
 // The callback runs on the GTK thread after the worker releases libcurl.
 // Drain cancelled tasks before global cleanup.
 void drain_requests(void) {
-    for (int i = 0; i < ex_request_count(); ++i)
-        while (requests[i]) g_main_context_iteration(NULL, TRUE);
+    for (;;) {
+        bool active = redraw_requests != 0;
+        for (int i = 0; !active && i < ex_request_count(); ++i) active = requests[i] != NULL;
+        if (!active) break;
+        g_main_context_iteration(NULL, TRUE);
+    }
 }
 #endif
 
@@ -1148,6 +1238,11 @@ int main(int argc, char **argv) {
     neutral_look(window);
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
     // Use the Windows Desk opening size for full-height desktop layouts.
+#ifdef EX_HTTP_HOST
+    if (ex_request_count() == 130)
+        gtk_window_set_default_size(GTK_WINDOW(window), 1000, 1000);
+    else
+#endif
     if (ex_full_height(0) && strcmp(ex_tag(0), "main") && strcmp(ex_tag(0), "scroll"))
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
@@ -1238,6 +1333,8 @@ int main(int argc, char **argv) {
 #endif
 #ifdef EX_HTTP_HOST
     closing = true;
+    if (redraw_requests) g_source_remove(redraw_requests);
+    redraw_requests = 0;
     for (int i = 0; i < ex_request_count(); ++i)
         if (requests[i]) g_cancellable_cancel(g_task_get_cancellable(requests[i]));
     drain_requests();

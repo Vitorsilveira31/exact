@@ -163,7 +163,9 @@ static void apply_theme(GtkWidget *w, int i) {
             g_string_append(css, "min-height: 0; border: none; font-weight: normal;");
     }
     bool plain_entry = ex_kind(i) == EX_INPUT && !strcmp(property(i, "appearance"), "none");
-    if (ex_padding(i) && (plain_entry || (ex_rich_button(i) && !ex_explicit_style(i)))) {
+    bool custom_button = ex_kind(i) == EX_BUTTON && !ex_explicit_style(i) &&
+                         (ex_rich_button(i) || *property(i, "background-color"));
+    if (ex_padding(i) && (plain_entry || custom_button)) {
         g_string_append_printf(css, "min-height: 0; padding: %dpx %dpx %dpx;", ex_padding_top(i),
                                ex_padding_x(i), ex_padding(i));
         if (plain_entry) {

@@ -1,13 +1,17 @@
 // Native providers are selected by their declared source signatures.
 // Each port defines its input types and the record fields it supplies.
 static bool geo_import, geo_used, listen_used, focus_used;
-static char *provider_reads[MAX_REQUESTS];
+enum { MAX_PROVIDERS=160 };
+static char *provider_reads[MAX_PROVIDERS];
+static char *pending_reads[MAX_PROVIDERS],*provider_names[MAX_PROVIDERS];
+static bool storm_used;
+static char *storm_counter;
 static int provider_count;
 static Type geo_type;
 static bool viewport_used;
 static int stream_count;
 static bool flow_used, scheme_used;
-static int after_derive[MAX_REQUESTS];
+static int after_derive[MAX_PROVIDERS];
 #include "compile-modules.h"
 static void provider_field(Type t, const char *key, Type expected) {
     Shape *s = &shapes[t - RECORD];
@@ -35,11 +39,46 @@ static bool activities_used, clock_used, time_value;
 #include "compile-activities.h"
 #include "compile-mutations.h"
 static void provider_decl(char *binding, char *id) {
-    if (provider_count == MAX_REQUESTS) fail("too many local sources");
+    if (provider_count == MAX_PROVIDERS) fail("too many local sources");
     int i = provider_count++;
+    provider_names[i]=binding;
     Type result;
     need("(");
-    if(eq(id,"exactActivities")) {
+    if(eq(id,"settings")) {
+        char *count=as(expression(0),STRING);
+        need(",");
+        char *errors=as(expression(0),STRING);
+        result=provider_result();
+        provider_shape(result,"Settings",2);
+        provider_field(result,"count",NUMBER);
+        provider_field(result,"errors",NUMBER);
+        provider_reads[i]=format("storm_settings(%s,%s)",count,errors);
+        storm_used=true;
+    } else if(eq(id,"counters") && storm_used) {
+        result=provider_result();
+        provider_shape(result,"Counters",2);
+        provider_field(result,"emitted",NUMBER);
+        provider_field(result,"accepted",NUMBER);
+        storm_counter=binding;
+        provider_reads[i]="storm_counters(&model.storm)";
+    } else if(eq(id,"completion") && storm_used) {
+        char *wave=as(expression(0),NUMBER);
+        need(",");
+        int lane=integer();
+        if(lane>=128) fail("lane index exceeds 127");
+        need(",");
+        char *count=as(expression(0),NUMBER);
+        need(",");
+        char *active=as(expression(0),BOOL);
+        result=provider_result();
+        provider_shape(result,"Reply",4);
+        provider_field(result,"wave",NUMBER);
+        provider_field(result,"lane",NUMBER);
+        provider_field(result,"ok",BOOL);
+        provider_field(result,"message",STRING);
+        provider_reads[i]=format("storm_lane(%d,%s,%s,%s)",lane,wave,count,active);
+        pending_reads[i]=format("(lanes[%d].token!=0)",lane);
+    } else if(eq(id,"exactActivities")) {
         result=provider_result();
         provider_shape(result,"Activities",2);
         provider_field(result,"linked",BOOL);
@@ -131,6 +170,7 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result,"failed",STRING);
         provider_reads[i]=format("feed_record(&model.feeds[%d],%s,%s)",stream_count++,mode,track);
     } else if (eq(id,"cards") || eq(id,"posts")) {
+        if(i>=32) fail("too many providers before card sequence");
         bool posts=eq(id,"posts");
         char *n=as(expression(0),NUMBER);
         result=provider_result();
@@ -202,6 +242,10 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if(storm_used) {
+        if(resource_count) fail("cannot combine loopback and HTTPS sources");
+        puts("#define EX_STORM 1");
+    }
     if (activities_used) {
         puts("#define EX_ACTIVITIES 1");
         if (mutation_count) puts("#define EX_ACTIVITY_SEND 1");

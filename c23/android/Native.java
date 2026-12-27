@@ -23,6 +23,8 @@ final class Native {
     static native double streamTimestamp(int slot);
     static native int requestToken(int slot);
     static native byte[] requestUrl(int slot);
+    static native byte[] requestMethod(int slot);
+    static native int respondStatus(int slot, int token, int status, byte[] json);
     static native int respond(int slot, int token, byte[] json);
     static native int geoToken();
     static native int fenceToken();
@@ -141,6 +143,7 @@ final class Native {
     static native byte[] domId(int node);
     static native byte[] text(int node);
     static native byte[] label(int node);
+    static native byte[] labelId(int node);
     static native byte[] placeholder(int node);
     static native byte[] id(int node);
     static native byte[] buttonStyle(int node);

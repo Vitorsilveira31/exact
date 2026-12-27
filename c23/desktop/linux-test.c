@@ -1089,6 +1089,9 @@ static void check_lab(void) {
     text("ts-result", "1 → 4");
 }
 
+#ifdef EX_HTTP_HOST
+#include "gtk-storm-test.h"
+#endif
 #ifdef EX_FLOW_HOST
 #include "gtk-flow-test.h"
 #endif
@@ -1177,6 +1180,8 @@ static gboolean drive(gpointer data) {
     } else if (!strcmp(fixture, "forma-host") || !strcmp(fixture, "forma-host-dark")) {
         check_forma(g_str_has_suffix(fixture, "-dark"));
 #ifdef EX_HTTP_HOST
+    } else if (!strcmp(fixture, "completion-storm")) {
+        check_storm();
     } else if (!strcmp(fixture, "weather-now")) {
         check_weather();
 #endif

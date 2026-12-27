@@ -670,19 +670,31 @@ function geolocation(ex, write, refresh) {
 // JSON decoding. Only copy a complete, current reply into the shared buffer.
 function sources(ex, read, refresh) {
   const pending = new Map();
+  let frame;
   async function run(i, request) {
     const { token, controller } = request;
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    const bytes = new Uint8Array(65535);
-    let length = 0;
+    let bytes, timeout, length = 0, status = 0;
     try {
       const url = new URL(read(ex.ex_request_url(i)));
-      if (url.protocol !== 'https:' || url.username || url.password) throw Error('Invalid source URL');
+      const method = read(ex.ex_request_method(i));
+      // The original Completion Storm has separate loopback listeners so
+      // the browser's data connection limit can't starve the release button.
+      const local = (url.origin === 'http://127.0.0.1:4319' && method === 'GET' && url.pathname === '/api/hold') ||
+        (url.origin === 'http://127.0.0.1:4320' && (
+          (method === 'GET' && url.pathname === '/api/stats') ||
+          (method === 'POST' && ['/api/open', '/api/release'].includes(url.pathname))));
+      if (url.username || url.password || !local && (url.protocol !== 'https:' || method !== 'GET'))
+        throw Error('Invalid source URL');
+      bytes = new Uint8Array(local ? 4096 : 65535);
+      // Held reads expire on the server after 30s.
+      timeout = setTimeout(() => controller.abort(), local ? 35000 : 15000);
+      const headers = { Accept: 'application/json' };
+      if (local) headers['Cache-Control'] = 'no-store';
       const response = await fetch(url, {
-        signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
-        referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' },
+        method, headers, signal: controller.signal, redirect: 'error', credentials: 'omit',
+        cache: 'no-store', referrerPolicy: 'no-referrer',
       });
-      if (!response.ok || !response.body) throw Error('Source unavailable');
+      if (!response.body) throw Error('Source unavailable');
       const reader = response.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
@@ -691,6 +703,7 @@ function sources(ex, read, refresh) {
         bytes.set(value, length);
         length += value.byteLength;
       }
+      status = response.status;
     } catch {
       length = 0;
     } finally {
@@ -705,7 +718,9 @@ function sources(ex, read, refresh) {
       buffer.set(bytes.subarray(0, length));
       buffer[length] = 0;
     }
-    if (ex.ex_respond(i, token, ptr, length)) refresh();
+    // Record each completion immediately, but repaint a burst just once.
+    if (ex.ex_respond_status(i, token, status, ptr, length) && !frame)
+      frame = requestAnimationFrame(() => { frame = 0; refresh(); });
   }
   return () => {
     for (let i = 0; i < ex.ex_request_count(); ++i) {

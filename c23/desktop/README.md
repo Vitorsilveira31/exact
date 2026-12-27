@@ -142,6 +142,15 @@ visible range. Eager constructs all 2,000 cards or all 200 posts. Each
 nested list mounts when its post enters the viewport and then follows
 its own eager or virtualized mode.
 
+Completion Storm (`APP=../apps/completion-storm/app.contract`) needs
+libcurl. Run `bun apps/completion-storm/fixture.mjs --api-only` in a
+separate terminal from the repository root. GTK accepts only the
+fixture's loopback URLs for this app. Two workers hold data requests
+on port 4319. An ordered control worker on 4320 handles admission,
+inspection and release. Response bodies are limited to 4096 bytes.
+Replacing or leaving a wave cancels the active reads and drops stale
+tickets. Close the app and stop the fixture after testing.
+
 Stream Fixture (`APP=../apps/stream-fixture/app.contract`) needs libcurl
 7.86 or newer built with WebSocket support. With the sample server on
 127.0.0.1 port 4340, choose a mode to connect to one or three local
@@ -396,6 +405,11 @@ and refusal to replace a regular file.
 )
 ```
 
+The Completion Storm test uses a local mock, without opening network
+connections. It admits 128 lanes, cancels a held wave, remounts,
+inspects and releases it. It checks HTTP errors and oversized results,
+then releases a smaller wave and closes with outstanding work.
+
 The Weather Now test replaces the network transfer with local replies.
 It covers the original failure and retry scenario in
 [`app.test.contract`](../../apps/weather-now/app.test.contract), the
@@ -408,6 +422,12 @@ a city. It uses the same GTK event loop and worker threads as the app.
   cd c23
   make build/contract
   mkdir -p build/gtk
+  build/contract ../apps/completion-storm/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_HTTP_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 libcurl) -lm -o build/gtk/storm
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/storm completion-storm
+
   build/contract ../apps/weather-now/app.contract > build/gtk/app.h
   cc -std=c23 -DEX_GTK_TEST -DEX_HTTP_HOST -I. -Ibuild/gtk \
     desktop/linux.c desktop/linux-test.c exact.c \

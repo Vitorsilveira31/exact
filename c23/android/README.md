@@ -29,7 +29,7 @@ slot content and the root's 240 dp top padding.
 Use `APP=../apps/weather-now/app.contract` to build Weather Now.
 It opens with Berlin's forecast. Typing at least two characters sends the
 trimmed query to Open-Meteo. Selecting a city requests its forecast.
-The APK requests the Internet permission only for Contracts with sources.
+The APK requests the Internet permission only for Contracts using network access.
 Worker threads fetch the HTTPS URLs provided by C with redirects disabled,
 10-second connect and read timeouts and a 65,535-byte response limit.
 The UI thread passes response bytes to C, which rejects stale replies.
@@ -161,6 +161,13 @@ End first cancels immediately and End first, kept shows the final state
 for up to four hours. Alert has no Android mapping and is refused. The
 SDK 35 adapter uses progress and elapsed-time notifications and does
 not request Android 16 promoted updates or status-bar chips.
+
+`APP=../apps/completion-storm/app.contract` talks only to the example's
+loopback HTTP servers. When they run on the development machine, use
+`adb reverse tcp:4319 tcp:4319` and `adb reverse tcp:4320 tcp:4320`.
+Two workers read held data and a separate worker handles control requests
+so Inspect and Release can run during a wave. Replies are capped at 4 KiB.
+Leaving a wave closes its sockets and C ignores obsolete replies.
 
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document

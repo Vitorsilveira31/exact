@@ -472,6 +472,17 @@ static void children(int parent, int level, char *visible) {
     if (indent > level) fail("children cannot have a body");
 }
 
+// Adjacent read-only components can share one body even when each row
+// binds a different data source. Retain all prop expressions and guards.
+typedef struct {
+    Component *def;
+    int parent, end, argc, buffers;
+    char *fields,**values;
+    int start;
+} RowGroup;
+static RowGroup group_pool[MAX_NODES];
+static char *arguments[MAX_NODES];
+static RowGroup *groups[MAX_NODES],*last_group;
 static void component(int parent, int level, char *visible, char *id) {
     Component *def = NULL;
     for (int i = 0; i < component_count; ++i)
@@ -498,6 +509,23 @@ static void component(int parent, int level, char *visible, char *id) {
     restore(def->at);
     int member = block(0);
     scope = bound;
+    bool lane=false;
+    for(int i=0;i<argc;++i)
+        if(args[i].type>=RECORD && !strncmp(args[i].code,"provider",8)) lane=true;
+    bool share=storm_used && lane && !in_repeat && call.fill.indent<0;
+    bool append=share && last_group && last_group->def==def &&
+              last_group->parent==parent && last_group->end==count && last_group->buffers==buffers;
+    RowGroup *group=NULL;
+    int arg_index=0;
+    char *values=visible;
+    if(share) {
+        if(append) group=last_group;
+        else {
+            if(count>=MAX_NODES) fail("too many row templates");
+            group=groups[count]=&group_pool[count];
+            *group=(RowGroup){.def=def,.parent=parent,.fields="int visible;",.start=count,.values=arguments+count};
+        }
+    }
     if (take("props")) {
         int prop = block(member);
         while (indent == prop) {
@@ -509,6 +537,11 @@ static void component(int parent, int level, char *visible, char *id) {
                 ++i;
             if (i == argc) fail("missing prop '%s'", key);
             as(args[i], t);
+            if(share) {
+                values=format("%s,%s",values,args[i].code);
+                if(!append) group->fields=format("%s%s a%d;",group->fields,ctype_name(t),arg_index);
+                args[i].code=format("props[row].a%d",arg_index++);
+            }
             bind(key, args[i], false);
             --argc;
             keys[i] = keys[argc];
@@ -517,6 +550,23 @@ static void component(int parent, int level, char *visible, char *id) {
         }
     }
     if (argc) fail("unknown prop '%s'", keys[0]);
+    if(share) {
+        if(group->start+group->argc>=MAX_NODES) fail("too many row components");
+        group->values[group->argc++]=values;
+        if(append) {
+            Repeat *r=&repeats[group->start];
+            if(count+r->size>MAX_NODES || buffers+r->buffers>2048) fail("too many row nodes");
+            ++r->rows;
+            group->end=count+=r->size;
+            group->buffers=buffers+=r->buffers;
+            bound=call.bound;
+            scope=call.scope;
+            restore(after);
+            return;
+        }
+        in_repeat=true;
+        visible="props[row].visible";
+    }
     if (take("slot")) {
         slot = &call;
         next();
@@ -542,8 +592,18 @@ static void component(int parent, int level, char *visible, char *id) {
     while (indent==member && take("action")) action(member);
     if (indent != member) fail("expected view in '%s'", id);
     need("view");
-    int before=count;
+    int before=count,before_buffers=buffers;
     view(parent, block(member), visible);
+    if(share) {
+        for(int i=before;i<count;++i)
+            if(nodes[i].call || nodes[i].mask || nodes[i].submit || repeats[i].rows || templates[i].sequence)
+                fail("expected a read-only record row");
+        repeats[before]=(Repeat){before,count-before,1,buffers-before_buffers};
+        group->end=count;
+        group->buffers=buffers;
+        last_group=group;
+        in_repeat=false;
+    }
     if (before==count) fail("empty component");
     if (after_states>initial_state) {
         nodes[before].state_first=initial_state;

@@ -182,6 +182,14 @@ final class Forma {
         if (view instanceof TextView && name != null && !name.isEmpty() && (Native.kind(node) == Native.TEXT ||
                 view instanceof Material.Field && ((Material.Field) view).plain))
             ((TextView) view).setTextColor(color(node, name));
+        if (name != null && !name.isEmpty() && has(node, "background-color")) {
+            if (view instanceof Button) {
+                ((Button) view).setTextColor(color(node, name));
+                ((Button) view).setMinWidth(0);
+            }
+            if (view instanceof Material.RichButton && ((Material.RichButton) view).inline != null)
+                ((Material.RichButton) view).inline.setTextColor(color(node, name));
+        }
 
         if (view instanceof Button && tokens.containsKey("AccentColor")
                 && decode(Native.buttonStyle(node)).equals("filled")

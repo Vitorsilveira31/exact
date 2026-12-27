@@ -336,6 +336,11 @@ static Expr call(char *id) {
             need(")");
             return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};
         }
+        if(eq(id,"pending")) for(int j=0;j<provider_count;++j)
+            if(pending_reads[j] && eq(provider_names[j],target)) {
+                need(")");
+                return (Expr){BOOL,pending_reads[j]};
+            }
         p=saved;
     }
     if (eq(id, "current") || eq(id, "failed")) return resource_status(id);
@@ -665,8 +670,9 @@ static void body(int parent) {
         } else if (take("setMode")) {
             emit(set_mode());
         } else if (take("refresh")) {
-            int which = resource_index(name());
-            emit(format("pending.refresh[%d]=1;", which));
+            char *which=name();
+            if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
+            else emit(format("pending.refresh[%d]=1;", resource_index(which)));
         } else if (take("let")) {
             char *id = name();
             need("=");
@@ -678,6 +684,16 @@ static void body(int parent) {
             char *id = name();
             if (router && eq(id, router)) {
                 emit(nav_statement());
+                next();
+                continue;
+            }
+            int m=0;
+            while(m<mutation_count && !eq(mutations[m].name,id)) ++m;
+            if(m<mutation_count) {
+                need("=");
+                need("none");
+                emit(format("pending.replies[%d]=(Result){0};",m));
+                if(storm_used) emit(format("storm_cancel(&pending.storm,%d);",m));
                 next();
                 continue;
             }
@@ -965,6 +981,7 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if (storm_used) puts("Storm storm;");
     if (activities_used) puts("ActivityStore activities;");
     if (clock_used) puts("double epoch;");
     if (fence_import) puts("FenceStore fences;");
@@ -987,6 +1004,7 @@ static void generate(void) {
     }
     emit_filters();
     puts("static void initial(void) {");
+    if (storm_used) puts("storm_init();");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)
@@ -1031,6 +1049,11 @@ static void generate(void) {
         if (repeats[i].rows) {
             loop=repeats[i];
             puts("{ Node *tree=nodes;");
+            if(groups[i]) {
+                RowGroup *g=groups[i];
+                printf("struct Props{%s};static struct Props props[%d];\n",g->fields,g->argc);
+                for(int j=0;j<g->argc;++j) printf("props[%d]=(struct Props){%s};\n",j,g->values[j]);
+            }
             if (loop.buffers) puts("char (*strings)[CAP]=buf;");
             printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
             if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);

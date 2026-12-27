@@ -3,12 +3,13 @@
 typedef struct {
     Json record, cells[5];
     Region region;
-    char id[128];
+    char id[128], message[CAP];
     int failed, pending;
     int count;
 } Result;
 [[maybe_unused]] static const Json *result_view(Result *r) {
     if (!r->count) return NULL;
+    if (r->message[0]) r->cells[r->count - 1].text = r->message;
     if (r->id[0]) r->cells[0] = (Json){.kind = J_STRING, .key = "id", .text = r->id};
     r->record = r->count == 5 ? region_view(&r->region, r->cells) : provider_object(r->cells, r->count);
     return &r->record;

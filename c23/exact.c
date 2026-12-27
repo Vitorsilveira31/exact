@@ -237,6 +237,7 @@ static int offset(int v, int n) {
 #include "fences.h"
 #include "results.h"
 #include "activities.h"
+#include "storm.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
@@ -331,7 +332,15 @@ const char *ex_placeholder(int i) {
 const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
-#ifdef EX_SOURCES
+#ifndef EX_STORM
+const char *ex_request_method(int i) { (void)i; return "GET"; }
+int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
+    return ex_respond(i,token,bytes,status==200?length:0);
+}
+#endif
+#ifdef EX_STORM
+#include "storm-http.h"
+#elif defined(EX_SOURCES)
 int ex_request_count(void) { return EX_SOURCES; }
 int ex_request_token(int i) {
     return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;

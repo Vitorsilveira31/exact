@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h
 build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -50,7 +50,7 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 
 linux: build/exact-linux
 build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h $(RUNTIME) build/app.h
-	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
+	@set -e; http=''; if grep -Eq '^#define (EX_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h; then \
@@ -136,6 +136,9 @@ test: build/contract
 	build/contract ../apps/activity-fixture/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/activity.c -o build/tests/activity -lm && \
 	build/tests/activity || errors=1; \
+	build/contract ../apps/completion-storm/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/storm.c -o build/tests/storm -lm && \
+	build/tests/storm || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

@@ -343,6 +343,24 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityRestore(JNIEnv *env, jc
 
 STRING_METHOD(text)
 STRING_METHOD(label)
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_labelId(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_label_id(i));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestMethod(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_request_method(i));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respondStatus(JNIEnv *env, jclass, jint slot, jint token,
+                                                             jint status, jbyteArray bytes) {
+    int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (size <= 0 || size > 4096) return ex_respond_status(slot, token, status, NULL, size);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int result = ex_respond_status(slot, token, status, (const char *)data, size);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return result;
+}
 STRING_METHOD(placeholder)
 STRING_METHOD(id)
 STRING_METHOD(role)

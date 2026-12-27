@@ -75,7 +75,7 @@ final class Streams {
         return value;
     }
 
-    private static String line(InputStream in) throws IOException {
+    static String line(InputStream in) throws IOException {
         StringBuilder value = new StringBuilder();
         while (value.length() < HEADER_LIMIT) {
             int next = read(in);
@@ -88,12 +88,15 @@ final class Streams {
         throw new IOException();
     }
 
-    private static HashMap<String, String> headers(InputStream in, String code) throws IOException {
+    static int status(InputStream in) throws IOException {
         String status = line(in);
-        if (!status.startsWith("HTTP/1.1 " + code + " ") && !status.startsWith("HTTP/1.0 " + code + " "))
-            throw new IOException();
+        if (!status.matches("HTTP/1[.][01] [1-5][0-9]{2}( .*)?")) throw new IOException();
+        return Integer.parseInt(status.substring(9, 12));
+    }
+
+    static HashMap<String, String> headers(InputStream in) throws IOException {
         HashMap<String, String> result = new HashMap<>();
-        int remaining = HEADER_LIMIT - status.length();
+        int remaining = HEADER_LIMIT;
         while (remaining > 0) {
             String header = line(in);
             if (header.isEmpty()) return result;
@@ -211,7 +214,8 @@ final class Streams {
         }
 
         private void http(InputStream in) throws IOException, InterruptedException {
-            var head = headers(in, "200");
+            if (status(in) != 200) throw new IOException();
+            var head = headers(in);
             if (head.containsKey("transfer-encoding")) {
                 if (!"chunked".equalsIgnoreCase(head.get("transfer-encoding")) || head.containsKey("content-length"))
                     throw new IOException();
@@ -242,7 +246,8 @@ final class Streams {
         }
 
         private void webSocket(InputStream in, OutputStream out, String key) throws IOException, InterruptedException {
-            var head = headers(in, "101");
+            if (status(in) != 101) throw new IOException();
+            var head = headers(in);
             if (!"websocket".equalsIgnoreCase(head.get("upgrade")) ||
                     !"upgrade".equalsIgnoreCase(head.get("connection")) ||
                     !accept(key).equals(head.get("sec-websocket-accept"))) throw new IOException();

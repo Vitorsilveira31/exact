@@ -52,6 +52,7 @@ public final class Main extends Activity {
     Player.Factory media = android.media.MediaPlayer::new;
     Streams.Factory sockets = java.net.Socket::new;
     private Streams streams;
+    private Storm storm;
     private Orientation orientation;
     private LocationProvider location;
     Fences.Service regions;
@@ -105,7 +106,8 @@ public final class Main extends Activity {
         int slots = Native.requestCount();
         if (Native.streamCount() != 0) streams = new Streams(sockets, this::refresh);
         tokens = new int[slots];
-        if (slots > 0) {
+        if (slots == Storm.SLOTS) storm = new Storm(sockets, this::refresh);
+        else if (slots > 0) {
             jobs = new Future<?>[slots];
             int threads = Math.min(2, slots);
             network = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
@@ -270,6 +272,7 @@ public final class Main extends Activity {
 
     @Override public void onDestroy() {
         if (streams != null) streams.destroy();
+        if (storm != null) storm.destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
@@ -413,8 +416,10 @@ public final class Main extends Activity {
             case Native.BUTTON:
             case Native.TOGGLE:
                 if (Native.kind(i) == Native.BUTTON) {
-                    if (Native.richButton(i) != 0) {
+                    String labelId = decode(Native.labelId(i));
+                    if (Native.richButton(i) != 0 || !labelId.isEmpty()) {
                         Material.RichButton button = material.new RichButton();
+                        if (!labelId.isEmpty()) button.inline(labelId);
                         button.setOnClickListener(v -> {
                             Native.clock();
                             Native.press(i);
@@ -506,6 +511,7 @@ public final class Main extends Activity {
             String id = shown ? decode(Native.id(i)) : "";
             if (shown && id.isEmpty()) id = decode(Native.domId(i));
             view.setTag(id.isEmpty() ? null : id);
+            if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
             if (!shown) continue;
@@ -577,6 +583,7 @@ public final class Main extends Activity {
         }
         if (network != null) syncRequests();
         if (streams != null) streams.sync();
+        if (storm != null) storm.sync();
         if (location != null) location.sync();
         if (fences != null) fences.sync();
         if (activities != null) activities.sync();

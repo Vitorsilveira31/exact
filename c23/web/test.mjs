@@ -31,6 +31,7 @@ const samples = [
   ['textflow', 'apps/textflow/app.contract'],
   ['geofence-fixture', 'apps/geofence-fixture/app.contract'],
   ['activity-fixture', 'apps/activity-fixture/app.contract'],
+  ['completion-storm', 'apps/completion-storm/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -174,8 +175,24 @@ function streamFixture() {
   };
 }
 
+async function stormFixture(page) {
+  const { createFixture } = await import('../../apps/completion-storm/fixture.mjs');
+  await page.context().grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1' });
+  const fixture = await createFixture({ port: 0, controlPort: 0, dist: null });
+  // Use two private ports for each test. Chromium still owns the socket
+  // pools, CORS preflight, truncated reads and cancellation on navigation.
+  for (const [port, server] of [[4319, fixture.data], [4320, fixture.control]]) {
+    await page.route('http://127.0.0.1:' + port + '/api/**', route => {
+      const url = new URL(route.request().url());
+      return route.continue({ url: server + url.pathname + url.search });
+    });
+  }
+  return fixture;
+}
+
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
+  const origin = sample === 'completion-storm' ? 'http://127.0.0.1' : 'https://exact.test';
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -183,7 +200,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     const url = new URL(route.request().url());
     const entry = url.pathname === '/' || (sample === 'activity-fixture' && url.pathname === '/detail');
     const path = resolve(dir, '.' + (entry ? '/index.html' : url.pathname));
-    if (url.origin !== 'https://exact.test' || !path.startsWith(resolve(dir) + sep) || !existsSync(path)) return route.abort();
+    if (url.origin !== origin || !path.startsWith(resolve(dir) + sep) || !existsSync(path)) return route.abort();
     const range = route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/);
     if (range && path.endsWith('.mp4')) {
       const bytes = readFileSync(path);
@@ -195,6 +212,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     return route.fulfill({ path });
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
+  const storm = sample === 'completion-storm' && await stormFixture(page);
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
   if (sample === 'variable-type') await page.emulateMedia({ reducedMotion: 'reduce' });
   if (sample === 'stream-fixture') await page.addInitScript(streamFixture);
@@ -237,7 +255,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     frames.push(frame);
   }
   try {
-    await page.goto('https://exact.test/');
+    await page.goto(origin + '/');
     await page.waitForSelector('#exact-root > *');
     if (sample === 'hello') {
       assert.equal(await page.locator('#exact-root').innerText(), 'Hello world');
@@ -848,6 +866,56 @@ async function exercise(dir, sample, width, scheme, variant) {
       await capture();
       await page.goto('https://exact.test/detail');
       await route('detail');
+    } else if (sample === 'completion-storm') {
+      const lanes = width < 600 ? 6 : 128;
+      const awaitText = (name, value) => id(name).filter({ hasText: value }).waitFor();
+      const start = async () => {
+        await id('start-wave').click();
+        await awaitText('pending-count', lanes + ' pending lanes');
+      };
+      const held = async count => {
+        const deadline = Date.now() + 10000;
+        for (;;) {
+          const stats = await (await fetch(storm.control + '/api/stats')).json();
+          if (count ? stats.held >= count : !stats.held) return stats;
+          assert(Date.now() < deadline, JSON.stringify(stats));
+          await Bun.sleep(20);
+        }
+      };
+      await id('count-' + lanes).click();
+      await start();
+      await held(2);
+      await id('inspect-fixture').click();
+      await awaitText('fixture-counts', /· [1-9]\d* held/);
+      await id('stress-input').fill('typing while held');
+      await id('interact').click();
+      await awaitText('stress-echo', 'typing while held');
+      await awaitText('interaction-count', 'Still interactive: 1 click');
+      await capture();
+      await id('navigate-away').click();
+      await id('away-screen').waitFor();
+      assert(!await id('lane-0').isVisible());
+      assert((await held(0)).abandoned >= 2);
+      await start();
+      await held(2);
+      await id('release-all').click();
+      await id('stress-input').fill('during settlement');
+      await awaitText('pending-count', /^0 pending lanes$/);
+      assert.equal(await id('valid-count').innerText(), lanes + ' valid successes in this wave');
+      assert.equal(await id('stress-echo').innerText(), 'during settlement');
+      await awaitText('result-0', 'VALID · wave 2 lane 0');
+      await awaitText('result-' + (lanes - 1), 'VALID · wave 2 lane ' + (lanes - 1));
+      await id('errors-50').click();
+      await start();
+      await id('release-wave').click();
+      await awaitText('pending-count', /^0 pending lanes$/);
+      const failed = Array.from({ length: lanes }, (_, i) => (i * 37) % 100).filter(n => n < 50).length;
+      assert.equal(await id('valid-count').innerText(), (lanes - failed) + ' valid successes in this wave');
+      assert.equal(await id('failed-count').innerText(), failed + ' failed or invalid replies in this wave');
+      await awaitText('result-0', 'HTTP 503');
+      await awaitText('result-1', 'Malformed fixture JSON');
+      await awaitText('result-3', 'Transport Network');
+      if (lanes > 6) await awaitText('result-6', 'Invalid wave, lane or payload');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -938,6 +1006,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     return frames;
   } finally {
     await page.close();
+    if (storm) await storm.close();
   }
 }
 
@@ -947,7 +1016,8 @@ try {
     try {
       // Module Fixture's original data binding only ships on native hosts.
       // Variable Type and Textflow rely on optional original WASM modules.
-      const comparable = !['module-fixture', 'variable-type', 'textflow'].includes(sample);
+      // Storm is checked against its real two-server fixture instead.
+      const comparable = !['module-fixture', 'variable-type', 'textflow', 'completion-storm'].includes(sample);
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
       const external = ['sparkline', 'update-lab', 'carousel'].includes(sample);

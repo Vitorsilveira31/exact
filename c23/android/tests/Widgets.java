@@ -81,7 +81,8 @@ public final class Widgets {
     private void exercise(String contract, boolean night) throws Exception {
         if (contract.equals("motion-gallery") || contract.equals("update-lab")
                 || contract.equals("variable-type") || contract.equals("video-player")
-                || contract.equals("stream-fixture") || contract.equals("textflow")) {
+                || contract.equals("stream-fixture") || contract.equals("textflow")
+                || contract.equals("completion-storm")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -92,6 +93,8 @@ public final class Widgets {
         if (stream != null) activity.get().sockets = stream;
         FenceFixture fences = contract.equals("geofence-fixture") ? new FenceFixture() : null;
         if (fences != null) activity.get().regions = fences;
+        StormFixture storm = contract.equals("completion-storm") ? new StormFixture() : null;
+        if (storm != null) activity.get().sockets = storm;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -100,6 +103,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "completion-storm":
+                    storm.exercise(root);
+                    break;
                 case "activity-fixture":
                     ActivityFixture.exercise(activity, root);
                     break;

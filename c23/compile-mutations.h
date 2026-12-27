@@ -86,7 +86,24 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if(activities_used && (eq(op,"startActivity") || eq(op,"updateActivity") || eq(op,"endActivity"))) {
+    if(storm_used && eq(op,"openWave")) {
+        provider_shape(t,"Wave",3);
+        provider_field(t,"id",NUMBER);
+        provider_field(t,"count",NUMBER);
+        provider_field(t,"message",STRING);
+        char *count=as(expression(0),NUMBER);
+        need(",");
+        char *errors=as(expression(0),NUMBER);
+        call=format("storm_open(&pending.storm,&pending.replies[%d],%d,%s,%s);",i,i,count,errors);
+    } else if(storm_used && (eq(op,"releaseWave") || eq(op,"fixtureStats"))) {
+        provider_shape(t,"Control",4);
+        provider_field(t,"message",STRING);
+        provider_field(t,"received",NUMBER);
+        provider_field(t,"issued",NUMBER);
+        provider_field(t,"held",NUMBER);
+        char *wave=eq(op,"releaseWave")?as(expression(0),NUMBER):"-1";
+        call=format("storm_control(&pending.storm,&pending.replies[%d],%d,%s);",i,i,wave);
+    } else if(activities_used && (eq(op,"startActivity") || eq(op,"updateActivity") || eq(op,"endActivity"))) {
         provider_field(t,"id",STRING);
         call=activity_send(i,op);
     } else if (fence_import && eq(op,"addGeofence")) {

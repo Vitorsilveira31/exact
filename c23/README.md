@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **21 of 60 application entry
+C for the selected screen and its actions. **22 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -46,6 +46,11 @@ source files.
   notifications for departures, refuses unsupported alerts and does not
   request promotion on SDK 35. Web and Linux report unlinked activities.
   This does not implement WidgetKit or the iOS extension.
+* [Completion Storm](../apps/completion-storm/app.contract) drives the
+  original loopback fixture with up to 128 concurrent requests. Run
+  `bun apps/completion-storm/fixture.mjs --api-only` on the same loopback network.
+  Android devices need forwarding for ports 4319 and 4320. The C port
+  retains the original labels, including references to the Rust parser.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -217,6 +222,9 @@ Geofence Fixture tests cover permission denial, enter and exit, arrival
 notifications and the twenty-region limit with synthetic coordinates.
 Activity Fixture covers both URLs, tool dispatch, notification updates,
 restoration, removal and unavailable activity kinds.
+Completion Storm checks ticket invalidation, independent control requests,
+128 results, cancellation and HTTP, JSON and payload failures. Test traffic
+uses loopback fixtures or simulated transports.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

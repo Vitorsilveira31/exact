@@ -373,6 +373,7 @@ final class Material {
     // A row's children supply its visible and accessible title. Keep them
     // inside a single clickable target and retain each authored text style.
     final class RichButton extends LinearLayout {
+        TextView inline;
         RichButton() {
             super(context);
             setOrientation(HORIZONTAL);
@@ -382,6 +383,19 @@ final class Material {
             setMinimumHeight(dp(48));
             setBackground(new RippleDrawable(ColorStateList.valueOf(fade(ink, .1f)), null,
                     new android.graphics.drawable.ColorDrawable(ink)));
+        }
+
+        void inline(String id) {
+            inline = new TextView(context);
+            inline.setTag(id);
+            inline.setTextSize(16);
+            addView(inline, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        }
+
+        void update(int i, boolean visible) {
+            if (inline == null) return;
+            inline.setTag(visible ? Native.decode(Native.labelId(i)) : null);
+            if (visible) inline.setText(Native.decode(Native.text(i)));
         }
 
         @Override public CharSequence getAccessibilityClassName() {
