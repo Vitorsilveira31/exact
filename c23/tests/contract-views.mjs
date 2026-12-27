@@ -42,11 +42,14 @@ import {documentHeads} from './document-head.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
 const controls=process.argv.includes('--compare-controls');
+const selected=new Set(process.argv.slice(2).filter(arg=>arg!=='--compare-controls'));
+const missing=new Set(selected);
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
 const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function check(name, run, dir='contract/corpus', prepare, settle, sequence, options) {
-  if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
+  if ((controls && dir!=='web/tests') || (selected.size && !selected.has(name))) return;
+  missing.delete(name);
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
   const body=readFileSync('build/web/index.html');
@@ -451,4 +454,5 @@ try {
     assert.equal(await get('emoji-b').getAttribute('alt'),':wave:');
     assert.equal(await get('message').textContent(),'hello  there');
   });
+  assert.deepEqual([...missing],[],'Unknown Contract test names');
 } finally { await browser.close(); }

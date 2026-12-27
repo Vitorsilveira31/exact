@@ -1,42 +1,17 @@
 # Standalone Web fixtures
 
-Rust accepted **223 of 254** files. C23 emitted headers for **203 of those 223** and refused **20**.
+Rust accepted **223 of 254** files. C23 emitted headers for **223 of those 223** and refused **0**.
 
 Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
-| Pass | Yes | 203 |
-| Pass | No | 20 |
+| Pass | Yes | 223 |
+| Pass | No | 0 |
 | Fail | Yes | 0 |
 | Fail | No | 31 |
 
 Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact`. The tables show the first diagnostic from each compiler that refused the file.
-
-## Accepted by Rust only (20)
-
-| Source | C23 diagnostic |
-| --- | --- |
-| [commit-windows/leaving-split/app.contract](../web/tests/commit-windows/leaving-split/app.contract) | <code>app.contract:22: string too long</code> |
-| [fixtures/atom-press.contract](../web/tests/fixtures/atom-press.contract) | <code>app.contract:1: expected 'component' near atom person link="ref:"</code> |
-| [fixtures/list-window/query.contract](../web/tests/fixtures/list-window/query.contract) | <code>app.contract:5: a route must start with /</code> |
-| [fixtures/reply-visits.contract](../web/tests/fixtures/reply-visits.contract) | <code>app.contract:16: only HTTPS or loopback sources supported</code> |
-| [fixtures/turn-blur-guard.contract](../web/tests/fixtures/turn-blur-guard.contract) | <code>app.contract:4: unexpected syntax near pending=Waiting:</code> |
-| [fixtures/viewport/contrast.contract](../web/tests/fixtures/viewport/contrast.contract) | <code>app.contract:1: unknown module near "exact:content"</code> |
-| [fixtures/viewport/shared-shelves.contract](../web/tests/fixtures/viewport/shared-shelves.contract) | <code>app.contract:2: expected 'as' near</code> |
-| [fixtures/viewport/tints.contract](../web/tests/fixtures/viewport/tints.contract) | <code>app.contract:1: unknown module near "exact:content"</code> |
-| [fixtures/wall-clock.contract](../web/tests/fixtures/wall-clock.contract) | <code>app.contract:10: expected 'as' near</code> |
-| [opening-answers/app.contract](../web/tests/opening-answers/app.contract) | <code>app.contract:2: expected 'build' near client:</code> |
-| [request-adoption/platform.contract](../web/tests/request-adoption/platform.contract) | <code>app.contract:27: expected 'as' near</code> |
-| [request-values.contract](../web/tests/request-values.contract) | <code>app.contract:12: expected ')' near ?) -&gt; Answer:</code> |
-| [route-loading/stack-routes/app.contract](../web/tests/route-loading/stack-routes/app.contract) | <code>app.contract:57: expected a keyed route screen</code> |
-| [routes/conditional-editor.contract](../web/tests/routes/conditional-editor.contract) | <code>app.contract:2: expected 'component' near api store:</code> |
-| [routes/declared-split.contract](../web/tests/routes/declared-split.contract) | <code>app.contract:45: unexpected syntax near &#124;&#124; visit.name == "second":</code> |
-| [routes/scroll-ownership/split-narrow-before-restore.contract](../web/tests/routes/scroll-ownership/split-narrow-before-restore.contract) | <code>app.contract:26: unexpected syntax near &amp;&amp; top(nav).id == visit.id:</code> |
-| [routes/split-live.contract](../web/tests/routes/split-live.contract) | <code>app.contract:3: unexpected syntax near split width=320 minWidth=600 render=buil</code> |
-| [routes/split-reader.contract](../web/tests/routes/split-reader.contract) | <code>app.contract:2: unexpected syntax near split Shortcuts width=260 minWidth=700 m</code> |
-| [routes/split-widths.contract](../web/tests/routes/split-widths.contract) | <code>app.contract:3: unexpected syntax near split Home width=200 minWidth=350 render</code> |
-| [workloads/inbox.contract](../web/tests/workloads/inbox.contract) | <code>app.contract:23: unsupported number list capacity</code> |
 
 ## Refused by both (31)
 

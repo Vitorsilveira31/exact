@@ -9,8 +9,9 @@ for the behavior exercised in each one. The platform adapters cover
 these examples and only a subset of the full Exact APIs. The compiler
 does not automatically translate an app's custom TypeScript or Rust
 providers into C. Check the [nested entry points](COVERAGE.md#nested-web-entry-points)
-and the [Web test sources](WEB_FIXTURES.md) for the remaining language
-and provider gaps.
+and the [Web test sources](COVERAGE.md#standalone-web-sources) for the
+remaining language and provider gaps. The C23 compiler accepts the same
+223 standalone Web sources as Rust in the current 254-file survey.
 
 Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
 Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)

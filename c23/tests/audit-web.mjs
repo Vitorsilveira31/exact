@@ -52,7 +52,11 @@ if (fixtures) {
   if (launch) {
     console.log('Rust accepted',accepted.length,'C23 headers',both,'Wasm ready',ready,
       'missing headers',gaps.length,'failed builds or boots',both-ready);
-    process.exit(ready && ready===both ? 0 : 1);
+    // A rejected source must not silently disappear from the boot audit.
+    // Keep the refusal set aligned as well as checking every shared tree.
+    for (const row of gaps) console.log('C23 REFUSED',row.path,row.c);
+    for (const row of extra) console.log('RUST REFUSED',row.path,row.rust);
+    process.exit(ready && ready===both && !gaps.length && !extra.length ? 0 : 1);
   }
   console.log('# Standalone Web fixtures\n');
   console.log('Rust accepted **'+accepted.length+' of '+rows.length+'** files. C23 emitted headers for **'+both+

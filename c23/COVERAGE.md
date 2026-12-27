@@ -357,21 +357,21 @@ The next checks exercise behavior beyond the decision to publish.
 
 ## Standalone Web sources
 
-[See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
-Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **203 of those 223** and refused 20. Both compilers refused the
-remaining 31 files. The reasons for refusal can differ.
+**Compiler results agree on all 254 Web test sources.** Rust accepted
+223 files and C23 generated a header for each one. Both compilers
+refused the same 31 files. See the [diagnostics](WEB_FIXTURES.md) for
+individual errors. The two compilers can report different reasons.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
 for both compilers. Sibling imports, application assets and custom providers
 are absent. Some files are fragments or deliberate refusal cases.
 
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
-**203** shared cases. All 203 modules instantiated and returned a ready,
+**223** shared cases. All 223 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser
 delivers events, device readings or network replies.
 
-**First frames.** In batches, 72 distinct files from this set matched
+**First frames.** In batches, 92 distinct files from this set matched
 the Rust initial PNG in Chromium at 390 × 810. Requests were held pending
 for the initial comparison in the network cases. The browser tests also
 exercise the C23 interactions. These files are separate from the 138
@@ -398,13 +398,23 @@ keys in both writing directions, and focus recovery after removing a row.
 The initial PNG also matched. This covers the document-level toolbar
 and grid cases in that fixture. It excludes shadow roots and popover menus.
 
-| Example accepted only by Rust | First gap in C23 |
+**The 20 previously missing sources.** Every case below passed a C23
+browser test and matched the initial Rust screenshot. The rows describe
+the interactions tested and the limits of that evidence.
+
+| Cases | Coverage |
 | --- | --- |
-| [Atom press](../web/tests/fixtures/atom-press.contract) | Inline atom declarations |
-| [Query redirects](../web/tests/fixtures/list-window/query.contract) | Conditional route redirects |
-| [Blur guard](../web/tests/fixtures/turn-blur-guard.contract) | Pending route screens |
-| [Split reader](../web/tests/routes/split-reader.contract) | Split navigation declarations |
-| [Inbox](../web/tests/workloads/inbox.contract) | Numeric list capacity |
+| [Five split layouts](tests/declared-splits.mjs) and [a second branch on one route](../web/tests/route-loading/stack-routes/app.contract) | Live width requests, draggable and keyboard separators, folded displays, visit IDs, route titles, scroll offsets and multiple branches. Both item branches render from one GET. The C23 document does not split those branches into separately fetched modules. |
+| [Query list and long page](tests/query-window.mjs) | Filtered row anchors, redirection, scroll commands, Back, navigating to a popover and closing it. The popover test exercises normal removal and reentry. Failure injected during DOM creation is outside that test. |
+| [Guarded route](tests/guarded-turn.mjs) | A blur action resets the session, triggers a pending screen and revalidates one static GET. A refused history update restores the previous view. This path uses a single guard without tabs. |
+| [Link atoms](tests/atom-press.mjs) | Markdown links deliver their payload on click, Space and Enter. The parser implements a subset of Markdown and excludes custom atom faces and editors. |
+| [Clock and platform reads](tests/wall-clock.mjs) | Daylight saving transitions, language, color scheme, refresh, page lifetime, viewport-dependent requests and persisted currency. The clock screenshot fixes the random seed in both pages. Product reads use browser replies and do not test adoption of server-rendered purchase data. |
+| [Contrast and tints](tests/badge.mjs) | The original content library renders the Badge, including custom contrast, optional values, clicks and an initial view without JavaScript. |
+| [Shelves](tests/shelf-slots.mjs) and [Inbox](tests/inbox.mjs) | Reused list slots, retained keyboard focus, search, selection, archive and undo. The bounded command catalogue accepts up to 2,048 literal entries of at most 255 bytes each. |
+| [Answers at startup](tests/opening-answers.mjs) | The original Web server helpers deliver eligible GET responses to client-rendered routes. The test uses a local directory server and a single HTML document. Publication manifests and requests with custom headers are outside this path. |
+| [Visit replies](tests/reply-visits.mjs) | With 8, 64 and 512 keyed inputs, a covered draft keeps its DOM node and edited text as replies arrive. The new path retains the root and active visit. |
+| [Request values](tests/request-values.mjs) | The extended test compares the JSON wire format, headers, URL and bindings for 12 numeric literals and an optional value. Run it with `EXACT_REQUEST_VALUES=1`. |
+| [Conditional editor](tests/conditional-editor.mjs) | Reopening a component ignores stale writes. Clear cancels a pending write. The compiler accepts an HTTPS API with GET and POST sources. Local mutation queues and writes in repeated rows remain outside this support. |
 
 **Browser checks.** The [range cases](tests/range-views.mjs) include
 a 4,096-button board, 1,024 retained rows and rollback after a negative
@@ -479,17 +489,28 @@ on a [sibling design](../web/tests/fixtures/mode-viewport/app.forma).
 Both compilers refuse the isolated mode declarations. With that file present,
 the initial Chromium PNG matched Rust. The C23 test also checks the gap
 switching from 4 to 8 pixels and back across viewport changes. This extra
-comparison is outside the 72 standalone matches.
+comparison is outside the 92 standalone matches.
 
 Run from the repository root with Bun and a prebuilt original CLI.
 The first command prints a Markdown table of every discrepancy with links
 relative to this directory and the first diagnostic for each refusal.
-The second runs the startup audit. It reports missing headers separately
-and fails if a shared case fails to build or initialize.
+The second runs the startup audit. It fails if either compiler alone
+accepts a file or a shared case fails to build or initialize.
 
 ~~~sh
 make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact
 make -s -C c23 audit-web-fixtures RUST_EXACT=/absolute/path/to/exact WASM_OPT=-O0
+~~~
+
+To rerun one browser comparison, use its path under `web/tests` without
+the extension. Multiple paths are accepted. Running without a path
+selects every registered Web comparison, including the mode example
+with its sibling design.
+
+~~~sh
+cd c23
+RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium \
+  bun tests/contract-views.mjs --compare-controls routes/split-reader
 ~~~
 
 ## Build times and output sizes
