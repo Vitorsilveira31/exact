@@ -7,9 +7,10 @@ component App:
   state saved: string[] = [] persist
   state zero = 0
   action more:
+    let previous = tip
     tip = tip + 0.25
     active = !active
-    recent = recent.concat([tip]).slice(-3, 99)
+    recent = recent.concat([previous]).slice(-3, 99)
     saved = saved.concat([units])
   action edit(value: string):
     units = value

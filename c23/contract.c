@@ -161,7 +161,7 @@ static int block(int parent) {
 
 typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
-    WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, VOCAB,
+    WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, MOUSE, VOCAB,
     RECORD = 128, ARRAY = 256, OPTIONAL = 512,
     OPEN_VALUE = 1024, OPEN_OPTION = OPEN_VALUE | OPTIONAL,
     MATRIX=2048, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
@@ -173,7 +173,7 @@ typedef struct {
 static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
                               "const DeviceEvent *", "const DeviceEvent *", "double", "const Words *",
-                              "const Json *", NULL, "const NavStack *", "Numbers", "Numbers"};
+                              "const Json *", NULL, "const NavStack *", "Numbers", "Numbers", "const DeviceEvent *"};
 static bool vocabulary(Type t) { return t >= VOCAB && t < RECORD; }
 static bool string_type(Type t) { return t == STRING || vocabulary(t); }
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[vocabulary(t) ? STRING : t]; }
@@ -240,7 +240,8 @@ static Type type(void) {
     }
     if (shop_app && take("ScrollEvent"))return POINTER;
     if (!web_target && take("PointerEvent")) return POINTER;
-    if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
+    if (take("MouseEvent")) return MOUSE;
+    if (take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
     if (take("[")) {
         if (vocabulary(t)) fail("unsupported list of string enums");
@@ -704,12 +705,13 @@ static Expr atom(void) {
         } else if (x.type==MATRIX && take("flat")) {
             need("(");need(")");
             x=(Expr){NUMBERS,format("flat_numbers(%s)",x.code)};
-        } else if (x.type==POINTER || x.type==KEYBOARD) {
+        } else if (x.type==POINTER || x.type==KEYBOARD || x.type==MOUSE) {
             char *field=name();
-            if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
+            if ((x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY"))) ||
+                (x.type==MOUSE && eq(field,"detail")))
                 x=(Expr){NUMBER,format("(%s)->%s",x.code,field)};
-            else if (x.type==KEYBOARD && (eq(field,"shiftKey") || eq(field,"ctrlKey") ||
-                                         eq(field,"altKey") || eq(field,"metaKey") || eq(field,"repeat")))
+            else if (x.type!=POINTER && (eq(field,"shiftKey") || eq(field,"ctrlKey") ||
+                     eq(field,"altKey") || eq(field,"metaKey") || (x.type==KEYBOARD && eq(field,"repeat"))))
                 x=(Expr){BOOL,format("(%s)->%s",x.code,field)};
             else fail("unsupported input field");
         } else if (x.type == NUMBERS && !chat_history && take("map")) {

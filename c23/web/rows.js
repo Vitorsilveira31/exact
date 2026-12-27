@@ -1,4 +1,4 @@
-import { describe } from './props.js';
+import { clickNode, describe } from './props.js';
 import { matchesRowKey } from './commands.js';
 
 // A projected row owns its DOM. Bind its C template when reading properties
@@ -58,7 +58,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
       event.stopPropagation();
       event.preventDefault();
-      invoke(row,i,()=>ex.ex_press(i));
+      invoke(row,i,()=>clickNode(ex,i,event));
     });
     if (kind===4) el.addEventListener(ex.ex_commit_only(i)?'change':'input',()=>{
       invoke(row,i,()=>{

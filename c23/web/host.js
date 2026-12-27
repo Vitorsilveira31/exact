@@ -1,5 +1,5 @@
 import { controlEvents } from './control-events.js';
-import { binding, describe } from './props.js';
+import { binding, clickNode, describe } from './props.js';
 import { bindDialog } from './bound-dialog.js';
 import { segmentedViewport } from './segments.js';
 import { deliverCommands, focusTarget } from './commands.js';
@@ -178,7 +178,7 @@ function mount(i, previous) {
     e.stopPropagation();
     const command=BOUND_DIALOGS && ex.ex_bound_command(i);
     if (command) return boundDialogs.get(Math.abs(command)-1)?.press(i,command<0);
-    if (ex.ex_press(i)) refresh(QUERY_ROUTES && name==='a');
+    if (clickNode(ex,i,e)) refresh(QUERY_ROUTES && name==='a');
   });
   if (kind===5) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input',()=>{
     if (ex.ex_press(i)) refresh();

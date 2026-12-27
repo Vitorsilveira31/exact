@@ -232,6 +232,7 @@ static void generate(void) {
     if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
+    if (web_clicks) puts("#define EX_WEB_CLICK 1");
     if(modern) puts("#define EX_MODERN 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");

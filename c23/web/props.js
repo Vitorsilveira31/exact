@@ -1,5 +1,11 @@
 import {transitionCss} from './springs.js';
 
+export function clickNode(ex,i,event) {
+  if (!ex.ex_web_click) return ex.ex_press(i);
+  const mods=event.shiftKey | event.ctrlKey<<1 | event.altKey<<2 | event.metaKey<<3;
+  return ex.ex_web_click(i,event.detail,mods);
+}
+
 // The same projection produces a static document at build time or updates a
 // live DOM. The C model owns the tree, bindings, navigation and event state.
 export function binding(ex) {

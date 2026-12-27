@@ -359,7 +359,7 @@ The next checks exercise behavior beyond the decision to publish.
 
 [See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
 Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **201 of those 223** and refused 22. Both compilers refused the
+for **202 of those 223** and refused 21. Both compilers refused the
 remaining 31 files. The reasons for refusal can differ.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
@@ -367,11 +367,11 @@ for both compilers. Sibling imports, application assets and custom providers
 are absent. Some files are fragments or deliberate refusal cases.
 
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
-**201** shared cases. All 201 modules instantiated and returned a ready,
+**202** shared cases. All 202 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser
 delivers events, device readings or network replies.
 
-**First frames.** In batches, 70 distinct files from this set matched
+**First frames.** In batches, 71 distinct files from this set matched
 the Rust initial PNG in Chromium at 390 × 810. Requests were held pending
 for the initial comparison in the network cases. The browser tests also
 exercise the C23 interactions. These files are separate from the 138
@@ -380,6 +380,13 @@ the [paired test](tests/range-views.mjs) also compares six later frames.
 All seven PNGs matched, including the frame after clearing the filter.
 The list now uses the Rust publisher's relative positioning. That fixed a
 two-pixel difference at the corners of a button after the rows returned.
+
+The [route reader](../web/tests/route-loading/read-routes/app.contract)
+also matched after mouse, keyboard and checkbox input. The first click
+adds a line above the button so its second click lands on the new text.
+A second double-click on the stable layout delivered counts 1 and 2.
+This checks the running page. It does not simulate delaying a Rust
+region module during startup.
 
 | Example accepted only by Rust | First gap in C23 |
 | --- | --- |
@@ -462,7 +469,7 @@ on a [sibling design](../web/tests/fixtures/mode-viewport/app.forma).
 Both compilers refuse the isolated mode declarations. With that file present,
 the initial Chromium PNG matched Rust. The C23 test also checks the gap
 switching from 4 to 8 pixels and back across viewport changes. This extra
-comparison is outside the 70 standalone matches.
+comparison is outside the 71 standalone matches.
 
 Run from the repository root with Bun and a prebuilt original CLI.
 The first command prints a Markdown table of every discrepancy with links

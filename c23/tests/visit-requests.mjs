@@ -3,6 +3,50 @@
 import assert from 'node:assert/strict';
 
 export async function visitRequests(check) {
+  async function clickCounts(page,snapshot) {
+    // Repeat the physical inputs from route-loading/data-split-acts.mjs
+    // after startup. The first result adds a line above the button, so
+    // the second click lands on that line. Double-click again once stable.
+    const get=id=>page.getByTestId(id);
+    const clear=get('clear'), keep=get('keep');
+    await get('draft').fill('draft');
+    await keep.click();
+    await clear.dblclick();
+    await keep.press('Space');
+    await keep.click();
+    await clear.press('Space');
+    assert.equal(await get('draft').inputValue(),'');
+    assert.equal(await get('changes').textContent(),'101');
+    assert.ok(await keep.isChecked());
+    await clear.click();
+    await clear.press('Space');
+    assert.equal(await get('clicks').textContent(),'1010');
+    await clear.dblclick();
+    assert.equal(await get('clicks').textContent(),'101012');
+    if (snapshot) await snapshot('clicks');
+  }
+  await check('route-loading/read-routes/app',async (get,page)=>{
+    await clickCounts(page);
+    const reads=[];
+    await page.route('https://routes.example/items/*',r=>{
+      const id=new URL(r.request().url()).pathname.split('/').pop();
+      reads.push(id);
+      return r.fulfill({json:{id,title:'Item '+id}});
+    });
+    await get('destination').fill('/items/a?q=about&sort=asc');
+    await get('push').click();
+    await page.getByText('Item a',{exact:true}).waitFor();
+    assert.equal(await get('sort').textContent(),'asc');
+    assert.ok(await get('query-about').isVisible());
+    assert.equal(await get('item-second-id').textContent(),'Second view of a');
+    await get('increment').click();
+    assert.equal(await get('count').textContent(),'1');
+    await get('next').click();
+    await page.getByText('Item b',{exact:true}).waitFor();
+    assert.equal(await get('query').textContent(),'second');
+    assert.equal(await get('item-second-id').textContent(),'Second view of b');
+    assert.deepEqual(reads,['a','b']);
+  },'web/tests',undefined,undefined,clickCounts);
   const controls=page=>({
     click:name=>page.getByRole('button',{name,exact:true}).click(),
     show:text=>page.getByText(text,{exact:true}).waitFor(),

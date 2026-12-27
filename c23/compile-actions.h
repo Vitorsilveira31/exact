@@ -394,6 +394,7 @@ static void action(int level) {
 enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT };
 static const char *event_payload;
 static int press_action;
+static bool web_clicks;
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -411,9 +412,13 @@ static char *action_invocation(int event, bool direct) {
     int n=call.count;
     event_payload=a->count>n ? a->params[a->count-1] : NULL;
     char *args=call.args;
-    if ((files_app || sheet_app) && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
-        args=format("%s%s&shortcut_event",args,n?",":"");
-        ++n;
+    if (event==PRESS && n+1==a->count && a->types[n]==MOUSE) {
+        bool desktop=files_app || sheet_app;
+        if (!desktop && web_target && uses_generic_host()) web_clicks=true;
+        if (desktop || web_clicks) {
+            args=format("%s%s&%s",args,n?",":"",desktop?"shortcut_event":"click_event");
+            ++n;
+        }
     }
     if (event==INTERSECT_INPUT || event==SCROLL_INPUT) {
         if (event==SCROLL_INPUT) {

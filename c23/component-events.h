@@ -164,6 +164,16 @@ int ex_event(int i, int kind, const char *data) {
 }
 #endif
 
+#ifdef EX_WEB_CLICK
+EX_API(ex_web_click) int ex_web_click(int i,int detail,int modifiers) {
+    click_event=(DeviceEvent){.detail=detail,.shiftKey=modifiers&1,.ctrlKey=modifiers&2,
+                              .altKey=modifiers&4,.metaKey=modifiers&8};
+    int accepted=ex_press(i);
+    click_event=(DeviceEvent){0};
+    return accepted;
+}
+#endif
+
 #ifdef EX_KEY_EVENTS
 EX_API(ex_web_keydown) int ex_web_keydown(int i,const char *key,int modifiers) {
     shortcut_event=(DeviceEvent){.shiftKey=modifiers&1,.ctrlKey=modifiers&2,.altKey=modifiers&4,

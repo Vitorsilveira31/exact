@@ -7,7 +7,11 @@
 typedef struct {
     double offsetX, offsetY;
     bool shiftKey, ctrlKey, altKey, metaKey, repeat;
+    int detail;
 } DeviceEvent;
+#ifdef EX_WEB_CLICK
+static DeviceEvent click_event;
+#endif
 typedef struct {
     int width, height, reduced, pointer;
 #ifdef EX_TRANSPARENCY

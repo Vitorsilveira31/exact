@@ -1,4 +1,4 @@
-import { describe } from './props.js';
+import { clickNode, describe } from './props.js';
 import { attachRows } from './rows.js';
 
 // Each visible text row is bound only while we copy its DOM attributes.
@@ -99,9 +99,9 @@ export function attachList(ex, index, el, read, write, refresh,desktop) {
           for (const key in style) el.style.setProperty(key,style[key]);
           el.textContent=text;
           if (localGrid && name==='button') desktop.row(el,index,row,key,i);
-          else if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
+          else if (ex.ex_pressable(i)) el.addEventListener('click',event=>{
             if ((FIELDBOOK || SHOP) && read(ex.ex_list_key(index,row))!==key) return;
-            if (ex.ex_list_bind(index,row) && ex.ex_press(i)) refresh();
+            if (ex.ex_list_bind(index,row) && clickNode(ex,i,event)) refresh();
             ex.ex_list_bind(index,-1);
           });
           nodes.get(ex.ex_parent(i)).append(el);

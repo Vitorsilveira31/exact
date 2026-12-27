@@ -1,19 +1,19 @@
 # Standalone Web fixtures
 
-Rust accepted **223 of 254** files. C23 emitted headers for **201 of those 223** and refused **22**.
+Rust accepted **223 of 254** files. C23 emitted headers for **202 of those 223** and refused **21**.
 
 Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
-| Pass | Yes | 201 |
-| Pass | No | 22 |
+| Pass | Yes | 202 |
+| Pass | No | 21 |
 | Fail | Yes | 0 |
 | Fail | No | 31 |
 
 Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact`. The tables show the first diagnostic from each compiler that refused the file.
 
-## Accepted by Rust only (22)
+## Accepted by Rust only (21)
 
 | Source | C23 diagnostic |
 | --- | --- |
@@ -29,7 +29,6 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [opening-answers/app.contract](../web/tests/opening-answers/app.contract) | <code>app.contract:2: expected 'build' near client:</code> |
 | [request-adoption/platform.contract](../web/tests/request-adoption/platform.contract) | <code>app.contract:27: expected 'as' near</code> |
 | [request-values.contract](../web/tests/request-values.contract) | <code>app.contract:12: expected ')' near ?) -&gt; Answer:</code> |
-| [route-loading/read-routes/app.contract](../web/tests/route-loading/read-routes/app.contract) | <code>app.contract:41: unsupported input field</code> |
 | [route-loading/stack-routes/app.contract](../web/tests/route-loading/stack-routes/app.contract) | <code>app.contract:57: expected a keyed route screen</code> |
 | [routes/conditional-editor.contract](../web/tests/routes/conditional-editor.contract) | <code>app.contract:2: expected 'component' near api store:</code> |
 | [routes/declared-split.contract](../web/tests/routes/declared-split.contract) | <code>app.contract:45: unexpected syntax near &#124;&#124; visit.name == "second":</code> |
