@@ -41,15 +41,17 @@ import {dialogClosure} from './dialog-closure.mjs';
 import {documentHeads} from './document-head.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
+const listOnly=process.argv.includes('--list-controls');
 const controls=process.argv.includes('--compare-controls');
-const selected=new Set(process.argv.slice(2).filter(arg=>arg!=='--compare-controls'));
+const selected=new Set(process.argv.slice(2).filter(arg=>arg!=='--compare-controls' && arg!=='--list-controls'));
 const missing=new Set(selected);
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
-const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+const browser=listOnly ? null : pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function check(name, run, dir='contract/corpus', prepare, settle, sequence, options) {
-  if ((controls && dir!=='web/tests') || (selected.size && !selected.has(name))) return;
+  if (((controls || listOnly) && dir!=='web/tests') || (selected.size && !selected.has(name))) return;
   missing.delete(name);
+  if (listOnly) { console.log(name); return; }
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
   const body=readFileSync('build/web/index.html');
@@ -455,4 +457,4 @@ try {
     assert.equal(await get('message').textContent(),'hello  there');
   });
   assert.deepEqual([...missing],[],'Unknown Contract test names');
-} finally { await browser.close(); }
+} finally { await browser?.close(); }
