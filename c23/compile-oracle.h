@@ -129,12 +129,14 @@ static Type oracle_each(int i,char *source,char *start) {
     pending_reads[i]=failed_reads[i]="0";
     return t==STRING ? LIST : t==NUMBER ? NUMBERS : t==BOOL ? BOOLS : t|ARRAY;
 }
+static void oracle_route_shapes(void);
 static Type oracle_decl(int i, char *source) {
     char *start=oracle_iteration();
     if (start) return oracle_each(i,source,start);
     char *args=oracle_args();
     char *gate=take("when") ? as(expression(0),BOOL) : "1";
     need("as");need("shape");
+    oracle_route_shapes();
     Type result=type();
     if (take("?")) result|=OPTIONAL;
     if (take("else")) {if (!take("fallback")) need("empty");need("(");need(")");}

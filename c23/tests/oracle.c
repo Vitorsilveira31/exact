@@ -27,6 +27,25 @@ int main(int argc, char **argv) {
         expect("n","100"); expect("s","ü"); expect("flag","true"); expect("maybe","-");
         if (!ex_input(find("q"),"b")) return 1;
         expect("n","5"); expect("s"," padded "); expect("flag","true"); expect("maybe"," padded ");
+    } else if (!strcmp(argv[1],"forged")) {
+        // Reboot with the last script seed. Refused state replacement,
+        // navigation and reads leave the current visit and history intact.
+        ex_init();
+        if (!ex_ready() || !ex_press(find("push-post"))) return 1;
+        const char *invalid[]={"adopt","push-forged","read-forged","depth-forged"};
+        for (int i=0;i<4;++i) {
+            int node=find(invalid[i]);
+            if (node<0 || ex_press(node) || !ex_ready() || !ex_can_back()) return 1;
+            expect("id","1");
+            expect("url","/post/1");
+        }
+        if (!ex_press(find("save")) || !ex_press(find("back")) || ex_can_back()) return 1;
+        expect("url","/");
+        if (!ex_press(find("restore")) || !ex_can_back()) return 1;
+        expect("id","1");
+        expect("url","/post/1");
+        if (!ex_press(find("back")) || ex_can_back()) return 1;
+        expect("url","/");
     } else if (!strcmp(argv[1],"device-facts")) {
         if (!ex_page_online(0) || !ex_viewport(640,480,1,1)) return 1;
         expect("direct-a","true offline 6");

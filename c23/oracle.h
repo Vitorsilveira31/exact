@@ -211,3 +211,98 @@ typedef struct {char keys[EX_ROWS][CAP];} OracleFamily;
     family->dirty=false;
     for (int j=0;j<EX_ROWS;++j) if (!used[j]) slots[j].current=false;
 }
+
+// A typed source may produce a record outside the domain of route readers.
+// Validate at the call (engine/core-route/src/lib.rs::entry), not at receipt.
+static bool oracle_visit_id(const Json *id) {
+    double n=json_num(id);
+    return id && id->kind==J_NUMBER && n>=0 && n<=9007199254740991. && (double)(uint64_t)n==n;
+}
+static void oracle_refuse_route(void) {
+    if (booting) boot_refused=true;
+    overflow=1;
+}
+[[maybe_unused]] static const char *oracle_entry_text(const Json *entry,const char *key) {
+    if (!oracle_visit_id(json_member(entry,"id"))) oracle_refuse_route();
+    return json_text(json_member(entry,key));
+}
+[[maybe_unused]] static const char *oracle_search(char *out,const Json *entry,const char *key) {
+    Visit visit={0};
+    copy_text(visit.url,oracle_entry_text(entry,"url"));
+    return nav_search(out,&visit,key);
+}
+[[maybe_unused]] static const Json *oracle_shared(const Json *entry,const char *key) {
+    // The headless source runner receives no file shares on launch.
+    (void)key;
+    if (!oracle_visit_id(json_member(entry,"id"))) oracle_refuse_route();
+    static Json record, fields[]={{.key="files",.kind=J_ARRAY},
+                                 {.key="dropped",.kind=J_NUMBER},{.key="pending",.kind=J_NUMBER}};
+    record=provider_object(fields,3);
+    return &record;
+}
+
+// Check an untrusted Router before exposing a stack or installing a value.
+// This runtime stores the declared tabs in fixed order and uses signed int
+// visit counters. Reject values outside that capacity before converting them.
+static bool oracle_route_decode(RouteTable table,const Json *router,Navigation *dest,NavStack *tabs) {
+    const Json *next=json_member(router,"next"), *raw=json_member(router,"tabs");
+    const char *selected=json_text(json_member(router,"tab"));
+    if (!raw || raw->kind!=J_ARRAY || !oracle_visit_id(next) || next->number>2147483647. || json_count(raw)!=table.tabs)
+        return false;
+    int ids[EX_ROWS*EX_ROWS],count=0;
+    bool seen[EX_ROWS]={0};
+    dest->next=(int)next->number;
+    dest->selected=-1;
+    for (const Json *t=raw->first;t;t=t->next) {
+        const char *name=json_text(json_member(t,"name"));
+        int pos=0;
+        while (pos<table.tabs && !equal(table.routes[table.roots[pos]].name,name)) ++pos;
+        if (pos==table.tabs || seen[pos]) return false;
+        seen[pos]=true;
+        if (equal(name,selected)) dest->selected=pos;
+        NavStack *out=tabs+pos;
+        out->name=table.routes[table.roots[pos]].name;
+        const Json *entries=json_member(t,"stack");
+        out->count=json_count(entries);
+        if (out->count<=0 || out->count>EX_ROWS) return false;
+        for (int j=0;j<out->count;++j) {
+            const Json *e=json_item(entries,j), *id=json_member(e,"id"), *params=json_member(e,"params");
+            if (!oracle_visit_id(id) || id->number>=next->number ||
+                !equal(json_text(json_member(e,"tab")),name) || !params) return false;
+            for (int k=0;k<count;++k) if (ids[k]==id->number) return false;
+            ids[count++]=(int)id->number;
+            const char *url=json_text(json_member(e,"url"));
+            int route=nav_match(table,url);
+            if (route<0 || table.routes[route].tab!=pos || (!j && !equal(table.routes[route].name,name)) ||
+                !equal(table.routes[route].name,json_text(json_member(e,"name")))) return false;
+            Visit *visit=out->entries+j;
+            *visit=(Visit){.id=(int)id->number,.name=table.routes[route].name,
+                           .tab=out->name,.pattern=table.routes[route].pattern};
+            nav_url(visit,url);
+            if (!equal(url,visit->url)) return false;
+            for (const Json *v=params->first;v;v=v->next) {
+                char value[CAP];
+                if (!equal(nav_param(value,visit,v->key,true),json_text(v))) return false;
+            }
+            nav_arrive(visit,json_text(json_member(e,"fragment")));
+            if (overflow) return false;
+        }
+    }
+    return dest->selected>=0;
+}
+[[maybe_unused]] static const NavStack *oracle_route(RouteTable table,const Json *value,
+                                                      Navigation *nav,NavStack *tabs) {
+    static NavStack checked[EX_ROWS];
+    Navigation selection;
+    if (!oracle_route_decode(table,value,&selection,checked)) {
+        oracle_refuse_route();
+        // Keep immediate reads (top, depth) safe until the turn rolls back.
+        static const NavStack refused={.name="",.count=1,.entries={{.name="",.tab="",.pattern=""}}};
+        return &refused;
+    }
+    if (nav) {
+        *nav=selection;
+        for (int j=0;j<table.tabs;++j) tabs[j]=checked[j];
+    }
+    return checked+selection.selected;
+}

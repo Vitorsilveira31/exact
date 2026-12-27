@@ -93,7 +93,8 @@ ORACLE = {
     "records": "observation-paths",
     "resources": ("current each gate gate-status-count-first gate-status-more-first module module-unanswered "
                   "nonfinite-args pending-failed resource-in-rows"),
-    "routes": "refused-continuation",
+    "routes": ("entry-negative-id entry-fragment-negative-id entry-shared-files-negative-id "
+               "forged refused-continuation"),
     "rows": "each-basic keyed-reorder row-slot-write-nonfinite row-state",
     "shell": "boot-answer refused-answer",
     "text": "join-single",
@@ -159,7 +160,7 @@ def check_source_values(directory, compiler, cc):
     # Cases already in ORACLE count only once.
     extra = ("resources/primitive", "resources/record-args", "edge/resource-chain", "edge/resource-arg-signed-zero",
              "mutations/send-in-branch", "rows/bool-keys", "rows/input-in-rows")
-    cases = (*extra, "components/device-facts", "mutations/queue-two-sends", "rows/keyed-reorder", "resources/each", "resources/resource-in-rows")
+    cases = (*extra, "components/device-facts", "routes/forged", "mutations/queue-two-sends", "rows/keyed-reorder", "resources/each", "resources/resource-in-rows")
     for name in cases:
         fixture = CORPUS / f"{name}.contract"
         header = run([compiler, "--test-oracle", fixture], directory, fixture)

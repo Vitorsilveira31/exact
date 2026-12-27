@@ -101,6 +101,72 @@ static void emit_routes(void) {
            tabbed);
 }
 
+// Test data sources may return the built-in records. Preserve field order,
+// including the first occurrence of each capture (contract/types/src/routes.rs).
+static Type oracle_entry, oracle_router, oracle_files;
+static void oracle_route_shapes(void) {
+    if (!test_oracle || !router || entry_shape) return;
+    char *save=p;
+    bool route=take("Entry") || take("Router");
+    p=save;
+    if (!route) return;
+    Shape params={.name="Params"};
+    for (int i=0;i<route_count;++i) {
+        const char *s=routes[i].pattern_text;
+        while (s && (s=strstr(s,"/:"))) {
+            s+=2;
+            int n=(int)strcspn(s,"/");
+            if (!n) fail("missing route parameter");
+            for (int k=0;k<n;++k)
+                if (!alpha(s[k]) && s[k]!='$' && (!k || !digit(s[k]))) fail("invalid route parameter");
+            char *key=format("%.*s",n,s);
+            int j=0;
+            while (j<params.count && !eq(params.fields[j],key)) ++j;
+            if (j<params.count) continue;
+            if (j==MAX_FIELDS) fail("too many route parameters");
+            params.fields[j]=key;
+            params.types[params.count++]=STRING;
+        }
+    }
+    Type param=imported_shape(params);
+    oracle_entry=imported_shape((Shape){.name="Entry",.count=6,
+        .fields={"id","name","url","tab","params","fragment"},
+        .types={NUMBER,STRING,STRING,STRING,param,STRING}});
+    Type tab=imported_shape((Shape){.name="Tab",.count=2,.fields={"name","stack"},
+                                    .types={STRING,ARRAY|oracle_entry}});
+    oracle_router=imported_shape((Shape){.name="Router",.count=3,.fields={"tab","tabs","next"},
+                                        .types={STRING,ARRAY|tab,NUMBER}});
+    entry_shape=true;
+}
+static Expr oracle_shared_files(Expr entry,char *name) {
+    if (!oracle_entry || entry.type!=oracle_entry) fail("expected a source Entry");
+    if (!oracle_files) {
+        Type picked=imported_shape((Shape){.name="Picked",.count=7,
+            .fields={"path","name","type","size","width","height","duration"},
+            .types={STRING,STRING,STRING,NUMBER,NUMBER|OPTIONAL,NUMBER|OPTIONAL,NUMBER|OPTIONAL}});
+        oracle_files=imported_shape((Shape){.name="SharedFiles",.count=3,
+            .fields={"files","dropped","pending"},.types={ARRAY|picked,NUMBER,NUMBER}});
+    }
+    return (Expr){oracle_files,format("oracle_shared(%s,%s)",entry.code,name)};
+}
+
+static bool oracle_router_value(const Binding *b) {
+    return oracle_router && b && b->value.type==oracle_router;
+}
+static char *install_router(const Binding *b) {
+    return format("oracle_route(route_table,%s,&pending.nav,pending.tabs);",b->value.code);
+}
+static char *saved_stacks[MAX_LINES];
+static int saved_router(const Binding *b) {
+    if (b && b->writable && b->value.type==STACK)
+        for (int i=0;i<MAX_LINES;++i)
+            if (saved_stacks[i]==b->value.code) return i;
+    return -1;
+}
+static char *save_router(const char *dest,int slot) {
+    return format("%s.s%d=model.nav;for(int j=0;j<%d;++j)%s.savedTabs%d[j]=model.tabs[j];",
+                  dest,slot,tab_count,dest,slot);
+}
 static char *nav_operation(void) {
     char *op = name();
     char *verb = eq(op, "back")      ? "NAV_BACK"
@@ -112,14 +178,19 @@ static char *nav_operation(void) {
                                      : NULL;
     if (!verb) fail("unsupported route action '%s'", op);
     need("(");
-    need(router);
+    char *load="";
+    if (!take(router)) {
+        Binding *target=lookup(name());
+        if (!oracle_router_value(target)) fail("expected a router");
+        load=install_router(target);
+    }
     char *arg = "\"\"";
     if (!eq(op, "back")) {
         need(",");
         arg = as(expression(0), STRING);
     }
     need(")");
-    return format("nav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", verb, arg);
+    return format("%snav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", load, verb, arg);
 }
 
 static char *nav_statement(void){
@@ -129,6 +200,16 @@ static char *nav_statement(void){
     char *op=name();
     p=at;
     Binding *local_nav=lookup(op);
+    if (oracle_router_value(local_nav)) {
+        need(op);
+        return install_router(local_nav);
+    }
+    int saved=saved_router(local_nav);
+    if (saved>=0) {
+        need(op);
+        return format("pending.nav=model.s%d;for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",
+                      saved,tab_count,saved);
+    }
     if (local_nav && local_nav->value.type==STACK && !strncmp(local_nav->value.code,"(&preview",9)) {
         int slot=atoi(local_nav->value.code+9);
         need(op);
@@ -157,21 +238,24 @@ static Expr stack_predecessor(Expr x) {
 }
 static Expr route_call(char *id) {
     if (eq(id, "fragment")) {
-        char *v = as(expression(0), ENTRY);
+        Expr entry=expression(0);
         need(")");
-        return (Expr){STRING, format("(%s)->fragment", v)};
+        if (oracle_entry && entry.type==oracle_entry)
+            return (Expr){STRING,format("oracle_entry_text(%s,\"fragment\")",entry.code)};
+        return (Expr){STRING,format("(%s)->fragment",as(entry,ENTRY))};
     }
-    if (eq(id,"top") && !take(router)) {
+    char *stack=active_stack;
+    if (!take(router)) {
         Binding *target=lookup(name());
-        if (!target || target->value.type!=STACK) fail("expected navigation value");
-        need(")");
-        return (Expr){ENTRY,format("nav_top(%s)",target->value.code)};
+        if (oracle_router_value(target)) stack=format("oracle_route(route_table,%s,NULL,NULL)",target->value.code);
+        else if (target && target->value.type==STACK && (eq(id,"top") || saved_router(target)>=0))
+            stack=target->value.code;
+        else fail("expected navigation value");
     }
-    if (!eq(id,"top")) need(router);
     need(")");
-    if (eq(id, "top")) return (Expr){ENTRY, format("nav_top(%s)", active_stack)};
-    if (eq(id, "stack")) return (Expr){STACK, active_stack};
-    return (Expr){NUMBER, format("%s->count", active_stack)};
+    if (eq(id, "top")) return (Expr){ENTRY, format("nav_top(%s)", stack)};
+    if (eq(id, "stack")) return (Expr){STACK, stack};
+    return (Expr){NUMBER, format("%s->count", stack)};
 }
 
 static Expr route_member(Expr x) {

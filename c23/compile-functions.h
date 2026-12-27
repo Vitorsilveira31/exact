@@ -424,12 +424,15 @@ static Expr call(char *id) {
         need(")");
         return (Expr){STRING,v};
     }
-    if (eq(id,"searchParam")) {
-        char *entry=as(expression(0),ENTRY);
+    if (eq(id,"searchParam") || (oracle_entry && eq(id,"sharedFiles"))) {
+        Expr entry=expression(0);
         need(",");
         char *key=as(expression(0),STRING);
         need(")");
-        return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
+        if (eq(id,"sharedFiles")) return oracle_shared_files(entry,key);
+        if (oracle_entry && entry.type==oracle_entry)
+            return (Expr){STRING,format("oracle_search(%s,%s,%s)",buffer(),entry.code,key)};
+        return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),as(entry,ENTRY),key)};
     }
     if (eq(id, "formatNumber")) return number_format_call();
     if (eq(id, "formatDecimal")) {

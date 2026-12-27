@@ -14,6 +14,19 @@ static void state_decl(void) {
         bind(id,(Expr){shop_type("Cart"),"shop_cart"},false);
         next();return;
     }
+    if (!typed && router) {
+        char *start=p;
+        if (take(router) && end()) {
+            field[states]=format("Navigation s%d;NavStack savedTabs%d[%d];",states,states,tab_count);
+            init[states]=save_router("model",states);
+            saved_stacks[states]=format("(&model.savedTabs%d[model.s%d.selected])",states,states);
+            bind(id,(Expr){STACK,saved_stacks[states]},true);
+            ++states;
+            next();
+            return;
+        }
+        p=start;
+    }
     Expr e;
     if (typed && (t & OPTIONAL) && take("none")) e = (Expr){t, "NULL"};
     else if (typed && (t & ARRAY) && !(t & OPTIONAL) && take("[]")) e = (Expr){t, "NULL"};
@@ -235,6 +248,13 @@ static void body(int parent) {
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
             need("=");
+            int snapshot=saved_router(b);
+            if (snapshot>=0) {
+                need(router);
+                emit(save_router("pending",snapshot));
+                next();
+                continue;
+            }
             bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
