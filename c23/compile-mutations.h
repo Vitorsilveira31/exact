@@ -86,7 +86,18 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if (listen_used && eq(op, "answerLater")) {
+    if (fence_import && eq(op,"addGeofence")) {
+        if(t!=fence_type) fail("expected a Geofence response");
+        need("name");need("=");
+        char *key=as(expression(0),STRING);
+        need(",");need("latitude");need("=");
+        char *lat=as(expression(0),NUMBER);
+        need(",");need("longitude");need("=");
+        char *lon=as(expression(0),NUMBER);
+        need(",");need("radius");need("=");
+        char *radius=as(expression(0),NUMBER);
+        call=format("fence_request(&pending.fences,%d,0,%s,%s,%s,%s);",i,key,lat,lon,radius);
+    } else if (listen_used && eq(op, "answerLater")) {
         provider_shape(t, "Sent", 1);
         provider_field(t, "sent", BOOL);
         call = format("result_sent(&pending.replies[%d],echo_answer(&pending.listener));", i);

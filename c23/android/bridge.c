@@ -238,6 +238,57 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceToken(JNIEnv *, jclass) {
+    return ex_fence_token();
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceStatus(JNIEnv *, jclass, jint available, jint state) {
+    return ex_fence_status(available, state);
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceRemove(JNIEnv *, jclass) {
+    return ex_fence_remove();
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_fenceName(JNIEnv *env, jclass) {
+    return utf8(env, ex_fence_name());
+}
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_fenceLatitude(JNIEnv *, jclass) {
+    return ex_fence_latitude();
+}
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_fenceLongitude(JNIEnv *, jclass) {
+    return ex_fence_longitude();
+}
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_fenceRadius(JNIEnv *, jclass) {
+    return ex_fence_radius();
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceAck(JNIEnv *, jclass, jint token, jint ok) {
+    return ex_fence_ack(token, ok);
+}
+static int region_name(JNIEnv *env, jbyteArray bytes, char out[128]) {
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n <= 0 || n >= 128) return 0;
+    (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)out);
+    out[n] = 0;
+    return !memchr(out, 0, n);
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceRestore(JNIEnv *env, jclass, jbyteArray bytes,
+                                                            jdouble lat, jdouble lon, jdouble radius) {
+    char name[128];
+    return region_name(env, bytes, name) && ex_fence_restore(name, lat, lon, radius);
+}
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fenceEvent(JNIEnv *env, jclass, jbyteArray bytes,
+                                                          jint inside, jdouble ms) {
+    char name[128];
+    return region_name(env, bytes, name) && ex_fence_event(name, inside, ms);
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_notificationTitle(JNIEnv *env, jclass) {
+    return utf8(env, ex_notification_title());
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_notificationBody(JNIEnv *env, jclass) {
+    return utf8(env, ex_notification_body());
+}
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_notificationDone(JNIEnv *, jclass) {
+    ex_notification_done();
+}
+
 #define STRING_METHOD(name)                                                                    \
     JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_##name(JNIEnv *env, jclass, jint i) { \
         return utf8(env, ex_##name(i));                                                        \

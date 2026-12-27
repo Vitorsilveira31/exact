@@ -139,6 +139,21 @@ paper color or type size. Article measures its three paragraphs in order
 to position the next paragraph alongside the quote. Line breaks depend
 on the Android font and may differ across devices.
 
+`APP=../apps/geofence-fixture/app.contract` uses Android's
+`LocationManager` proximity alerts. The original package uses Play
+Services. Here availability follows the device's location service. The
+station switch or Add a fence starts the foreground permission request.
+To enable alerts, grant precise location and choose Allow all the time in
+the app's Android settings, then tap again. The adapter never requests
+background permission automatically. The first registered watch can ask
+for notification permission. A private receiver forwards crossings to C
+and posts the Contract's arrival notification when allowed.
+
+The APK keeps named regions in private preferences. Turn the station
+switch off to cancel that watch. Clearing app data removes the fixture's
+saved regions. Android can delay alerts or discard registrations after a
+reboot. This experiment does not re-register them on boot.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

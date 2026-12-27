@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -130,6 +130,9 @@ test: build/contract
 	build/contract ../apps/textflow/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/flow.c -o build/tests/flow -lm && \
 	build/tests/flow || errors=1; \
+	build/contract ../apps/geofence-fixture/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/fence.c -o build/tests/fence -lm && \
+	build/tests/fence || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

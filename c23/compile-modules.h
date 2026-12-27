@@ -1,0 +1,97 @@
+// The native interface projections expose only the fields implemented by
+// their C providers. Reject unrelated package names and unknown exports.
+static bool fence_import, notification_import;
+static Type fence_type, fence_event_type, fence_status_type;
+static char *fence_enter, *fence_leave;
+static Type imported_shape(Shape s) {
+    for (int j = 0; j < shape_count; ++j)
+        if (eq(shapes[j].name, s.name)) fail("duplicate shape '%s'", s.name);
+    if (shape_count == MAX_SHAPES) fail("too many shapes");
+    shapes[shape_count] = s;
+    return (Type)(RECORD + shape_count++);
+}
+static void module_import(void) {
+    char *names[MAX_FIELDS];
+    int n = 0;
+    do {
+        if (n == MAX_FIELDS) fail("too many imports");
+        names[n++] = name();
+    } while (take(","));
+    need("from");
+    const char *const geo[] = {"geolocationStatus", "GeolocationStatus", NULL};
+    const char *const fences[] = {
+        "addGeofence",   "removeGeofence", "geofences",     "geofencingStatus", "geofenceenter",
+        "geofenceleave", "Geofence",       "GeofenceEvent", "GeofencingStatus", NULL};
+    const char *const notifications[] = {"showNotification", NULL};
+    const char *const *exports;
+    if (take("\"@exact/geolocation\"")) {
+        exports = geo;
+        geo_import = true;
+        geo_type = imported_shape((Shape){.name = "GeolocationStatus",
+                                          .fields = {"available", "state", "accuracy"},
+                                          .types = {BOOL, STRING, STRING},
+                                          .count = 3});
+    } else if (take("\"@exact/geofencing\"")) {
+        exports = fences;
+        fence_import = true;
+        fence_type =
+            imported_shape((Shape){.name = "Geofence",
+                                   .fields = {"name", "latitude", "longitude", "radius", "inside"},
+                                   .types = {STRING, NUMBER, NUMBER, NUMBER, BOOL | OPTIONAL},
+                                   .count = 5,
+                                   .rows = 20});
+        fence_event_type = imported_shape((Shape){.name = "GeofenceEvent",
+                                                  .fields = {"geofence", "timestamp"},
+                                                  .types = {fence_type, NUMBER},
+                                                  .count = 2});
+        fence_status_type = imported_shape((Shape){.name = "GeofencingStatus",
+                                                   .fields = {"available", "state"},
+                                                   .types = {BOOL, STRING},
+                                                   .count = 2});
+    } else if (take("\"@exact/notifications\"")) {
+        exports = notifications;
+        notification_import = true;
+    } else
+        fail("unknown module near %.64s", p);
+    for (int j = 0; j < n; ++j) {
+        int k = 0;
+        while (exports[k] && !eq(names[j], exports[k]))
+            ++k;
+        if (!exports[k]) fail("unsupported module export '%s'", names[j]);
+        for (int h = 0; h < j; ++h)
+            if (eq(names[h], names[j])) fail("duplicate import '%s'", names[j]);
+    }
+    next();
+}
+// Compile read-only record filters to a bounded list of projections.
+// The field chains stay owned by the underlying provider.
+static char *filters[MAX_LINES];
+static int filter_count;
+static Expr filter_records(Expr x) {
+    if (filter_count == MAX_LINES || scope >= 0) fail("expected a root record filter");
+    need("(");
+    bool wrapped = take("(");
+    char *key = name();
+    if (wrapped) need(")");
+    need("=>");
+    int outer = bound;
+    bind(key, (Expr){(Type)(x.type & ~ARRAY), "row"}, false);
+    char *test = as(expression(0), BOOL);
+    bound = outer;
+    need(")");
+    int i = filter_count++;
+    filters[i] = test;
+    return (Expr){x.type, format("filter%d(%s)", i, x.code)};
+}
+static void emit_filters(void) {
+    for (int i = 0; i < filter_count; ++i) {
+        printf("static const Json *filter%d(const Json *list){\n", i);
+        puts("static Json out,items[64];out=(Json){.kind=J_ARRAY};"
+             "for(const Json *row=list?list->first:NULL;row;row=row->next){");
+        printf("if(!(%s))continue;\n", filters[i]);
+        puts("if(out.count==64){overflow=1;return NULL;}"
+             "Json *item=&items[out.count++];*item=*row;item->next=NULL;"
+             "if(out.count==1)out.first=item;else item[-1].next=item;"
+             "}return &out;}");
+    }
+}

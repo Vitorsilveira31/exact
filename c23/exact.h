@@ -110,6 +110,21 @@ EX_API(ex_stream_buffer) unsigned char *ex_stream_buffer(void); // 65536 bytes
 EX_API(ex_flow_line) int ex_flow_line(int text,double x,double y,double width,double height);
 EX_API(ex_flow_left) double ex_flow_left(int j);
 EX_API(ex_flow_right) double ex_flow_right(int j);
+// Geofence commands are published to the native host only after an
+// action commits. A negative token denotes a build without this provider.
+int ex_fence_status(int available,int state);
+int ex_fence_token(void);
+const char *ex_fence_name(void);
+int ex_fence_remove(void);
+double ex_fence_latitude(void);
+double ex_fence_longitude(void);
+double ex_fence_radius(void);
+int ex_fence_ack(int token,int ok);
+int ex_fence_restore(const char *name,double lat,double lon,double radius);
+int ex_fence_event(const char *name,int inside,double timestamp);
+const char *ex_notification_title(void);
+const char *ex_notification_body(void);
+void ex_notification_done(void);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

@@ -308,6 +308,12 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"first")) {
+        Expr list=expression(0);
+        if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
+        need(")");
+        return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
+    }
     if (eq(id,"performanceNow")) {
         need(")");
         return (Expr){NUMBER,"clock_ms"};
@@ -443,6 +449,8 @@ static Expr atom(void) {
             char *separator=as(expression(0),STRING);
             need(")");
             x=(Expr){STRING,format("repeat_join(%s,%s,%s,%s)",buffer(),x.code,value,separator)};
+        } else if ((x.type & ARRAY) && take("filter")) {
+            x=filter_records(x);
         } else if (x.type & ARRAY) {
             need("length");
             x = (Expr){NUMBER, format("json_count(%s)", x.code)};
@@ -622,6 +630,17 @@ static void body(int parent) {
                 emit(format("pending.focus_request=%s;",string()));
                 need(")");
             }
+        } else if (fence_import && take("removeGeofence")) {
+            need("("); need("name"); need("=");
+            emit(format("fence_request(&pending.fences,-1,1,%s,0,0,0);",as(expression(0),STRING)));
+            need(")");
+        } else if (fence_import && notification_import && take("showNotification")) {
+            need("("); need("title"); need("=");
+            char *title=as(expression(0),STRING);
+            need(",");need("body");need("=");
+            char *body=as(expression(0),STRING);
+            need(")");
+            emit(format("copy_text(pending.fences.title,%s);copy_text(pending.fences.body,%s);",title,body));
         } else if (take("requestFullscreen")) {
             targets=true;
             need("(");
@@ -932,6 +951,8 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if (fence_import) puts("FenceStore fences;");
+    if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
     if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
@@ -948,6 +969,7 @@ static void generate(void) {
         Expr e = derived_values[i];
         printf("static %s %s;\n", ctype_name(e.type), e.code);
     }
+    emit_filters();
     puts("static void initial(void) {");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");
@@ -962,6 +984,13 @@ static void generate(void) {
         puts(statement[i]);
     emit_media_events();
     emit_gestures();
+    if(fence_import) {
+        puts("static void crossing(int inside,const Json *event){(void)event;if(inside){");
+        if(fence_enter) puts(fence_enter);
+        puts("}else{");
+        if(fence_leave) puts(fence_leave);
+        puts("}}");
+    }
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
     puts("static void render(void) {");

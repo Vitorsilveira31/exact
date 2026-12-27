@@ -8,31 +8,7 @@ static bool viewport_used;
 static int stream_count;
 static bool flow_used, scheme_used;
 static int after_derive[MAX_REQUESTS];
-static void module_import(void) {
-    bool status = false, shape = false;
-    // Only the implemented projection is exposed. A request for other
-    // imports still fails before code generation.
-    do {
-        char *id = name();
-        if (eq(id, "geolocationStatus"))
-            status = true;
-        else if (eq(id, "GeolocationStatus"))
-            shape = true;
-        else
-            fail("unknown module import '%s'", id);
-    } while (take(","));
-    need("from");
-    need("\"@exact/geolocation\"");
-    if (geo_import || !status || !shape) fail("expected geolocation status and its shape");
-    if (shape_count == MAX_SHAPES) fail("too many shapes");
-    geo_import = true;
-    geo_type = (Type)(RECORD + shape_count);
-    shapes[shape_count++] = (Shape){.name = "GeolocationStatus",
-                                    .fields = {"available", "state", "accuracy"},
-                                    .types = {BOOL, STRING, STRING},
-                                    .count = 3};
-    next();
-}
+#include "compile-modules.h"
 static void provider_field(Type t, const char *key, Type expected) {
     Shape *s = &shapes[t - RECORD];
     for (int i = 0; i < s->count; ++i)
@@ -86,6 +62,18 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result, "text", STRING);
         geo_used = true;
         provider_reads[i] = format("geo_position_record(&model.geo,%s)", asked);
+    } else if (fence_import && eq(id,"geofencingStatus")) {
+        result=provider_result();
+        if(result!=fence_status_type) fail("expected GeofencingStatus");
+        provider_reads[i]="fence_status_record(&model.fences)";
+    } else if (fence_import && eq(id,"geofences")) {
+        result=provider_result();
+        if(result!=fence_type) fail("expected Geofence");
+        need("[");
+        need("]");
+        if(take("else")) { need("empty");need("(");need(")"); }
+        result=(Type)(result|ARRAY);
+        provider_reads[i]="fence_records(&model.fences)";
     } else if (eq(id,"rustConstants")) {
         result=provider_result();
         provider_shape(result,"Constants",2);
@@ -191,6 +179,7 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    if (fence_import) puts("#define EX_FENCES 1");
     if (flow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");

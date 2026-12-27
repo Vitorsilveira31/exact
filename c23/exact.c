@@ -85,6 +85,15 @@ static char *integer_text(char *dst, int n) {
 }
 
 [[maybe_unused]] static char *decimal(char *dst, double value) {
+    // OS event timestamps are integral milliseconds beyond signed int.
+    if(value>2147483647. && value<=9007199254740991. && (long long)value==value) {
+        char digits[16];
+        int k=0;
+        for(long long n=(long long)value;n;n/=10) digits[k++]='0'+n%10;
+        for(int j=0;j<k;++j) dst[j]=digits[k-1-j];
+        dst[k]=0;
+        return dst;
+    }
     double v = number(value);
     int integer = (int)v;
     if (integer == v) return integer_text(dst, integer);
@@ -225,6 +234,7 @@ static int offset(int v, int n) {
 #include "navigation.h"
 #include "sources.h"
 #include "providers.h"
+#include "fences.h"
 #include "results.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
@@ -375,6 +385,7 @@ static int commit(void) {
 #include "video.h"
 #include "row-templates.h"
 #include "exclusions.h"
+#include "fence-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

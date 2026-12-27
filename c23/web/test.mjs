@@ -29,6 +29,7 @@ const samples = [
   ['carousel', 'apps/carousel/app.contract'],
   ['stream-fixture', 'apps/stream-fixture/app.contract'],
   ['textflow', 'apps/textflow/app.contract'],
+  ['geofence-fixture', 'apps/geofence-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -824,6 +825,15 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert((await id('article').boundingBox()).height > small.height);
       await id('appearance').click();
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
+    } else if (sample === 'geofence-fixture') {
+      // packages/geofencing/web exposes status, but no browser fence service.
+      await id('absent').waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'status: false unknown');
+      assert.equal(await id('absent').innerText(), 'Geofencing is not available here');
+      assert.equal(await id('count').innerText(), 'fences: 0');
+      assert.equal(await id('heard').innerText(), 'nothing yet');
+      assert.equal(await id('arrivals').innerText(), 'arrivals: 0');
+      for (const name of ['arrive-switch', 'add-one', 'explain']) assert(!await id(name).isVisible());
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {

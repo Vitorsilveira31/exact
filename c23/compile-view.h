@@ -134,6 +134,16 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if (fence_import && (eq(k,"geofenceenter") || eq(k,"geofenceleave"))) {
+            if(n->parent!=-1) fail("fence events require a root handler");
+            need("=");
+            Action *a=find_action(name());
+            if(!a || a->count!=1 || a->types[0]!=fence_event_type) fail("expected GeofenceEvent handler");
+            char **slot=eq(k,"geofenceenter")?&fence_enter:&fence_leave;
+            if(*slot) fail("duplicate crossing handler");
+            *slot=format("act%td(event);",a-actions);
+            continue;
+        }
         if (media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
@@ -293,6 +303,7 @@ static void attrs(Node *n) {
                 n->role = "\"tab\"";
             else if (n->kind == EX_ROW && take("\"radiogroup\""))
                 n->role = "\"radiogroup\"";
+            else if (n->kind == EX_BUTTON && take("\"switch\"")) n->role="\"switch\"";
             else if (n->kind == EX_BUTTON && take("\"radio\""))
                 n->role = "\"radio\"";
             else {

@@ -54,6 +54,8 @@ public final class Main extends Activity {
     private Streams streams;
     private Orientation orientation;
     private LocationProvider location;
+    Fences.Service regions;
+    private Fences.Controller fences;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -88,6 +90,7 @@ public final class Main extends Activity {
         forma = new Forma(this, material, dark);
         orientation = new Orientation(this, material, this::up);
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
+        if (Native.fenceToken() >= 0) fences = new Fences.Controller(this, this::refresh, regions, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -231,29 +234,34 @@ public final class Main extends Activity {
         for (View view : views) if (view instanceof Player) ((Player) view).active(true);
         motion.resume();
         if (location != null) location.resume();
+        if (fences != null) fences.resume();
     }
 
     @Override protected void onPause() {
         for (View view : views) if (view instanceof Player) ((Player) view).active(false);
         motion.pause();
         if (location != null) location.pause();
+        if (fences != null) fences.pause();
         super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         if (location != null) location.save(state);
+        if (fences != null) fences.save(state);
         super.onSaveInstanceState(state);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] names, int[] results) {
         super.onRequestPermissionsResult(requestCode, names, results);
         if (location != null && requestCode == LocationProvider.REQUEST) location.answered(names, results);
+        if (fences != null) fences.answered(requestCode);
     }
 
     @Override public void onDestroy() {
         if (streams != null) streams.destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (location != null) location.destroy();
+        if (fences != null) fences.destroy();
         if (network != null) {
             network.shutdownNow();
             network = null;
@@ -403,7 +411,8 @@ public final class Main extends Activity {
                         return button;
                     }
                     String role = decode(Native.role(i));
-                    text = "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
+                    text = "switch".equals(role) ? new Switch(this)
+                            : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
                             : "radio".equals(role) ? material.new Segment()
                             : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
                                     decode(Native.text(i)).isEmpty(), Native.pressed(i));
@@ -557,5 +566,6 @@ public final class Main extends Activity {
         if (network != null) syncRequests();
         if (streams != null) streams.sync();
         if (location != null) location.sync();
+        if (fences != null) fences.sync();
     }
 }

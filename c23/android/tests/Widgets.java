@@ -90,6 +90,8 @@ public final class Widgets {
         if (video != null) activity.get().media = video;
         StreamFixture stream = contract.equals("stream-fixture") ? new StreamFixture() : null;
         if (stream != null) activity.get().sockets = stream;
+        FenceFixture fences = contract.equals("geofence-fixture") ? new FenceFixture() : null;
+        if (fences != null) activity.get().regions = fences;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -98,6 +100,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "geofence-fixture":
+                    fences.exercise(activity, root);
+                    break;
                 case "textflow":
                     Flow.exercise(root);
                     break;

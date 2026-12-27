@@ -1,12 +1,13 @@
 // Results in this subset contain numbers, booleans and immutable labels.
 // Repair links when the model is copied, before any member is read.
 typedef struct {
-    Json record, cells[3];
+    Json record, cells[5];
+    Region region;
     int count;
 } Result;
 [[maybe_unused]] static const Json *result_view(Result *r) {
     if (!r->count) return NULL;
-    r->record = provider_object(r->cells, r->count);
+    r->record = r->count == 5 ? region_view(&r->region, r->cells) : provider_object(r->cells, r->count);
     return &r->record;
 }
 [[maybe_unused]] static void result_sent(Result *r, bool sent) {

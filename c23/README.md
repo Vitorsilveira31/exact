@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **19 of 60 application entry
+C for the selected screen and its actions. **20 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -36,6 +36,11 @@ source files.
   host measures words and fits them in those intervals. Line breaks and
   baselines can differ. The layout handles this app's shapes and prose,
   with no general bidi or hyphenation implementation in C.
+* [Geofence Fixture](../apps/geofence-fixture/app.contract) uses simulated
+  crossings in tests. Android registers proximity alerts with LocationManager
+  and saves regions in private preferences. Background access needs a
+  separate grant in Settings. Reboot registration is not implemented.
+  Web and Linux show the original unavailable state.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -203,6 +208,8 @@ Stream Fixture covers split AVCC, SEMU with 64-bit timestamps, three
 simultaneous feeds, errors, cancellation and stale deliveries.
 Textflow covers the seven scenes, drag bounds, periodic motion, pause
 and the line widths available next to circles, polygons and quotes.
+Geofence Fixture tests cover permission denial, enter and exit, arrival
+notifications and the twenty-region limit with synthetic coordinates.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **19 of 60 entry points**. A launch means compilation
+The current result is **20 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -33,7 +33,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/expose](../apps/expose/app.contract) | Line 18 · `use … from "./parts.contract"` |
 | [apps/fieldnotes](../apps/fieldnotes/app.contract) | Line 2 · `use … from "@exact/pedometer"` |
 | [apps/forma-host](../apps/forma-host/app.contract) | Mode and pinned tokens. The Android hatch draws the sample. No Apple swatch module in this build |
-| [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Line 7 · `use … from "@exact/geofencing"` |
+| [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Android station toggle and arrivals, quota, unavailable on Web and Linux |
 | [apps/hello](../apps/hello/app.contract) | Shows “Hello world” |
 | [apps/interaction-gallery](../apps/interaction-gallery/app.contract) | Line 9 · `fn sheetFullOf(bay: Geometry, last: number): number = bay.unav…` |
 | [apps/large-live-list](../apps/large-live-list/app.contract) | Line 31 · `state conversation = "" persist` |
