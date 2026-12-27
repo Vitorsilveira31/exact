@@ -95,6 +95,29 @@ the move actions. The original list has twelve rows. GTK mounts those
 rows together and scrolls at the edges while dragging. Pinching uses
 GTK's zoom gesture. The tests inject zoom events without a touch panel.
 
+### Compare the native windows
+
+For a visual check, build the same app with both toolchains. Use trusted
+local executables with a stable, nonblank opening screen. The test runs
+them as your user on a private Xvfb display with separate temporary home
+directories. It does not intercept network traffic. Hello works offline.
+
+Install the matching Exact Linux presenter and GTK 4 for the Rust build.
+The comparison also needs Python 3 with Pillow, ImageMagick’s `import`,
+`xdotool`, `xvfb-run` and `xauth`. From the repository root, run
+
+```sh
+out=$(mktemp -d)
+(cd apps/hello && exact build linux --out "$out")
+make -C c23 linux APP=../apps/hello/app.contract
+python3 c23/desktop/compare-linux.py "$out"/app-*/app c23/build/exact-linux --out "$out/screens"
+```
+
+The test compares every RGB pixel of the client area at the initial
+window size and after resizing to 390×810 in light mode or 1024×810 in
+dark mode. It fails on any size or pixel difference. Omit `--out` on
+the last command to skip saving the eight PNGs.
+
 ## Stocktake
 
 On Debian, install `libqrencode4` and the library providing

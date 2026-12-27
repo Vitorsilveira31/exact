@@ -364,7 +364,7 @@ typedef struct {
     int local_count;
     Type types[MAX_ARGS], result;
     int count, line;
-    bool active;
+    bool active, emitted;
 } Function;
 static Function functions[256];
 static int function_count;
@@ -549,7 +549,7 @@ static Expr primary(void) {
     Binding *b = resolve(id);
     if (!b) fail("unknown name '%s'", id);
     read_look(b);
-    return b->value;
+    return captured_value(numeric_map, b);
 }
 static Expr atom(void) {
     enter();
@@ -569,6 +569,13 @@ static Expr atom(void) {
         if (!take(".")) break;
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");
+        if (x.type == RANGE) {
+            if (take("map")) {
+                x = map_numbers(x);
+                continue;
+            }
+            x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
+        }
         if (x.type==POINTER || x.type==KEYBOARD) {
             char *field=name();
             if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
@@ -577,22 +584,8 @@ static Expr atom(void) {
                                          eq(field,"altKey") || eq(field,"metaKey") || eq(field,"repeat")))
                 x=(Expr){BOOL,format("(%s)->%s",x.code,field)};
             else fail("unsupported input field");
-        } else if (x.type==RANGE) {
-            need("map");
-            need("(");
-            char *param=name();
-            need("=>");
-            // A constant body repeats one computed value. The iterator
-            // cannot capture an outer variable with the same name.
-            if (lookup(param)) fail("shadowed range parameter");
-            char *value=as(expression(0),STRING);
-            need(")");
-            need(".");
-            need("join");
-            need("(");
-            char *separator=as(expression(0),STRING);
-            need(")");
-            x=(Expr){STRING,format("repeat_join(%s,%s,%s,%s)",buffer(),x.code,value,separator)};
+        } else if (x.type == NUMBERS && !chat_history && take("map")) {
+            x = map_numbers(x);
         } else if (x.type==STRING && take("split")) {
             need("(");
             char *sep=as(expression(0),STRING);
@@ -618,6 +611,11 @@ static Expr atom(void) {
                 if (builder_count==256) fail("too many array projections");
                 x = (Expr){OPTIONAL | item, format("number_at(&objects[%d].root,%s,%s,%d)",
                                                   builder_count++, x.code, index, item == BOOL)};
+            } else if (take("join")) {
+                need("(");
+                char *sep = as(expression(0), STRING);
+                need(")");
+                x = (Expr){STRING, format("numeric_join(%s,%s,%s,%d)", buffer(), x.code, sep, item == BOOL)};
             } else if (chat_history && item == NUMBER && take("map")) {
                 need("(");char *key=name();need("=>");need("messageAt");need("(");
                 Expr source=expression(0);
@@ -851,7 +849,18 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if (!ops[i].token) break;
         char *op = ops[i].token;
         int rank = ops[i].rank;
-        Expr y = expression(rank);
+        if (rank == 3 && x.type == RANGE)
+            x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
+        Expr y;
+        char *rhs = p;
+        if (rank == 3 && (x.type == NUMBERS || x.type == BOOLS) && take("[") && take("]") && *p != '.')
+            y = (Expr){x.type, "((Numbers){0})"};
+        else {
+            p = rhs;
+            y = expression(rank);
+            if (rank == 3 && y.type == RANGE)
+                y = (Expr){NUMBERS, format("number_range(%s)", y.code)};
+        }
         if (vocabulary(x.type)) x.type = STRING;
         if (rank==3 && (x.type&OPTIONAL) && y.type==OPTIONAL) {
             x=(Expr){BOOL,format("(%s%sNULL)",x.code,op)};
@@ -1010,7 +1019,7 @@ static void test_cases(void) {
     while (indent == 0 && take("test")) {
         string();
         ++cases;
-        tests[steps++] = "ex_init(); if (overflow) ++errors;";
+        tests[steps++] = "ex_init(); if (overflow && !boot_refused) ++errors;";
         int level = block(0);
         while (indent == level) {
             char *step;
@@ -1023,7 +1032,7 @@ static void test_cases(void) {
                 need("expect");
                 char *check;
                 if (take("state"))
-                    check = as(expression(0), BOOL);
+                    check = format("(!boot_refused && (%s))", as(expression(0), BOOL));
                 else if (take("tree")) {
                     bool has = take("has");
                     if (!has) need("missing");
@@ -1070,7 +1079,11 @@ static Binding *resolve(char *id) {
         char *saved_p = p;
         p = d->rhs;
         line = d->line;
+        NumericMap *saved_map = numeric_map;
+        numeric_map = NULL;
         Expr e = look_expression(&root_look_reads[i], true);
+        numeric_map = saved_map;
+        if (e.type == RANGE) e.code = format("range_size(%s)", e.code);
         if (!end()) fail("unexpected syntax near %.40s", p);
         char *key = format("d%d", derives);
         derived_values[derives] = (Expr){e.type, key};

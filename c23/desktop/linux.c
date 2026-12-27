@@ -4,10 +4,12 @@
 #include "exact.h"
 #include <gtk/gtk.h>
 #include <string.h>
-#ifdef EX_PERSIST_HOST
+#if defined(EX_PERSIST_HOST) || defined(EX_MODERN_HOST)
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
+#endif
+#ifdef EX_PERSIST_HOST
 #include "gtk-persist.h"
 #endif
 #include "gtk-theme.h"
@@ -411,6 +413,7 @@ static void refresh(void) {
     rendering = TRUE;
     local_services();
 #ifdef EX_MODERN_HOST
+    if (window_back) gtk_widget_set_visible(window_back, ex_can_back());
     modern_identity();
     module_actions();
 #ifdef EX_DUO_HOST
@@ -832,8 +835,13 @@ static void neutral_look(GtkWidget *window) {
         ".exact .tab-bar button:hover { color: @ink; }"
         ".exact .tab-bar button:checked { background: transparent; color: @accent; }"
         ".exact .tab-bar button:disabled { color: @gray; }";
+    // Exact's GTK 4 host inherits the theme foreground in automatic
+    // light mode. A pinned scheme or a dark desktop uses the palette.
+    GdkRGBA foreground;
+    bool inherit = !dark && ex_dark(0, true) && gtk_style_context_lookup_color(context, "theme_fg_color", &foreground);
+    const char *text = inherit ? ".exact, .exact viewport { color: @theme_fg_color; }" : "";
     GtkCssProvider *sheet = gtk_css_provider_new();
-    char *css = g_strconcat(colors, rules, NULL);
+    char *css = g_strconcat(colors, rules, text, NULL);
     gtk_css_provider_load_from_data(sheet, css, -1, NULL);
     gtk_style_context_add_class(context, "exact");
     gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),
@@ -1107,6 +1115,13 @@ static GtkWidget *make_widget(int i) {
         if (nowrap && (ex_min_zero(ex_parent(i)) & 1))
             gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
         gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
+        // Match GTK 4's fractional advances and light hinting. GTK 3's
+        // label allocates its baseline using the widget's own metrics.
+        cairo_font_options_t *options = cairo_font_options_create();
+        cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_SLIGHT);
+        gtk_widget_set_font_options(w, options);
+        cairo_font_options_destroy(options);
+        pango_context_set_round_glyph_positions(gtk_widget_get_pango_context(w), FALSE);
         gtk_label_set_xalign(GTK_LABEL(w), 0);
         gtk_label_set_yalign(GTK_LABEL(w), 0);
         PangoAttrList *attrs = pango_attr_list_new();
@@ -1302,11 +1317,12 @@ int main(int argc, char **argv) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     neutral_look(window);
 #ifdef EX_MODERN_HOST
-    gtk_window_set_title(GTK_WINDOW(window), module_title());
+    configure_window(GTK_WINDOW(window));
 #else
     gtk_window_set_title(GTK_WINDOW(window), "Exact");
 #endif
-    // Use the Windows Desk opening size for full-height desktop layouts.
+    // The default in host/linux/src/desktop/entry.rs applies unless a
+    // layout or host module requests its own opening size.
 #ifdef EX_HTTP_HOST
     if (ex_request_count() == 130)
         gtk_window_set_default_size(GTK_WINDOW(window), 1000, 1000);
@@ -1315,7 +1331,7 @@ int main(int argc, char **argv) {
     if (ex_full_height(0) && strcmp(ex_tag(0), "main") && strcmp(ex_tag(0), "scroll"))
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
-        gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
+        gtk_window_set_default_size(GTK_WINDOW(window), 540, 480);
 #if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_SHOP_HOST) || defined(EX_CALTRAIN_HOST)
     gtk_window_set_default_size(GTK_WINDOW(window), 480, 760);
 #endif

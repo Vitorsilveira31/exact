@@ -1,4 +1,85 @@
+// A generated numeric map receives its free variables as arguments, so
+// callbacks can use action locals as well as state and derived values.
+typedef struct NumericMap {
+    struct NumericMap *outer;
+    int first, count;
+    Binding *captures[32];
+    char *params, *args;
+} NumericMap;
+static NumericMap *numeric_map;
+static char *numeric_helpers[512];
+static int numeric_count;
+static void add_numeric_helper(char *body) {
+    if (numeric_count == 512) fail("too many numeric helpers");
+    numeric_helpers[numeric_count++] = body;
+}
+static Expr captured_value(NumericMap *map, Binding *binding) {
+    if (!map || binding >= bindings + map->first) return binding->value;
+    int i = 0;
+    while (i < map->count && map->captures[i] != binding) ++i;
+    if (i == map->count) {
+        if (i == 32) fail("too many values captured by map");
+        Expr arg = captured_value(map->outer, binding);
+        const char *type = ctype_name(arg.type);
+        if (!type) fail("unsupported map capture");
+        map->captures[map->count++] = binding;
+        map->params = format("%s,%s c%d", map->params, type, i);
+        map->args = format("%s,%s", map->args, arg.code);
+    }
+    return (Expr){binding->value.type, format("c%d", i)};
+}
+static Expr map_numbers(Expr source) {
+    need("(");
+    bool indexed = take("(");
+    char *item = name(), *index = NULL;
+    if (indexed) {
+        need(",");
+        index = name();
+        need(")");
+    }
+    need("=>");
+    bool range = source.type == RANGE;
+    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
+    numeric_map = &map;
+    bind(item, (Expr){NUMBER, range ? "((double)i)" : "xs.items[i]"}, false);
+    if (index) bind(index, (Expr){NUMBER, "((double)i)"}, false);
+    Expr value = expression(0);
+    numeric_map = map.outer;
+    bound = map.first;
+    need(")");
+    int k = numeric_count;
+    char *input = range ? "double count" : "Numbers xs";
+    if (value.type == NUMBER) {
+        char *init = range ? "Numbers xs = number_range(count);" : "";
+        add_numeric_helper(format(
+            "static Numbers project%d(%s%s){%s"
+            "for(int i=0;i<xs.count;++i){xs.items[i]=%s;}return xs;}",
+            k, input, map.params, init, value.code));
+        return (Expr){NUMBERS, format("project%d(%s%s)", k, source.code, map.args)};
+    }
+    char *body = as(value, STRING);
+    need("."); need("join"); need("(");
+    char *separator = as(expression(0), STRING);
+    need(")");
+    k = numeric_count;
+    char *count = range ? "join_count(count)" : "xs.count";
+    add_numeric_helper(format(
+        "static const char *project%d(char *out,%s,const char *sep%s){"
+        "int n=%s,at=0;for(int i=0;i<n && !overflow;++i){"
+        "if(i) for(const char *s=sep;*s;++s) at=nav_write(out,at,*s);"
+        "for(const char *s=%s;*s;++s) at=nav_write(out,at,*s);}"
+        "out[at]=0;return out;}", k, input, map.params, count, body));
+    return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map.args)};
+}
+
+static bool trig_used;
 static Expr call(char *id) {
+    if (eq(id, "sin") || eq(id, "cos")) {
+        char *arg = as(expression(0), NUMBER);
+        need(")");
+        trig_used = true;
+        return (Expr){NUMBER, format("trig(%s,%d)", arg, eq(id, "cos"))};
+    }
     if(duo && eq(id,"frame")) {
         char *key=string();need(")");
         for(int k=0;k<shape_count;++k)
@@ -43,9 +124,16 @@ static Expr call(char *id) {
         return (Expr){NUMBERS,format("sort_numbers(%s)",xs)};
     }
     if (eq(id,"sum")) {
-        Expr values=expression(0); need(")");
-        as(values,NUMBER);
-        return values;
+        char *start = p;
+        if (take("[") && take("]") && take(")")) return (Expr){NUMBER, "0.0"};
+        p = start;
+        Expr values = expression(0);
+        need(")");
+        if (values.type == RANGE) values = (Expr){NUMBERS, format("number_range(%s)", values.code)};
+        if (values.type == NUMBERS) return (Expr){NUMBER, format("ordered_sum(%s)", values.code)};
+        // Existing record-array projections sum their numeric results in place.
+        if (values.type == NUMBER && !strncmp(values.code, "map_sum", 7)) return values;
+        fail("sum expects a number list");
     }
     if (eq(id,"formatId")) {
         char *v=as(expression(0),STRING);
@@ -188,6 +276,25 @@ static Expr call(char *id) {
         if(eq(id,"jump"))
             return (Expr){NUMBER,format("sheet_jump(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
     }
+    // Emitting one C helper per pure numeric function avoids duplicating
+    // the full expression tree at every use of a parameter. In particular,
+    // successive calls to stir in the random-draws recipe grow exponentially
+    // if they are substituted into both halves of the next computation.
+    bool numeric = f->result == NUMBER && f->count;
+    for (int i = 0; i < f->count; ++i) numeric &= f->types[i] == NUMBER;
+    char *invoke = NULL, *params = "", *unused = "";
+    if (numeric) {
+        char *actual = "";
+        for (int i = 0; i < f->count; ++i)
+            actual = format("%s%s%s", actual, i ? "," : "", args[i].code);
+        invoke = format("numeric%td(%s)", f - functions, actual);
+        if (f->emitted) return (Expr){NUMBER, invoke};
+        for (int i = 0; i < f->count; ++i) {
+            args[i].code = format("arg%d", i);
+            params = format("%s%sdouble arg%d", params, i ? "," : "", i);
+            unused = format("%s(void)arg%d;", unused, i);
+        }
+    }
     // Expand a pure function with only its parameters in scope.
     const char *caller = path;
     path = f->owner;
@@ -217,5 +324,11 @@ static Expr call(char *id) {
     line = saved_line;
     bound = scope;
     scope = saved_scope;
+    if (numeric) {
+        add_numeric_helper(format("[[maybe_unused]] static double numeric%td(%s){%sreturn %s;}",
+                                  f - functions, params, unused, result.code));
+        f->emitted = true;
+        result.code = invoke;
+    }
     return result;
 }

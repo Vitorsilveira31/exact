@@ -187,40 +187,34 @@ static void module_close(void) {
 #endif
 }
 
-static const char *module_title(void) {
-#ifdef EX_DUO_HOST
-    return "Duo Lab";
+// The GTK host installs the title bar before the first frame when a
+// later route or dialog can request Back. See host/linux/src/desktop/entry.rs.
+static GtkWidget *window_back;
+#ifdef EX_HEADER_BAR
+static gboolean go_back(void);
+static void window_back_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    (void)data;
+    go_back();
+}
 #endif
-#ifdef EX_CALTRAIN_HOST
-    return "Caltrain";
+
+static void configure_window(GtkWindow *window) {
+#ifdef EX_HEADER_BAR
+    GtkWidget *bar = gtk_header_bar_new();
+    gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(bar), FALSE);
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), TRUE);
+    window_back = gtk_button_new_with_label("Back");
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), window_back);
+    g_signal_connect(window_back, "clicked", G_CALLBACK(window_back_clicked), NULL);
+    g_object_add_weak_pointer(G_OBJECT(window_back), (gpointer *)&window_back);
+    gtk_window_set_titlebar(window, bar);
+    gtk_widget_show(bar);
 #endif
-#ifdef EX_SHOP_HOST
-    return "Alder & Spindle";
-#endif
-#ifdef EX_SHEET_HOST
-    return "Sheet";
-#endif
-#ifdef EX_FIELDBOOK_HOST
-    return "Fieldbook";
-#endif
-#ifdef EX_TERMINAL_HOST
-    return "Terminals";
-#elif defined(EX_VIEWER_HOST)
-    return "Live Video";
-#elif defined(EX_WEBVIEW_HOST)
-    return *ex_page_html("/") ? "Form Check" : "Reading Room";
-#elif defined(EX_BADGE_HOST)
-    return "Badge";
-#elif defined(EX_STOCK_HOST)
-    return "Stocktake";
-#elif defined(EX_FRAME_HOST)
-    return "Frame";
-#elif defined(EX_KOMA_HOST)
-    return "Koma";
-#elif defined(EX_SENTRY_HOST)
-    return "Sentry Sample";
+#ifdef EX_APP_NAME
+    gtk_window_set_title(window, EX_APP_NAME);
 #else
-    return "Exact";
+    gtk_window_set_title(window, "Exact");
 #endif
 }
 

@@ -26,22 +26,25 @@ SHARED = {
     "fns": "basic in-actions",
     "lists": "construct",
     "format": "format-decimal to-fixed",
-    "numbers": "arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite print-stress",
+    "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
+                "print-stress random-draws sin-branch sin-cos-sum"),
     "records": "build-copy",
     "typescript": "operators",
     "views": "testid-dynamic when-else",
     "text": "combining compare concat controls length parse-number search slice template-escapes templates tostring trim",
 }
 
-# The differential corpus continues after a refused event. The sidecar
-# command stops at that step. Its text query also omits SVG tspan content.
+# The differential corpus can inspect the result of a refused boot or
+# event. The sidecar command stops there. Its text query also omits SVG
+# tspan content.
 # Keep these assertions in the C suite and report their count separately.
 INLINE = {
     "": "counter",
     "actions": "refused-taps",
     "actions/calls": "trap",
     "derives": "root-derive-nonfinite",
-    "numbers": "floor-max-min print refuse-derive refuse-nonfinite",
+    "lists": "range",
+    "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
     "views": "button-without-press press-on-child text-positional",
 }
 

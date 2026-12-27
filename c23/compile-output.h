@@ -1,4 +1,14 @@
 static void generate(void) {
+    if (target && eq(target, "linux")) {
+        const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
+        if (!*title) title = json_text(json_member(manifest, "name"));
+        if (*title) printf("#define EX_APP_NAME %s\n", data_string(title, (int)strlen(title)));
+        bool header = router != NULL;
+        for (int i = 0; i < count && !header; ++i)
+            header = nodes[i].tag && eq(nodes[i].tag, "dialog");
+        if (header) puts("#define EX_HEADER_BAR 1");
+    }
+    if (trig_used) puts("#define EX_TRIG 1");
     if(modern) puts("#define EX_MODERN 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");
@@ -133,6 +143,7 @@ static void generate(void) {
         Expr e = derived_values[i];
         printf("static %s %s;\n", ctype_name(e.type), e.code);
     }
+    for (int i = 0; i < numeric_count; ++i) puts(numeric_helpers[i]);
     emit_maps();
     emit_filters();
     puts("static void initial(void) {");

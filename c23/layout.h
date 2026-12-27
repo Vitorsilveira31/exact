@@ -1,4 +1,9 @@
 // Pure numeric and string operations used by responsive layouts.
+[[maybe_unused]] static double ordered_sum(Numbers list) {
+    double total = 0;
+    for (int i = 0; i < list.count; ++i) total += list.items[i];
+    return total;
+}
 typedef struct {
     double offsetX, offsetY;
     bool shiftKey, ctrlKey, altKey, metaKey, repeat;
@@ -69,21 +74,26 @@ typedef struct {
     out[n] = 0;
     return out;
 }
-[[maybe_unused]] static const char *repeat_join(char *out, double count, const char *value,
-                                                const char *sep) {
+[[maybe_unused]] static Numbers number_range(double count) {
+    Numbers out = {.count=range_size(count)};
+    for (int i = 0; i < out.count; ++i) out.items[i] = i;
+    return out;
+}
+[[maybe_unused]] static const char *numeric_join(char *out, Numbers xs, const char *sep, bool boolean) {
+    int at = 0;
+    for (int i = 0; i < xs.count && !overflow; ++i) {
+        if (i) for (const char *s = sep; *s; ++s) at = nav_write(out, at, *s);
+        char text[32];
+        const char *s = boolean ? (xs.items[i] ? "true" : "false") : decimal(text, xs.items[i]);
+        while (*s) at = nav_write(out, at, *s++);
+    }
+    out[at] = 0;
+    return out;
+}
+[[maybe_unused]] static int join_count(double count) {
     if (!(count >= 0 && count < CAP && count == (int)count)) {
         overflow = 1;
-        return "";
+        return 0;
     }
-    int n = 0;
-    for (int j = 0; j < (int)count; ++j) {
-        if (j)
-            for (const char *s = sep; *s; ++s)
-                n = nav_write(out, n, *s);
-        for (const char *s = value; *s; ++s)
-            n = nav_write(out, n, *s);
-        if (overflow) break;
-    }
-    out[n] = 0;
-    return out;
+    return (int)count;
 }

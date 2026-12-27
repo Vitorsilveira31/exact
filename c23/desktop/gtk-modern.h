@@ -90,6 +90,22 @@ static char *normal_whitespace(const char *s) {
     return g_string_free(out, FALSE);
 }
 
+// Relative line heights depend on the inherited font. The first refresh
+// may precede GTK's style resolution and measure the default theme font.
+static void line_minimum(GtkWidget *w, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    const char *minimum = property(i, "min-height");
+    if (!g_str_has_suffix(minimum, "lh")) return;
+    PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
+    pango_layout_set_attributes(line, gtk_label_get_attributes(GTK_LABEL(w)));
+    int line_height, width, old;
+    pango_layout_get_pixel_size(line, NULL, &line_height);
+    g_object_unref(line);
+    gtk_widget_get_size_request(w, &width, &old);
+    int height = MAX(ex_height(i), (int)ceil(number(minimum, 1) * line_height));
+    if (height != old) gtk_widget_set_size_request(w, width, height ? height : -1);
+}
+
 static void modern_label(GtkWidget *w, int i) {
     GtkLabel *label = GTK_LABEL(w);
     PangoAttrList *attrs = pango_attr_list_new();
@@ -173,15 +189,14 @@ static void modern_label(GtkWidget *w, int i) {
             gtk_widget_set_halign(w, GTK_ALIGN_START);
         }
         int height = ex_height(i);
-        const char *minimum = property(i, "min-height");
-        if (g_str_has_suffix(minimum, "lh")) {
-            PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
-            int line_height;
-            pango_layout_get_pixel_size(line, NULL, &line_height);
-            g_object_unref(line);
-            height = MAX(height, (int)ceil(number(minimum, 1) * line_height));
-        }
         gtk_widget_set_size_request(w, used, height ? height : -1);
+    }
+    if (g_str_has_suffix(property(i, "min-height"), "lh")) {
+        if (!g_object_get_data(G_OBJECT(w), "line-minimum")) {
+            g_signal_connect(w, "style-updated", G_CALLBACK(line_minimum), GINT_TO_POINTER(i));
+            g_object_set_data(G_OBJECT(w), "line-minimum", GINT_TO_POINTER(1));
+        }
+        line_minimum(w, GINT_TO_POINTER(i));
     }
     if (parent >= 0 && ex_kind(parent) != EX_BUTTON && !clamp && !strcmp(ex_tag(0), "scroll")) {
         gtk_label_set_selectable(label, TRUE);

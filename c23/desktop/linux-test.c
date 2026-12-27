@@ -1167,6 +1167,10 @@ static gboolean drive(gpointer data) {
     if (!strcmp(fixture, "hello")) {
         text(NULL, "Hello world");
 #ifdef EX_MODERN_HOST
+        CHECK(!g_strcmp0(gtk_window_get_title(GTK_WINDOW(window)), "Hello"));
+        CHECK(!gtk_window_get_titlebar(GTK_WINDOW(window)));
+#endif
+#ifdef EX_MODERN_HOST
     } else if (ex_modern()) {
         check_modern(fixture);
 #endif

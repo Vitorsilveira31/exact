@@ -65,6 +65,7 @@ char *ex_buffer(void) { return input; }
 #endif
 
 static int overflow;
+static bool booting, boot_refused;
 static double clock_ms;
 [[maybe_unused]] static double number(double n) {
     if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
@@ -92,10 +93,14 @@ static char *join(char *dst, const char *a, const char *b) {
 }
 [[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }
 #include "decimal.h"
+#ifdef EX_TRIG
+#include "trig.h"
+#endif
 // Intermediate expressions may print and compare non-finite values.
 // Reject them when the expression writes to state or a numeric derive.
 [[maybe_unused]] static double slot_number(double value) {
     if (value <= DBL_MAX && value >= -DBL_MAX) return value;
+    if (booting) boot_refused = true;
     overflow = 1;
     return 0;
 }
@@ -447,6 +452,8 @@ static void sample_deliver(void) {
 #endif
 
 void ex_init(void) {
+    booting = true;
+    boot_refused = false;
 #ifdef EX_TERMINAL
     for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
 #endif
@@ -495,7 +502,10 @@ void ex_init(void) {
 #ifdef EX_SAMPLE_DATA
     sample_deliver();
 #endif
-    if (overflow) {
+    // A non-finite state or derive refuses the entire initial publication.
+    // Keep diagnostics for unrelated capacity failures.
+    booting = false;
+    if (overflow && !boot_refused) {
         nodes[0] = (Node){.parent = -1,
                           .kind = EX_TEXT,
                           .visible = 1,
@@ -510,7 +520,10 @@ int ex_modern(void) {
     return 0;
 #endif
 }
-int ex_count(void) { return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]); }
+int ex_count(void) {
+    if (boot_refused) return 0;
+    return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]);
+}
 static int valid(int i) { return i >= 0 && i < ex_count(); }
 #include "forma.h"
 #ifdef EX_FRAMES

@@ -327,6 +327,18 @@ static void check_apple_list(void) {
 #endif
 
 static void check_modern_navigation(void) {
+    GtkWidget *header = gtk_window_get_titlebar(GTK_WINDOW(window));
+    CHECK(GTK_IS_HEADER_BAR(header));
+    CHECK(!g_strcmp0(gtk_window_get_title(GTK_WINDOW(window)), "Hello"));
+    GtkWidget *back = NULL;
+    if (header) {
+        GList *buttons = gtk_container_get_children(GTK_CONTAINER(header));
+        for (GList *it = buttons; it; it = it->next)
+            if (GTK_IS_BUTTON(it->data) && !g_strcmp0(gtk_button_get_label(it->data), "Back"))
+                back = it->data;
+        g_list_free(buttons);
+    }
+    CHECK(GTK_IS_BUTTON(back) && !gtk_widget_get_visible(back));
     GtkWidget *details = find(window, "detail"), *external = find(window, "external");
     CHECK(GTK_IS_LINK_BUTTON(details) && GTK_IS_LINK_BUTTON(external));
     CHECK(!strcmp(gtk_link_button_get_uri(GTK_LINK_BUTTON(external)), "https://example.com"));
@@ -337,7 +349,10 @@ static void check_modern_navigation(void) {
     text("detail-moves", "1 move");
     CHECK(!named_widget(window, "Home") && named_widget(window, "Detail screen"));
     CHECK(find(window, "detail-ready"));
-    tap("back");
+    CHECK(back && gtk_widget_get_visible(back));
+    if (back) gtk_button_clicked(GTK_BUTTON(back));
+    else tap("back");
+    CHECK(back && !gtk_widget_get_visible(back));
     CHECK(named_widget(window, "Home") && !named_widget(window, "Detail screen"));
     tap("chrome");
     tap("cover");
