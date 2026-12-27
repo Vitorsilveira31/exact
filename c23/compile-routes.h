@@ -70,7 +70,7 @@ static void route_queries(RouteDecl *route) {
 
 // Match the outlet's declared props, without inserting query defaults
 // into the visit URL or changing a direct searchParam read.
-static Expr outlet_argument(const RouteDecl *route,char *key) {
+static Expr outlet_argument(const RouteDecl *route,char *key,Expr fallback) {
     char *visit=route->width ? format("nav_recent(%s,\"%s\")",active_stack,route->name)
                              : format("nav_top(%s)",active_stack);
     QueryDecl *query=route_query(route,key);
@@ -93,6 +93,7 @@ static Expr outlet_argument(const RouteDecl *route,char *key) {
     if (eq(key,"visitId")) return (Expr){STRING,format("decimal(%s,%s->id)",buffer(),visit)};
     if (eq(key,"url")) return (Expr){STRING,format("%s->url",visit)};
     if (eq(key,"entry")) return (Expr){ENTRY,visit};
+    if (fallback.code) return fallback;
     fail("missing route prop '%s'",key);
 }
 

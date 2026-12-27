@@ -138,6 +138,7 @@ static void skip_line(void) {
 }
 #include "compile-context.h"
 static void index_components(void) {
+    int first=component_count;
     Position start = position();
     while (indent >= 0) {
         if(!indent && take("fn")){function();continue;}
@@ -154,6 +155,7 @@ static void index_components(void) {
         }
         skip_line();
     }
+    for (int j=first;j<component_count;++j) index_defaults(components[j].at);
     restore(start);
 }
 
@@ -227,34 +229,6 @@ static RowGroup group_pool[MAX_NODES];
 static char *arguments[MAX_NODES];
 static RowGroup *groups[MAX_NODES],*last_group;
 #include "compile-duo.h"
-// A call-shaped prop can be a function result or a partially applied
-// action. Use the callee's declared parameter, even when both namespaces
-// contain the same name. The caller restores the argument position.
-static bool action_parameter(Component *def, char *key) {
-    restore(def->at);
-    if (take("(") && !take(")")) {
-        do {
-            char *param=name();
-            need(":");
-            if (eq(param,key)) return take("action");
-            if (type()==CALLBACK) callback_signature();
-        } while (take(","));
-        need(")");
-    }
-    int member=block(0);
-    if (take("slot")) {
-        next();
-        while (indent>member) skip_line();
-    }
-    if (take("props")) {
-        int row=block(member);
-        while (indent==row) {
-            if (take(key)) { need(":"); return take("action"); }
-            skip_line();
-        }
-    }
-    return false;
-}
 static void component(int parent, int level, char *visible, char *id, const RouteDecl *outlet) {
     LocalName ref = resolve_local(id);
     Component *def = NULL;
@@ -269,6 +243,8 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         do {
             if (argc == 64) fail("too many component arguments");
             keys[argc] = name();
+            for (int j=0;j<argc;++j)
+                if (eq(keys[j],keys[argc])) fail("duplicate argument '%s'",keys[j]);
             need("=");
             space();
             Position at=position();
@@ -296,7 +272,8 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     if (take("(") && !take(")")) {
         do {
             char *key=name();need(":");
-            Type t=type();
+            Type t;
+            Expr fallback=prop_type(&t);
             int at=0;
             while(at<argc && !eq(key,keys[at])) ++at;
             if(shop_app && at==argc && (eq(key,"visitId") || eq(key,"handle"))) {
@@ -305,9 +282,12 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                     format("nav_param(%s,%s,\"handle\",1)",buffer(),visit)},false);
                 continue;
             }
-            if(t==CALLBACK) callback_signature();
-            if (at==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); continue; }
-            if (at==argc) fail("expected argument '%s'",key);
+            if (at==argc) {
+                if (outlet) fallback=outlet_argument(outlet,key,fallback);
+                if (!fallback.code) fail("expected argument '%s'",key);
+                bind(key,component_argument(fallback,t),false);
+                continue;
+            }
             args[at] = component_argument(args[at], t);
             bind(key,args[at],false);
             keys[at]=keys[--argc];
@@ -349,18 +329,18 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         while (indent == prop) {
             char *key = name();
             need(":");
-            Type t = type();
-            if(take("?")) t|=OPTIONAL;
-            if(t==CALLBACK) callback_signature();
+            Type t;
+            Expr fallback=prop_type(&t);
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;
-            if (i==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); next(); continue; }
-            if (web_target && (t&OPTIONAL) && take("=")) {
-                need("none");
-                if (i==argc) { bind(key,(Expr){t,"NULL"},false); next(); continue; }
+            if (i==argc) {
+                if (outlet) fallback=outlet_argument(outlet,key,fallback);
+                if (!fallback.code) fail("missing prop '%s'",key);
+                bind(key,component_argument(fallback,t),false);
+                next();
+                continue;
             }
-            if (i == argc) fail("missing prop '%s'", key);
             args[i] = share ? typed_argument(args[i], t) : component_argument(args[i], t);
             if(share) {
                 values=format("%s,%s",values,args[i].code);

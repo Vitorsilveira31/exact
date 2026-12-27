@@ -13,13 +13,18 @@ static ActionCall callback_call(Expr value) {
 }
 // An action prop may describe arguments as either types or name: type.
 // The names belong to the signature, not to the consumer's scope.
-static void callback_signature(void) {
+static void callback_signature(Action *signature) {
     if (!take("(") || take(")")) return;
     do {
         char *start=p;
         name();
         if (!take(":")) p=start;
-        type();
+        if (signature->count==MAX_ARGS) fail("too many callback parameters");
+        int n=signature->count++;
+        signature->params[n]="";
+        signature->types[n]=type();
+        if (take("?")) signature->types[n]|=OPTIONAL;
+        if (!ctype_name(signature->types[n])) fail("unsupported callback parameter");
     } while (take(","));
     need(")");
 }

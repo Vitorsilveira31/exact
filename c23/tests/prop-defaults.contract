@@ -1,0 +1,57 @@
+component App:
+  state enabled = false
+  state count = 0
+  action flip:
+    enabled = !enabled
+  action add(n: number):
+    count = count + n
+  view:
+    column:
+      Inline()
+      Panel()
+      Relay(on=enabled)
+      Panel(tag="explicit", title="", gap=0, on=false, note=some("ok"))
+      Apply()
+      Apply(tag="commit", actionId=add)
+      button "Flip" press=flip testId="flip"
+      text `${count}` testId="count"
+
+fn caption(s: string) -> string = `[${s}]`
+
+component Inline(tag: string = "inline", on: bool = true, title: string = caption("A,B")):
+  view:
+    text `${title}:${on}` testId=tag
+
+component Panel:
+  props:
+    tag: string = "panel"
+    title: string = "Active"
+    on: bool = true
+    gap: number = -1
+    note: string? = none
+  view:
+    text `${title}:${on}:${gap}:${note ?? "-"}` testId=tag
+
+component Relay(on: bool):
+  view:
+    column:
+      Inline(on=on, tag="forwarded")
+      Panel(tag="linked", on=on)
+
+component Apply(tag: string = "skip", delta: number = max(1, 3), actionId: action(number) = noop):
+  view:
+    button "Apply" press=actionId(delta) testId=tag
+
+test "omitted inputs take their own defaults and supplied values stay live":
+  expect text "inline" == "[A,B]:true"
+  expect text "panel" == "Active:true:-1:-"
+  expect text "explicit" == ":false:0:ok"
+  expect text "forwarded" == "[A,B]:false"
+  expect text "linked" == "Active:false:-1:-"
+  tap "flip"
+  expect text "forwarded" == "[A,B]:true"
+  expect text "linked" == "Active:true:-1:-"
+  tap "skip"
+  expect text "count" == "0"
+  tap "commit"
+  expect text "count" == "3"

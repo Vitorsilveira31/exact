@@ -104,3 +104,114 @@ static void component_resource(const RouteDecl *outlet,int parent,char *visible)
     provider_decl(key,id);
     after_derive[i]=derives;
 }
+
+// Like contract/types/src/prop_defaults.rs, check a default even when
+// callers override it. Bind in file scope, never in the scope of the use
+// or of a preceding prop. A stored expression is read only if selected.
+typedef struct {
+    char *start;
+    Position after;
+    Type type;
+    Expr fallback;
+} PropDefault;
+static PropDefault prop_defaults[MAX_LINES];
+static int prop_default_count;
+
+static Expr noop_default(Action signature) {
+    need("noop");
+    if (action_count==MAX_LINES) fail("too many actions");
+    Action *a=&actions[action_count];
+    *a=signature;
+    char *args=a->count ? "" : "void";
+    for (int i=0;i<a->count;++i)
+        args=format("%s%s%s",args,i?",":"",ctype_name(a->types[i]));
+    emit(format("[[maybe_unused]] static void act%d(%s) {}",action_count++,args));
+    return callback_value((ActionCall){a,0,""});
+}
+
+static Expr prop_type(Type *t) {
+    space();
+    char *start=p;
+    for (int j=0;j<prop_default_count;++j) {
+        const PropDefault *def=prop_defaults+j;
+        if (def->start!=start) continue;
+        restore(def->after);
+        *t=def->type;
+        return def->fallback;
+    }
+    *t=type();
+    if (take("?")) *t|=OPTIONAL;
+    Action signature={.name=""};
+    if (*t==CALLBACK) callback_signature(&signature);
+    if (!take("=")) return (Expr){0};
+    if (prop_default_count==MAX_LINES) fail("too many prop defaults");
+    int outer=scope;
+    scope=bound;
+    Expr value=*t==CALLBACK ? noop_default(signature)
+        : component_argument(typed_empty(expression(0),*t),*t);
+    scope=outer;
+    prop_defaults[prop_default_count++]=(PropDefault){start,position(),*t,value};
+    return value;
+}
+
+// Index after the file's shapes and pure functions, including those
+// declared below the first component. Leave ordinary declarations lazy.
+static void index_defaults(Position header) {
+    restore(header);
+    Type t;
+    if (strchr(p,'=') && take("(") && !take(")")) {
+        do {
+            name();
+            need(":");
+            prop_type(&t);
+        } while (take(","));
+        need(")");
+    }
+    skip_line();
+    if (indent<=0) return;
+    int member=indent;
+    if (take("slot")) {
+        skip_line();
+        while (indent>member) skip_line();
+    }
+    if (indent!=member || !take("props")) return;
+    skip_line();
+    while (indent>member) {
+        if (strchr(p,'=')) {
+            name();
+            need(":");
+            prop_type(&t);
+            next();
+        } else skip_line();
+    }
+}
+
+// A call-shaped prop can be a function result or a partially applied
+// action. Use the callee's declared parameter, even when both namespaces
+// contain the same name. The caller restores the argument position.
+static bool action_parameter(Component *def, char *key) {
+    restore(def->at);
+    if (take("(") && !take(")")) {
+        do {
+            char *param=name();
+            need(":");
+            if (eq(param,key)) return take("action");
+            Type t;
+            prop_type(&t);
+        } while (take(","));
+        need(")");
+    }
+    int member=block(0);
+    if (take("slot")) {
+        next();
+        while (indent>member) skip_line();
+    }
+    if (take("props")) {
+        int row=block(member);
+        while (indent==row) {
+            if (take(key)) { need(":"); return take("action"); }
+            skip_line();
+        }
+    }
+    return false;
+}
