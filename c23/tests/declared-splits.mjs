@@ -1,4 +1,23 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+async function paneVariant(page,name,path,edit) {
+  const source='../web/tests/routes/'+name+'.contract';
+  const dir=mkdtempSync(join(tmpdir(),'exact-split-'));
+  try {
+    const file=join(dir,'app.contract');
+    writeFileSync(file,edit(readFileSync(source,'utf8')));
+    execFileSync('make',['-s','web','APP='+file],{stdio:'inherit'});
+    const body=readFileSync('build/web/index.html');
+    const url='https://variants.invalid'+path;
+    await page.route(url,r=>r.fulfill({body,contentType:'text/html'}));
+    await page.goto(url);
+    await frames(page);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+}
 
 // Exercises the original contracts and the resize boundaries from
 // web/tests/routes/declared-split.mjs, after the document is interactive.
@@ -41,6 +60,15 @@ export async function declaredSplits(check) {
     for (const height of [480,760]) {
       await resize(page,1024,height);
       await checkWidth(height<500 ? 0 : 320);
+    }
+    // The upstream split-live-bounded regression. An explicit width
+    // belongs to the app and cannot be dragged or persisted by the host.
+    await paneVariant(page,'split-live','/',s=>s.replace('width=320','width=320 minPane=200 maxPane=400'));
+    await page.getByRole('button',{name:'Open'}).click();
+    for (const [input,width] of [[0,320],[50,200],[900,400],[280,280],[0,320]]) {
+      await slider.fill(String(input));
+      await checkWidth(width);
+      assert.equal(await page.getByRole('separator').count(),input?0:1);
     }
   },'web/tests',null,null,async (page,snapshot)=>{
     await resize(page,1024);
@@ -138,6 +166,21 @@ export async function declaredSplits(check) {
       await frames(page);
       assert.equal(await layout.textContent(),'true true 900');
     } finally { await session.detach(); }
+    // Both columns reserve room for the next column and the detail.
+    await paneVariant(page,'split-widths','/book',s=>s
+      .replace('width=200 minWidth=350','width=520 minWidth=600 minPane=200 maxPane=600')
+      .replace('width=200 minWidth=700','width=240 minWidth=700 minPane=200 maxPane=400'));
+    const widths=()=>page.locator('[data-exact-visit]:visible').evaluateAll(nodes=>
+      nodes.map(el=>el.getBoundingClientRect().width));
+    const rails=page.getByRole('separator');
+    assert.deepEqual(await widths(),[460,200,240]);
+    assert.equal(await rails.first().getAttribute('aria-valuemax'),'460');
+    await rails.first().press('Home');
+    assert.deepEqual(await widths(),[200,240,460]);
+    assert.equal(await rails.first().getAttribute('aria-valuemax'),'420');
+    assert.ok(await rails.first().evaluate(el=>el.matches(':focus-visible')));
+    await page.keyboard.press('End');
+    assert.deepEqual(await widths(),[420,240,240]);
   },'web/tests');
 }
 

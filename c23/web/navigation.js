@@ -35,6 +35,30 @@ export function navigation(ex, items, read, write, refresh) {
     if (selected) Object.assign(router,{tabs,tab:selected[0]});
     window.navigation.updateCurrentEntry({state:{router}});
   }
+  // Save visit identity with the address. On Forward the departed child
+  // no longer belongs to the C stack. Reuse it only in this document and
+  // only if its live ancestors are still the ones recorded on arrival.
+  function entry(state) {
+    if (!QUERY_ROUTES) return state;
+    const tab=ex.ex_history_selected(),stack=[];
+    for (let i=0;;++i) {
+      const id=ex.ex_history_id(tab,i);
+      if (id<0) break;
+      stack.push([id,read(ex.ex_history_field(tab,i,1))]);
+    }
+    return {...state,tab,stack,scope:performance.timeOrigin};
+  }
+  function restore(state) {
+    const {scope,tab,stack,path}=state;
+    if (scope!==performance.timeOrigin || !Number.isInteger(tab) || !Array.isArray(stack) || !stack.length)
+      return false;
+    for (let i=0;i<stack.length-1;++i)
+      if (stack[i]?.[0]!==ex.ex_history_id(tab,i) || stack[i]?.[1]!==read(ex.ex_history_field(tab,i,1))) return false;
+    const top=stack.at(-1);
+    if (!Number.isInteger(top?.[0]) || top[1]!==path.split('#')[0]) return false;
+    const ptr=write(path);
+    return ptr && ex.ex_query_arrive(ptr,tab,stack.length,top[0]);
+  }
   // A keyed page can reuse a scroll node across visits. Preserve the
   // position of independent panes and sheets when switching the root.
   const scrollers = [];
@@ -47,7 +71,7 @@ export function navigation(ex, items, read, write, refresh) {
   }
   // Save the outgoing view before the new list can shrink its scroll
   // range. A query edit with unchanged identity keeps the live scroll ports.
-  const readings=QUERY_ROUTES && scrollers.length && new Map();
+  const readings=QUERY_ROUTES && (scrollers.length || read(ex.ex_nav_key(0))) && new Map();
   function sample() {
     return [scrollX,scrollY,...scrollers.flatMap(i=>{
       const el=items[i].el;
@@ -96,10 +120,13 @@ export function navigation(ex, items, read, write, refresh) {
       location.pathname.endsWith('/index.html') ? '/' : location.pathname) + location.search + location.hash;
     if (!OPENING && path !== '/') {
       const ptr = write(path);
-      if (ptr) ex.ex_go(ptr);
+      if (ptr) {
+        if (QUERY_ROUTES) ex.ex_query_arrive(ptr,0,0,0);
+        else ex.ex_go(ptr);
+      }
     }
     if (readings) history.scrollRestoration='manual';
-    current = { path:route() };
+    current = entry({ path:route() });
     history.replaceState(current,'');
     if (SAVED_ROUTES) publishRouter();
     // Keep navigations between published pages in this instance. A pushState
@@ -119,7 +146,13 @@ export function navigation(ex, items, read, write, refresh) {
     });
     addEventListener('popstate', ({ state }) => {
       if (LIVE_PAGES && !state) state=window.navigation?.currentEntry?.getState();
-      if (!state?.path) return;
+      if (typeof state?.path!=='string' || !state.path) return;
+      if (QUERY_ROUTES && restore(state)) {
+        current=state;
+        refresh();
+        publishRouter();
+        return;
+      }
       if (current.previous === state.path && route().split('#')[0] !== state.path.split('#')[0]) {
         ex.ex_back();
         if (ex.ex_dialog()>=0) {
@@ -272,12 +305,12 @@ export function navigation(ex, items, read, write, refresh) {
     if (!online || current.path === route()) return;
     if ((QUERY_ROUTES && !link && level===previousLevel) ||
         (ROUTE_SPLIT && !link && items[ROUTE_SPLIT].el.dataset.routeTop==='true')) {
-      current={...current,path:route()};
+      current=entry({...current,path:route()});
       history.replaceState(current,'',current.path);
     } else if (closing && current.previous === route()) {
       history.back();
     } else {
-      current = { path:route(), previous:current.path };
+      current = entry({ path:route(), previous:current.path });
       history.pushState(current,'',current.path);
     }
     if (SAVED_ROUTES) publishRouter();

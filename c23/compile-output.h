@@ -239,7 +239,7 @@ static void generate(void) {
             printf("%s[%d,\"%s\"]",j?",":"",routes[j].pane_node,routes[j].name);
         puts("]");
     }
-    if (saved_navigation || guard_pending) puts("#define EX_SAVED_ROUTES 1");
+    if (saved_navigation || guard_pending || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;

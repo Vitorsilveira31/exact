@@ -54,7 +54,7 @@ export async function queryWindow(check) {
 // Query edits retain the current reading position. A fresh visit starts
 // from the authored offset, and Back restores its own three scroll ports.
 export async function queryList(check) {
-  await check('fixtures/list-window/query',async (get,page)=>{
+  await check('fixtures/list-window/query',async (get,page,body)=>{
     const start='https://views.invalid/', results='/results/a', origin=[0,0,40,0];
     const frames=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
     const position=async move=>{
@@ -73,6 +73,7 @@ export async function queryList(check) {
     };
     const go=async (action,url)=>{
       if (action==='back') await page.goBack();
+      else if (action==='forward') await page.goForward();
       else await get(action).evaluate(el=>el.click());
       const offsets=await position();
       assert.equal(await get('route').textContent(),url);
@@ -95,7 +96,18 @@ export async function queryList(check) {
         const target=edit==='other'?'/results/b':results;
         const query=edit==='rev'?'?rev=new':'?show=more';
         assert.deepEqual(await go(edit,target+query),origin);
-        if (edit==='push') assert.deepEqual(await go('back',results),before);
+        if (edit==='push') {
+          const visits=()=>page.evaluate(()=>navigation.currentEntry.getState().router.stack.map(v=>v[0]));
+          const original=await visits();
+          assert.equal(new Set(original).size,3);
+          const after=await position([900,70,810,920]);
+          assert.deepEqual(await go('back',results),before);
+          assert.deepEqual(await go('back','/'),home);
+          assert.deepEqual(await go('forward',results),before);
+          assert.deepEqual(await go('forward',target+query),after);
+          assert.deepEqual(await visits(),original);
+          assert.deepEqual(await go('back',results),before);
+        }
         continue;
       }
       const after=await go(edit,results+'?show='+edit);
@@ -120,6 +132,10 @@ export async function queryList(check) {
       const after=await go(filter,results+'?show='+filter);
       assert.equal(after[3],index*40+12);
     }
+    // Neither a cold URL nor Forward is an authored link activation.
+    await page.route(start+'results/**',r=>r.fulfill({contentType:'text/html',body}));
+    await page.goto(start+'results/b?show=more');
+    assert.equal(await get('route').textContent(),'/results/b?show=more');
   },'web/tests');
   await check('commit-windows/leaving-split/app',async (get,page)=>{
     const source=await import('node:fs');

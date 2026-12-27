@@ -139,7 +139,8 @@ if (splitPanes) {
     +'inset-block:0!important;inset-inline:var(--route-left) 0!important;'
     +'min-inline-size:0!important;max-inline-size:none!important;inline-size:var(--route-width,auto)!important}'
     +'[data-route-hidden]{visibility:hidden!important}[data-route-split-empty]>button{display:block}'
-    +'[data-route-grip]{position:absolute;inset-block:0;inline-size:8px;cursor:col-resize;touch-action:none;z-index:1}';
+    +'[data-route-grip]{position:absolute;inset-block:0;inline-size:8px;cursor:col-resize;touch-action:none;user-select:none;z-index:2}'
+    +'[data-route-grip]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}';
 } else if (split) {
   const width=Number(flags.match(/#define EX_SPLIT_WIDTH (\d+)/)[1]);
   css+='[data-route-list][data-route-top=false]{visibility:hidden}'

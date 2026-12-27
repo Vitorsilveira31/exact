@@ -70,7 +70,6 @@ export function splitLayout(ex,items,read,refresh,specs) {
       el.removeAttribute('data-route-column');
       el.removeAttribute('data-route-hidden');
       el.inert=false;
-      if (spec.grip) spec.grip.hidden=true;
       if (!visible) continue;
       const current=top===id;
       el.dataset.routeTop=String(current);
@@ -100,30 +99,56 @@ export function splitLayout(ex,items,read,refresh,specs) {
       el.inert=true;
       el.dataset.routeHidden='';
     }
-    if (panes.length<2) return;
+    // web/src/route-split.js reserves every resizable column's minimum
+    // before granting preferences, including those of earlier columns.
+    const columns=panes.slice(0,-1);
+    let total=0;
+    for (const col of columns) {
+      const {request,spec}=col;
+      const asked=/[box]/i.test(request) ? 0 : Number(request);
+      col.fixed=asked>0 && Number.isFinite(asked);
+      col.size=col.fixed ? Math.max(1,Math.round(asked)) : spec.preferred || spec.width;
+      total+=spec.min || col.size;
+    }
+    // Toggling hidden even briefly drops keyboard focus during resize.
+    for (const spec of specs) {
+      if (spec.grip && (fold.matches || !columns.some(c=>c.spec===spec && !c.fixed))) {
+        spec.grip.remove();
+        spec.grip=null;
+      }
+    }
+    if (!columns.length) return;
+    for (const col of columns) {
+      const {min,max}=col.spec;
+      if (!min) continue;
+      const others=total-min;
+      col.size=Math.max(min,Math.min(col.size,max,room-others-240));
+      total=others+col.size;
+    }
+    // If even the minima cannot fit, leave a pixel for each remaining
+    // column and the detail. Separator bounds use actual sibling widths.
+    let free=room-columns.length;
+    total=0;
+    for (const col of columns) {
+      col.size=fold.matches ? Math.floor(room/2) : Math.max(0,Math.min(col.size,free));
+      free+=1-col.size;
+      total+=col.size;
+    }
     let left=0;
-    for (const {el,spec,request} of panes) {
+    for (const {el,spec,size,fixed} of panes) {
       el.dataset.routeColumn='';
       el.style.setProperty('--route-left',left+'px');
       if (el===panes.at(-1).el) {
         el.style.removeProperty('--route-width');
         break;
       }
-      const asked=/[box]/i.test(request) ? 0 : Number(request);
-      let size=asked>0 && Number.isFinite(asked) ? Math.round(asked) : spec.preferred || spec.width;
-      if (spec.min) {
-        spec.limit=Math.max(spec.min,Math.min(spec.max,room-left-240));
-        size=Math.max(spec.min,Math.min(spec.limit,size));
-      }
-      if (fold.matches) size=Math.floor(room/2);
-      size=Math.max(1,Math.min(size,room-left-1));
       spec.size=size;
       left+=size;
       el.style.setProperty('--route-width',size+'px');
-      if (spec.min && !fold.matches) {
+      if (spec.min && !fold.matches && !fixed) {
+        spec.limit=Math.max(spec.min,Math.min(spec.max,room-(total-size)-240));
         if (!spec.grip) host.appendChild(spec.grip=grip(spec));
         const rail=spec.grip;
-        rail.hidden=false;
         rail.style.insetInlineStart=(left-4)+'px';
         rail.setAttribute('aria-valuenow',size);
         rail.setAttribute('aria-valuemin',spec.min);

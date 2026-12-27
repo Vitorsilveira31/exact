@@ -1235,6 +1235,41 @@ EX_API(ex_history_field) const char *ex_history_field(int tab,int i,int field) {
     }
 }
 #endif
+#if defined(__wasm__) && defined(EX_QUERY_ROUTES)
+// An initial URL opens its parent chain. A history traversal restores
+// only the destination visit over the matching prefix checked by the host.
+// Neither is an authored link, so neither should run navigate handlers.
+EX_API(ex_query_arrive) int ex_query_arrive(const char *path,int tab,int depth,int id) {
+    if (overflow || !input_text_ok(path) || !*path) return 0;
+    pending=model;
+    if (!depth) {
+        if (!nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,path)) {
+            overflow=0;
+            return 0;
+        }
+        return commit();
+    }
+    if (tab<0 || tab>=route_table.tabs || depth<1 || depth>EX_ROWS || id<0 || id>=model.nav.next)
+        return 0;
+    NavStack *s=&pending.tabs[tab];
+    if (depth>s->count+1) return 0;
+    Visit page={.id=id,.tab=s->name};
+    nav_url(&page,path);
+    if (overflow) { overflow=0;return 0; }
+    int index=nav_match(route_table,page.url);
+    if (index<0 || !equal(page.location,path)) return 0;
+    page.name=route_table.routes[index].name;
+    page.pattern=route_table.routes[index].pattern;
+    if (depth<s->count && s->entries[depth-1].id!=id) return 0;
+    for (int i=0;i<route_table.tabs;++i)
+        for (int j=0;j<model.tabs[i].count;++j)
+            if (model.tabs[i].entries[j].id==id && (i!=tab || j!=depth-1)) return 0;
+    pending.nav.selected=tab;
+    s->entries[depth-1]=page;
+    s->count=depth;
+    return commit();
+}
+#endif
 #if defined(__wasm__) && (defined(EX_QUERY_ROUTES) || defined(EX_LIVE_PAGES))
 // The Web shell distinguishes a replacement from a push on the same path.
 EX_API(ex_route_level) int ex_route_level(void) {
