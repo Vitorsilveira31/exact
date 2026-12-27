@@ -179,7 +179,7 @@ static bool style_attr(Node *n, char *key) {
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
         "animation", "opacity", "object-fit", "transform-origin", "align-content", "clip-path",
-        "gesture", "reorderFor", "reorderGroup", "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
+        "gesture", "reorderFor", "reorderGroup", "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "aria-valuenow", "font-stretch", "line-height",
         "font-variation-settings", "tabindex", "border", "translate", "scale",
         "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
         "title","autocorrect","autofocus","backgroundMaterial","glassGroup","spellcheck","-exact-smart-dashes",
@@ -293,6 +293,7 @@ static int class_branch(void) {
     return index;
 }
 static char *style_value(const Node *n,const char *key);
+#include "compile-atoms.h"
 static int split_width, split_index;
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
@@ -403,6 +404,10 @@ static void attrs(Node *n) {
             n->styles[n->style_count].key=k;
             n->styles[n->style_count++].value=as(expression(0),STRING);
             need(")");continue;
+        }
+        if (web_target && eq(k,"atoms")) {
+            bind_link_atoms(n);
+            continue;
         }
         if (web_target && control_listener(n,k)) continue;
         if (web_target && eq(k,"scrollsnapchange")) {
@@ -1300,6 +1305,7 @@ static void disabled_look(Node *n) {
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    if (web_target) check_link_atoms(n);
     // LLP 1104 D2. A background or border on any class branch replaces
     // the native button face. A uniform corner radius keeps it.
     if (web_target && n->kind == EX_BUTTON && !style_value(n, "appearance")) {

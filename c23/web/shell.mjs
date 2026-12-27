@@ -3,6 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
+import {bootWeb,offsetSource} from './boot.mjs';
 import { binding, describe } from './props.js';
 import { headReader, metadataTags } from './head.js';
 import { browserRoles, usesRolePair } from './roles.mjs';
@@ -13,7 +14,7 @@ const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 const title = app.name || app.app?.name || '';
 const wasm = readFileSync('build/app.wasm');
-const { instance: { exports: ex } } = await WebAssembly.instantiate(wasm);
+const ex=bootWeb(wasm);
 const { read } = binding(ex);
 ex.ex_init();
 const indices = Array.from({ length: ex.ex_count() }, (_, i) => i);
@@ -109,7 +110,13 @@ if (lineMenus.length) css+='@supports (appearance:base-select){'
   +'selectedcontent small{display:none}}';
 const fieldset=indices.some(i=>tag(i)==='fieldset');
 const keyboardScript=widgetKeys(indices,i=>read(ex.ex_role(i)),i=>describe(ex,read,i,roles),schema,fieldset,i=>ex.ex_parent(i));
-const dynamic = !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const linkAtoms=gestureStyles.has('atoms');
+if (linkAtoms) {
+  css+='[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}'
+    +'[data-exact-atom-press]{cursor:pointer}'
+    +'@layer{[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}}';
+}
+const dynamic = linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -177,7 +184,15 @@ if (grouped) css += `
   & [role=listitem] svg{width:1.415rem;height:1.17625rem;margin-right:.5225rem;flex-shrink:0;color:AccentColor}
   & [role=listitem] svg[data-accessory]{width:.82em;height:.82em;margin:0;color:GrayText}
 }`.replace(/\s+/g,' ');
-let resize = '';
+const offsets=flags.includes('#define EX_UTC_OFFSETS 1');
+let resize=offsets ? '\n'+offsetSource+'\n' : '';
+if (ex.ex_wall) {
+  resize+='\nfunction watchWallTime(platformSample){\n'
+    +'const platformChanged=platformSample,r=document.body,hidden=false;\n'
+    +readFileSync('../web/src/wall-events.js','utf8')
+    +"\naddEventListener('languagechange',platformChanged);"
+    +"return ()=>{stop();removeEventListener('languagechange',platformChanged)};}\n";
+}
 if (sheets) {
   for (const file of ['route-sheet','route-dialog']) {
     css += readFileSync('../web/src/'+file+'.css', 'utf8')
@@ -185,8 +200,9 @@ if (sheets) {
       .replace(/\/\*[\s\S]*?\*\//g,'').replace(/\s*\n\s*/g,'');
   }
   const source = readFileSync('../web/src/route-sheet.js','utf8');
-  resize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
-  if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
+  const sheetResize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
+  if (!sheetResize) throw Error('Missing routeResize in web/src/route-sheet.js');
+  resize+=sheetResize;
 }
 let shortcuts='';
 if (app.web_shortcuts!==undefined) {
@@ -230,6 +246,7 @@ if (pointerEvents) {
   // The original press tracker listens for the root's retirement.
   resize+=readFileSync('../web/src/pointer.js','utf8')+'\n'+payload;
 }
+if (linkAtoms && flags.includes('#define EX_ATOM_EVENTS 1')) resize+='\n'+template('atom-press',[]);
 const wheelEvents=flags.includes('#define EX_WHEEL_EVENTS 1');
 if (wheelEvents) resize += '\n'+readFileSync('../web/src/wheel.js','utf8');
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
@@ -307,6 +324,7 @@ if (ex.ex_build_page) {
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
+    UTC_OFFSETS: offsets, WALL_TIME: !!ex.ex_wall, COLOR_SCHEME: !!ex.ex_viewport_dark,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     WATCH_SEGMENTS: segments, WATCH_POSTURE: posture, WATCH_DENSITY: density,
     PERMISSION_SITES: permission.length ? permission : null,
@@ -314,7 +332,7 @@ if (ex.ex_build_page) {
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
     SNAP_EVENTS: snapEvents, POINTER_EVENTS: pointerEvents,
     INTERSECTIONS: intersections, LIST_SCROLL: listScroll, LIST_START: listStart,
-    CONTROL_EVENTS: !!ex.ex_control_mask,
+    LINK_ATOMS: linkAtoms, CONTROL_EVENTS: !!ex.ex_control_mask,
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),

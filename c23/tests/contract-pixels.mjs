@@ -8,7 +8,7 @@ export async function contractPixels() {
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH,args:['--disable-partial-raster']
   });
-  async function capture(body,path,assets,settle,sequence) {
+  async function capture(body,path,assets,settle,sequence,beforeCapture) {
     const page=await browser.newPage({
       viewport:{width:390,height:810},colorScheme:'light',reducedMotion:'reduce'
     });
@@ -28,6 +28,7 @@ export async function contractPixels() {
       });
       await page.clock.install({time:new Date('2026-01-01T00:00:00Z')});
       await page.clock.pauseAt(new Date('2026-01-01T00:05:00Z'));
+      if (beforeCapture) await beforeCapture(page);
       await page.goto(url);
       await page.waitForSelector('body > :not(script,style)',{state:'attached'});
       await page.mouse.move(-1,-1);
@@ -51,11 +52,11 @@ export async function contractPixels() {
   }
   return {
     browser,
-    async compare(name,rust,c23,assets,settle,sequence) {
+    async compare(name,rust,c23,assets,settle,sequence,beforeCapture) {
       const dir=join('build/contract-screens',name);
       mkdirSync(dir,{recursive:true});
-      const expected=await capture(rust,join(dir,'rust.png'),assets,settle,sequence);
-      const actual=await capture(c23,join(dir,'c23.png'),null,settle,sequence);
+      const expected=await capture(rust,join(dir,'rust.png'),assets,settle,sequence,beforeCapture);
+      const actual=await capture(c23,join(dir,'c23.png'),null,settle,sequence,beforeCapture);
       if (actual.size!==expected.size) throw Error('Frame count mismatch in '+dir);
       for (const [label,png] of expected) {
         if (!actual.get(label)?.equals(png)) throw Error('PNG mismatch in '+dir+' at '+(label || 'startup'));

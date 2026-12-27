@@ -1219,7 +1219,8 @@ static void parse(void) {
     while (!indent && take("use")) module_import();
     if (take("routes")) parse_routes();
     while (indent == 0) {
-        if (take("font")) font_decl();
+        if (web_target && take("atom")) atom_decl();
+        else if (take("font")) font_decl();
         else if (!router && take("routes")) parse_routes();
         else if (take("theme")) {
             int level=block(0);

@@ -177,12 +177,12 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       const row=retained.get(key) || {key,nodes:new Map(),roots:[]};
       row.position=n;
       const roots=update(row);
+      // A measured composite owns its natural layout inside a separate
+      // virtual position. Its children and handlers stay keyed to the data.
       if (virtual) {
-        const root=roots[0];
-        Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[n]+'px'});
-        root.setAttribute('role','listitem');
-        root.setAttribute('aria-posinset',String(n+1));
-        root.setAttribute('aria-setsize',String(count));
+        row.composite ??= ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
+        next.set(key,row);
+        continue;
       }
       for (const root of roots) {
         if (root!==before) parent.insertBefore(root,before);
@@ -191,14 +191,38 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       next.set(key,row);
     }
     ex.ex_list_bind(index,-1);
+    const slots=[];
     for (const [key,row] of retained) {
       if (next.has(key)) continue;
       if (INTERSECTIONS) for (const entry of row.nodes.values())
         if (entry.observing) retireIntersection(entry.el);
       for (const el of row.roots) el.remove();
+      if (row.slot) {
+        row.slot.remove();
+        slots.push(row.slot);
+      }
     }
     retained=next;
     if (!virtual) return;
+    // Reuse only emptied slots, never another key's DOM or event state.
+    // Keep overlapping rows attached, including their focus and selection.
+    before=parent.firstChild;
+    for (const row of next.values()) {
+      let root=row.roots[0];
+      if (row.composite) {
+        if (!row.slot) {
+          row.slot=slots.pop() || document.createElement('div');
+          row.slot.append(root);
+        }
+        root=row.slot;
+      }
+      Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[row.position]+'px'});
+      root.setAttribute('role','listitem');
+      root.setAttribute('aria-posinset',String(row.position+1));
+      root.setAttribute('aria-setsize',String(count));
+      if (root!==before) parent.insertBefore(root,before);
+      before=root.nextSibling;
+    }
     let changed=false;
     for (const {position:n,nodes} of next.values()) {
       const h=nodes.get(index+1).el.getBoundingClientRect().height;
@@ -213,7 +237,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       const old=prefix[hold];
       measure(count);
       if (hold>=0) port.scrollTop+=prefix[hold]-old;
-      for (const {roots,position:n} of next.values()) roots[0].style.top=prefix[n]+'px';
+      for (const {roots,slot,position:n} of next.values()) (slot || roots[0]).style.top=prefix[n]+'px';
       schedule();
     }
     // An estimate chooses the band, but transforms and measured row heights

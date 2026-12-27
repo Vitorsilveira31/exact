@@ -10,8 +10,10 @@ import {focusBubble} from './focus-bubble.mjs';
 import {geometry} from './geometry.mjs';
 import {pointerRows} from './pointer-rows.mjs';
 import {wheel} from './wheel.mjs';
+import {atomPress} from './atom-press.mjs';
 import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
+import {wallClock} from './wall-clock.mjs';
 import {windowVisibility} from './window-visibility.mjs';
 import {widgetKeys} from './widget-keys.mjs';
 import {dragHandles} from './drag-handles.mjs';
@@ -25,6 +27,7 @@ import {coveredRows} from './covered-rows.mjs';
 import {privateRows} from './private-rows.mjs';
 import {visitRequests} from './visit-requests.mjs';
 import {storefront} from './storefront.mjs';
+import {requestValues} from './request-values.mjs';
 import {graphql} from './graphql.mjs';
 import {visitInputs} from './visit-inputs.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
@@ -36,7 +39,7 @@ const controls=process.argv.includes('--compare-controls');
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
 const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function check(name, run, dir='contract/corpus', prepare, settle, sequence) {
+async function check(name, run, dir='contract/corpus', prepare, settle, sequence, options) {
   if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
@@ -44,9 +47,9 @@ async function check(name, run, dir='contract/corpus', prepare, settle, sequence
   if (pixels) {
     const rust=checkWeb(process.env.RUST_EXACT,app,true);
     assert.ok(rust.accepted,app+' refused by Rust');
-    await pixels.compare(name,rust.html,body,rust.assets,settle,sequence);
+    await pixels.compare(name,rust.html,body,rust.assets,settle,sequence,options?.beforeCapture);
   }
-  const page=await browser.newPage({viewport:{width:390,height:810}});
+  const page=await browser.newPage(options?.context ?? {viewport:{width:390,height:810}});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(5000);
@@ -149,6 +152,7 @@ try {
   await pointerRows(check);
   await selectionPopover(check);
   await buttonCaptions(check);
+  await wallClock(check);
   await windowVisibility(check);
   await widgetKeys(check);
   await dragHandles(check);
@@ -156,6 +160,7 @@ try {
   await fieldsets(check);
   await selects(check);
   await queryWindow(check);
+  await atomPress(check);
   await savedAddress(check);
   await splitAddress(check);
   await declaredSplits(check);
@@ -165,6 +170,7 @@ try {
   await visitRequests(check);
   await check('fixtures/storefront/app',storefront,'web/tests');
   await graphql(check);
+  await requestValues(check);
   await boundDialogs(check);
   await dialogClosure(check);
   await documentHeads(check);

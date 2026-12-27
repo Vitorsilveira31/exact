@@ -11,6 +11,16 @@ static void http_problem(Result *out, int i, int status, const char *bytes, int 
 #ifdef EX_GRAPHQL
     out->reason[0]=0;
 #endif
+#ifdef EX_HEADER_TEMPLATES
+    const char *bad=invalid_header(i);
+    if (bad) {
+        int n=append_text(out->message,CAP,0,request_names[i]);
+        n=append_text(out->message,CAP,n,": the header `");
+        n=append_text(out->message,CAP,n,bad);
+        append_text(out->message,CAP,n,"` would have a line break");
+        return;
+    }
+#endif
     if (status <= 0) {
         out->failure_code = "offline";
         copy_text(out->message, "Network error");
@@ -65,6 +75,9 @@ static void http_prepare(void) {
         const HttpCall *call = &http_calls[q][queue->head];
         int i = call->slot;
         copy_text(pending.urls[i], call->url);
+#ifdef EX_HEADER_TEMPLATES
+        pending.headers[i]=call->headers;
+#endif
         append_text(pending.bodies[i], 4 * CAP, 0, call->body);
         pending.refresh[i] = 1;
         Result *reply = &pending.replies[completion[i] - 1];

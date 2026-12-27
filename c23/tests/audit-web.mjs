@@ -2,6 +2,7 @@
 // Do not count successful code generation, empty HTML or a failed boot as ready.
 import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { bootWeb } from '../web/boot.mjs';
 import { binding } from '../web/props.js';
 import { checkWeb } from './contract-reference.mjs';
 
@@ -32,8 +33,7 @@ if (fixtures) {
     try {
       const html=readFileSync('build/web/index.html','utf8');
       if (!html.includes('<body>') || !html.includes('</body>')) throw Error('Incomplete document');
-      const module=new WebAssembly.Module(readFileSync('build/app.wasm'));
-      const ex=new WebAssembly.Instance(module).exports;
+      const ex=bootWeb(readFileSync('build/app.wasm'));
       ex.ex_init();
       if (!ex.ex_ready() || ex.ex_count()<=0)
         throw Error(ex.ex_count()>0 ? binding(ex).read(ex.ex_text(0)) : 'Empty tree');
@@ -120,7 +120,7 @@ async function audit(app) {
   try {
     html = readFileSync('build/web/index.html','utf8');
     if (!html.includes('<body>') || !html.includes('</body>')) throw Error('Incomplete document');
-    const {instance:{exports:ex}} = await WebAssembly.instantiate(readFileSync('build/app.wasm'));
+    const ex=bootWeb(readFileSync('build/app.wasm'));
     ex.ex_init();
     if (limit) {
       if (ex.ex_ready() || !binding(ex).read(ex.ex_text(0)).includes('CallLimit'))

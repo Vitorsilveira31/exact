@@ -421,6 +421,7 @@ static int append_text(char *out, int capacity, int n, const char *text);
 #include "fences.h"
 #include "results.h"
 #include "activities.h"
+#include "wall-time.h"
 #include "storm.h"
 #include "services.h"
 #include "record-arrays.h"
@@ -440,8 +441,20 @@ typedef struct { const char *name, *value; bool numeric; } BodyArg;
     out[w.n]=0;
 }
 #ifdef EX_HTTP_PAYLOAD
-// Use the same values to substitute scalar URL parts and to encode the body.
-static void source_payload(char *url,char *body,const char *pattern,const Json *params) {
+typedef struct {
+    const Json *values;
+#ifdef EX_HEADER_TEMPLATES
+    HeaderValues *headers;
+    const char *const *patterns;
+    unsigned omit;
+#endif
+#ifdef EX_GRAPHQL
+    const char *query;
+#endif
+} RequestFields;
+// Project URL, headers and canonical body from one argument evaluation.
+static void source_payload(char *url,char *body,const char *pattern,RequestFields request) {
+    const Json *params=request.values;
     enum { max_fields=sizeof ((ObjectStorage *)0)->cells/sizeof(Json) };
     SourceArg args[max_fields+1]={0};
     char numbers[max_fields][32];
@@ -453,13 +466,44 @@ static void source_payload(char *url,char *body,const char *pattern,const Json *
         if (s) args[count++]=(SourceArg){v->key,s};
     }
     source_url(url,pattern,args);
+#ifdef EX_HEADER_TEMPLATES
+    if (request.patterns) {
+        request.headers->invalid=0;
+        for (int j=0;request.patterns[j];++j)
+            if (!source_expand(request.headers->value[j],request.patterns[j],args,true))
+                request.headers->invalid=j+1;
+    }
+    // plan/src/fetch_body.rs: a parameter used only by a header must
+    // not leak into the JSON document. Do not relink shared record fields.
+    Json kept[max_fields],filtered;
+    if (request.omit) {
+        int i=0,n=0;
+        for (const Json *v=params->first;v;v=v->next,++i) {
+            if (i==max_fields) { overflow=1; return; }
+            if (request.omit & (1u<<i)) continue;
+            kept[n]=*v;
+            kept[n++].next=NULL;
+        }
+        filtered=provider_object(n ? kept : NULL,n);
+        params=&filtered;
+    }
+#endif
+#ifdef EX_GRAPHQL
+    Json fields[2],document;
+    if (request.query) {
+        fields[0]=(Json){.key="query",.kind=J_STRING,.text=request.query};
+        fields[1]=nested_object("variables",params);
+        document=provider_object(fields,2);
+        params=&document;
+    }
+#endif
     JsonWriter writer={.out=body,.cap=4*CAP,.canonical=true};
     json_encode(&writer,params,0);
     body[writer.n]=0;
 }
 #endif
 #ifdef EX_HTTP_READS
-static void source_post(Resource *r,QueryBody *query,const char *pattern,const Json *params,bool refresh) {
+static void source_post(Resource *r,QueryBody *query,const char *pattern,RequestFields params,bool refresh) {
     r->post=query;
     if (*pattern) source_payload(r->desired,query->staged,pattern,params);
     else r->desired[0]=query->staged[0]=0;
@@ -790,6 +834,23 @@ const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
 static int commit(void);
+#ifdef EX_HEADER_TEMPLATES
+static const HeaderValues *request_fields_at(int i) {
+#ifdef EX_HTTP_READS
+    if (resources[i].post) return &resources[i].post->headers;
+#endif
+#ifdef EX_REMOTE_MUTATIONS
+    return &model.headers[i];
+#else
+    (void)i;
+    return NULL;
+#endif
+}
+static const char *invalid_header(int i) {
+    const HeaderValues *fields=request_fields_at(i);
+    return fields && fields->invalid ? request_headers[i][fields->invalid-1][0] : NULL;
+}
+#endif
 #include "http-queue.h"
 #if defined(EX_HTTP_HEADERS) || !defined(__wasm__)
 EX_API(ex_request_header) const char *ex_request_header(int i, int pair, int value) {
@@ -797,6 +858,12 @@ EX_API(ex_request_header) const char *ex_request_header(int i, int pair, int val
     if (ex_request_token(i) && pair>=0 && pair<EX_HTTP_HEADERS) {
         const char *s=request_headers[i][pair][!!value];
         if (s) return s;
+#ifdef EX_HEADER_TEMPLATES
+        if (value && pair<EX_HEADER_TEMPLATES && request_headers[i][pair][0]) {
+            const HeaderValues *fields=request_fields_at(i);
+            if (fields && !fields->invalid) return fields->value[pair];
+        }
+#endif
     }
 #else
     (void)i; (void)pair; (void)value;
@@ -855,7 +922,15 @@ EX_API(ex_visit_alive) int ex_visit_alive(int visit) {
 int ex_request_token(int i) {
     return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
 }
-const char *ex_request_url(int i) { return ex_request_token(i) ? resources[i].url : ""; }
+const char *ex_request_url(int i) {
+    if (!ex_request_token(i)) return "";
+#ifdef EX_HEADER_TEMPLATES
+    // Invalid header values must not leave the device. An empty URL
+    // follows the host's ordinary failure path without invoking fetch.
+    if (invalid_header(i)) return "";
+#endif
+    return resources[i].url;
+}
 int ex_respond_status(int i, int token, int status, const char *bytes, int length) {
     if (token <= 0 || token != ex_request_token(i)) return 0;
     Resource *r = &resources[i];

@@ -14,7 +14,7 @@ typedef struct {
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     const char *url_literal;
-    bool in_address[MAX_ARGS];
+    bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound, payload;
     char *graphql;
@@ -30,7 +30,7 @@ typedef struct {
     bool family;
 } ResourceDecl;
 static bool http_members, http_payload;
-static int post_reads;
+static int post_reads, template_headers;
 static char *remote_name, *remote_section, *remote_active;
 static bool fieldbook, files_app;
 // Fixed "data" literals can specialize a view that selects one icon by ID.
@@ -59,12 +59,25 @@ static Type geometry_shape(void) {
     return geometry_type;
 }
 static bool focus_events;
+static Type atom_event_type;
+static Type atom_shape(void) {
+    if (!atom_event_type) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        // web/src/atom-press.js passes the source range in UTF-16 units.
+        shapes[shape_count]=(Shape){.name="AtomEvent",.count=9,
+            .fields={"kind","source","href","start","end","shiftKey","ctrlKey","altKey","metaKey"},
+            .types={STRING,STRING,STRING,NUMBER,NUMBER,BOOL,BOOL,BOOL,BOOL}};
+        atom_event_type=(Type)(RECORD+shape_count++);
+    }
+    return atom_event_type;
+}
 
 static Type record_type(void) {
     LocalName ref = resolve_local(name());
     for (int i = 0; i < shape_count; ++i)
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    if (web_target && eq(ref.name,"AtomEvent")) return atom_shape();
     if (web_target && eq(ref.name,"Geometry")) return geometry_shape();
     if (web_target && eq(ref.name,"InputEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");
@@ -249,6 +262,24 @@ static bool decoded_bytes(const char *code,char *out) {
     *out=0;
     return eq(code,"\"");
 }
+// A source can interpolate text, numbers and booleans in X-* values.
+// Keep the existing transport restrictions and reject malformed placeholders
+// before constructing any request. Secret references are not supported.
+static void check_header_value(SourceDecl *s,const char *v) {
+    while (*v && *v!='"') {
+        if (*v=='{' && web_target) {
+            const char *key=++v;
+            while (*v && *v!='}' && *v!='"') ++v;
+            if (*v!='}' || v==key) fail("invalid header parameter");
+            int k=0;
+            while (k<s->count && (strlen(s->params[k])!=(size_t)(v-key) || strncmp(key,s->params[k],v-key))) ++k;
+            if (k==s->count || (s->types[k]!=STRING && s->types[k]!=NUMBER && s->types[k]!=BOOL))
+                fail("expected a scalar header parameter");
+            s->in_header[k]=s->templated=true;
+        } else if (*v<' ' || *v>'~' || *v=='\\' || *v=='{' || *v=='}') fail("expected a printable HTTP header");
+        ++v;
+    }
+}
 static void source_decl(void) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -261,7 +292,12 @@ static void source_decl(void) {
             s->params[i] = name();
             need(":");
             s->types[i] = type();
+            if (web_target && take("?")) s->types[i]|=OPTIONAL;
             Type t=s->types[i];
+            if (web_target && (t&OPTIONAL)) {
+                s->payload=s->compound=true;
+                continue;
+            }
             if (t!=STRING && t!=NUMBER) {
                 if (t==LIST || t==NUMBERS || (t>=RECORD && t<ARRAY)) s->payload=true;
                 else if (t!=BOOL && !(t&ARRAY)) fail("expected a URL or JSON value");
@@ -307,8 +343,12 @@ static void source_decl(void) {
     s->url = string();
     char url[CAP];
     if (!decoded_bytes(s->url,url)) fail("expected a literal source address");
-    for (int k=0;k<s->count;++k)
+    for (int k=0;k<s->count;++k) {
         s->in_address[k]=strstr(url,format("{%s}",s->params[k]))!=NULL;
+        Type t=s->types[k];
+        if (web_target && s->in_address[k] && t!=STRING && t!=NUMBER && t!=BOOL)
+            fail("expected a scalar URL parameter");
+    }
     s->pointer = "\"\"";
     next();
     bool pointer=false, accept=false;
@@ -335,9 +375,7 @@ static void source_decl(void) {
                 s->headers[k]=string();
                 space();
                 if (*p!='"') fail("expected a literal header value");
-                for (const char *v=p+1;*v && *v!='"';++v)
-                    if (*v<' ' || *v>'~' || *v=='\\' || *v=='{' || *v=='}')
-                        fail("expected a static HTTP header");
+                check_header_value(s,p+1);
                 s->values[k]=string();
                 ++s->header_count;
             }
@@ -345,7 +383,6 @@ static void source_decl(void) {
             s->pointer=string();
             pointer=true;
         } else if (web_target && !s->post && !s->json && take("graphql")) {
-            if (strchr(url,'{')) fail("GraphQL expects a fixed URL");
             s->graphql=string();
             graphql_used=s->post=s->json=s->payload=true;
         } else if (!s->post && take("method")) {
@@ -359,6 +396,10 @@ static void source_decl(void) {
         next();
     }
     if (s->json && !s->post) fail("expected POST for body");
+    if (s->templated) {
+        if (!s->json) fail("header arguments require a JSON body");
+        s->payload=true;
+    }
     if (s->compound && !s->json)
         for (int k=0;k<s->count;++k)
             if (s->payload || s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
@@ -384,21 +425,35 @@ static Expr resource_status(char *key) {
     return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
                                              : format("source_failed(&resources[%d])", i)};
 }
+static Expr look_expression(int *out, bool full);
+static int address_reads;
 // Evaluate each argument once. The URL and canonical JSON body share the same values.
-static char *request_fields(SourceDecl *s) {
+static char *request_fields(SourceDecl *s,const char *headers) {
     http_payload=true;
     char *fields="";
     for (int k=0;k<s->count;++k) {
+        space();
+        if (*p==')') fail("%s: argument %d is missing",s->name,k+1);
         if (k) need(",");
-        fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
+        // The credential-in-address check must also see POST arguments.
+        if (web_target && s->in_address[k] && s->types[k]==STRING) {
+            const char *value=as(look_expression(&address_reads,true),STRING);
+            fields=format("%s{.key=\"%s\",.kind=J_STRING,.text=%s},",fields,s->params[k],value);
+        } else fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
     }
-    char *params=object_call(fields,s->count);
-    if (!s->graphql) return params;
-    return object_call(format("{.key=\"query\",.kind=J_STRING,.text=%s},nested_object(\"variables\",%s),",
-                              s->graphql,params),2);
+    char *options="";
+    if (s->templated) {
+        if (template_headers<s->header_count) template_headers=s->header_count;
+        unsigned omit=0;
+        for (int k=0;k<s->count;++k)
+            if (!s->graphql && s->in_header[k] && !s->in_address[k]) omit|=1u<<k;
+        char *patterns="";
+        for (int j=0;j<s->header_count;++j) patterns=format("%s%s,",patterns,s->values[j]);
+        options=format(",.headers=%s,.patterns=(const char *[]){%sNULL},.omit=%u",headers,patterns,omit);
+    }
+    if (s->graphql) options=format("%s,.query=%s",options,s->graphql);
+    return format("(RequestFields){.values=%s%s}",object_call(fields,s->count),options);
 }
-static Expr look_expression(int *out, bool full);
-static int address_reads;
 static Expr source_argument(SourceDecl *source,int index) {
     if (web_target && source->in_address[index]) return look_expression(&address_reads,true);
     return expression(0);
@@ -477,7 +532,7 @@ static void resource_decl(void) {
         }
         p=saved;
     }
-    char *args = s->post ? request_fields(s) : "";
+    char *args = s->post ? request_fields(s,format("&query_bodies[%d].staged_headers",post_reads)) : "";
     for (int k = 0; !s->post && k < s->count; ++k) {
         if (k) need(",");
         char *value = as(source_argument(s,k), s->types[k]);
@@ -599,7 +654,8 @@ static void emit_sources(void) {
         for (int i=0;i<resource_count;++i) {
             SourceDecl *s=resources[i].source;
             puts("{");
-            for (int k=0;k<s->header_count;++k) printf("{%s,%s},\n",s->headers[k],s->values[k]);
+            for (int k=0;k<s->header_count;++k)
+                printf("{%s,%s},\n",s->headers[k],s->templated ? "NULL" : s->values[k]);
             puts("},");
         }
         puts("};");

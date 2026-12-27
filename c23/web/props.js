@@ -46,7 +46,7 @@ export function describe(ex, read, i, roles) {
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
   if (tag==='dl') attrs['data-exact-layout']='d';
-  let stops, viewport, markup, transfer, scrollTop, scrollLeft;
+  let stops, viewport, markup, atoms, transfer, scrollTop, scrollLeft;
   const put = (key, value) => { if (value) attrs[key] = value; };
   const px = (key,value) => { if (value) style[key] = value+'px'; };
   const token = key => {
@@ -179,6 +179,10 @@ export function describe(ex, read, i, roles) {
       attrs['data-'+key.toLowerCase()]=value;
     else if (key==='scrollFollowEnd') attrs['data-follow-end']=value;
     else if (key==='markup') markup = value;
+    else if (typeof LINK_ATOMS!=='undefined' && LINK_ATOMS && key==='atoms') {
+      atoms=value;
+      style.position ||= 'relative';
+    }
     else if (key==='max-width' && /^\d+$/.test(value)) style[key]=value+'px';
     else if (key === 'detents') stops = value;
     else if (key === 'viewport-fit') viewport = value;
@@ -264,5 +268,7 @@ export function describe(ex, read, i, roles) {
     }
     else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
-  return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
+  const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
+  if (typeof LINK_ATOMS!=='undefined' && LINK_ATOMS && atoms) node.atoms=atoms;
+  return node;
 }

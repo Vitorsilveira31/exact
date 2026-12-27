@@ -302,6 +302,44 @@ class Imports(unittest.TestCase):
         self.generate(imported, "--web", refusal=diagnostic.replace("app.contract", "active.contract"))
         self.generate(imported.replace("Active()", 'text "Idle"'), "--web")
 
+    def test_optional_request_arguments(self):
+        source = (c23.parent / "web/tests/request-values.contract").read_text()
+        def argument(value):
+            return source.replace("draft, 24, draft.absent", "draft, 24, " + value)
+        for value in ("draft.absent", "draft.present", "none", 'some("yes")'):
+            with self.subTest(value=value):
+                self.generate(argument(value), "--web")
+        self.generate(source.replace("after: string?", "after: option<string>"), "--web")
+        self.generate(source.replace(", draft.absent)", ")"), "--web", refusal="argument 4 is missing")
+        for value in ('"raw"', "some(24)", "draft"):
+            with self.subTest(value=value):
+                self.generate(argument(value), "--web", refusal="type mismatch")
+        for value in ("{unknown}", "{after}", "{payload}", "{secret:key}", "{alpha", "{alpha}}", "{}"):
+            with self.subTest(header=value):
+                self.generate(source.replace('"{alpha}"', '"' + value + '"'), "--web", refusal="header")
+        self.generate(source.replace("{alpha}?n=", "{after}?n="), "--web", refusal="scalar URL")
+        private = source.replace("  state draft", '  state key = ""\n  state draft').replace(
+            'read("a/b ?", draft', 'read(key, draft').replace(
+            '      text answer.title', '      input type="password" bind=key aria-label="Secret"\n      text answer.title')
+        self.generate(private.replace("read/{alpha}", "read/{zeta}"), "--web", refusal="web.credential-in-address")
+
+    def test_web_link_atoms(self):
+        app = (c23.parent / "web/tests/fixtures/atom-press.contract").read_text()
+        self.generate(app, "--web")
+        self.generate(app.replace(" atompress=open", ""), "--web")
+        for variant, why in (
+            (app.replace('atoms="person"', 'atoms="ghost"'), "unknown atom"),
+            (app.replace('atoms="person"', 'atoms="person person"'), "duplicate atom link"),
+            (app.replace('link="ref:"', 'link="bad link:"'), "expected a link scheme"),
+            (app.replace('link="ref:"', 'link="ref:" role="bad"'),
+             "expected atom role"),
+            (app.replace(' atoms="person"', ''), "atompress needs atoms"),
+            (app.replace(' markup="markdown"', ''), "link atoms need Markdown"),
+            (app.replace("event: AtomEvent", "event: string").replace("event.href", "event"), "AtomEvent"),
+        ):
+            with self.subTest(refusal=why):
+                self.generate(variant, "--web", refusal=why)
+
 
 if __name__ == "__main__":
     unittest.main()

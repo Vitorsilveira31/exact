@@ -1,3 +1,4 @@
+import { atomMarkdown } from './atoms.js';
 import { controlEvents } from './control-events.js';
 import { binding, clickNode, describe } from './props.js';
 import { bindDialog } from './bound-dialog.js';
@@ -10,7 +11,9 @@ import { navigation, setupSheet } from './navigation.js';
 import { gestures } from './gestures.js';
 
 const bytes = Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
-const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes);
+const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes,UTC_OFFSETS ? {
+  exact:{utcOffsetAt:(ms,p)=>$utcOffsetAt(ms,read(p)) ?? NaN}
+} : undefined);
 const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
@@ -25,8 +28,24 @@ if (WATCH_VIEWPORT) {
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
   const transparency=ex.ex_media && matchMedia('(prefers-reduced-transparency:reduce)');
   const update=WATCH_SEGMENTS || WATCH_POSTURE || WATCH_DENSITY ? segmentedViewport(ex,changed) : ex.ex_media || ex.ex_viewport;
-  const sample=()=>update(innerWidth,innerHeight,+reduced.matches,
-    none.matches ? 2 : +coarse.matches,+!!transparency?.matches);
+  const dark=COLOR_SCHEME && matchMedia('(prefers-color-scheme:dark)');
+  let paused=false,lastScheme;
+  const sample=()=>{
+    if (COLOR_SCHEME) {
+      if (paused) return false;
+      lastScheme=dark.matches;
+      ex.ex_viewport_dark(+lastScheme);
+    }
+    return update(innerWidth,innerHeight,+reduced.matches,
+      none.matches ? 2 : +coarse.matches,+!!transparency?.matches);
+  };
+  if (COLOR_SCHEME) {
+    dark.addEventListener('change',changed);
+    // A preference can change between the first sample and first paint.
+    requestAnimationFrame(()=>{if (dark.matches!==lastScheme) changed()});
+    window.addEventListener('pagehide',()=>{paused=true;});
+    window.addEventListener('pageshow',()=>{if (paused) {paused=false; changed();}});
+  }
   sample();
   function changed() { if (sample()) refresh(); }
   transparency?.addEventListener('change',changed);
@@ -68,10 +87,13 @@ if (PAGE_ONLINE) {
 }
 // performanceNow() is relative to this app's boot. Leave the committed
 // values alone until an event actually reaches a handler.
-const originMs = READ_CLOCK && performance.now();
+const now=()=>globalThis.exactClock?.now?.() ?? performance.now();
+const originMs=(READ_CLOCK || WALL_TIME) && now();
+const elapsed=()=>now()-originMs;
+const updateWall=WALL_TIME && (await import('./wall-time.js')).wallTime(ex,write,elapsed,refresh);
 function sampleClock() {
   if (SENTRY || CALTRAIN) ex.ex_set_time(Math.floor(performance.now()));
-  else if (READ_CLOCK) ex.ex_set_time(performance.now() - originMs);
+  else if (READ_CLOCK) ex.ex_set_time(elapsed());
 }
 if (READ_CLOCK && !SENTRY && !CALTRAIN) {
   for (const event of ['click','input','change','keydown','pointerenter','pointerleave'])
@@ -534,7 +556,8 @@ function refresh(link=false) {
         if (el.selected && el.isConnected) el.closest('select').selectedIndex=0;
       }
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
-      if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
+      if (LINK_ATOMS && node.atoms) atomMarkdown(el,text,node.atoms,!!(ex.ex_control_mask?.(i)&256));
+      else if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
       else if (FILES && node.markup==='markdown') files.markdown(el,text);
       else if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
       else if (DUO && node.markup==='markdown') duo.markdown(el,text);
@@ -567,6 +590,7 @@ function refresh(link=false) {
   }
   if (BOUND_DIALOGS) for (const binding of boundDialogs.values()) binding.update();
   if (ROUTED) routes.update(link);
+  if (WALL_TIME && ex.ex_take_wall_refresh()) updateWall();
   if (PERSIST) saveSettings();
   if (METADATA) content.update();
   if (updateRequests) updateRequests();

@@ -196,7 +196,8 @@ static char *send_stmt(void) {
         char *dest=queue ? "call->body" : format("pending.bodies[%d]",slot);
         char *work;
         if (s->payload)
-            work=format("source_payload(%s,%s,%s,%s);",url,dest,s->url,request_fields(s));
+            work=format("source_payload(%s,%s,%s,%s);",url,dest,s->url,
+                        request_fields(s,queue ? "&call->headers" : format("&pending.headers[%d]",slot)));
         else {
             for (int k=0;k<s->count;++k) {
                 if(k) need(",");

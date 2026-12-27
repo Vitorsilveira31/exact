@@ -53,6 +53,37 @@ static Type provider_result(void) {
     return provider_shape_result();
 }
 static bool activities_used, clock_used, time_value;
+static bool utc_offsets,viewport_scheme,wall_source[MAX_PROVIDERS];
+static Type browser_clock(void) {
+    static Type inferred;
+    static const Shape fields={.name="exactTime()",.count=9,
+        .fields={"epochAtZero","utcOffset","seed","firstDayOfWeek","locale","formatLocale",
+                 "resolvedLocale","timeZone","direction"},
+        .types={NUMBER,NUMBER,NUMBER,NUMBER,STRING,STRING,STRING,STRING,STRING}};
+    need(")");
+    if (end()) {
+        if (!inferred) {
+            if (shape_count==MAX_SHAPES) fail("too many shapes");
+            shapes[shape_count]=fields;
+            inferred=(Type)(RECORD+shape_count++);
+        }
+        return inferred;
+    }
+    Type type=provider_shape_result();
+    Shape *shape=&shapes[type-RECORD];
+    for (int j=0;j<shape->count;++j) {
+        int k=0;
+        while (k<fields.count && !eq(shape->fields[j],fields.fields[k])) ++k;
+        if (k==fields.count) fail("exactTime() has no field %s",shape->fields[j]);
+        if (shape->types[j]!=fields.types[k]) fail("wrong exactTime() field type for %s",shape->fields[j]);
+    }
+    return type;
+}
+static bool wall_binding(const char *name) {
+    for (int i=0;i<provider_count;++i)
+        if (wall_source[i] && eq(provider_names[i],name)) return true;
+    return false;
+}
 #include "compile-history.h"
 #include "compile-live-list.h"
 #include "compile-activities.h"
@@ -357,8 +388,14 @@ static void provider_decl(char *binding, char *id) {
         activities_used=true;
         provider_reads[i]="activity_records(&model.activities)";
     } else if(eq(id,"exactTime")) {
-        result=provider_result();
-        provider_field(result,"epochAtZero",NUMBER);
+        if (web_target && !caltrain) {
+            result=browser_clock();
+            wall_source[i]=device_fact[i]=true;
+            pending_reads[i]=failed_reads[i]="0";
+        } else {
+            result=provider_result();
+            provider_field(result,"epochAtZero",NUMBER);
+        }
         clock_used=true;
         provider_reads[i]="clock_record(model.epoch)";
     } else if (eq(id,"exactViewport")) {
@@ -373,6 +410,10 @@ static void provider_decl(char *binding, char *id) {
             if ((eq(key,"width") || eq(key,"height")) && t==NUMBER) continue;
             if (eq(key,"prefersReducedTransparency") && t==BOOL) { transparency_used=true; continue; }
             if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
+            if (web_target && eq(key,"prefersColorScheme") && t==STRING) {
+                viewport_scheme=true;
+                continue;
+            }
             if (eq(key,"pointer") && t==STRING) continue;
             if (web_target && eq(key,"devicePixelRatio") && (t==NUMBER || t==(NUMBER|OPTIONAL))) {
                 topology=viewport_density=true;

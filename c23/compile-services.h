@@ -57,7 +57,9 @@ static char *field_init(const char *key, Type t) {
     if (optional) {
         if (take("none")) return format("{.key=\"%s\",.kind=J_NULL},", key);
         if(!take("some")) {
-            if((t&~OPTIONAL)<RECORD) fail("expected optional scalar literal");
+            if (!web_target && (t&~OPTIONAL)<RECORD) fail("expected optional scalar literal");
+            // Optional members and state already have the tagged Json
+            // representation. Keep null distinct from a missing argument.
             return format("nested_object(\"%s\",%s),",key,as(expression(0),t));
         }
         need("(");

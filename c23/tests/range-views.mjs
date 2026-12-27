@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {shelfSlots} from './shelf-slots.mjs';
 
 // These ordinary rows remain in document order with their siblings.
 // Every row shares the same compiled projection but its own text and style.
 export async function rangeViews(check) {
+  await shelfSlots(check);
   const rows=(n,format)=>Array.from({length:n},(_,i)=>format(i));
   await check('fixtures/list-window/nested',async get=>{
     const lane=get('list-b-todo');

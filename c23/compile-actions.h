@@ -193,7 +193,8 @@ static void body(int parent) {
         } else if (take("refresh")) {
             char *which=name();
             // Device facts already sample the current host state on every commit.
-            if (device_binding(which)) emit(";");
+            if (wall_binding(which)) emit("request_wall_sample();");
+            else if (device_binding(which)) emit(";");
             else if (oracle_index(which)>=0) emit(format("oracle[%d].dirty=true;",oracle_index(which)));
             else if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
                 emit(format("sheet_refresh(%d);",eq(which,"sheet")));
@@ -391,7 +392,7 @@ static void action(int level) {
     bound = saved;
 }
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT, ATOM_INPUT };
 static const char *event_payload;
 static int press_action;
 static bool web_clicks;
@@ -447,14 +448,14 @@ static char *action_invocation(int event, bool direct) {
             args=format("%s%scamera",args,n?",":"");
             ++n;
         }
-    } else if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT || event==SNAP_INPUT) {
+    } else if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT || event==SNAP_INPUT || event==ATOM_INPUT) {
         // A listener may accept a final event record after authored arguments.
         if (n<a->count) {
-            Type type=event==FOCUS_INPUT ? focus_event_type :
+            Type type=event==ATOM_INPUT ? atom_event_type : event==FOCUS_INPUT ? focus_event_type :
                       event==POINTER_INPUT ? pointer_event_type :
                       event==SNAP_INPUT ? snap_event_type : wheel_event_type;
             if (!type || a->types[n]!=type)
-                fail("expected %s in '%s'",event==FOCUS_INPUT ? "FocusEvent" :
+                fail("expected %s in '%s'",event==ATOM_INPUT ? "AtomEvent" : event==FOCUS_INPUT ? "FocusEvent" :
                      event==POINTER_INPUT ? "PointerEvent" : event==SNAP_INPUT ? "SnapEvent" : "WheelEvent",id);
             args=format("%s%scamera",args,n?",":"");
             if (event==FOCUS_INPUT) focus_events=true;

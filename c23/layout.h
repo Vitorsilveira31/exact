@@ -14,6 +14,9 @@ static DeviceEvent click_event;
 #endif
 typedef struct {
     int width, height, reduced, pointer;
+#ifdef EX_COLOR_SCHEME
+    bool dark;
+#endif
 #ifdef EX_TRANSPARENCY
     int transparency;
 #endif
@@ -24,7 +27,7 @@ typedef struct {
     record=provider_object(&field,1);
     return &record;
 }
-typedef struct { Json fields[5],record; } ViewportFields;
+typedef struct { Json fields[6],record; } ViewportFields;
 static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     static const char *ptr[] = {"fine", "coarse", "none"};
     Json *fields=out->fields;
@@ -32,12 +35,14 @@ static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     fields[1] = (Json){.key = "height", .kind = J_NUMBER, .number = v->height};
     fields[2] = (Json){.key = "prefersReducedMotion", .kind = J_BOOL, .number = v->reduced};
     fields[3] = (Json){.key = "pointer", .kind = J_STRING, .text = ptr[v->pointer]};
+    int count=4;
 #ifdef EX_TRANSPARENCY
-    fields[4] = (Json){.key = "prefersReducedTransparency", .kind = J_BOOL, .number = v->transparency};
-    out->record = provider_object(fields, 5);
-#else
-    out->record = provider_object(fields, 4);
+    fields[count++] = (Json){.key = "prefersReducedTransparency", .kind = J_BOOL, .number = v->transparency};
 #endif
+#ifdef EX_COLOR_SCHEME
+    fields[count++] = (Json){.key = "prefersColorScheme", .kind = J_STRING, .text = v->dark?"dark":"light"};
+#endif
+    out->record=provider_object(fields,count);
     return &out->record;
 }
 [[maybe_unused]] static const Json *viewport_record(const Viewport *v) {

@@ -1,8 +1,16 @@
 // HTTPS source bindings. Hosts supply bytes asynchronously. The same
 // completion protocol is used by native hosts, Wasm and headless tests.
 #include "json.h"
+#ifdef EX_HEADER_TEMPLATES
+typedef struct { char value[EX_HEADER_TEMPLATES][CAP]; int invalid; } HeaderValues;
+#endif
 #ifdef EX_HTTP_READS
-typedef struct {char body[4*CAP], staged[4*CAP];} QueryBody;
+typedef struct {
+    char body[4*CAP], staged[4*CAP];
+#ifdef EX_HEADER_TEMPLATES
+    HeaderValues headers, staged_headers;
+#endif
+} QueryBody;
 static QueryBody query_bodies[EX_HTTP_READS];
 #endif
 typedef struct {
@@ -39,7 +47,13 @@ typedef struct {
 // refusal discards staged work without copying request bodies on input.
 enum { HTTP_CAPACITY = 65 };
 typedef struct { int head, count; bool active, landing; } HttpQueue;
-typedef struct { int slot; char url[CAP], body[4 * CAP]; } HttpCall;
+typedef struct {
+    int slot;
+    char url[CAP], body[4*CAP];
+#ifdef EX_HEADER_TEMPLATES
+    HeaderValues headers;
+#endif
+} HttpCall;
 static HttpCall http_calls[EX_HTTP_QUEUES][HTTP_CAPACITY];
 static HttpCall *http_reserve(HttpQueue *queue, int q, int slot) {
     if (queue->count >= HTTP_CAPACITY - queue->landing) {
@@ -58,7 +72,7 @@ static bool unreserved(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
            c == '-' || c == '_' || c == '.' || c == '~';
 }
-static void source_url(char *out, const char *pattern, const SourceArg *args) {
+static bool source_expand(char *out, const char *pattern, const SourceArg *args, bool header) {
     int at = 0;
     out[0] = 0;
     while (*pattern) {
@@ -72,11 +86,19 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
         while (*pattern && *pattern != '}') n = nav_write(field, n, *pattern++);
         const SourceArg *arg = args;
         while (arg->name && !equal(arg->name, field)) ++arg;
-        if (!arg->name || !*pattern) { overflow = 1; return; }
+        if (!arg->name || !*pattern) { overflow = 1; return false; }
         ++pattern;
-        for (const char *s = arg->value; *s; ++s)
-            at = unreserved(*s) ? nav_write(out, at, *s) : nav_encode(out, at, *s);
+        for (const char *s = arg->value; *s; ++s) {
+            // Header values use plain text. Never let an interpolated
+            // control byte introduce another field on the wire.
+            if (header && ((unsigned char)*s<32 || (unsigned char)*s==127)) return false;
+            at = header || unreserved(*s) ? nav_write(out, at, *s) : nav_encode(out, at, *s);
+        }
     }
+    return true;
+}
+static void source_url(char *out, const char *pattern, const SourceArg *args) {
+    source_expand(out,pattern,args,false);
 }
 [[maybe_unused]] static void source_prepare(Resource *r, const char *pattern, const SourceArg *args,
                                             bool refresh) {
@@ -90,6 +112,11 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 [[maybe_unused]] static bool source_same(const Resource *r) {
 #ifdef EX_HTTP_READS
     if (r->post && !equal(r->post->body,r->post->staged)) return false;
+#ifdef EX_HEADER_TEMPLATES
+    if (r->post && r->post->headers.invalid!=r->post->staged_headers.invalid) return false;
+    if (r->post) for (int j=0;j<EX_HEADER_TEMPLATES;++j)
+        if (!equal(r->post->headers.value[j],r->post->staged_headers.value[j])) return false;
+#endif
 #endif
     return equal(r->url,r->desired);
 }
@@ -131,6 +158,9 @@ static void source_visit(Resource *r,int visit) {
     if (r->post) {
         int n=0;
         do r->post->body[n]=r->post->staged[n]; while (r->post->staged[n++]);
+#ifdef EX_HEADER_TEMPLATES
+        r->post->headers=r->post->staged_headers;
+#endif
     }
 #endif
 }

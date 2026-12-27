@@ -51,7 +51,7 @@ int ex_event(int i, int kind, const char *data) {
 #ifdef EX_CONTROL_EVENTS
     if (kind>=EX_CONTROL) {
         int event=kind-EX_CONTROL;
-        if (event>=8 || !(ex_control_mask(i)&(1<<event))) return 0;
+        if (event>=9 || !(ex_control_mask(i)&(1<<event))) return 0;
         static const EventField input[]={
             {"value",J_STRING},{"checked",J_BOOL},{"selectionStart",J_NUMBER},{"selectionEnd",J_NUMBER},
             {"selectionDirection",J_STRING},{"inputType",J_STRING},{"data",EVENT_OPTIONAL_STRING},{"cancelable",J_BOOL},{"isComposing",J_BOOL}
@@ -66,7 +66,14 @@ int ex_event(int i, int kind, const char *data) {
         };
         static Json values[10];
         const EventField *fields=event<2?input:event<4?composition:event==6?intersect:event==7?scroll:toggle;
-        record=read_event(fields,event<2?9:event==5?0:event==7?8:2,values,data,len);
+        int count=event<2?9:event==5?0:event==7?8:2;
+#ifdef EX_ATOM_FIELDS
+        if (event==8) {
+            fields=ATOM_fields;
+            count=EX_ATOM_FIELDS;
+        }
+#endif
+        record=read_event(fields,count,values,data,len);
         if (!record) return 0;
     }
 #endif

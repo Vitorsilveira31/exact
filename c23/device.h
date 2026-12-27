@@ -20,6 +20,23 @@ EX_API(ex_page_online) int ex_page_online(int online) {
 #else
 int ex_page_online(int online) { (void)online; return 0; }
 #endif
+#ifdef EX_WALL_TIME
+EX_API(ex_wall) int ex_wall(const char *data,int length) {
+    if (overflow) return 0;
+    pending=model;
+    return read_wall(&pending.wall,data,length) && commit();
+}
+EX_API(ex_take_wall_refresh) int ex_take_wall_refresh(void) {
+    bool requested=model.wall.refresh;
+    model.wall.refresh=false;
+    return requested;
+}
+#endif
+#ifdef EX_COLOR_SCHEME
+// Stage the query with the other media features for one viewport commit.
+static bool viewport_dark;
+EX_API(ex_viewport_dark) void ex_viewport_dark(int dark) { viewport_dark=!!dark; }
+#endif
 #ifdef EX_VIEWPORT
 int ex_wants_viewport(void) { return 1; }
 static int prepare_viewport(int width, int height, int reduced, int pointer, int transparency) {
@@ -28,6 +45,9 @@ static int prepare_viewport(int width, int height, int reduced, int pointer, int
         return 0;
     pending = model;
     pending.viewport = (Viewport){.width=width,.height=height,.reduced=!!reduced,.pointer=pointer};
+#ifdef EX_COLOR_SCHEME
+    pending.viewport.dark=viewport_dark;
+#endif
 #ifdef EX_TRANSPARENCY
     pending.viewport.transparency=!!transparency;
 #else

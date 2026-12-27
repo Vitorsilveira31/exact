@@ -537,6 +537,15 @@ static Expr call(char *id) {
         return (Expr){LIST,format("nav_params(%s,%s,%s)",list_buffer(),active_stack,route)};
     }
     if (router && eq(id,"path")) return route_path();
+    if (web_target && eq(id,"utcOffsetAt")) {
+        char *ms=as(expression(0),NUMBER);
+        need(",");
+        char *zone=as(expression(0),STRING);
+        need(")");
+        if (builder_count>=256) fail("too many calendar values");
+        utc_offsets=true;
+        return (Expr){NUMBER|OPTIONAL,format("utc_offset_at(&objects[%d].root,%s,%s)",builder_count++,ms,zone)};
+    }
     if (eq(id,"performanceNow")) {
         need(")");
         if (property_path) add_read(id, 0, CLOCK_READ);

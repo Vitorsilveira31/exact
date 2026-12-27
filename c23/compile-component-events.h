@@ -53,15 +53,16 @@ static bool control_listener(Node *n,const char *key) {
         n->mask|=EX_CHANGE<<19;
         return true;
     }
-    static const char *names[]={"select","selectionchange","compositionstart","compositionend","toggle","scrollend","intersect","scroll"};
-    for (int j=0;j<8;++j) {
+    static const char *names[]={"select","selectionchange","compositionstart","compositionend","toggle","scrollend","intersect","scroll","atompress"};
+    for (int j=0;j<9;++j) {
         if (!eq(key,names[j])) continue;
         if (j==7 && (!n->list_rows || live_list || reflow_used)) return false;
         if (j<4 && n->kind!=EX_INPUT) fail("expected a text control for '%s'",key);
+        if (j==8) atom_shape();
         if (n->control_event[j]) fail("duplicate control listener '%s'",key);
         need("=");
         n->control_event[j]=handler(j<2 ? SELECT_INPUT : j<4 ? COMPOSE_INPUT : j==4 ? TOGGLE_INPUT :
-                                    j==6 ? INTERSECT_INPUT : j==7 ? SCROLL_INPUT : PRESS);
+                                    j==6 ? INTERSECT_INPUT : j==7 ? SCROLL_INPUT : j==8 ? ATOM_INPUT : PRESS);
         if (j==7) n->scroll_arg=event_payload;
         n->mask|=EX_CONTROL;
         return true;
@@ -89,7 +90,7 @@ static void emit_component_events(void) {
             controls=true;
         }
         int mask=0;
-        for (int j=0;j<8;++j) if (nodes[i].control_event[j]) mask|=1<<j;
+        for (int j=0;j<9;++j) if (nodes[i].control_event[j]) mask|=1<<j;
         printf("case %d:return %d;\n",i,mask);
     }
     if (controls) puts("default:return 0;}}");
@@ -100,6 +101,7 @@ static void emit_component_events(void) {
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
     if (wheel_events || pointer_events || controls) puts("typedef struct {const char *key;int kind;} EventField;");
     if (wheel_events) emit_event_fields("WHEEL",wheel_event_type);
+    if (controls && atom_event_type) emit_event_fields("ATOM",atom_event_type);
     if (pointer_events) emit_event_fields("POINTER",pointer_event_type);
     for (int i = 0; i < count; ++i)
         if (nodes[i].tag && eq(nodes[i].tag, "exact-map"))
@@ -115,7 +117,7 @@ static void emit_component_events(void) {
         if (nodes[i].snapped)
             printf("if(i==%d && kind==EX_SNAP){%s return 1;}\n",i,nodes[i].snapped);
     if (controls) for (int i=0;i<count;++i)
-        for (int j=0;j<8;++j) if (nodes[i].control_event[j])
+        for (int j=0;j<9;++j) if (nodes[i].control_event[j])
             printf("if(i==%d && kind==EX_CONTROL+%d){%s return 1;}\n",i,j,nodes[i].control_event[j]);
     if (pointer_events) for (int i=0; i<count; ++i)
         for (int j=0; j<4; ++j)

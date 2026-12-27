@@ -219,6 +219,14 @@ static void generate(void) {
     if (numeric_response && number_capacity<EX_KEYED_ROWS) number_capacity=EX_KEYED_ROWS;
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
+    bool wall=web_target && clock_used && !reporter && !caltrain;
+    if (wall) {
+        puts("#define EX_WALL_TIME 1");
+        for (int i=0;i<provider_count;++i)
+            if (wall_source[i]) provider_reads[i]="wall_record(&model.wall)";
+    }
+    if (utc_offsets) puts("#define EX_UTC_OFFSETS 1");
+    if (viewport_scheme) puts("#define EX_COLOR_SCHEME 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
     if (viewport_posture) puts("#define EX_VIEWPORT_POSTURE 1");
     if (viewport_density) puts("#define EX_VIEWPORT_DENSITY 1");
@@ -284,6 +292,7 @@ static void generate(void) {
     if (visit_reads) puts("#define EX_VISIT_READS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
     if (http_payload) puts("#define EX_HTTP_PAYLOAD 1");
+    if (template_headers) printf("#define EX_HEADER_TEMPLATES %d\n",template_headers);
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
@@ -361,6 +370,7 @@ static void generate(void) {
     if (storm_used) puts("Storm storm;");
     if (activities_used) puts("ActivityStore activities;");
     if (clock_used) puts("double epoch;");
+    if (wall) puts("WallTime wall;");
     if (fence_import) puts("FenceStore fences;");
     if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
     if (scheme_used) puts("char scheme[CAP];");
@@ -382,6 +392,7 @@ static void generate(void) {
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (http_sends) puts("HttpQueue queues[EX_HTTP_QUEUES];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
+    if (remote_mutations && template_headers) puts("HeaderValues headers[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i) {
         if (mounts[i].end) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
