@@ -60,6 +60,23 @@ drives visible charts. All 40 rows stay mounted while scrolling.
 The light and dark tests sample the badges, labels and charts, compare
 rasterized paths across Tick and check repainting after scrolling.
 
+Motion Gallery needs the GTK GIF loader and the libwebp development
+files (`libwebp-dev` on Debian). Make links libwebpdemux for apps
+with embedded images.
+
+```sh
+make -C c23 linux APP=../apps/motion-gallery/app.contract
+c23/build/exact-linux
+```
+
+Fixtures shows seven animated images, eight keyframe examples and four
+filter transitions. Shimmer sweeps highlights across the twelve loading
+rows. The window starts the sharpening timer after the first paint.
+GTK decodes the embedded GIF and WebP bytes, preserving frame delays
+and loop counts. Cairo animates a tile and its moving child, including
+a filtered SVG circle. Filter support covers blur, grayscale and
+drop shadow on those solid shapes. GTK clips content at tile bounds.
+
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
 counts at zero. GTK exposes their local Forma colors through
@@ -168,6 +185,24 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
     GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name-dark" || errors=1
   done
   exit "$errors"
+)
+```
+
+The Motion Gallery test samples GIF and WebP frames, keyframes and
+filters at controlled times. It also checks the real timer, frame clock
+and page buttons.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/motion-gallery/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_MOTION_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 libwebpdemux) -lm -o build/gtk/motion
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/motion motion-gallery
 )
 ```
 

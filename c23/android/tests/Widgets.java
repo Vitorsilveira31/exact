@@ -3,6 +3,7 @@ package dev.exact.c23;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Canvas;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.location.Location;
@@ -16,6 +17,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -32,6 +34,7 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLocationManager;
 import org.robolectric.shadows.ShadowLog;
@@ -73,6 +76,10 @@ public final class Widgets {
     }
 
     private void exercise(String contract, boolean night) throws Exception {
+        if (contract.equals("motion-gallery")) {
+            ShadowChoreographer.setPaused(true);
+            ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
+        }
         var activity = Robolectric.buildActivity(Main.class);
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
@@ -82,6 +89,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "motion-gallery":
+                    motion(root);
+                    break;
                 case "sparkline":
                     sparkline(root, night);
                     break;
@@ -180,6 +190,76 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static View ink(View root, String id) {
+        ViewGroup tile = root.findViewWithTag("fx-" + id);
+        return tile.getChildAt(0);
+    }
+
+    private static void frames(int count) {
+        for (int i = 0; i < count; i++) ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+    }
+
+    private static void motion(View root) {
+        layout(root);
+        assertEquals(1, Native.timerCount());
+        assertNull(root.findViewWithTag("skeleton"));
+        for (String tag : new String[]{"gif", "once", "zero", "large", "webp", "alpha", "round"}) {
+            Motion.Image image = root.findViewWithTag("fx-" + tag);
+            assertEquals(dp(root, 64), image.getWidth());
+            assertEquals(dp(root, 64), image.getHeight());
+            assertNotNull(image.getContentDescription());
+            assertTrue(tag + " decoded as " + image.getDrawable(), image.getDrawable() instanceof AnimatedImageDrawable);
+        }
+        Motion.Image round = root.findViewWithTag("fx-round");
+        assertEquals(ImageView.ScaleType.CENTER_CROP, round.getScaleType());
+        assertTrue(round.getClipToOutline());
+        Motion.Image alpha = root.findViewWithTag("fx-alpha");
+        assertEquals(ImageView.ScaleType.FIT_CENTER, alpha.getScaleType());
+        assertTrue(round.getTop() > alpha.getTop() || round.getTop() > root.findViewWithTag("fx-gif").getTop());
+        View held = ink(root, "held"), spin = ink(root, "spin"), pulse = ink(root, "pulse");
+        assertEquals(90, held.getRotation(), .01f);
+        assertEquals(dp(root, 32), spin.getWidth());
+        assertEquals(dp(root, 12), spin.getHeight());
+        assertEquals(dp(root, 16), spin.getLeft());
+        assertEquals(dp(root, 26), spin.getTop());
+        assertEquals(0, ink(root, "origin").getPivotX(), .01f);
+        assertEquals(0, ink(root, "origin").getPivotY(), .01f);
+        var gradient = (Forma.Surface) ink(root, "sweep").getBackground();
+        assertArrayEquals(new int[]{0xffe2e8f0, 0xff64748b, 0xffe2e8f0}, gradient.getColors());
+        var padded = (Forma.Surface) ink(root, "padded").getBackground();
+        Charts.Circle circle = (Charts.Circle) ((ViewGroup) ink(root, "svgblur")).getChildAt(0);
+        assertNotNull(circle.paint.getMaskFilter());
+        frames(20);
+        assertEquals(-1, Native.timerDelay(0));
+        assertTrue(spin.getRotation() > 0);
+        assertTrue(pulse.getScaleX() > .5f && pulse.getScaleX() <= 1.2f);
+        assertTrue(ink(root, "tour").getTranslationX() > 0);
+        assertEquals(dp(root, 8), ink(root, "steps").getTranslationX(), .51f);
+        assertEquals(90, held.getRotation(), .01f);
+        assertNotEquals(0xff16a34a, ground(root.findViewWithTag("fx-glow")));
+        frames(60);
+        assertNull(circle.paint.getMaskFilter());
+        assertNull(padded.filtered.getMaskFilter());
+        int gray = padded.filtered.getColor();
+        assertEquals(Color.red(gray), Color.green(gray));
+        assertEquals(Color.red(gray), Color.blue(gray));
+        assertNotNull(((Forma.Surface) ink(root, "shadow").getBackground()).filtered);
+        tap(root, "page-2");
+        ViewGroup skeleton = root.findViewWithTag("skeleton");
+        assertEquals(12, skeleton.getChildCount());
+        assertNull(root.findViewWithTag("fx-gif"));
+        ViewGroup disc = (ViewGroup) ((ViewGroup) skeleton.getChildAt(0)).getChildAt(0);
+        assertTrue(disc.getClipToOutline());
+        float before = disc.getChildAt(0).getTranslationX();
+        frames(16);
+        assertTrue(disc.getChildAt(0).getTranslationX() > before);
+        tap(root, "page-1");
+        assertNull(root.findViewWithTag("skeleton"));
+        assertEquals(90, ink(root, "held").getRotation(), .01f);
+        assertNull(circle.paint.getMaskFilter());
+        assertEquals(-1, Native.timerDelay(0));
     }
 
     // The original Sparkline test freezes a 420 x 900 market page and checks

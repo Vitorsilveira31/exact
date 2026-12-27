@@ -16,7 +16,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 39 Contracts come directly from this checkout, including the 24 Material
+All 40 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -34,6 +34,9 @@ unsupported status and buttons without opening a socket.
 Sparkline follows the original market test in both schemes. It also checks
 the chart geometry, draw-in and pulse timing, scrolling to the last coin,
 and Tick while animations are running.
+Motion Gallery uses Robolectric's native graphics backend to decode the
+original GIF and WebP files. The test exercises both pages, timing,
+geometry and filter changes.
 
 ```sh
 make build/contract
@@ -45,7 +48,7 @@ javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" 
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline|motion-gallery)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -53,17 +56,20 @@ run_widget_test() {
         *) source="../apps/material-specimens/specimens/$1.contract" ;;
     esac
     dir="$out/$1"
+    graphics=LEGACY
+    if test "$1" = motion-gallery; then graphics=NATIVE; fi
     mkdir -p "$dir"
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
         -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -o "$dir/libexact.so" &&
     java -cp "$out:$deps/*" -Dcontract="$1" -Djava.library.path="$dir" \
+        -Drobolectric.graphicsMode="$graphics" \
         -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
         org.junit.runner.JUnitCore dev.exact.c23.Widgets
 }
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
-            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline \
+            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline motion-gallery \
             material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \

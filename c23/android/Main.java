@@ -46,6 +46,7 @@ public final class Main extends Activity {
     private View[] views;
     private Material material;
     private Forma forma;
+    private Motion motion;
     private Orientation orientation;
     private LocationProvider location;
     private boolean refreshing;
@@ -91,6 +92,7 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
+        motion = new Motion(page, views.length, this::refresh);
         // Stack absolutely positioned pages on top of the parent's regular
         // row or column. A hidden panel takes no space in the active page.
         boolean[] stacked = new boolean[views.length];
@@ -193,10 +195,12 @@ public final class Main extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        motion.resume();
         if (location != null) location.resume();
     }
 
     @Override protected void onPause() {
+        motion.pause();
         if (location != null) location.pause();
         super.onPause();
     }
@@ -219,6 +223,7 @@ public final class Main extends Activity {
         }
         syncBack(false);
         orientation.destroy();
+        motion.destroy();
         super.onDestroy();
     }
 
@@ -297,6 +302,7 @@ public final class Main extends Activity {
             case Native.ROW:
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
+                if ("image".equals(decode(Native.tag(i)))) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
                 if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
@@ -416,6 +422,7 @@ public final class Main extends Activity {
             String id = shown ? decode(Native.id(i)) : "";
             if (shown && id.isEmpty()) id = decode(Native.domId(i));
             view.setTag(id.isEmpty() ? null : id);
+            if (!shown) motion.hide(i);
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -435,6 +442,7 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            motion.update(i, view, forma);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
@@ -458,6 +466,7 @@ public final class Main extends Activity {
         }
         refreshing = false;
         orientation.sync(views);
+        motion.schedule();
         if (Native.takeFocus() != 0) {
             views[0].setFocusableInTouchMode(true);
             views[0].requestFocus();

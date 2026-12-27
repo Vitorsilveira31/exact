@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **11 of 60 entry points**. A launch means compilation
+The current result is **12 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -50,7 +50,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
 | [apps/module-fixture](../apps/module-fixture/app.contract) | Geolocation status and lookup through the C provider. Tests use synthetic coordinates |
 | [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |
-| [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 16 · `style Tile` |
+| [apps/motion-gallery](../apps/motion-gallery/app.contract) | Both pages, embedded GIF and WebP bytes, keyframes and the sharpening task |
 | [apps/native-fixture](../apps/native-fixture/app.contract) | Line 47 · `resource surfaceClock = exactTime() as shape SurfaceClock` |
 | [apps/oauth-fixture](../apps/oauth-fixture/app.contract) | Line 8 · `use … from "@exact/oauth"` |
 | [apps/orientation-fixture](../apps/orientation-fixture/app.contract) | Pages, nested sheets, dialog, orientation and wake ownership |
@@ -60,12 +60,12 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
 | [apps/reflow](../apps/reflow/app.contract) | Line 14 · `font "Exposure Sans"` |
 | [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
-| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 46 · `style Fades` |
+| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 47 · `::view-transition-new` |
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
-| [apps/spark](../apps/spark/app.contract) | Line 53 · `style Brand` |
+| [apps/spark](../apps/spark/app.contract) | Line 54 · `color="AccentColor"` |
 | [apps/sparkline](../apps/sparkline/app.contract) | 40 market rows, chart geometry, Freeze, Run and Tick |
 | [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 19 · `resource a = screen(first, "a") as shape Feed else empty()` |
-| [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 12 · `style Tile` |
+| [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 143 · `rect x=8 y=8 width=40 height=28 rx=6 fill="#0ea5e9"` |
 | [apps/textflow](../apps/textflow/app.contract) | Line 18 · `resource viewport = exactViewport() as shape Viewport` |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
 | [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |

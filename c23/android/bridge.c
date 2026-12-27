@@ -30,6 +30,19 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_frameCount(JNIEnv *, jclass) {
     return ex_frame_count();
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_asset(JNIEnv *env, jclass, jint i) {
+    int length = ex_asset_size(i);
+    const unsigned char *data = ex_asset_data(i);
+    if (length <= 0 || !data) return NULL;
+    jbyteArray bytes = (*env)->NewByteArray(env, length);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte *)data);
+    return bytes;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_timerCount(JNIEnv *, jclass) {
+    return ex_timer_count();
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoStatus(JNIEnv *, jclass, jint available, jint state,
                                                           jint accuracy) {
     return ex_geo_status(available, state, accuracy);
@@ -120,6 +133,8 @@ INT_AS(paddingX, padding_x)
 INT_AS(richButton, rich_button)
 INT_METHOD(tabular)
 INT_AS(framePercent, frame_percent)
+INT_AS(timerDelay, timer_delay)
+INT_AS(timerFire, timer_fire)
 INT_AS(listRows, list_rows)
 INT_AS(requestToken, request_token)
 INT_AS(styleCount, style_count)

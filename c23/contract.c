@@ -672,6 +672,7 @@ static char *handler(int event) {
     return format("act%td(%s);", a - actions, args);
 }
 
+#include "compile-media.h"
 #include "compile-view.h"
 
 // Compile inline corpus steps only into the headless test binary.
@@ -753,7 +754,8 @@ static void parse(void) {
     while (!indent && take("use")) module_import();
     if (take("routes")) parse_routes();
     while (indent == 0) {
-        if (take("keyframes")) keyframes_decl();
+        if (take("style")) style_decl();
+        else if (take("keyframes")) keyframes_decl();
         else if (take("shape")) shape_decl();
         else if (take("source")) source_decl();
         else if (take("fn")) function();
@@ -799,6 +801,10 @@ static void parse(void) {
             if (indent != -1) fail("unexpected content after view");
             return;
         }
+        if (take("task")) {
+            task_decl(level);
+            continue;
+        }
         if (take("action")) {
             action(level);
             continue;
@@ -830,6 +836,8 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
+    emit_assets();
+    if (task_count) printf("#define EX_TIMERS %d\n",task_count);
     emit_frames();
     emit_design();
     emit_routes();
@@ -840,6 +848,7 @@ static void generate(void) {
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (task_count) puts("Timer timers[EX_TIMERS];");
     if (focus_used) puts("int focus;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
@@ -865,12 +874,14 @@ static void generate(void) {
     puts("}");
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    emit_timer_actions();
     puts("static void render(void) {");
     for (int i=0; i<provider_count; ++i)
         printf("provider%d=%s;\n",i,provider_reads[i]);
     for (int i = 0; i < resource_count; ++i) puts(resources[i].prepare);
     for (int i = 0; i < derives; ++i)
         puts(derive[i]);
+    emit_timer_conditions();
     Repeat loop={0};
     for (int i = 0; i < count; ++i) {
         if (repeats[i].rows) {
@@ -884,6 +895,8 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.asset)
+            printf("nodes[%d].asset=image%d;nodes[%d].asset_size=sizeof image%d;\n",i,n.asset,i,n.asset);
         if (loop.rows && n.parent>=loop.first)
             printf("nodes[%d].parent+=row*%d;\n",i,loop.size);
         if (n.style_count) {

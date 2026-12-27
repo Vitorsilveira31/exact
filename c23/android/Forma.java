@@ -226,9 +226,11 @@ final class Forma {
         }
         if (image.startsWith("linear-gradient(") && image.endsWith(")")) {
             String[] parts = image.substring(16, image.length() - 1).split(",");
-            if (parts.length == 3 && parts[0].trim().equals("90deg")) {
+            if (parts.length >= 3 && parts[0].trim().equals("90deg")) {
                 surface.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
-                surface.setColors(new int[]{color(node, parts[1].trim()), color(node, parts[2].trim())});
+                int[] colors = new int[parts.length - 1];
+                for (int j = 1; j < parts.length; j++) colors[j - 1] = color(node, parts[j].trim());
+                surface.setColors(colors);
             }
         } else {
             String transition = prop(node, "transition");
@@ -238,7 +240,7 @@ final class Forma {
             surface.fill(color(node, fill), ms);
         }
         String shadow = prop(node, "box-shadow"), filter = prop(node, "filter");
-        if (filter.startsWith("drop-shadow(") && filter.endsWith(")"))
+        if (filter.startsWith("drop-shadow(") && filter.endsWith(")") && !prop(node, "transition").startsWith("filter "))
             shadow = filter.substring(12, filter.length() - 1);
         if (!shadow.isEmpty()) {
             String[] parts = shadow.split("\\s+", 4);
@@ -253,10 +255,12 @@ final class Forma {
             }
         }
         if (view.getBackground() != surface) view.setBackground(surface);
+        if (surface.getCornerRadius() > 0 && (view instanceof Motion.Image || prop(node, "overflow").equals("hidden")))
+            view.setClipToOutline(true);
     }
 
     static final class Surface extends GradientDrawable {
-        Paint shadow, divider;
+        Paint shadow, divider, filtered;
         private ValueAnimator transition;
         private int target;
 
@@ -279,7 +283,11 @@ final class Forma {
                 Rect r = getBounds();
                 canvas.drawRoundRect(r.left, r.top, r.right, r.bottom, getCornerRadius(), getCornerRadius(), shadow);
             }
-            super.draw(canvas);
+            if (filtered == null) super.draw(canvas);
+            else {
+                Rect r = getBounds();
+                canvas.drawRoundRect(r.left, r.top, r.right, r.bottom, getCornerRadius(), getCornerRadius(), filtered);
+            }
             if (divider != null) {
                 Rect box = getBounds();
                 canvas.drawRect(box.left, box.bottom - divider.getStrokeWidth(), box.right, box.bottom, divider);

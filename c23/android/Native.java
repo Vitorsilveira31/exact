@@ -26,6 +26,10 @@ final class Native {
     static native byte[] frameName(int index);
     static native byte[] frameKey(int index);
     static native byte[] frameValue(int index);
+    static native byte[] asset(int node);
+    static native int timerCount();
+    static native int timerDelay(int index);
+    static native int timerFire(int index);
     static native int canBack();
     static native int back();
     static native int dialog();

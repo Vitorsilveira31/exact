@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 enum { CAP = 1024 };
+typedef struct { int delay, done; } Timer;
 typedef struct { const char *key, *value; } Style;
 typedef struct { const char *name, *key, *value; int percent; } Frame;
 typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
@@ -21,7 +22,8 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
-    int style_count, layer;
+    int style_count, layer, asset_size;
+    const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
 } Node;
 
@@ -359,6 +361,22 @@ static int commit(void) {
 }
 #include "presentation.h"
 #include "provider-events.h"
+const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
+int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }
+#ifdef EX_TIMERS
+int ex_timer_count(void) { return EX_TIMERS; }
+int ex_timer_delay(int j) { return !overflow && j >= 0 && j < EX_TIMERS ? model.timers[j].delay : -1; }
+int ex_timer_fire(int j) {
+    if (ex_timer_delay(j) <= 0) return 0;
+    pending = model;
+    fire_timer(j);
+    return commit();
+}
+#else
+int ex_timer_count(void) { return 0; }
+int ex_timer_delay(int j) { (void)j; return -1; }
+int ex_timer_fire(int j) { (void)j; return 0; }
+#endif
 
 static int event(int i, const char *value) {
 #ifdef EX_PRESENTATION

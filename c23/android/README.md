@@ -77,6 +77,14 @@ the window. The charts draw their paths and circles on Android canvases.
 Freeze shows completed paths and holds the rings at the Contract's paused
 phase. Tick updates every third series in place. Run resumes the animation.
 
+`APP=../apps/motion-gallery/app.contract` packages the original GIF and
+WebP files into the compiled document. ImageDecoder reads them from memory.
+Android drives the animated drawables and the frame callbacks for the
+Contract's transforms, colors and filter transitions. Switch to Shimmer
+to see the twelve loading rows. The fixture timer runs after the first
+frame callback. Image delays and filter edges may differ across decoders
+and graphics backends.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -121,6 +129,6 @@ Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
 IDs, offline Weather Now responses, theme changes, orientation locks,
-simulated location permissions, listener controls, SVG charts and the
-Material specimens.
+simulated location permissions, listener controls, SVG charts, animation
+and the Material specimens.
 These checks do not establish pixel parity.

@@ -1,0 +1,99 @@
+// Pack each referenced local image once. Restrict image inputs to literal,
+// relative names so changing application state cannot read host files.
+enum { MAX_ASSETS = 128, MAX_MEDIA = 4 << 20 };
+typedef struct {
+    char *key;
+    int start, size;
+} AssetDecl;
+static AssetDecl assets[MAX_ASSETS];
+static unsigned char media[MAX_MEDIA];
+static int asset_count, media_size;
+static int asset_decl(void) {
+    space();
+    char *q = p;
+    need("\"assets/");
+    char *base = p;
+    while (alpha(*p) || digit(*p) || *p == '-' || *p == '.')
+        ++p;
+    if (p == base || *p != '"' || *base == '.') fail("invalid local asset name");
+    char *key = format("%.*s", (int)(p - q - 1), q + 1);
+    p = q;
+    for (int i = 0; i < asset_count; ++i)
+        if (eq(key, assets[i].key)) return i + 1;
+    if (asset_count == MAX_ASSETS) fail("too many images");
+    const char *last = strrchr(path, '/');
+    char *filename = format("%.*s%s", last ? (int)(last - path + 1) : 0, path, key);
+    FILE *input = fopen(filename, "rb");
+    if (!input) fail("cannot read image '%s'", filename);
+    unsigned char *data = media + media_size;
+    size_t size = fread(data, 1, MAX_MEDIA - media_size, input);
+    if (ferror(input) || !feof(input)) fail("image collection is too large");
+    fclose(input);
+    bool gif = size >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6));
+    bool webp = size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
+    if (!gif && !webp) fail("expected a GIF or WebP image");
+    assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
+    media_size += (int)size;
+    return asset_count;
+}
+static void emit_assets(void) {
+    if (!asset_count) return;
+    printf("#define EX_ASSETS %d\n", asset_count);
+    for (int i = 0; i < asset_count; ++i) {
+        const AssetDecl *a = &assets[i];
+        printf("static const unsigned char image%d[]={\n", i + 1);
+        for (int j = 0; j < a->size; ++j) {
+            printf("%u,", (unsigned)media[a->start + j]);
+            if (j % 32 == 31) putchar('\n');
+        }
+        puts("};");
+    }
+}
+
+// Hosts schedule only active timers. Conditions are reevaluated by the
+// same render that commits state and resets one-shot tasks when unmounted.
+typedef struct {
+    char *name, *when, *call;
+    int delay;
+    bool once;
+} Task;
+static Task tasks[64];
+static int task_count;
+static void task_decl(int level) {
+    if (task_count == 64) fail("too many timers");
+    Task *t = &tasks[task_count];
+    t->name = name();
+    for (int i = 0; i < task_count; ++i)
+        if (eq(tasks[i].name, t->name)) fail("duplicate task");
+    ++task_count;
+    if (take("mount"))
+        t->when = "1";
+    else {
+        need("when");
+        t->when = as(expression(0), BOOL);
+    }
+    block(level);
+    t->once = take("after");
+    if (!t->once) need("every");
+    need("(");
+    t->delay = integer();
+    if (!t->delay) fail("timer delay must be positive");
+    need(",");
+    t->call = handler(PRESS);
+    need(")");
+    next();
+}
+static void emit_timer_actions(void) {
+    if (!task_count) return;
+    puts("static void fire_timer(int j) { switch(j) {");
+    for (int j = 0; j < task_count; ++j)
+        printf("case %d: pending.timers[%d].done=%d; %s break;\n", j, j, tasks[j].once, tasks[j].call);
+    puts("} }");
+}
+static void emit_timer_conditions(void) {
+    for (int j = 0; j < task_count; ++j) {
+        printf("if (%s) model.timers[%d].delay=model.timers[%d].done?-1:%d;\n", tasks[j].when, j, j,
+               tasks[j].delay);
+        printf("else model.timers[%d]=(Timer){.delay=-1};\n", j);
+    }
+}

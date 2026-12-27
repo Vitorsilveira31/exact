@@ -19,9 +19,9 @@ lib := $(out)/lib/$(ABI)/libexact.so
 .PHONY: apk
 apk: $(out)/$(ABI)/exact.apk
 
-$(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java Charts.java Makefile
+$(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java Charts.java Motion.java Makefile
 	mkdir -p $(out)/classes
-	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java Charts.java
+	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java Charts.java Motion.java
 
 $(out)/classes.dex: $(out)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class

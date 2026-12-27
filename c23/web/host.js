@@ -43,6 +43,8 @@ function mount(ex) {
   const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
+  const schedule = EXACT_TIMERS && timers(ex, refresh);
+  const images = EXACT_IMAGES && new Map();
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
@@ -57,12 +59,24 @@ function mount(ex) {
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
     const svg = EXACT_SVG && ['svg', 'circle', 'polyline'].includes(tag);
     const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
-      : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view'].includes(tag) ? base : tag);
+      : EXACT_IMAGES && tag === 'image' ? new Image()
+      : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view', 'box'].includes(tag) ? base : tag);
     const role = read(ex.ex_role(i));
     if (role) el.setAttribute('role', role);
     let content = el;
     if (tag === 'header') {
       el.dataset.exactBar = '';
+    } else if (EXACT_IMAGES && tag === 'image') {
+      el.decoding = 'async';
+      const ptr = ex.ex_asset_data(i);
+      if (!images.has(ptr)) {
+        const type = memory[ptr] === 71 ? 'image/gif' : memory[ptr] === 82 ? 'image/webp' : 'image/png';
+        const bytes = memory.subarray(ptr, ptr + ex.ex_asset_size(i));
+        images.set(ptr, URL.createObjectURL(new Blob([bytes], { type })));
+      }
+      el.src = images.get(ptr);
+    } else if (tag === 'box') {
+      el.style.display = 'block';
     } else if (EXACT_SCREENS && tag === 'dialog') {
       // The browser owns the dialog's display while it is in the top layer.
     } else if (tag === 'scroll') {
@@ -228,14 +242,14 @@ function mount(ex) {
 
   function refresh(returning = false) {
     let header;
-    items.forEach(({ el, branch, content, kind, role, display }, i) => {
+    items.forEach(({ el, branch, content, kind, role }, i) => {
       const visible = !!ex.ex_visible(i);
       if (EXACT_DESIGN) paint(items[i], i, items[ex.ex_parent(i)]);
       if (EXACT_TABS && role === 'tabpanel') {
         el.inert = !visible;
         el.style.visibility = visible ? '' : 'hidden';
       } else {
-        el.style.display = visible ? display : 'none';
+        el.style.display = visible ? items[i].display : 'none';
       }
       if (EXACT_TABS && role === 'tab') {
         el.setAttribute('aria-controls', read(ex.ex_controls(i)));
@@ -271,6 +285,7 @@ function mount(ex) {
       if (id) el.dataset.testid = id;
       else delete el.dataset.testid;
       const label = read(ex.ex_label(i));
+      if (EXACT_IMAGES && el.localName === 'img') el.alt = label;
       if (label) el.setAttribute('aria-label', label);
       else el.removeAttribute('aria-label');
       if ('disabled' in el) el.disabled = !!ex.ex_disabled(i);
@@ -292,6 +307,7 @@ function mount(ex) {
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_GEO) locate();
+    if (EXACT_TIMERS) schedule();
     if (ex.ex_take_focus()) window.focus();
   }
   refresh();
@@ -301,6 +317,32 @@ function mount(ex) {
     refresh();
     if (EXACT_ICONS) icons();
   });
+}
+
+// Start after the browser has a frame to paint the initial CSS state.
+function timers(ex, refresh) {
+  const pending = new Map();
+  return () => {
+    for (let i = 0; i < ex.ex_timer_count(); ++i) {
+      const delay = ex.ex_timer_delay(i);
+      const previous = pending.get(i);
+      if (previous?.delay === delay) continue;
+      if (previous) {
+        cancelAnimationFrame(previous.frame);
+        clearTimeout(previous.timer);
+        pending.delete(i);
+      }
+      if (delay <= 0) continue;
+      const task = { delay };
+      pending.set(i, task);
+      task.frame = requestAnimationFrame(() => {
+        task.timer = setTimeout(() => {
+          pending.delete(i);
+          if (ex.ex_timer_fire(i)) refresh();
+        }, delay);
+      });
+    }
+  };
 }
 
 // Keep the fixed-height slots in flow for a stable scroll range. Only the
@@ -380,6 +422,8 @@ function design(ex, read) {
       else if (['viewBox', 'cx', 'cy', 'r', 'points', 'pathLength'].includes(key)) el.setAttribute(key, value);
       else {
         if (key === 'opacity') el.dataset.exactOpacity = '';
+        if (key === 'filter') el.style.isolation = 'isolate';
+        if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));

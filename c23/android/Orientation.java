@@ -211,8 +211,14 @@ final class Orientation {
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
                 if (child.getVisibility() == GONE) continue;
-                if (!layout) child.measure(MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST),
-                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                if (!layout) {
+                    ViewGroup.LayoutParams lp = child.getLayoutParams();
+                    int w = lp.width >= 0 ? MeasureSpec.makeMeasureSpec(lp.width, MeasureSpec.EXACTLY)
+                            : MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
+                    int h = lp.height >= 0 ? MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY)
+                            : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                    child.measure(w, h);
+                }
                 int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
                 if (x > 0 && x + gap + w > limit) {
                     y += height + gap;

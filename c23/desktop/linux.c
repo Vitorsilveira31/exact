@@ -12,6 +12,9 @@ static gboolean rendering;
 static GtkWidget *overlay, *shade;
 static int presented = -1;
 static void refresh(void);
+#ifdef EX_MOTION_HOST
+#include "gtk-motion.h"
+#endif
 
 #ifdef EX_LISTEN_HOST
 #include "gtk-listen.h"
@@ -144,6 +147,47 @@ void drain_requests(void) {
         while (requests[i]) g_main_context_iteration(NULL, TRUE);
 }
 #endif
+
+// The sharpening task waits until GTK paints the initial blurred frames.
+static guint *delays;
+
+static gboolean fire_timer(gpointer data) {
+    int j = GPOINTER_TO_INT(data);
+    int delay = ex_timer_delay(j);
+    if (ex_timer_fire(j)) {
+        refresh();
+        if (delay > 0 && ex_timer_delay(j) == delay) return G_SOURCE_CONTINUE;
+    }
+    delays[j] = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static void after_paint(GdkFrameClock *clock, gpointer data) {
+    (void)clock;
+    (void)data;
+    for (int j = 0; j < ex_timer_count(); ++j) {
+        int ms = ex_timer_delay(j);
+        if (ms > 0 && !delays[j]) delays[j] = g_timeout_add(ms, fire_timer, GINT_TO_POINTER(j));
+        if (ms <= 0 && delays[j]) {
+            g_source_remove(delays[j]);
+            delays[j] = 0;
+        }
+    }
+}
+
+static void start_timers(GtkWidget *window) {
+    if (!ex_timer_count()) return;
+    delays = g_new0(guint, ex_timer_count());
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+    g_signal_connect_object(clock, "after-paint", G_CALLBACK(after_paint), window, 0);
+}
+
+static void stop_timers(void) {
+    for (int j = 0; j < ex_timer_count(); ++j)
+        if (delays[j]) g_source_remove(delays[j]);
+    g_free(delays);
+    delays = NULL;
+}
 
 static void set_id(GtkWidget *w, const char *id) {
     if (!w) return;
@@ -416,6 +460,9 @@ static void refresh(void) {
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
         if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
         if (!strcmp(ex_tag(i), "svg")) update_svg(w);
+#ifdef EX_MOTION_HOST
+        if (motion_node(i)) motion_update(w);
+#endif
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
@@ -704,12 +751,24 @@ static GtkWidget *make_widget(int i) {
     switch (ex_kind(i)) {
     case EX_ROW:
     case EX_COLUMN: {
+#ifdef EX_MOTION_HOST
+        if (motion_node(i)) {
+            w = motion_widget(i);
+            break;
+        }
+#endif
         if (!strcmp(ex_tag(i), "svg")) {
             w = svg_widget(i);
             break;
         }
         if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")) {
             w = gtk_flow_box_new();
+#ifdef EX_MOTION_HOST
+            if (motion_node(i + 1)) {
+                gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(w), TRUE);
+                g_signal_connect_after(w, "size-allocate", G_CALLBACK(pack_tiles), GINT_TO_POINTER(i));
+            }
+#endif
             gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w), GTK_SELECTION_NONE);
             gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(w), 1);
             gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(w), ex_gap(i));
@@ -949,6 +1008,9 @@ int main(int argc, char **argv) {
     for (int i = 0; i < ex_count(); ++i) {
         if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
         int parent = ex_parent(i);
+#ifdef EX_MOTION_HOST
+        if (parent >= 0 && motion_node(parent)) continue;
+#endif
         widgets[i] = make_widget(i);
         GtkWidget *item = layout_widget(i, widgets[i]);
         if (parent < 0)
@@ -974,6 +1036,7 @@ int main(int argc, char **argv) {
     if (shade) gtk_widget_hide(shade);
     refresh();
     gtk_widget_show(window);
+    start_timers(window);
     int status = 0;
 #ifdef EX_GTK_TEST
     extern int test_window(GtkWidget *, const char *);
@@ -992,6 +1055,7 @@ int main(int argc, char **argv) {
 #ifdef EX_LISTEN_HOST
     stop_listening();
 #endif
+    stop_timers();
     g_free(widgets);
     return status;
 }

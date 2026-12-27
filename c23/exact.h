@@ -54,6 +54,12 @@ EX_API(ex_frame_percent) int ex_frame_percent(int j);
 EX_API(ex_frame_name) const char *ex_frame_name(int j);
 EX_API(ex_frame_key) const char *ex_frame_key(int j);
 EX_API(ex_frame_value) const char *ex_frame_value(int j);
+// App-owned media embedded at compile time. Image bytes are immutable.
+EX_API(ex_asset_data) const unsigned char *ex_asset_data(int i);
+EX_API(ex_asset_size) int ex_asset_size(int i);
+EX_API(ex_timer_count) int ex_timer_count(void);
+EX_API(ex_timer_delay) int ex_timer_delay(int j);
+EX_API(ex_timer_fire) int ex_timer_fire(int j);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

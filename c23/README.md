@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **11 of 60 application entry
+C for the selected screen and its actions. **12 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,10 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Motion Gallery](../apps/motion-gallery/app.contract) uses the six
+  original GIF and WebP files across seven image elements. The compiler
+  embeds each file once. The two pages share the same state machine and
+  the host starts the sharpening timer after the first paint.
 * [Sparkline](../apps/sparkline/app.contract) renders the 40 deterministic
   series computed by the [C data port](coins.h). Freeze pauses the ring
   and finishes the line. Tick advances every third series. The compiler
@@ -81,7 +85,7 @@ uses the appearance markers in [element.rs](../host/web/src/element.rs).
 
 | Target | Requirements and limitations |
 | --- | --- |
-| [Linux](desktop/README.md#linux) | GTK 3, pkg-config and libcurl for HTTPS sources. GTK draws the widgets using a subset of Exact's neutral metrics. |
+| [Linux](desktop/README.md#linux) | GTK 3, pkg-config, libcurl for HTTPS sources and libwebpdemux for animated media. GTK draws the widgets using a subset of Exact's neutral metrics. |
 | [Android](android/README.md) | Android SDK and NDK, JDK, zip. Java views call C through JNI. The APK uses a local debug key. HTTPS sources enable the Internet permission. |
 | [Web](web/host.js) | The DOM and the original stylesheet. This path has its own event adapter. |
 | [iOS and macOS](apple/README.md) | Xcode, UIKit and AppKit. Pending testing with Apple SDKs. |
@@ -145,7 +149,9 @@ theme changes in both Forma examples. The orientation checks follow the
 interactions from the original app's drive script. The provider tests
 exercise permission changes, stale positions, echo, delayed replies,
 disconnects and the message history limit without opening a socket. The chart test checks the 48
-points in each row and which series move on Tick.
+points in each row and which series move on Tick. The motion test
+checks the embedded files against the originals, one-shot timer behavior,
+class overrides and the 36 animated bars on the second page.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

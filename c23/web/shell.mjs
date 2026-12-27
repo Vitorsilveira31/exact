@@ -117,6 +117,8 @@ const bundle = await Bun.build({
     EXACT_DESIGN: JSON.stringify(design),
     EXACT_SCREENS: JSON.stringify(screens),
     EXACT_SVG: JSON.stringify(tags.has('svg')),
+    EXACT_IMAGES: JSON.stringify(tags.has('image')),
+    EXACT_TIMERS: JSON.stringify(ex.ex_timer_count() > 0),
     EXACT_MODULES: JSON.stringify(tags.has('exact-swatch')),
     EXACT_ROUTED: JSON.stringify(routed),
     EXACT_TABS: JSON.stringify(tabs),
@@ -127,6 +129,7 @@ if (!bundle.success) throw new AggregateError(bundle.logs, 'Unable to bundle the
 let elements = '<html data-exact-input><div id="exact-root" style role aria-level data-testid data-exact-text>';
 if (kinds.has(3)) elements += '<span data-exact-text><button data-native data-button-style type disabled data-pressed data-exact-on role aria-label aria-checked aria-pressed>';
 if (names.size) elements += '<img data-symbol-path data-symbol-source src alt>';
+if (tags.has('image')) elements += '<img src alt decoding>';
 if (routed) elements += '<main navigationkey navigationback data-exact-visit data-exact-policy>';
 if (tabs) elements += '<div aria-selected aria-controls data-exact-tab-bar-placed data-exact-tab-bar data-exact-above-tab-bar data-exact-sidebar data-exact-sidebar-tabs inert>';
 if (tags.has('header')) elements += '<header data-exact-bar data-exact-back-word>';

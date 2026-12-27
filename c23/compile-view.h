@@ -9,7 +9,8 @@ typedef struct {
     bool absolute, relative, inset;
     bool rich, tabular, list_rows;
     char *font, *color;
-    int padding_x;
+    int padding_x, asset;
+    char *class_name;
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message;
@@ -52,7 +53,7 @@ static bool style_attr(Node *n, char *key) {
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
         "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
         "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
-        "animation", "opacity", NULL
+        "animation", "opacity", "object-fit", "transform-origin", NULL
     };
     bool length_value = eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
@@ -95,7 +96,7 @@ static void attrs(Node *n) {
                                  "font-size", "appearance", "navigationKey", "navigationBack",
                                  "position", "inset", "display", "flex-direction", "aria-selected",
                                  "aria-controls", "navigate", "font", "font-variant-numeric",
-                                 "color", "text-align", "message", NULL};
+                                 "color", "text-align", "message", "class", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
@@ -111,7 +112,9 @@ static void attrs(Node *n) {
             continue;
         }
         need("=");
-        if (eq(k, "message")) {
+        if (eq(k,"class")) {
+            n->class_name=name();
+        } else if (eq(k, "message")) {
             if (!n->tag || !eq(n->tag,"exact-swatch") || n->call) fail("expected a native message target");
             n->message = true;
             n->call = handler(INPUT);
@@ -267,7 +270,49 @@ static void attrs(Node *n) {
     n->is_heading = heading;
     n->toggle = toggle;
 }
+typedef struct { char *key; Node defaults; } StyleClass;
+static StyleClass classes[128];
+static int class_count;
+static void style_decl(void) {
+    if (class_count==128) fail("too many style classes");
+    char *id=name();
+    for (int j=0;j<class_count;++j)
+        if (eq(classes[j].key,id)) fail("duplicate style class");
+    StyleClass *entry=&classes[class_count++];
+    entry->key=id;
+    Node *d=&entry->defaults;
+    int level=block(0);
+    while (indent==level) {
+        char *key=name();
+        if (eq(key,"width") || eq(key,"height")) {
+            need("=");
+            int pixels=length();
+            if (eq(key,"width")) d->width=pixels;
+            else d->height=pixels;
+        } else if (!style_attr(d,key)) fail("unsupported class property '%s'",key);
+        next();
+    }
+}
+static void apply_class(Node *n) {
+    if (!n->class_name) return;
+    const Node *base=NULL;
+    for (int j=0;j<class_count;++j)
+        if (eq(classes[j].key,n->class_name)) base=&classes[j].defaults;
+    if (!base) fail("unknown style class '%s'",n->class_name);
+    if (!n->width && !n->full_width) n->width=base->width;
+    if (!n->height && !n->full_height) n->height=base->height;
+    for (int j=0;j<base->style_count;++j) {
+        bool overridden=false;
+        for (int k=0;k<n->style_count;++k)
+            if (eq(base->styles[j].key,n->styles[k].key)) overridden=true;
+        if (!overridden) {
+            if (n->style_count==64) fail("too many class properties");
+            n->styles[n->style_count++]=base->styles[j];
+        }
+    }
+}
 static void check_attrs(Node *n) {
+    apply_class(n);
     bool heading = n->is_heading, toggle = n->toggle;
     if (n->absolute != n->inset) fail("absolute position requires inset=0");
     if (n->heading && !heading) fail("aria-level requires a heading");
@@ -601,7 +646,12 @@ static void view(int parent, int level, char *visible) {
         n->visible = visible;
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
-        if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
+        if (eq(tag,"image")) {
+            n->kind=EX_COLUMN;
+            n->tag=tag;
+            n->asset=asset_decl();
+            n->text=string();
+        } else if (eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag,"polyline") || eq(tag, "exact-swatch") ||
             eq(tag, "view") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;

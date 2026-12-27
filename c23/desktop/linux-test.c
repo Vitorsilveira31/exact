@@ -827,6 +827,117 @@ static void check_sparkline(bool dark) {
     CHECK(gtk_widget_translate_coordinates(freeze, page, 0, 0, &x, &y) && y == 10);
 }
 
+#ifdef EX_MOTION_HOST
+extern void motion_clock(int ms);
+
+static unsigned paint(const char *id, int x, int y) {
+    return pixel(find(window, id), x, y);
+}
+
+static void check_motion(void) {
+    static const char *tiles[] = {
+        "fx-gif", "fx-once", "fx-zero", "fx-large", "fx-webp", "fx-alpha", "fx-round",
+        "fx-sweep", "fx-pulse", "fx-spin", "fx-glow", "fx-steps", "fx-tour", "fx-origin",
+        "fx-held", "fx-blur", "fx-padded", "fx-shadow", "fx-svgblur"
+    };
+    const unsigned pale = 0xf1f5f9, black = 0x0f172a;
+    const unsigned red = 0xdc2626, blue = 0x2563eb, green = 0x16a34a;
+    const unsigned amber = 0xf59e0b, purple = 0x9333ea;
+    for (size_t j = 0; j < G_N_ELEMENTS(tiles); ++j) {
+        GtkWidget *tile = find(window, tiles[j]);
+        CHECK(GTK_IS_DRAWING_AREA(tile));
+        if (!tile) return;
+        CHECK(gtk_widget_get_allocated_width(tile) == 64 && gtk_widget_get_allocated_height(tile) == 64);
+    }
+    GtkWidget *gif = find(window, "fx-gif"), *held = find(window, "fx-held");
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(find(window, "fx-once"), gif, 0, 0, &x, &y) && x == 72 && y == 0);
+    CHECK(!strcmp(atk_object_get_name(gtk_widget_get_accessible(gif)), "Four frames, uneven delays"));
+    CHECK(!find(window, "skeleton"));
+    CHECK(pixel(gif, 56, 8) == red && pixel(gif, 8, 8) == 0xffffff);
+    CHECK(paint("fx-round", 63, 0) == 0);
+    CHECK(paint("fx-large", 56, 8) == 0xffffff);
+    CHECK(paint("fx-webp", 8, 8) == blue);
+    CHECK(paint("fx-alpha", 8, 8) == pale && paint("fx-alpha", 32, 32) != pale);
+    CHECK(paint("fx-zero", 56, 8) == green);
+    CHECK(paint("fx-glow", 32, 32) == green);
+    CHECK(paint("fx-origin", 22, 4) == black);
+    CHECK(paint("fx-sweep", 32, 32) == pale);
+    CHECK(paint("fx-pulse", 20, 32) == pale);
+    CHECK(paint("fx-spin", 32, 20) == pale);
+    CHECK(paint("fx-steps", 4, 4) == purple);
+    CHECK(paint("fx-blur", 14, 32) != pale && paint("fx-svgblur", 16, 32) != pale);
+    CHECK(paint("fx-padded", 32, 32) == green);
+    CHECK(paint("fx-shadow", 47, 46) == pale);
+    GBytes *fixed = sample(held), *tour = sample(find(window, "fx-tour"));
+
+    // Wait for the real timer. Only animation sampling uses a controlled clock.
+    bool expired = false;
+    guint deadline = g_timeout_add_seconds(4, expire, &expired);
+    while (!expired && ex_timer_delay(0) > 0) g_main_context_iteration(NULL, TRUE);
+    if (!expired) g_source_remove(deadline);
+    CHECK(!expired && ex_timer_delay(0) == -1);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    motion_clock(110);
+    CHECK(pixel(gif, 8, 8) == blue);
+    CHECK(paint("fx-zero", 56, 8) == amber);
+    CHECK(paint("fx-once", 56, 8) == red);
+    CHECK(paint("fx-steps", 4, 4) == purple);
+    motion_clock(260);
+    CHECK(pixel(gif, 8, 8) == blue);
+    CHECK(paint("fx-zero", 56, 8) == purple);
+    CHECK(paint("fx-webp", 8, 8) == red);
+    CHECK(paint("fx-steps", 4, 4) == pale && paint("fx-steps", 10, 10) == purple);
+    CHECK(paint("fx-spin", 32, 20) == black);
+    motion_clock(340);
+    CHECK(pixel(gif, 8, 8) == green);
+    CHECK(paint("fx-once", 56, 8) == green);
+    motion_clock(505);
+    CHECK(pixel(gif, 8, 8) == amber);
+    CHECK(paint("fx-sweep", 32, 32) != pale);
+    CHECK(paint("fx-pulse", 20, 32) == black);
+    CHECK(paint("fx-origin", 22, 4) == pale);
+    CHECK(paint("fx-glow", 32, 32) != green);
+    CHECK(!same_sample(find(window, "fx-tour"), tour));
+    CHECK(same_sample(held, fixed));
+    CHECK(paint("fx-webp", 54, 54) == green);
+    motion_clock(905);
+    CHECK(paint("fx-webp", 54, 54) == blue);
+    motion_clock(1805);
+    CHECK(paint("fx-once", 56, 8) == green);
+    CHECK(paint("fx-webp", 54, 54) == green);
+    CHECK(paint("fx-large", 56, 8) == purple);
+    CHECK(paint("fx-blur", 14, 32) == pale && paint("fx-svgblur", 16, 32) == pale);
+    CHECK(paint("fx-shadow", 47, 46) != pale);
+    CHECK(paint("fx-padded", 32, 32) == 0x7f7f7f);
+    CHECK(same_sample(held, fixed));
+    g_bytes_unref(fixed);
+    g_bytes_unref(tour);
+
+    motion_clock(0);
+    tap("page-2");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    GtkWidget *list = find(window, "skeleton");
+    CHECK(list && !find(window, "fx-gif"));
+    if (!list) return;
+    GtkWidget *avatar = child_at(child_at(list, 0), 0);
+    CHECK(gtk_widget_get_allocated_height(list) == 12 * 40 + 11 * 10);
+    unsigned idle = pixel(avatar, 20, 20);
+    motion_clock(450);
+    CHECK(pixel(avatar, 20, 20) != idle);
+    motion_clock(-1);
+    tap("page-1");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(find(window, "fx-gif") && !find(window, "skeleton"));
+    CHECK(paint("fx-padded", 32, 32) == 0x7f7f7f);
+    GtkWidget *spin = find(window, "fx-spin");
+    GBytes *before = sample(spin);
+    wait_for_draws(spin, 3);
+    CHECK(!same_sample(spin, before));
+    g_bytes_unref(before);
+}
+#endif
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -849,6 +960,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_LISTEN_HOST
     } else if (!strcmp(fixture, "listen-fixture")) {
         check_listener();
+#endif
+#ifdef EX_MOTION_HOST
+    } else if (!strcmp(fixture, "motion-gallery")) {
+        check_motion();
 #endif
     } else if (!strcmp(fixture, "sparkline") || !strcmp(fixture, "sparkline-dark")) {
         check_sparkline(g_str_has_suffix(fixture, "-dark"));
@@ -961,6 +1076,9 @@ int test_window(GtkWidget *w, const char *fixture) {
     window = w;
     if (g_str_has_prefix(fixture, "theme-fixture"))
         g_object_set(gtk_settings_get_default(), "gtk-enable-animations", FALSE, NULL);
+#ifdef EX_MOTION_HOST
+    if (!strcmp(fixture, "motion-gallery")) motion_clock(0);
+#endif
     g_idle_add(drive, (gpointer)fixture);
     gtk_main();
     return failures != 0;
