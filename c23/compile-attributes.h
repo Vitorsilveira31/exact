@@ -680,7 +680,10 @@ static void attrs(Node *n) {
             else
                 dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
-            if(n->kind==EX_BUTTON && take("\"auto\"")) continue;
+            if(n->kind==EX_BUTTON && take("\"auto\"")) {
+                if (web_target) put_style(n,k,"\"auto\"");
+                continue;
+            }
             if(shop_app || n->kind==EX_BUTTON) {
                 need("\"none\"");
                 if(n->style_count==64) fail("too many styles");
@@ -1068,6 +1071,18 @@ static void disabled_look(Node *n) {
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    // LLP 1104 D2. A background or border on any class branch replaces
+    // the native button face. A uniform corner radius keeps it.
+    if (web_target && n->kind == EX_BUTTON && !style_value(n, "appearance")) {
+        for (int i = 0; i < n->style_count; ++i) {
+            const char *key = n->styles[i].key;
+            if (eq(key, "background") || eq(key, "background-color") || eq(key, "background-image") ||
+                eq(key, "border") || (!strncmp(key, "border-", 7) && !eq(key, "border-radius"))) {
+                put_style(n, "appearance", "\"none\"");
+                break;
+            }
+        }
+    }
     disabled_look(n);
     bool heading = n->is_heading, toggle = n->toggle;
     if (!duo && n->inset && !n->absolute) fail("inset requires absolute position");

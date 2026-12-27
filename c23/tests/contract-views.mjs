@@ -35,13 +35,14 @@ try {
     assert.equal(await css(get('card'),'gap'),'10px');
     assert.equal(await css(get('tight'),'padding'),'4px');
     assert.equal(await css(get('tight'),'background-color'),'rgb(0, 0, 0)');
+    assert.equal(await get('chip').evaluate(e=>getComputedStyle(e).font===getComputedStyle(e.parentElement).font),true);
     assert.equal(await css(get('chip'),'opacity'),'0.5');
-    assert.equal(await css(get('chip'),'padding'),'');
+    assert.equal(await get('chip').evaluate(e=>getComputedStyle(e).padding),'0px');
     await get('chip').click();
     assert.equal(await css(get('chip'),'padding'),'12px');
     assert.equal(await css(get('chip'),'opacity'),'1');
     await get('chip').click();
-    assert.equal(await css(get('chip'),'padding'),'');
+    assert.equal(await get('chip').evaluate(e=>getComputedStyle(e).padding),'0px');
     assert.equal(await css(get('calc'),'width'),'calc(100% - 89px)');
   });
   await check('style-branches',async get=>{
