@@ -35,6 +35,7 @@ const book = flags.includes('#define EX_FIELDBOOK 1');
 const files = flags.includes('#define EX_FILES 1');
 const sheet = flags.includes('#define EX_SHEET 1');
 const shop = flags.includes('#define EX_SHOP 1');
+const train = flags.includes('#define EX_CALTRAIN 1') && await import('./train-deck.mjs');
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
 const artifact = sdui && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
@@ -112,6 +113,7 @@ if (files) css += '[popover=auto]{box-sizing:border-box;padding:5px;border-radiu
   +'[data-testid=drag-text]{display:flex;text-decoration:none}';
 if (sheet) css += 'textarea{resize:none;box-sizing:border-box}body{min-width:636px}';
 if (shop) css += 'html{color-scheme:light}body{background:#fff}a[aria-disabled=true]{display:flex;text-decoration:underline #0b66d6}';
+if (train) css += train.theme+readFileSync('web/train.css','utf8');
 if (book) {
   const {minWidth,minHeight}=app.host.linux.window;
   css += 'body{min-width:'+minWidth+'px;min-height:'+minHeight+'px}textarea{font:inherit;box-sizing:border-box;resize:none}'
@@ -135,7 +137,7 @@ if (dynamic) {
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
     SDUI:!!sdui, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
-    SHOP:shop,
+    SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -144,12 +146,12 @@ if (dynamic) {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history || player || sdui || book || files || sheet || shop) {
+  if (history || player || sdui || book || files || sheet || shop || train) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    const frame=sdui ? `'sha256-${artifact}'` : '';
-    const resources=sdui ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
-    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
+    const frame=sdui || train ? `'sha256-${artifact || train.hash}'` : '';
+    const resources=sdui || train ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
+    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';
 } else {
@@ -173,6 +175,6 @@ if (dynamic) {
   markup = render(parts[0]);
 }
 process.stdout.write('<!doctype html><html lang="en"><head><meta charset="utf-8">' + policy + '<title>' + escape(title)
-  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame || shop ? ',viewport-fit=cover' : '')
+  + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + (meter || stock || badge || frame || shop || train ? ',viewport-fit=cover' : '')
   + '"><link rel="icon" href="data:,"><style>'
   + css + '</style></head><body>' + markup + '</body></html>');

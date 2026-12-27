@@ -12,6 +12,13 @@ static char *activity_send(int reply, const char *op) {
     bool start = eq(op, "startActivity"), update = eq(op, "updateActivity");
     char *key = as(expression(0), STRING);
     need(",");
+    if(caltrain) {
+        Expr obj=expression(0);
+        if(obj.type<RECORD || obj.type>=ARRAY)fail("expected activity record");
+        if(!update && !start){need(",");need("\"immediate\"");}
+        return format("train_activity(&pending.activities,&pending.replies[%d],%d,%d,%s,%s);",
+           reply,reply,start?1:update?2:3,key,obj.code);
+    }
     Type t = record_type();
     provider_shape(t, "FixtureState", 5);
     const char *fields[] = {"label", "detail", "short", "at", "done"};

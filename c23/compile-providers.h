@@ -310,17 +310,17 @@ static void provider_decl(char *binding, char *id) {
         pending_reads[i]=format("(lanes[%d].token!=0)",lane);
     } else if(eq(id,"exactActivities")) {
         result=provider_result();
-        provider_shape(result,"Activities",2);
+        provider_shape(result,"Activities",caltrain?3:2);
         provider_field(result,"linked",BOOL);
         Shape *s=&shapes[result-RECORD];
         Type row=NUMBER;
         for(int j=0;j<s->count;++j) if(eq(s->fields[j],"activities")) row=s->types[j];
         if(!(row&ARRAY) || (row&OPTIONAL)) fail("expected ActivityFact[]");
         row=(Type)(row&~ARRAY);
-        provider_shape(row,"ActivityFact",4);
+        provider_shape(row,"ActivityFact",caltrain?5:4);
         provider_field(row,"id",STRING);
         provider_field(row,"kind",STRING);
-        provider_field(row,"promoted",BOOL);
+        if(!caltrain)provider_field(row,"promoted",BOOL);
         provider_field(row,"activityState",STRING);
         activities_used=true;
         provider_reads[i]="activity_records(&model.activities)";

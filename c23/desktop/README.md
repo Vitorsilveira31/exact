@@ -72,6 +72,7 @@ The checks cover the following interactions.
 | `files` | Private folder selection, paging, multi-selection, context menu, Markdown, text search and picture previews |
 | `sheet` | Stock table, CSV parsing, aligned columns, range selection, editable formulas, sorting, copy, export and close confirmation |
 | `shop` | Four pages of collections and search, item code entry, carousel, variant and basket changes, local checkout |
+| `caltrain` | Board tick, line map, three materials, sky toggle, fanned departures, deck press and station search by name |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -362,3 +363,18 @@ to submit it through the original item-entry interaction. Pick the
 Hearthline Jacket, change its finish and add it to the cart. In a long
 collection or search, Page Down and End move through the measured
 list. Scrolling near the end loads the next page.
+
+## Caltrain
+
+The timetable uses the sample's seeded clock, station list, distances
+and train image. No location request is made. The line map shows the
+train approaching the selected station. The Glass, Ink and CRT controls
+switch between the original projector's palettes and light paths. CRT
+uses a foreground luminance mapping and a scan line every four points.
+
+Deck opens a fan of up to seven upcoming trains. The native buttons
+follow the fitted bounds of the app's projected cards with the same
+spring timing. Their labels remain upright because GTK 3 uses rectangular
+controls. Web deck uses the sample's native `DeckCard` fallback, which
+reports a tap and has no web page load event. The tests advance the
+local clock by one minute and exercise the original station picker.

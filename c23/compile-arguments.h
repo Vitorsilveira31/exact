@@ -12,7 +12,8 @@ static void view_arguments(char *src, size_t size) {
         bool match=false;
         for(int i=0;tags[i] && *q=='('; ++i)
             if((size_t)(q-start)==strlen(tags[i]) && !strncmp(start,tags[i],q-start))match=true;
-        if(match) {
+        bool component=*start>='A' && *start<='Z' && *q=='(';
+        if(match || component) {
             char *open=q;
             int depth=0,newlines=0;
             char quote=0;
@@ -27,12 +28,12 @@ static void view_arguments(char *src, size_t size) {
                 if(*q==')' || *q==']' || *q=='}') {
                     if(--depth==0)break;
                 }
-                if(*q==',' && depth==1)*q=' ';
+                if(!component && *q==',' && depth==1)*q=' ';
                 if(*q=='\n'){++newlines;*q=' ';}
                 if(*q=='\r')*q=' ';
             }
             if(q>=stop)fail("unterminated view arguments");
-            *open=*q=' ';
+            if(!component)*open=*q=' ';
             if(newlines) {
                 // Blank lines replace the line breaks consumed by the arguments.
                 // Reserve their bytes by collapsing whitespace between attributes.

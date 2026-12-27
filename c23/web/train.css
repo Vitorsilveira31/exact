@@ -1,0 +1,18 @@
+html {color-scheme:light dark}
+[data-testid=caltrain-main] {color:CanvasText}
+[data-testid=deck-frame] {display:block;width:100%;height:150px;border:none}
+[data-surface] {position:relative;isolation:isolate}
+[data-surface=map]>canvas, [data-surface=glass]>[aria-hidden] {
+  position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:hidden
+}
+[data-surface=glass]>[aria-hidden]>div {position:absolute;inset:0}
+[data-surface=glass][data-material=crt]::after {
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(transparent 0 2px,#0018102c 2px 4px)
+}
+[data-surface=glass][data-material=crt]>:not([aria-hidden]) {
+  filter:grayscale(1) invert(1) sepia(1) saturate(2.3) hue-rotate(73deg)
+}
+[data-surface=stack]>button {
+  position:absolute;inset:0 auto auto 0;transform-origin:0 0;box-sizing:border-box
+}

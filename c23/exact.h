@@ -86,6 +86,8 @@ EX_API(ex_open_document) int ex_open_document(const char *data,int length);
 // Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8) and key repeat (16).
 // Read-only, host-mediated directory and preview requests. Replies carry
 // the token returned by the active request. Stale callbacks are ignored.
+EX_API(ex_train_focus) int ex_train_focus(int node,int on);
+EX_API(ex_train_load) int ex_train_load(void);
 EX_API(ex_shop_more) int ex_shop_more(int list);
 EX_API(ex_shop_scroll) int ex_shop_scroll(int node,double x,double width);
 EX_API(ex_sheet_token) int ex_sheet_token(int slot);

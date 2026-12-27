@@ -85,6 +85,7 @@ public final class Main extends Activity {
     FileBrowser files;
     Sheet sheet;
     Shop shop;
+    Caltrain train;
     Sheet.Engine calculator;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
@@ -118,7 +119,8 @@ public final class Main extends Activity {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
                 if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null || sheet != null
-                        || shop != null || (navigation != null || badge != null || frame != null || terminal != null)
+                        || shop != null || train != null
+                        || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
@@ -180,8 +182,9 @@ public final class Main extends Activity {
         if (Native.files()) files = new FileBrowser(this,views,forma,surfaces);
         if (Native.sheet()) sheet = new Sheet(this,views,forma,calculator);
         if (Native.shop()) shop = new Shop(this,forma);
+        if (Native.caltrain()) train = new Caltrain(this,forma,views);
         if (chat != null || playlist != null || sheet != null) documentSave = new DocumentSave(this);
-        if (modern && shop == null && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
+        if (modern && shop == null && train == null && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
         motion = new Motion(page, views.length, this::timer);
@@ -199,7 +202,7 @@ public final class Main extends Activity {
                 panes = new Panes(this, forma, this::refresh);
             if (modern && playlist == null && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
                 gestures = new Gestures(page, views, forma, this::refresh);
-            if (modern && navigation == null && forma.has(i, "navigationBar"))
+            if (modern && train == null && navigation == null && forma.has(i, "navigationBar"))
                 navigation = new Navigation(this, page, views, forma, material);
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
@@ -209,7 +212,7 @@ public final class Main extends Activity {
                 shared = new Shared(this, forma, views);
             if ("terminal".equals(forma.prop(i, "surface"))) {
                 if (terminal == null) terminal = new Terminal(this, page, forma, this::refresh);
-            } else if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
+            } else if (train == null && gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
                     && !"meter".equals(forma.prop(i, "surface")))
                 gallery = new CanvasGallery(this, forma, tour, views);
         }
@@ -278,6 +281,7 @@ public final class Main extends Activity {
             if (files != null) files.prepare(i,view);
             if (sheet != null) sheet.prepare(i,view);
             if (shop != null) shop.prepare(i,view);
+            if (train != null) train.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -656,6 +660,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (train != null) {
+            View special=train.create(i);
+            if (special!=null) return special;
+        }
         if (shop != null) {
             View special=shop.create(i);
             if (special!=null) return special;
@@ -938,6 +946,7 @@ public final class Main extends Activity {
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (shop != null) shop.update(i,view);
+            if (train != null) train.update(i,view);
             if (forms != null) forms.update(i, view);
             if (tour != null) tour.update(i, view);
             if (reflow != null) reflow.update(i, view);

@@ -90,7 +90,7 @@ public final class Widgets {
                 || contract.equals("surface-terminal") || contract.equals("web-fixture")
                 || contract.equals("local-chat") || contract.equals("chat") || contract.equals("player")
                 || contract.equals("fieldbook") || contract.equals("files") || contract.equals("sheet")
-                || contract.equals("shop")) {
+                || contract.equals("shop") || contract.equals("caltrain")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -201,6 +201,10 @@ public final class Widgets {
                     break;
                 case "shop":
                     ShopFixture.exercise(activity.get(),root);
+                    assertTrue(requests.isEmpty());
+                    break;
+                case "caltrain":
+                    CaltrainFixture.exercise(activity.get(),root);
                     assertTrue(requests.isEmpty());
                     break;
                 case "live-video":

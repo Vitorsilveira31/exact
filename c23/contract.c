@@ -124,8 +124,12 @@ static const char *types[] = {"double", "int", "const char *", "const List *",
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
 static int number_limit;
-static bool terminal_surface, entry_shape, sheet_app;
+static bool terminal_surface, entry_shape, sheet_app, caltrain;
+static char *string(void);
 static Type type(void) {
+    if (caltrain && take("enum")) {
+        need("<"); do {string();}while(take(",")); need(">"); return STRING;
+    }
     if (take("option")) {
         need("<");
         if (take("option")) fail("nested optional types are unsupported");
@@ -164,7 +168,7 @@ static Type type(void) {
     if (take("PointerEvent")) return POINTER;
     if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
-    if (take("[")) { need("]"); t = (Type)(ARRAY | t); }
+    if (take("[")) { if(caltrain && digit(*p))integer(); need("]"); t = (Type)(ARRAY | t); }
     return t;
 }
 static char *as(Expr e, Type t) {
@@ -389,6 +393,10 @@ static Expr primary(void) {
     if(take("some")){
         need("(");Expr val=expression(0);need(")");
         if((val.type<RECORD && val.type!=STRING) || (val.type&OPTIONAL)) fail("expected a record option");
+        if(caltrain && val.type==STRING) {
+            if(builder_count==256)fail("too many options");
+            val.code=format("train_option(&objects[%d].root,%s)",builder_count++,val.code);
+        }
         return (Expr){val.type|OPTIONAL,val.code};
     }
     if (take("[")) {
@@ -625,6 +633,8 @@ static Expr atom(void) {
             x=(Expr){s->types[j]|OPTIONAL,format("json_member(json_item(%s,0),\"%s\")",x.code,key)};
         } else if ((x.type & ARRAY) && take("filter")) {
             x=filter_records(x);
+        } else if ((x.type&ARRAY) && take("isEmpty")) {
+            need("(");need(")");x=(Expr){BOOL,format("(json_count(%s)==0)",x.code)};
         } else if (x.type & ARRAY) {
             need("length");
             x = (Expr){NUMBER, format("json_count(%s)", x.code)};
@@ -752,7 +762,7 @@ static Expr expression(int prec) {
         } else {
             as(x, NUMBER);
             x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
-                                 : format("%s((double)%s%s%s)", (player || time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
+                                 : format("%s((double)%s%s%s)", (caltrain || player || time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
         }
     }
     if (!prec && take("??")) {
@@ -769,6 +779,8 @@ static Expr expression(int prec) {
             no=(Expr){yes.type,"NULL"};
         if (yes.type==LIST && no.type==WORDS)
             yes=(Expr){WORDS,format("words_from_list(%s,%s)",word_buffer(),yes.code)};
+        if(caltrain && yes.type==NUMBER && no.type==STRING)
+            yes=(Expr){STRING,concat(format("decimal(%s,%s)",buffer(),yes.code),"\"px\"")};
         if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
@@ -786,7 +798,7 @@ typedef struct {
 static Action actions[MAX_LINES];
 static int action_count, first_action;
 static Action *find_action(char *id) {
-    for (int i = first_action; i < action_count; ++i)
+    for (int i = caltrain?0:first_action; i < action_count; ++i)
         if (eq(actions[i].name, id)) return &actions[i];
     return NULL;
 }
@@ -1017,6 +1029,7 @@ static void parse(void) {
             while(indent>0)skip_line();
         }
         else if (take("fn")) function();
+        else if (caltrain && take("assert"))skip_line();
         else break;
     }
     index_components();
@@ -1027,7 +1040,23 @@ static void parse(void) {
     space();
     modern=*p==':';
     int level = block(0);
+    // Caltrain uses the current station in an action declared before its providers.
+    if(caltrain)bind("station",(Expr){shop_type("Station"),"train_station"},false);
     while (indent == level) {
+        if (caltrain && take("resource location")) {
+            // Resolve the bundled schedule together, once per render.
+            skip_line();
+            need("derive"); need("selectedId"); need("=");
+            bind("selectedId",expression(0),false); next();
+            const char *keys[]={"station","northBoard","southBoard","nearby","allStations","matches","delivery"};
+            const char *values[]={"","&train_north","&train_south","&train_nearby","&train_stations","&train_matches","NULL"};
+            for(int k=0;k<7;++k) {
+                need("resource");need(keys[k]);need("=");skip_line();
+                if(k)bind((char*)keys[k],(Expr){k==6?shop_type("DeliveryState"):
+                    (Type)(ARRAY|shop_type(k<3?"Departure":"Station")),(char*)values[k]},false);
+            }
+            continue;
+        }
         if (take("mutation")) {
             mutation_decl();
             continue;
@@ -1138,6 +1167,7 @@ int main(int argc, char **argv) {
     if (ferror(f) || n == sizeof source || memchr(source, 0, n)) fail("invalid or oversized source");
     fclose(f);
     // Split once. Replaying a for body must see the same line boundaries.
+    caltrain=strstr(source,"use DepartureActivity, DepartureState, ServiceAlertActivity,")==source;
     shop_app=!strncmp(source,"use normalize as normalizeItemCode from \"local/item-code\"",strlen("use normalize as normalizeItemCode from \"local/item-code\""));
     view_arguments(source,n);
     limit = source + n;

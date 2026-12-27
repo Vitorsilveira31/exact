@@ -1,5 +1,6 @@
 // View tree expansion and control attributes for contract.c.
 typedef struct {
+    int alternate;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
     char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
     bool radio;
@@ -96,6 +97,7 @@ static void skip_line(void) {
 static void index_components(void) {
     Position start = position();
     while (indent >= 0) {
+        if(caltrain && !indent && take("type")) {shape_decl(true);continue;}
         if (!indent && take("component")) {
             if (component_count == 256) fail("too many components");
             char *id = name();
@@ -112,6 +114,7 @@ typedef struct Slot {
     struct Slot *outer;
     Position fill;
     int bound, scope;
+    int alternate;
 } Slot;
 static Slot *slot;
 static void view(int parent, int level, char *visible);
@@ -120,6 +123,9 @@ static void children(int parent, int level, char *visible) {
     Slot *owner = slot;
     next();
     if (owner->fill.indent < 0) return;
+    // The same slot fills two mutually exclusive layout containers. Allocate
+    // the contents once, after both possible parents have been rendered.
+    if(owner->alternate<0){owner->alternate=parent+1;return;}
     Position after = position();
     int saved_scope = scope;
     // A forwarded fill sees only the caller's bindings. Preserve the
@@ -131,7 +137,11 @@ static void children(int parent, int level, char *visible) {
         bind(bindings[i].name, bindings[i].value, false);
     slot = owner->outer;
     restore(owner->fill);
+    int start=count;
     view(parent, indent, visible);
+    if(owner->alternate)
+        for(int j=start;j<count;++j)
+            if(nodes[j].parent==parent)nodes[j].alternate=owner->alternate;
     bound = outer;
     scope = saved_scope;
     restore(after);
@@ -155,17 +165,18 @@ static void component(int parent, int level, char *visible, char *id) {
     for (int i = 0; i < component_count; ++i)
         if (eq(id, components[i].id)) def = &components[i];
     if (!def) fail("unknown component '%s'", id);
-    char *keys[MAX_ARGS];
-    Expr args[MAX_ARGS];
+    char *keys[64];
+    Expr args[64];
     int argc = 0;
     if (!take(")")) {
         do {
-            if (argc == MAX_ARGS) fail("too many component arguments");
+            if (argc == 64) fail("too many component arguments");
             keys[argc] = name();
             need("=");
             space();
             char *at=p;
             Action *callback=alpha(*p)?find_action(name()):NULL;
+            space();
             if(callback && *p=='(') {p=at;args[argc++]=(Expr){CALLBACK,handler(PRESS)};}
             else if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
             else {p=at;args[argc++] = expression(0);}
@@ -173,7 +184,7 @@ static void component(int parent, int level, char *visible, char *id) {
         need(")");
     }
     next();
-    Slot call = {slot, position(), bound, scope};
+    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0};
     if (indent <= level) call.fill.indent = -1;
     while (indent > level)
         skip_line();
@@ -227,6 +238,8 @@ static void component(int parent, int level, char *visible, char *id) {
             char *key = name();
             need(":");
             Type t = type();
+            if(take("?")) t|=OPTIONAL;
+            if(t==CALLBACK && take("(")){type();need(")");}
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;
@@ -555,6 +568,7 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if(caltrain)rows=eq(s->name,"Station")?(eq(list,"&train_nearby")?3:9):(eq(nodes[parent].tag?nodes[parent].tag:"","canvas")?7:35);
                 if (shop_app) {
                     if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:12;
                     if(eq(s->name,"Card"))rows=in_repeat?2:10;
@@ -567,11 +581,11 @@ static void view(int parent, int level, char *visible) {
                 if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
-                bool grid=false;
+                bool grid=caltrain && eq(s->name,"Departure");
                 if (!shop_app && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
-                if ((rows>EX_ECHO_ROWS && !sheet_app) || grid) {
+                if ((rows>EX_ECHO_ROWS && !sheet_app && !caltrain) || grid) {
                     if (in_repeat) fail("nested large record lists are unsupported");
                     int start=count, initial_buffers=buffers, initial_lists=lists;
                     in_repeat=true;
@@ -588,7 +602,7 @@ static void view(int parent, int level, char *visible) {
                             (child->call && (child->event!=PRESS || strstr(child->call,"buf[")))))
                             fail("grid rows expect plain press actions");
                     }
-                    if (grid) nodes[start].limit_check=list;
+                    if (grid && !caltrain) nodes[start].limit_check=list;
                     int size=count-start;
                     if (!size || size>(MAX_NODES-start)/rows) fail("too many row nodes");
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
@@ -615,11 +629,11 @@ static void view(int parent, int level, char *visible) {
                 if (indent <= level) fail("expected a view after for");
                 Position first = position();
                 int saved = bound, previous_tab = tab_context;
-                if (!tabs && !index && screen_templates(parent, first.indent, item, list, visible))
+                if (!caltrain && !tabs && !index && screen_templates(parent, first.indent, item, list, visible))
                     continue;
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
-                bool page = !tabs && strstr(p, "navigationKey=") != NULL;
+                bool page = !tabs && (caltrain || strstr(p, "navigationKey=") != NULL);
                 int limit = tabs ? tab_count : page ? 1 : EX_ROWS;
                 for (int j = 0; j < limit; ++j) {
                     restore(first);
@@ -721,6 +735,11 @@ static void view(int parent, int level, char *visible) {
             meta->kind=EX_COLUMN;
             meta->parent=parent;
             meta->visible=visible;
+            if(caltrain && take("description")){
+                need("=");
+                meta->styles[0].key="description";meta->styles[0].value=string();meta->style_count=1;
+                next();continue;
+            }
             need("title"); need("=");
             meta->styles[0].key="title";
             meta->styles[0].value=as(atom(),STRING);
@@ -767,7 +786,7 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
             }
-        } else if ((meter_used || terminal_surface) && eq(tag,"canvas")) {
+        } else if ((caltrain || meter_used || terminal_surface) && eq(tag,"canvas")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
         } else if (canvas_used && eq(tag,"canvas")) {
@@ -908,7 +927,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if (caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

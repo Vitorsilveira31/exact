@@ -129,7 +129,13 @@ static Expr match_option(void) {
     need("case");
     need("none");
     need("=>");
-    char *no = (yes.type & ARRAY) && take("[]") ? "NULL" : as(expression(0), yes.type);
+    char *no;
+    if((yes.type & ARRAY) && take("[]"))no="NULL";
+    else {
+        Expr fallback=expression(0);
+        if(yes.type==OPTIONAL && (fallback.type&OPTIONAL))yes.type=fallback.type;
+        no=as(fallback,yes.type);
+    }
     need("}");
     return (Expr){yes.type, format("(%s?%s:%s)", what.code, yes.code, no)};
 }

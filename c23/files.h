@@ -148,6 +148,8 @@ static const Json *files_directory(const char *id,int page,const char *term,int 
     directory=provider_object(fields,8);
     return &directory;
 }
+#endif
+#if defined(EX_FILES) || defined(EX_CALTRAIN)
 static void file_pair(char *dst,int n) {dst[0]='0'+n/10;dst[1]='0'+n%10;}
 static const char *files_datetime(char *out,double ms,int date) {
     if(ms<0 || ms>=253402300800000.)return "";

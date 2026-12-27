@@ -1117,9 +1117,7 @@ static GtkWidget *make_widget(int i) {
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #ifdef EX_MODERN_HOST
     if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w)) w = modern_scroll(w, i);
-#ifdef EX_SHOP_HOST
-    w = shop_layout(i, w);
-#endif
+    w = module_position(i, w);
 #else
     if (ex_parent(i) >= 0 && !GTK_IS_LAYOUT(w) &&
 #ifdef EX_HISTORY_HOST
@@ -1279,7 +1277,7 @@ int main(int argc, char **argv) {
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 480, 560);
-#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_SHOP_HOST)
+#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_SHOP_HOST) || defined(EX_CALTRAIN_HOST)
     gtk_window_set_default_size(GTK_WINDOW(window), 480, 760);
 #endif
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
@@ -1374,9 +1372,7 @@ int main(int argc, char **argv) {
             mount_grid(widgets[parent], item, i);
 #endif
 #ifdef EX_MODERN_HOST
-#ifdef EX_SHOP_HOST
-        else if (shop_attach(item, i, parent)) { }
-#endif
+        else if (module_attach(item, i, parent)) { }
         else if (GTK_IS_LINK_BUTTON(widgets[parent]))
             gtk_container_add(GTK_CONTAINER(widgets[parent]), item);
         else if (!strcmp(ex_tag(parent), "label") || !strcmp(ex_tag(parent), "dl")) {

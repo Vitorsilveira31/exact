@@ -42,7 +42,8 @@ static void state_decl(void) {
     if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
         e=(Expr){NUMBERS,"((Numbers){0})"};
     if (typed) as(e, t);
-    if (e.type>=RECORD && e.type<ARRAY) {
+    if(caltrain && e.type==OPTIONAL)e.type|=STRING;
+    if ((e.type>=RECORD && e.type<ARRAY) || (caltrain && (e.type&OPTIONAL))) {
         char *key=format("s%d",states);
         field[states]=format("const Json *%s;",key);
         init[states++]=format("model.%s=%s;",key,e.code);
@@ -107,7 +108,7 @@ static void body(int parent) {
             need(")");
             emit("pending.prevented=1;");
         }
-        else if (take("focus")) {
+        else if (!caltrain && take("focus")) {
             need("(");
             if (take(")")) {
                 focus_used=true;
@@ -135,6 +136,8 @@ static void body(int parent) {
             need(")");
         } else if (take("send")) {
             emit(send_stmt());
+        } else if (caltrain && (take("deliveryActivate") || take("reload"))) {
+            need("(");need(")");
         } else if (take("setScheme")) {
             scheme_used=true;
             need("(");
@@ -271,7 +274,8 @@ static void action(int level) {
                     a->types[i]=reorder_type;
                 } else a->types[i]=type();
                 if (take("?")) a->types[i]|=OPTIONAL;
-            } else a->types[i]=inferred_type(level, a->params[i]);
+            } else if(caltrain)a->types[i]=eq(a->params[i],"over")?BOOL:STRING;
+            else a->types[i]=inferred_type(level, a->params[i]);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
             for (int k=saved;k<bound;++k)

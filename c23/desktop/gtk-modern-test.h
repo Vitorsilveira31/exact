@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_CALTRAIN_HOST
+#include "gtk-caltrain-test.h"
+#endif
 #ifdef EX_SHOP_HOST
 #include "gtk-shop-test.h"
 #endif
@@ -614,6 +617,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_SHOP_HOST
     else if (!strcmp(fixture, "shop")) check_shop();
+#endif
+#ifdef EX_CALTRAIN_HOST
+    else if (!strcmp(fixture, "caltrain")) check_caltrain();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

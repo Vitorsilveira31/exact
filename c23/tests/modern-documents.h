@@ -405,3 +405,56 @@ static void shop(void) {
     CHECK(ex_go("/products/breakwater-jacket") && text("Breakwater Jacket")>=0);
     CHECK(ex_go("/product/missing") && find("error-state")>=0);
 }
+
+static void caltrain(void) {
+    CHECK(find("caltrain-main")>=0 && EQ(ex_location(),"/"));
+    CHECK(EQ(ex_text(find("station-name")),"Mountain View"));
+    CHECK(EQ(ex_text(find("countdown-mv-north-131")),"28"));
+    CHECK(text("min · 11:38 · Train 131 · Local to San Francisco")>=0);
+    CHECK(ex_timer_delay(2)==1000 && EQ(style(find("line-map"),"progress"),"0"));
+    ex_set_time(60000.8);
+    CHECK(ex_timer_fire(2) && EQ(ex_text(find("countdown-mv-north-131")),"27"));
+    press("material-ink");
+    CHECK(EQ(style(find("sky"),"material"),"ink"));
+    press("sky-toggle");
+    CHECK(find("sky")<0 && find("station-name")>=0);
+    press("sky-toggle");
+    press("deck-toggle");
+    press("card-mv-north-131");
+    CHECK(EQ(style(find("deck"),"focus"),"mv-north-131"));
+    press("deck-toggle");
+    press("change-station");
+    CHECK(find("stations-screen")>=0 && EQ(ex_location(),"/stations"));
+    int box=find("station-search");
+    CHECK(ex_train_focus(box,1) && ex_shortcut(box,"P",0));
+    CHECK(EQ(ex_text(find("search-hint")),"searching · last key P"));
+    CHECK(ex_input(box,"Palo") && find("station-paloalto")>=0 && find("station-mv")<0);
+    CHECK(ex_event(find("station-paloalto"),EX_HOVER,"true"));
+    press("station-paloalto");
+    CHECK(EQ(ex_location(),"/") && EQ(ex_text(find("station-name")),"Palo Alto"));
+    press("change-station");
+    CHECK(EQ(ex_text(find("station-search")),""));
+    press("station-sf");
+    CHECK(text("No more trains today")>=0 && EQ(style(find("line-map"),"progress"),"-1"));
+    press("open-deck");
+    CHECK(ex_train_load() && EQ(ex_text(find("deck-message")),"deck-ready"));
+    press("deck-card");
+    CHECK(EQ(ex_text(find("deck-message")),"deck-tapped"));
+    press("deck-back");
+    CHECK(!ex_train_load() && ex_viewport(1080,750,0,2) && find("reload")>=0);
+    CHECK(ex_viewport(390,840,0,1) && find("reload")<0);
+    CHECK(ex_activity_enable(1787915400000.));
+    press("start-activity");
+    CHECK(ex_activity_ack(ex_activity_token(),"commute",0));
+    press("delay-train");
+    CHECK(ex_activity_op()==2 && EQ(ex_activity_detail(),"Delayed by 10 minutes"));
+    CHECK(ex_activity_ack(ex_activity_token(),"commute",0));
+    press("start-alert");
+    CHECK(EQ(ex_activity_kind(),"service-alert") && ex_activity_ack(ex_activity_token(),"notice",0));
+    press("end-alert");
+    CHECK(ex_activity_ack(ex_activity_token(),"notice",0));
+    press("end-activity");
+    CHECK(ex_activity_op()==3 && ex_activity_ack(ex_activity_token(),"commute",0));
+    ex_set_time(86400000);
+    CHECK(ex_timer_fire(2) && text("No more trains today")>=0 && ex_ready());
+}

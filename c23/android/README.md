@@ -211,6 +211,14 @@ cart. The fixture provides reserved-domain image URLs without local photos.
 Android keeps the image dimensions, backgrounds and accessibility labels.
 Checkout is disabled. No Internet permission is needed.
 
+Caltrain uses the example's seeded station and departure times. The station
+picker, search, appearance controls and departure board are Android widgets.
+Native Canvas draws the sky, station line and moving train behind them.
+The card deck uses the original spring parameters and perspective projection.
+The Android deck route shows the bundled Contract card. Following a departure
+uses the optional notification permission. The service alert has no Android
+notification mapping. No location or Internet permission is needed.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

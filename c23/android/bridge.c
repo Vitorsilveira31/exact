@@ -344,6 +344,18 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_caltrain(JNIEnv *,jclass) {
+#ifdef EX_CALTRAIN
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_trainFocus(JNIEnv *,jclass,jint node,jint focused) {
+    return ex_train_focus(node,focused);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_shop(JNIEnv *, jclass) {
 #ifdef EX_SHOP
     return JNI_TRUE;

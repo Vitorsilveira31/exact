@@ -108,8 +108,12 @@ static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
         if (!picture) return FALSE;
         g_object_set_data_full(G_OBJECT(w), "document-image", picture, g_object_unref);
     }
-    cairo_scale(cr, (double)ex_width(i) / gdk_pixbuf_get_width(picture),
-                    (double)ex_height(i) / gdk_pixbuf_get_height(picture));
+#ifdef EX_CALTRAIN_HOST
+    picture = train_image(w, picture);
+#endif
+    double width = ex_width(i) ? ex_width(i) : gtk_widget_get_allocated_width(w);
+    double height = ex_height(i) ? ex_height(i) : width * gdk_pixbuf_get_height(picture) / gdk_pixbuf_get_width(picture);
+    cairo_scale(cr, width / gdk_pixbuf_get_width(picture), height / gdk_pixbuf_get_height(picture));
     gdk_cairo_set_source_pixbuf(cr, picture, 0, 0);
     cairo_paint(cr);
     return TRUE;

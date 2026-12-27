@@ -155,7 +155,7 @@ export function timers(ex,refresh) {
       const fire = () => {
         if (token !== ex.ex_timer_token(i)) return;
         pending.delete(i);
-        if (SENTRY) ex.ex_set_time(Math.floor(performance.now()));
+        if (SENTRY || CALTRAIN) ex.ex_set_time(Math.floor(performance.now()));
         if (ex.ex_timer_fire(i)) refresh();
       };
       const handle = SENTRY ? requestAnimationFrame(fire) : setTimeout(fire,delay);

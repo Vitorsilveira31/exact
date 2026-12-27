@@ -52,6 +52,9 @@ static bool parse_color(int i, const char *name, GdkRGBA *color) {
 #else
     if (!strcmp(name, "AccentColor")) name = property(0, "accent-color");
 #endif
+#ifdef EX_CALTRAIN_HOST
+    if (!strcmp(name, "CanvasText")) name = dark ? "#ffffff" : "#000000";
+#endif
     if (!strcmp(name, "Field")) name = dark ? "#1e1e1e" : "#fff";
     if (!strcmp(name, "FieldText")) name = dark ? "#fff" : "#000";
     if (!strcmp(name, "-exact-system-red")) name = dark ? "#ff453a" : "#ff3b30";
@@ -74,12 +77,28 @@ static bool parse_color(int i, const char *name, GdkRGBA *color) {
     return gdk_rgba_parse(color, name);
 }
 
+#ifdef EX_CALTRAIN_HOST
+static bool train_crt;
+static void train_tone(GdkRGBA *color) {
+    if (!train_crt) return;
+    // Foreground black and white map to the app's CRT phosphor colors.
+    double l = .2126 * color->red + .7152 * color->green + .0722 * color->blue;
+    color->red = (138 - 135 * l) / 255.;
+    color->green = (255 - 231 * l) / 255.;
+    color->blue = (177 - 156 * l) / 255.;
+}
+#endif
+
 static bool paint_color(int i, const char *name, GdkRGBA *color) {
     if (!*name) return false;
     for (int n = 0; n < ex_token_count(); ++n)
         if (!strcmp(name, ex_token_name(n)))
             return parse_color(i, ex_token_value(i, n, system_dark), color);
-    return parse_color(i, name, color);
+    if (!parse_color(i, name, color)) return false;
+#ifdef EX_CALTRAIN_HOST
+    train_tone(color);
+#endif
+    return true;
 }
 
 // Native GTK children can query their local palette with
@@ -168,7 +187,7 @@ static void apply_theme(GtkWidget *w, int i) {
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
     g_string_append(css, "* {");
     GdkRGBA color;
-#if defined(EX_SHARED_HOST) || defined(EX_SHOP_HOST)
+#if defined(EX_SHARED_HOST) || defined(EX_SHOP_HOST) || defined(EX_CALTRAIN_HOST)
     if (ex_kind(i) == EX_BUTTON) {
         g_string_append(css, "border:none; min-width:0; min-height:0; padding:0; background:transparent;");
         if (ex_font_size(i)) g_string_append_printf(css, "font-size:%dpx;", ex_font_size(i));
@@ -183,6 +202,12 @@ static void apply_theme(GtkWidget *w, int i) {
     if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme") || *ex_color(0))
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);
+#ifdef EX_CALTRAIN_HOST
+    else if (paint_color(i, "CanvasText", &color)) add_color(css, "color", &color);
+    if (g_str_has_suffix(property(i, "padding"), "px"))
+        g_string_append_printf(css, "padding:%dpx;", MAX(0, pixels(property(i, "padding"))));
+    if (ex_kind(i) == EX_BUTTON) g_string_append_printf(css, "padding:%dpx;", ex_padding(i));
+#endif
     if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
 #ifdef EX_MOTION_HOST
     if (paused_color(i, "color", &color)) add_color(css, "color", &color);

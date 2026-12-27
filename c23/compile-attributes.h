@@ -1,7 +1,38 @@
 // Parse styles, control bindings, module props and event handlers.
+static void train_style(Node *n,char *key,char *value){
+    if(n->style_count==64)fail("too many surface properties");
+    n->styles[n->style_count].key=key;
+    n->styles[n->style_count++].value=value;
+}
+static void train_surface(Node *n) {
+    need("=");
+    if(take("glass")) {
+        train_style(n,"surface","\"glass\"");
+        need("(");
+        train_style(n,"material",as(expression(0),STRING));
+        need(",");
+        train_style(n,"station",as(expression(0),STRING));
+    } else if(take("stack")) {
+        train_style(n,"surface","\"stack\"");
+        need("("); need("northBoard"); need(",");
+        train_style(n,"focus",format("json_text(%s)",as(expression(0),OPTIONAL|STRING)));
+        need(","); need("deck"); need(",");
+        train_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+    } else {
+        need("allStations");need(".");need("map");need("(");
+        train_style(n,"surface","\"map\"");
+        train_style(n,"station",as(expression(0),STRING));
+        need(","); need("northBoard"); need(",");
+        train_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+        train_style(n,"progress",format("decimal(%s,train_progress)",buffer()));
+        need(",");
+        train_style(n,"em",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
+    }
+    need(")");
+}
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
+        "focusGuide","aspect-ratio","a11y-merge","scroll-snap-type","draggable","loading","fetchpriority","markup","scope","alt","-exact-tint-color","direction","text-decoration","listStyle","z-index","aria-busy","aria-keyshortcuts","text-wrap","inputmode","autocapitalize","pointer-events","scroll-snap-align","scroll-snap-type",
         "text-overflow","text-decoration-line","bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
@@ -74,7 +105,7 @@ static void dimension(Node *n,int k,int *target) {
         while(digit(*unit))++unit;
     }
     if(*unit=='.' && digit(unit[1])){ ++unit;while(digit(*unit))++unit; }
-    if ((*p=='"' && digit(p[1]) && *unit!='%' && *unit!='r') || digit(*p)) { *target=length(); return; }
+    if ((*p=='"' && digit(p[1]) && *unit!='%' && *unit!='r' && *unit!='e') || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -99,6 +130,29 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if(caltrain && (eq(k,"focus") || eq(k,"blur"))) {
+            need("=");
+            char *event=handler(PRESS);
+            if(n->kind==EX_ROW){n->call=event;n->event=PRESS;}
+            continue;
+        }
+        if(caltrain && eq(k,"keydown")){
+            need("=");
+            n->custom[10]=format("act%td(data);",find_action(name())-actions);
+            n->mask|=EX_CHANGE<<10;
+            presentation=true;
+            continue;
+        }
+        if(caltrain && eq(k,"hover")){
+            need("=");need("hover");need("(");
+            char *key=as(expression(0),STRING);need(")");
+            n->custom[6]=format("act%td(%s,equal(data,\"true\"));",find_action("hoverStation")-actions,key);
+            n->mask|=EX_HOVER;
+            continue;
+        }
+        if(caltrain && eq(k,"surface")){
+            train_surface(n);continue;
+        }
         if(shop_app && eq(k,"scroll")) {need("=");need("paged");continue;}
         if(shop_app && eq(k,"prompt")) {need("=");n->placeholder=string();continue;}
         if(shop_app && eq(k,"entered")) {need("=");n->event=INPUT;n->call=handler(INPUT);continue;}

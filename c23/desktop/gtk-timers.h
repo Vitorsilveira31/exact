@@ -8,7 +8,14 @@ static int *timer_versions;
 #include "gtk-sentry.h"
 #endif
 
+#ifdef EX_CALTRAIN_HOST
+static gint64 train_epoch;
+#endif
+
 static gboolean fire_timer(gpointer data) {
+#ifdef EX_CALTRAIN_HOST
+    ex_set_time((g_get_monotonic_time() - train_epoch) / 1000);
+#endif
 #ifdef EX_SENTRY_HOST
     report_elapsed();
 #endif

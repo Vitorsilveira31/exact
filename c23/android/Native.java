@@ -22,6 +22,8 @@ final class Native {
     static native boolean sdui();
     static native boolean fieldbook();
     static native boolean files();
+    static native boolean caltrain();
+    static native int trainFocus(int node, int focused);
     static native boolean shop();
     static native int shopMore(int node);
     static native int shopScroll(int node,double x,double width);

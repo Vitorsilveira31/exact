@@ -1,7 +1,7 @@
 // Project the original fixture's Android departure mapping. The private
 // state and OS notification handles are distinct from the visible list.
 typedef struct {
-    char id[128];
+    char id[128], kind[128];
     int ended, promoted;
 } ActivityFact;
 typedef struct {
@@ -27,7 +27,7 @@ typedef struct {
         const ActivityFact *a = &s->facts[j];
         Json *v = cells[j];
         v[0] = (Json){.kind = J_STRING, .key = "id", .text = a->id};
-        v[1] = (Json){.kind = J_STRING, .key = "kind", .text = "departure"};
+        v[1] = (Json){.kind = J_STRING, .key = "kind", .text = *a->kind?a->kind:"departure"};
         v[2] = (Json){.kind = J_STRING, .key = "activityState", .text = a->ended ? "ended" : "active"};
         v[3] = (Json){.kind = J_BOOL, .key = "promoted", .number = a->promoted};
         rows[j] = provider_object(v, 4);
@@ -67,7 +67,7 @@ static bool activity_key(char dest[128], const char *id) {
     } else {
         int index = activity_index(s, key);
         if (index < 0 || s->facts[index].ended || !activity_key(s->id, key)) return;
-        activity_key(s->kind, "departure");
+        activity_key(s->kind, *s->facts[index].kind?s->facts[index].kind:"departure");
     }
     static int next;
     if (next == 2147483647) next = 0;

@@ -69,13 +69,14 @@ int ex_activity_ack(int token, const char *id, int promoted) {
     Result *result = &pending.replies[s->reply];
     s->token = 0;
     *result = (Result){.failed = 1};
-    if (!equal(s->kind, "departure") || !activity_key(result->id, id)) return commit();
+    if ((!equal(s->kind, "departure") && !equal(s->kind,"service-alert")) || !activity_key(result->id, id)) return commit();
     int k = activity_index(s, id);
     if (s->op == 1) {
         if (k >= 0 || s->count == EX_ROWS) return commit();
         k = s->count++;
         s->facts[k] = (ActivityFact){0};
         activity_key(s->facts[k].id, id);
+        activity_key(s->facts[k].kind,s->kind);
     } else if (k < 0 || !equal(s->id, id))
         return commit();
     result->failed = 0;

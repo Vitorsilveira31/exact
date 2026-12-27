@@ -1,7 +1,7 @@
 void ex_set_time(double ms) {
     if (ms >= clock_ms && ms <= 2147483647.0) {
-#ifdef EX_SENTRY
-        // The checkout protocol uses epoch milliseconds, including on the Web.
+#if defined(EX_SENTRY) || defined(EX_CALTRAIN)
+        // Both the checkout protocol and schedule format integral epoch milliseconds.
         clock_ms = (int)ms;
 #else
         clock_ms = ms;

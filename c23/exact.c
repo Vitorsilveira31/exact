@@ -350,6 +350,7 @@ static const char *meter_level(char *dst,double value) {
 #include "files.h"
 #include "sheet.h"
 #include "shop.h"
+#include "caltrain.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -868,3 +869,4 @@ int ex_message(int i, const char *s) {
 #include "files-events.h"
 #include "sheet-events.h"
 #include "shop-events.h"
+#include "caltrain-events.h"

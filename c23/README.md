@@ -188,3 +188,18 @@ Only two products have bundled detail records. The other products
 show the app's error view. Remote image URLs have offline placeholders.
 The in-memory basket holds four lines of up to 99 units each. Checkout
 and live orders are disabled.
+
+## Caltrain
+
+The C data source reproduces the nine stations, fixed location,
+service intervals and starting time from apps/caltrain/data. The timer
+advances the demo schedule with elapsed time. There is no GPS access or
+live transit feed. The map interpolates the next northbound train. The
+three material effects approximate the original shaders. The GTK cards
+use the projected hit boxes with upright text.
+
+The Web host embeds the local deck page with a restricted message
+bridge. Linux and Android use the original DeckCard fallback. Android
+can show a departure notification. Tests simulate acknowledgments and
+also exercise service alerts at the C boundary. The port omits the
+system widget, service alert delivery and hot updates.

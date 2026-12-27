@@ -19,6 +19,7 @@ const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDU
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
+const rail = CALTRAIN && (await import('./train.js')).railway(ex,write,refresh);
 const motion = GESTURES && gestures(ex, read, write, refresh);
 const stock = STOCK && (await import('./stock.js')).stock(ex,read,write,refresh);
 const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh);
@@ -58,7 +59,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
   const sheet = SHEETS && attrs.navigationpresentation === 'modal';
-  const el = FIELDBOOK && attrs['data-testid']==='markdown-preview' ? document.createElement('div') :
+  const el = CALTRAIN && tag==='canvas' ? document.createElement('div') :
+    FIELDBOOK && attrs['data-testid']==='markdown-preview' ? document.createElement('div') :
     sheet ? document.createElement('dialog') :
     tag === 'image' && name === 'svg' ? icon(read(ex.ex_icon(i)) || read(ex.ex_text(i))) :
     ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name);
@@ -98,6 +100,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
   });
   parent.append(el);
+  if (CALTRAIN) rail.attach(i,el,tag,attrs);
   if (PANES) panes.attach(i,el,tag,attrs);
   if (GESTURES) motion.attach(el,i,tag,attrs);
   const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
@@ -157,6 +160,7 @@ function refresh() {
     if (!item) continue;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
+    if (CALTRAIN) rail.style(node);
     if (FILES && name==='img') files.image(i,item);
     // The published Shop fixture has no photo bytes. Empty local data
     // retains the contract's alt text without contacting the demo host.
@@ -169,6 +173,10 @@ function refresh() {
       attrs['aria-disabled']='true';
     }
     const { el, glyph, old } = item;
+    if (CALTRAIN) {
+      const parent=items[ex.ex_parent(i)]?.el || document.body;
+      if (el.parentNode!==parent) parent.append(el);
+    }
     if (GESTURES) motion.row(el, i);
     // The original SurfaceHost observes connection changes. Keep a live
     // feed mounted between sections and detach it when leaving the route.
@@ -229,6 +237,7 @@ function refresh() {
   if (LOCAL_CHAT) chat.update();
   if (CHAT_HISTORY) conversation.update();
   if (PLAYER) player.update();
+  if (CALTRAIN) rail.update();
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();
   if (BADGE) badge.services();

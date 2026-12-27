@@ -37,9 +37,40 @@
 #include "gtk-shop.h"
 #endif
 
+#ifdef EX_CALTRAIN_HOST
+#include "gtk-caltrain.h"
+#endif
+
+static GtkWidget *module_position(int i, GtkWidget *w) {
+#ifdef EX_SHOP_HOST
+    return shop_layout(i, w);
+#elif defined(EX_CALTRAIN_HOST)
+    return train_layout(i, w);
+#else
+    (void)i;
+    return w;
+#endif
+}
+
+static bool module_attach(GtkWidget *item, int i, int parent) {
+#ifdef EX_SHOP_HOST
+    return shop_attach(item, i, parent);
+#elif defined(EX_CALTRAIN_HOST)
+    return train_attach(item, i, parent);
+#else
+    (void)item;
+    (void)i;
+    (void)parent;
+    return false;
+#endif
+}
+
 static bool module_boot(int argc, char **argv) {
     (void)argc;
     (void)argv;
+#ifdef EX_CALTRAIN_HOST
+    train_start();
+#endif
 #ifdef EX_SHEET_HOST
     sheet.open = argc == 2 && !strcmp(argv[1], "--open");
 #endif
@@ -53,6 +84,14 @@ static bool module_boot(int argc, char **argv) {
 }
 
 static void module_actions(void) {
+#ifdef EX_CALTRAIN_HOST
+    train_crt = false;
+    for (int i = 0; i < ex_count(); ++i) {
+        if (!ex_visible(i) || strcmp(ex_id(i), "sky")) continue;
+        train_crt = !strcmp(property(i, "material"), "crt");
+        break;
+    }
+#endif
 #ifdef EX_FIELDBOOK_HOST
     book_actions();
 #endif
@@ -88,6 +127,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_CALTRAIN_HOST
+    train_close();
+#endif
 #ifdef EX_SHEET_HOST
     sheet_close();
 #endif
@@ -124,6 +166,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
+#ifdef EX_CALTRAIN_HOST
+    return "Caltrain";
+#endif
 #ifdef EX_SHOP_HOST
     return "Alder & Spindle";
 #endif

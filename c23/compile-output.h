@@ -12,6 +12,15 @@ static void generate(void) {
             printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
         }
     }
+    if (caltrain) {
+        puts("#define EX_CALTRAIN 1");
+        const char *events[]={"recordDeckLoad","recordDeckMessage","focusSearch","blurSearch"};
+        for(int i=0;i<4;++i) {
+            Action *a=find_action((char *)events[i]);
+            if(!a)fail("missing station handler");
+            printf("#define train_%s act%td\n",events[i],a-actions);
+        }
+    }
     if (shop_app) puts("#define EX_SHOP 1");
     if (sheet_app) puts("#define EX_SHEET 1");
     if (files_app) puts("#define EX_FILES 1");
@@ -181,6 +190,7 @@ static void generate(void) {
             services[j].when,j,j,services[j].args);
     }
 
+    if(caltrain)printf("train_render(%s,%s,%s);\n",lookup("selectedId")->value.code,lookup("query")->value.code,lookup("nowMs")->value.code);
     if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s);\n",
         lookup("submitted")->value.code,lookup("sort")->value.code);
     int next_provider=0;
@@ -224,6 +234,7 @@ static void generate(void) {
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.alternate) printf("if(nodes[%d].visible)nodes[%d].parent=%d;\n",n.alternate-1,i,n.alternate-1);
         if (n.inset) printf("nodes[%d].inset=1;\n",i);
         if (n.row_key) printf("nodes[%d].row_key=%s;\n",i,n.row_key);
         if (n.release_mask) printf("nodes[%d].release_mask=%d;\n",i,n.release_mask);
@@ -283,7 +294,7 @@ static void generate(void) {
         if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
         if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
         if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
-        printf("if (%s && %s) {\n", n.parent < 0 ? "1" :
+        printf("if (%s && %s) {\n", n.parent < 0 ? "1" : n.alternate?format("nodes[nodes[%d].parent].visible",i) :
                format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
                n.visible);
         printf("nodes[%d].visible=1;\n", i);

@@ -13,6 +13,9 @@ static void import_local(char **names, int n) {
     if (p == base || *base == '/' || p[-1] == '/') fail("invalid import name");
     char *name = format("%.*s.contract", (int)(p - base), base);
     need(".contract\"");
+    if(caltrain && eq(name,"deck.contract")) {
+        need("by"); need("platform"); name="deck.android.contract";
+    }
     const char *slash = strrchr(path, '/');
     const char *file = format("%.*s%s", slash ? (int)(slash - path + 1) : 0, path, name);
     for (int j = 0; j < import_count; ++j)

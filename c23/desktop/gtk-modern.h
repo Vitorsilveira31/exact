@@ -31,6 +31,10 @@ static void run_attr(PangoAttrList *attrs, PangoAttribute *attr, guint start, gu
 
 static void run_style(PangoAttrList *attrs, int i, guint start, guint end) {
     int size = ex_font_size(i);
+#ifdef EX_CALTRAIN_HOST
+    if (g_str_has_suffix(property(i, "font-size"), "em"))
+        size = lround(number(property(i, "font-size"), 1) * 16);
+#endif
     if (!size && ex_heading(i)) size = ex_heading(i) == 1 ? 27 : 21;
     if (size) run_attr(attrs, pango_attr_size_new_absolute(size * PANGO_SCALE), start, end);
     int weight = pixels(property(i, "font-weight"));
@@ -317,6 +321,10 @@ static void detent_drag(GtkGestureDrag *gesture, double dx, double dy, gpointer 
 }
 
 static void modern_route(GtkWidget *w, int i) {
+#ifdef EX_CALTRAIN_HOST
+    // The timetable defines its own back controls on each route.
+    return;
+#endif
     if (!GTK_IS_BOX(w)) return;
     int parent = ex_parent(i);
     bool header = !strcmp(ex_tag(i), "header") && parent >= 0 && ex_absolute(parent);
@@ -367,6 +375,9 @@ static bool modern_visible(int i) {
     if (!strcmp(ex_tag(i), "audio")) return false;
 #endif
     if (!strcmp(ex_tag(i), "head")) return false;
+#ifdef EX_CALTRAIN_HOST
+    return train_visible(i);
+#endif
     if (!strcmp(ex_tag(i), "header") && !strcmp(property(ex_parent(i), "navigationBar"), "none")) return false;
     return ex_visible(i);
 }
@@ -769,6 +780,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_CALTRAIN_HOST
+    if (!strcmp(property(i, "surface"), "stack")) return train_stack(i);
+#endif
 #ifdef EX_SHOP_HOST
     if (!strcmp(ex_tag(i), "item-entry")) return shop_entry(i);
     if (!strcmp(ex_tag(i), "image")) {
@@ -906,6 +920,9 @@ static void modern_configure(GtkWidget *w, int i) {
     if (GTK_IS_ENTRY(w)) g_signal_connect(w, "activate", G_CALLBACK(next_editor), GINT_TO_POINTER(i));
     if (GTK_IS_ENTRY(w)) g_signal_connect_after(w, "draw", G_CALLBACK(draw_hint), GINT_TO_POINTER(i));
     if (GTK_IS_BUTTON(w)) {
+#ifdef EX_CALTRAIN_HOST
+        if (ex_event_mask(i) & EX_HOVER) pointer_header(w, i);
+#endif
         g_signal_connect(w, "button-press-event", G_CALLBACK(consume_pointer), GINT_TO_POINTER(i));
         g_signal_connect(w, "button-release-event", G_CALLBACK(consume_pointer), GINT_TO_POINTER(i));
     }
@@ -939,6 +956,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_CALTRAIN_HOST
+    if (ex_visible(i)) train_update(w, i);
+#endif
 #ifdef EX_SHOP_HOST
     shop_update(w, i);
 #endif
@@ -1013,7 +1033,11 @@ static void modern_update(GtkWidget *w, int i) {
         }
     }
     if (*property(i, "opacity")) gtk_widget_set_opacity(w, CLAMP(number(property(i, "opacity"), 1), 0, 1));
-    if (!s && !GTK_IS_LABEL(w) && (*property(i, "width") || *property(i, "height") || !strcmp(ex_tag(i), "dialog")))
+    if (!s && !GTK_IS_LABEL(w) &&
+#ifdef EX_CALTRAIN_HOST
+        !g_str_has_suffix(property(i, "height"), "em") && !g_str_has_suffix(property(i, "width"), "em") &&
+#endif
+        (*property(i, "width") || *property(i, "height") || !strcmp(ex_tag(i), "dialog")))
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     AtkObject *a = gtk_widget_get_accessible(w);
     const char *busy = property(i, "aria-busy");

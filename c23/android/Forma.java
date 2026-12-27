@@ -96,6 +96,8 @@ final class Forma {
             float rem = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, metrics);
             return number(length.substring(0, length.length() - 3)) * rem;
         }
+        if (length.endsWith("em") && Native.caltrain())
+            return number(length.substring(0,length.length()-2))*Native.fontSize(0)*metrics.density;
         return number(length) * metrics.density;
     }
 
