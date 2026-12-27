@@ -22,7 +22,7 @@ import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
 import {queryWindow} from './query-window.mjs';
 import {savedAddress,splitAddress} from './scroll-ownership.mjs';
-import {declaredSplits} from './declared-splits.mjs';
+import {declaredSplits,stackBranches} from './declared-splits.mjs';
 import {coveredRows} from './covered-rows.mjs';
 import {privateRows} from './private-rows.mjs';
 import {visitRequests} from './visit-requests.mjs';
@@ -164,6 +164,7 @@ try {
   await savedAddress(check);
   await splitAddress(check);
   await declaredSplits(check);
+  await stackBranches(check);
   await coveredRows(check);
   await privateRows(check);
   await visitInputs(check);

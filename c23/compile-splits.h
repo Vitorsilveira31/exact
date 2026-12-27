@@ -72,3 +72,94 @@ static void emit_split_panes(void) {
     }
     puts("]");
 }
+
+// A stack with one conditional template per route only needs one view
+// subtree for each route kind. Resolve it against its latest visit. Modal
+// presentation keeps the previous page visible behind the active sheets.
+static bool screen_templates(int parent, int level, char *item, char *list, char *visible) {
+    if (parent < 0 || !nodes[parent].nav_key) return false;
+    Position first = position();
+    if (!take("if") || !take(item) || !take(".") || !take("name") || !take("==") || !take("\"")) {
+        restore(first);
+        return false;
+    }
+    restore(first);
+    int saved = bound;
+    char *others="1", *keyed[256];
+    int screens=0;
+    while (indent == level) {
+        if(take("else") && end()) {
+            char *last=format("nav_top(%s)",list);
+            bind(item,(Expr){ENTRY,last},false);
+            int index=count;
+            view(parent,block(level),format("(%s&&%s)",visible,others));
+            if(count==index || !nodes[index].nav_key)fail("missing fallback screen");
+            nodes[index].layer=format("(%s)->count",list);
+            bound=saved;
+            break;
+        }
+        need("if");
+        need(item);
+        need(".");
+        need("name");
+        need("==");
+        char *route=string(), *names=route;
+        char *entry=format("nav_recent(%s,%s)",list,route);
+        char *matches=format("equal(%s->name,%s)",entry,route);
+        others=format("(%s&&!equal(nav_top(%s)->name,%s))",others,list,route);
+        if (web_target && take("||")) {
+            do {
+                need(item); need("."); need("name"); need("==");
+                char *next=string();
+                names=format("%s,%s",names,next);
+                others=format("(%s&&!equal(nav_top(%s)->name,%s))",others,list,next);
+            } while (take("||"));
+            if (declared_splits) fail("a declared split screen needs one route");
+            entry=format("nav_recent_any(%s,(const char *const[]){%s,NULL})",list,names);
+            matches=format("nav_one_of(%s,(const char *const[]){%s,NULL})",entry,names);
+        }
+        bind(item, (Expr){ENTRY,entry},false);
+        if (web_target && take("&&"))
+            matches=format("(%s&&(%s))",matches,as(expression(0),BOOL));
+        int index = count;
+        RouteDecl *outer=screen_route;
+        if (declared_splits) screen_route=named_route(route);
+        view(parent,block(level),format("(%s&&%s)",visible,matches));
+        screen_route=outer;
+        if (count==index) fail("empty route screen");
+        if (nodes[index].nav_key) {
+            if (screens==256) fail("too many screen templates");
+            keyed[screens++]=names;
+        } else {
+            // Another branch of the same visit can contribute a sibling
+            // subtree. It shares the first branch's layer and lifecycle.
+            int j=0;
+            while (j<screens && !eq(names,keyed[j])) ++j;
+            if (!web_target || j==screens) fail("expected a keyed route screen");
+        }
+        for (int k = index+1; k<count; ++k)
+            if (nodes[k].parent == parent) fail("expected a single route screen");
+        nodes[index].layer = format("(int)(%s-(%s)->entries)+1",entry,list);
+        for (int j=0; j<route_count; ++j) {
+            RouteDecl *decl=&routes[j];
+            if (!decl->detents) continue;
+            // Route literals and view comparisons use the same escaping.
+            char *saved=p;
+            p=format("\"%s\"",decl->name);
+            char *encoded=string();
+            p=saved;
+            if (!eq(encoded,route)) continue;
+            Node *page=&nodes[index];
+            if (page->style_count>62) fail("too many route styles");
+            int k=page->style_count;
+            page->style_count+=2;
+            page->styles[k].key="navigationPresentation";
+            page->styles[k].value="\"modal\"";
+            page->styles[k+1].key="detents";
+            page->styles[k+1].value=decl->detents;
+        }
+        bound = saved;
+    }
+    presentation = true;
+    return true;
+}

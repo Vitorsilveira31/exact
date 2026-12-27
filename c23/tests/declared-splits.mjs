@@ -140,3 +140,85 @@ export async function declaredSplits(check) {
     } finally { await session.detach(); }
   },'web/tests');
 }
+
+export async function stackBranches(check) {
+  await check('routes/declared-split',async (get,page)=>{
+    await resize(page,899);
+    assert.equal(await page.title(),'List');
+    await get('first-link').click();
+    assert.equal(await page.title(),'first');
+    assert.ok(await get('list').evaluate(e=>e.inert));
+    await get('rename').click();
+    await resize(page,900);
+    const list=get('list');
+    assert.equal((await list.boundingBox()).width,280);
+    const detail=await get('pane-first').boundingBox();
+    assert.deepEqual([detail.x,detail.width],[280,620]);
+    assert.equal(await get('list-label').textContent(),'updated');
+    assert.equal(await page.title(),'first');
+    await get('list-scroll').evaluate(el=>el.scrollTop=64);
+    await get('more').click();
+    assert.equal(await page.title(),'second');
+    assert.ok(await get('pane-second').isVisible());
+    assert.equal(await get('list-scroll').evaluate(el=>el.scrollTop),64);
+    await page.goBack();
+    await frames(page);
+    assert.equal(await page.title(),'first');
+    assert.ok(await get('pane-first').isVisible());
+    await get('sheet-link').click();
+    assert.equal(await page.title(),'Sheet');
+    await page.getByRole('button',{name:'Close'}).click();
+    await frames(page);
+    assert.equal(await page.title(),'first');
+  },'web/tests');
+  await check('routes/scroll-ownership/split-narrow-before-restore',async (get,page)=>{
+    await resize(page,900);
+    const click=id=>get(id).evaluate(el=>el.click());
+    const y=id=>get(id).evaluate(el=>el.scrollTop);
+    const back=async ()=>{
+      await page.goBack();
+      await frames(page);
+      assert.equal(new URL(page.url()).pathname,'/detail');
+      assert.equal(await get('route').textContent(),'/detail');
+    };
+    await click('detail');
+    await get('detail-scroll').evaluate(el=>el.scrollTop=250);
+    await click('next');
+    assert.equal(await get('detail-pane').count(),0);
+    await page.evaluate(()=>navigation.addEventListener('currententrychange',()=>{
+      if (location.pathname==='/detail') document.documentElement.style.width='899px';
+    },{once:true}));
+    await back();
+    await resize(page,899);
+    assert.equal(await y('detail-scroll'),250);
+    await page.evaluate(()=>document.documentElement.style.width='');
+    await resize(page,900);
+    await click('next');
+    await get('list-scroll').evaluate(el=>el.scrollTop=500);
+    await back();
+    assert.equal(await y('list-scroll'),500);
+    await click('other');
+    await back();
+    assert.equal(await y('list-scroll'),500);
+    assert.equal(await y('detail-scroll'),250);
+  },'web/tests');
+  await check('route-loading/stack-routes/app',async (get,page)=>{
+    let reads=0;
+    await page.route('https://routes.example/items/a',route=>{
+      ++reads;
+      return route.fulfill({json:{id:'a',title:'Item A'},headers:{'access-control-allow-origin':'*'}});
+    });
+    assert.equal(await get('heading').textContent(),'Home');
+    assert.equal(await get('item-first').count(),0);
+    await get('open-item').click();
+    await get('heading').filter({hasText:'Item A'}).waitFor();
+    assert.equal(new URL(page.url()).pathname,'/items/a');
+    assert.equal(reads,1);
+    assert.equal(await get('item-first').textContent(),'First stack item view');
+    assert.equal(await get('item-second-id').textContent(),'Second stack view of a');
+    await page.goBack();
+    await frames(page);
+    assert.equal(await get('heading').textContent(),'Home');
+    assert.equal(await get('item-second').count(),0);
+  },'web/tests');
+}

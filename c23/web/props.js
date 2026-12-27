@@ -258,7 +258,8 @@ export function describe(ex, read, i, roles) {
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
-    if (block || parentTag==='view' || (parentTag==='box' && read(ex.ex_role(parent))==='gridcell')) {
+    if (parentTag==='scroll') style.display='block';
+    else if (block || parentTag==='view' || (parentTag==='box' && read(ex.ex_role(parent))==='gridcell')) {
       let grid=false;
       for (let j=0;j<ex.ex_style_count(parent);++j) {
         if (read(ex.ex_style_key(parent,j))==='display') grid=read(ex.ex_style_value(parent,j)).endsWith('grid');

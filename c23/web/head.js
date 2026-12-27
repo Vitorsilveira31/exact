@@ -28,7 +28,7 @@ export function headReader(ex,read,title,items) {
   return () => {
     const head={title};
     for (const {i,parent} of sites) {
-      if (!ex.ex_visible(i) || items?.[parent]?.el.closest('[inert]')) continue;
+      if (!ex.ex_visible(i) || items?.[parent]?.el.closest('[inert],[data-route-top=false]')) continue;
       for (let j=0;j<ex.ex_style_count(i);++j) {
         const key=read(ex.ex_style_key(i,j)), value=read(ex.ex_style_value(i,j));
         if (key==='image' || key==='canonical') checkUrl(key,value);

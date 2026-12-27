@@ -337,7 +337,7 @@ if (ex.ex_build_page) {
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
     STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
-    ROUTE_SPLIT: split, SPLIT_PANES: splitPanes, SAVED_ROUTES: !!ex.ex_history_id,
+    ROUTE_SPLIT: split, SPLIT_WIDTH: Number(flags.match(/#define EX_SPLIT_WIDTH (\d+)/)?.[1] || 0), SPLIT_PANES: splitPanes, SAVED_ROUTES: !!ex.ex_history_id,
     QUERY_ROUTES: flags.includes('#define EX_QUERY_ROUTES 1'),
     ROUTE_FRAGMENT: flags.includes('#define EX_ROUTE_FRAGMENT 1'),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),

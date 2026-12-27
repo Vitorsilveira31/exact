@@ -40,6 +40,16 @@ static Visit *nav_last(NavStack *s) { return &s->entries[s->count - 1]; }
     return nav_top(s);
 }
 
+static bool nav_one_of(const Visit *visit,const char *const *names) {
+    for (;*names;++names) if (equal(visit->name,*names)) return true;
+    return false;
+}
+[[maybe_unused]] static const Visit *nav_recent_any(const NavStack *s,const char *const *names) {
+    for (int i=s->count-1;i>=0;--i)
+        if (nav_one_of(&s->entries[i],names)) return s->entries+i;
+    return nav_top(s);
+}
+
 static int nav_write(char *buf, int at, int c) {
     if (at >= CAP - 1) {
         overflow = 1;

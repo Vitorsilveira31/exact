@@ -112,12 +112,12 @@ export function navigation(ex, items, read, write, refresh) {
   let splitPath, splitFrame;
   function splitView(key) {
     const list=items[ROUTE_SPLIT].el;
-    const top=read(ex.ex_nav_key(ROUTE_SPLIT))===key;
+    const top=ex.ex_visible(ROUTE_SPLIT) && read(ex.ex_nav_key(ROUTE_SPLIT))===key;
     const shown=window.innerWidth>=900;
-    list.dataset.routeList='';
+    list.dataset.routeList=String(SPLIT_WIDTH);
     for (let i=1;i<items.length;++i) {
       if (ex.ex_parent(i)===0 && read(ex.ex_nav_key(i)))
-        items[i].el.dataset.routeTop=String(read(ex.ex_nav_key(i))===key);
+        items[i].el.dataset.routeTop=String(!!ex.ex_visible(i) && read(ex.ex_nav_key(i))===key);
     }
     list.inert=!top && !shown;
     const changed=key!==visit && !!visit;
