@@ -46,7 +46,7 @@ SHARED = {
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators uppercase",
-    "views": "labelled-controls nested-regions testid-dynamic when-else",
+    "views": "delete-row-components delete-rows labelled-controls nested-regions testid-dynamic when-else",
     "text": ("calendar-add calendar-diff combining compare concat controls controls-raw encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
@@ -168,6 +168,37 @@ def check_source_values(directory, compiler, cc):
     print(f"C23 (source values from Rust) {len(cases)} programs checked, {len(extra)} additional", flush=True)
 
 
+def check_deletes(directory, compiler, cc, rust):
+    fixture = CORPUS / "views/delete-rows.contract"
+    app = directory / "check"
+    header = directory / "app.h"
+    header.write_text(run([compiler, fixture], directory, fixture), encoding="utf-8")
+    run([*cc, "-I", directory, C23 / "exact.c", C23 / "tests/delete-rows.c",
+         "-o", app, "-lm"], directory, fixture)
+    run([app], directory, fixture)
+
+    # The last test in delete-row-contexts predates card deletion. Neither
+    # engine omits all three buttons. Check current behavior separately,
+    # without counting this as a pass of the original fixture.
+    fixture = CORPUS / "views/delete-row-contexts.contract"
+    source = fixture.read_bytes().decode("utf-8").split("\ntest ", 1)[0] + "\n"
+    case = (C23 / "tests/delete-cards.test.contract").read_text(encoding="utf-8")
+    program = directory / "cards.contract"
+    program.write_text(source + case, encoding="utf-8")
+    header.write_text(run([compiler, program], directory, fixture), encoding="utf-8")
+    run([*cc, "-DEX_TEST", "-I", directory, C23 / "exact.c", C23 / "headless.c",
+         "-o", app, "-lm"], directory, fixture)
+    if run([app], directory, fixture).strip() != "1 tests, 0 failures":
+        raise SystemExit("expected one C23 card deletion test")
+    if rust:
+        (directory / "app.contract").write_text(source, encoding="utf-8")
+        (directory / "app.test.contract").write_text(case, encoding="utf-8")
+        report = run([rust, "test", "app.test.contract"], directory, fixture)
+        if "1 tests, 0 failed" not in report.splitlines():
+            raise SystemExit("expected one Rust card deletion test")
+    print("C23 row lock and generated card actions checked separately", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
@@ -182,6 +213,7 @@ def main():
         check_group(INLINE, Path(tmp), compiler, cc)
         check_group(ORACLE, Path(tmp), compiler, cc)
         check_source_values(Path(tmp), compiler, cc)
+        check_deletes(Path(tmp), compiler, cc, rust)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+test "a vertical box, custom list or section can own a deletable card":
+  expect tree has "outside-delete"
+  expect tree has "optout-delete"
+  expect tree has "ungrouped-delete"
+  expect tree missing "sideways-delete"
+  expect tree missing "nested-x-delete"
+  tap "outside-delete"
+  tap "optout-delete"
+  tap "ungrouped-delete"
+  expect state removed == "outsideoptoutungrouped"

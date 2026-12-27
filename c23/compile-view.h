@@ -41,7 +41,7 @@ typedef struct {
     char *font, *color;
     int padding_x, asset;
     Mount *mount;
-    char *class_name,*class_arg;
+    char *class_name,*class_arg,*class_if,*class_else,*delete_call;
     int disabled_reads, paint_reads, class_reads;
     struct { char *key, *value; } styles[64];
     int style_count;
@@ -110,6 +110,7 @@ static void insets(Node *n) {
 #include "compile-video.h"
 #include "compile-svg.h"
 #include "compile-attributes.h"
+#include "compile-delete.h"
 static Position position(void) { return (Position){p, cursor, line, indent, path, limit}; }
 static void restore(Position at) {
     p = at.p;
@@ -570,7 +571,7 @@ static char *panel_children(int i) {
 }
 static void view(int parent, int level, char *visible) {
     enter();
-    while (indent == level) {
+    for (int swipe=-1; indent == level; finish_swipe(swipe),swipe=-1) {
         if (shop_app && take("with style")) {
             need("(");need("color");need("=");char *color=as(expression(0),STRING);need(")");
             int first=count;view(parent,block(level),visible);
@@ -1185,7 +1186,7 @@ static void view(int parent, int level, char *visible) {
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
                    eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||
-                   eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
+                   eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"footer") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
             n->kind = EX_COLUMN;
@@ -1287,6 +1288,11 @@ static void view(int parent, int level, char *visible) {
             }
         }
         check_attrs(n);
+        if (n->delete_call && delete_row(n)) {
+            swipe=index;
+            index=begin_swipe(swipe);
+            n=&nodes[index];
+        }
         if (n->kind == EX_BUTTON && n->text && indent>level) {
             n->rich=true;
             view(index,indent,"1");

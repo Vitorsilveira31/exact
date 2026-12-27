@@ -63,6 +63,7 @@ static bool style_attr(Node *n, char *key) {
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "-exact-safe-area-ignore","navigationScroll","viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
+        "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",
         "max-width","max-height","scroll-start","reach-margin","content-visibility","contain-intrinsic-height",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
@@ -117,7 +118,7 @@ static bool style_attr(Node *n, char *key) {
         n->styles[j].value="\"flex-start\"";
     } else {
         Expr x = n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
-        if (x.type==STRING) n->styles[j].value=x.code;
+        if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
         else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
         else fail("expected a scalar style value");
@@ -474,6 +475,12 @@ static void attrs(Node *n) {
             n->mask|=EX_CONTEXTMENU;
             continue;
         }
+        if (eq(k,"delete")) {
+            if (n->delete_call) fail("duplicate delete");
+            need("=");
+            n->delete_call=handler(PRESS);
+            continue;
+        }
         if (release_attr(n,k) || map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
@@ -497,6 +504,13 @@ static void attrs(Node *n) {
                 need(":");need("none");need(")");
                 put_style(n,"-exact-additional-safe-area",format("(%s?\"%s\":%s?\"%s\":\"0\")",
                     first,top?"20px 0 0":"0 0 20px 0",second,top?"-20px 0 0":"0 0 -20px 0"));
+            } else if (take("(")) {
+                n->class_if=as(expression(-1),BOOL);
+                need("?");
+                n->class_name=name();
+                need(":");
+                n->class_else=name();
+                need(")");
             } else n->class_name=name();
         } else if (eq(k, "message")) {
             if (!n->tag || !(eq(n->tag,"exact-swatch") || ((meter_used || terminal_surface) && eq(n->tag,"canvas"))) || n->call) fail("expected a native message target");
@@ -876,12 +890,42 @@ static char *specialize_style(char *value,char *flag) {
     }
     return format("%s%s",out,from);
 }
+static char *style_value(const Node *n,const char *key) {
+    for (int i=n->style_count-1;i>=0;--i)
+        if (eq(n->styles[i].key,key)) return n->styles[i].value;
+    return NULL;
+}
+// Preserve a literal shared by both classes. List admission is decided
+// before the first render, not from the currently active branch.
+static void choose_class(Node *out,const Node *n) {
+    StyleClass *other=style_class(resolve_local(n->class_else));
+    if (!other || other->flag) fail("expected a plain alternate class");
+    const Node *b=&other->defaults;
+    if (out->width!=b->width || out->height!=b->height || out->gap!=b->gap ||
+        out->padding!=b->padding || out->top!=b->top || out->font_size!=b->font_size)
+        fail("conditional classes require common fixed dimensions");
+    if (out->color || b->color)
+        out->color=format("(%s?%s:%s)",n->class_if,out->color?out->color:"\"\"",b->color?b->color:"\"\"");
+    for (int i=0;i<b->style_count;++i)
+        if (!style_value(out,b->styles[i].key)) put_style(out,b->styles[i].key,"\"\"");
+    for (int i=0;i<out->style_count;++i) {
+        char *yes=out->styles[i].value, *no=style_value(b,out->styles[i].key);
+        if (!no || !eq(yes,no))
+            out->styles[i].value=format("(%s?%s:%s)",n->class_if,yes,no?no:"\"\"");
+    }
+}
 static void apply_class(Node *n) {
     if (!n->class_name) return;
     StyleClass *style = style_class(resolve_local(n->class_name));
     if (!style) fail("unknown style class '%s'", n->class_name);
     if (style->flag != (n->class_arg != NULL)) fail("wrong style argument count");
     const Node *base = &style->defaults;
+    Node choice;
+    if (n->class_if) {
+        choice=*base;
+        choose_class(&choice,n);
+        base=&choice;
+    }
     if(duo) {
         if(!n->font)n->font=base->font;
         n->absolute|=base->absolute;
