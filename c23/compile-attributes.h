@@ -21,11 +21,14 @@ static bool style_attr(Node *n, char *key) {
         "gesture", "reorderFor", "reorderGroup", "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
         "font-variation-settings", "tabindex", "border", "translate", "scale",
         "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
+        "title","autocorrect","autofocus","backgroundMaterial","glassGroup","spellcheck","-exact-smart-dashes",
+        "-exact-menu","-exact-glass-tint","-exact-smart-quotes","-exact-text-replacement",
+        "border-bottom-color","border-top-color","border-right-color","border-right-style",
         "paused","playbackRate","volume","muted","currentTime","flex-direction",NULL
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
+    bool length_value = eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
@@ -70,7 +73,7 @@ static void dimension(Node *n,int k,int *target) {
         ++unit;
         while(digit(*unit))++unit;
     }
-    if ((*p=='"' && digit(p[1]) && *unit!='%') || digit(*p)) { *target=length(); return; }
+    if ((*p=='"' && digit(p[1]) && *unit!='%' && *unit!='r') || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -125,7 +128,11 @@ static void attrs(Node *n) {
             Binding *state=lookup(name());
             if (!state || !state->writable || n->call) fail("expected a writable binding");
             Expr value=state->value;
-            if (n->kind==EX_TOGGLE) {
+            if (n->tag && eq(n->tag,"range")) {
+                n->text=format("decimal(%s,%s)",buffer(),as(value,NUMBER));
+                n->event=INPUT;
+                n->call=format("pending.%s=range_value(value);",value.code+6);
+            } else if (n->kind==EX_TOGGLE) {
                 n->checked=as(value,BOOL);
                 n->event=CHANGE;
                 n->call=format("pending.%s=!%s;", value.code+6, value.code);
@@ -376,7 +383,14 @@ static void attrs(Node *n) {
                 if(n->style_count==64) fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key=k;n->styles[j].value="\"grid\"";
-            } else need("\"flex\"");
+            } else {
+                need("\"flex\"");
+                if (fieldbook && n->kind==EX_BUTTON) {
+                    if(n->style_count==64)fail("too many styles");
+                    int j=n->style_count++;
+                    n->styles[j].key=k;n->styles[j].value="\"flex\"";
+                }
+            }
         }
         else if (eq(k, "font-size"))
             dimension(n,2,&n->font_size);

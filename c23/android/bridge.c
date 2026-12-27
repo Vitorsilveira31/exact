@@ -344,6 +344,46 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_fieldbook(JNIEnv *, jclass) {
+#ifdef EX_FIELDBOOK
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_bookVersion(JNIEnv *, jclass) {
+    return ex_book_version();
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_bookData(JNIEnv *env, jclass) {
+    return utf8(env,ex_book_data());
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_bookRestore(JNIEnv *env, jclass, jbyteArray bytes) {
+#ifdef EX_FIELDBOOK
+    jsize n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n <= 0 || n > 1048576 || ex_book_dirty()) return JNI_FALSE;
+    jbyte *data=(*env)->GetByteArrayElements(env,bytes,NULL);
+    if (!data) return JNI_FALSE;
+    int ok=!memchr(data,0,n) && ex_book_restore((const char *)data,n);
+    (*env)->ReleaseByteArrayElements(env,bytes,data,JNI_ABORT);
+    return ok;
+#else
+    (void)env;
+    (void)bytes;
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_bookDirty(JNIEnv *, jclass) {
+    return ex_book_dirty() != 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_bookFocus(JNIEnv *, jclass, jboolean focused) {
+    return ex_book_focus(focused) != 0;
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_sdui(JNIEnv *, jclass) {
 #ifdef EX_SDUI
     return JNI_TRUE;
@@ -810,7 +850,9 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, 
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_input(JNIEnv *env, jclass, jint i, jbyteArray bytes) {
     // The Contract-specific length limit is enforced by ex_input.
-#ifdef EX_LOCAL_CHAT
+#if defined(EX_FIELDBOOK)
+    char value[16385];
+#elif defined(EX_LOCAL_CHAT)
     char value[4096 * 3 + 1]; // At most 4096 UTF-16 units in the draft.
 #else
     char value[4096];

@@ -229,6 +229,12 @@ EX_API(ex_demo_action) int ex_demo_action(int kind);
 EX_API(ex_demo_slider) int ex_demo_slider(int i,double value);
 EX_API(ex_demo_text) const char *ex_demo_text(int i);
 EX_API(ex_demo_value) double ex_demo_value(int i);
+// A private Fieldbook library is serialized as JSON, up to 1 MiB.
+EX_API(ex_book_data) const char *ex_book_data(void);
+EX_API(ex_book_restore) int ex_book_restore(const char *s,int length);
+EX_API(ex_book_dirty) int ex_book_dirty(void);
+EX_API(ex_book_focus) int ex_book_focus(int focused);
+EX_API(ex_book_version) int ex_book_version(void);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

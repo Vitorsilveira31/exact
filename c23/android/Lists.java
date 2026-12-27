@@ -37,6 +37,7 @@ final class Lists extends FrameLayout {
     private int count, extent, pending = -1;
     private final boolean conversation = Native.chatHistory();
     private final boolean queue = Native.playlist();
+    private final boolean notes = Native.fieldbook();
     private int queueVersion=-1, focusedNode=-1, focusedRow=-1;
     private View focused;
     private String queuedFocus="";
@@ -59,7 +60,7 @@ final class Lists extends FrameLayout {
         this.owner = owner;
         density = getResources().getDisplayMetrics().density;
         horizontal = forma.prop(node, "overflow-x").equals("scroll");
-        virtual = forma.prop(node, "virtualized").equals("true");
+        virtual = notes || forma.prop(node, "virtualized").equals("true");
         observeEnd = (Native.eventMask(node) & Native.REACHEND) != 0;
         rows = new Rows(context);
         port = horizontal ? new HorizontalScrollView(context) : new Vertical(context);
@@ -105,7 +106,7 @@ final class Lists extends FrameLayout {
 
     void mount() {
         int n = Native.listCount(node);
-        if (queue && queueVersion != Native.listVersion(node)) {
+        if ((queue || notes) && queueVersion != Native.listVersion(node)) {
             queueVersion=Native.listVersion(node);
             rows.clear();
             focused=null;
@@ -427,7 +428,7 @@ final class Lists extends FrameLayout {
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
-        if (conversation || queue) return message(root, end, row);
+        if (conversation || queue || notes) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
             text(root, label);

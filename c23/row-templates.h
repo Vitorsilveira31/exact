@@ -103,6 +103,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_FIELDBOOK
+    if(window_at(i))return book_rows_version;
+#endif
 #ifdef EX_PLAYER
     if(window_at(i))return playlist_version;
 #endif
@@ -138,6 +141,9 @@ const char *ex_list_key(int i,int row){
 #endif
 #ifdef EX_PLAYER
     if(window_at(i))return json_text(json_member(json_item(window_at(i)->list,row),"id"));
+#endif
+#ifdef EX_FIELDBOOK
+    if(window_at(i))return integer_text(key,(int)json_num(json_member(json_item(window_at(i)->list,row),"id")));
 #endif
     return integer_text(key,row);
 }

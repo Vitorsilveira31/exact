@@ -31,6 +31,7 @@ const flags = readFileSync('build/app.h','utf8');
 const chat = flags.includes('#define EX_LOCAL_CHAT 1');
 const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const player = flags.includes('#define EX_PLAYER 1');
+const book = flags.includes('#define EX_FIELDBOOK 1');
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
 const artifact = sdui && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
@@ -102,6 +103,20 @@ if (chat || history || player || grouped || indices.some(i => tag(i) === 'svg' |
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 if (sdui) css += sdui.demoCss;
+if (book) {
+  const {minWidth,minHeight}=app.host.linux.window;
+  css += 'body{min-width:'+minWidth+'px;min-height:'+minHeight+'px}textarea{font:inherit;box-sizing:border-box;resize:none}'
+    +'[data-testid=markdown-preview]{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;padding:2px;box-sizing:border-box}'
+    +'[data-testid=sidebar],[data-testid=note-list-pane]{position:relative}'
+    +'[data-testid=notes-scroll]>[role=list]{height:100%;box-sizing:border-box}'
+    +'[data-testid=editor-pane]>div{min-height:0}'
+    +'[data-testid=editor-pane] input,[data-testid=notes-scroll] button{box-sizing:border-box}'
+    +'[data-testid=search-input]{min-width:0}'
+    +'[data-testid=sidebar] input[type=range]{position:absolute;clip-path:inset(50%);margin:0}'
+    +'[data-testid=sidebar]:has([data-testid=sidebar-size]:focus-visible),[data-testid=sidebar]:has([data-testid=list-size]:focus-visible)+div{outline:2px solid Highlight;outline-offset:-2px}'
+    +'[role=radio]{border-radius:6px;font-size:13px!important}'
+    +'[role=radio][aria-checked=true]{background-color:color-mix(in srgb,CanvasText 10%,transparent)!important}';
+}
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
@@ -109,7 +124,7 @@ if (dynamic) {
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
-    SDUI:!!sdui, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    SDUI:!!sdui, FIELDBOOK:book, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -118,7 +133,7 @@ if (dynamic) {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history || player || sdui) {
+  if (history || player || sdui || book) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
     const frame=sdui ? `'sha256-${artifact}'` : '';

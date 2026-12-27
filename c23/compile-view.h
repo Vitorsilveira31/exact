@@ -55,7 +55,14 @@ static void insets(Node *n) {
             int j=n->style_count++;
             n->styles[j].key="padding-bottom";
             n->styles[j].value=format("\"%dpx\"",length());
-            take("px");need("\"");
+            take("px");
+            if (!take("\"")) {
+                if (n->style_count==64)fail("too many properties");
+                j=n->style_count++;
+                n->styles[j].key="padding-left";
+                n->styles[j].value=format("\"%dpx\"",length());
+                take("px");need("\"");
+            }
         }
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
@@ -172,8 +179,22 @@ static void component(int parent, int level, char *visible, char *id) {
         skip_line();
     Position after = position();
     restore(def->at);
-    int member = block(0);
     scope = bound;
+    if (take("(") && !take(")")) {
+        do {
+            char *key=name();need(":");
+            Type t=type();
+            int at=0;
+            while(at<argc && !eq(key,keys[at])) ++at;
+            if (at==argc) fail("expected argument '%s'",key);
+            as(args[at],t);
+            bind(key,args[at],false);
+            keys[at]=keys[--argc];
+            args[at]=args[argc];
+        } while (take(","));
+        need(")");
+    }
+    int member = block(0);
     bool lane=false;
     for(int i=0;i<argc;++i)
         if(args[i].type>=RECORD && !strncmp(args[i].code,"provider",8)) lane=true;
@@ -465,6 +486,11 @@ static void view(int parent, int level, char *visible) {
                 Position first = position();
                 int before = bound;
                 int period=s->period;
+                if (fieldbook && eq(s->name,"Note") && parent>=0) {
+                    period=-4;
+                    nodes[parent].tag="list";
+                    nodes[parent].list_rows=true;
+                }
                 if (modern && (array_sites || chat_history || player) && parent>=0 && nodes[parent].list_rows)
                     period=-4;
                 if(album_used && eq(s->name,"Photo") && parent>=0 && nodes[parent].list_rows)
@@ -578,7 +604,7 @@ static void view(int parent, int level, char *visible) {
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
             int repetitions=EX_ROWS;
-            for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=1;
+            for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
             for (int i = 0; i < repetitions; ++i) {
                 p = start;
                 cursor = after;
@@ -597,13 +623,19 @@ static void view(int parent, int level, char *visible) {
             char *remaining = visible;
             for (;;) {
                 char *cond = as(expression(0), BOOL);
-                view(parent, block(level), format("(%s&&%s)", remaining, cond));
+                int arm=block(level);
+                if (eq(cond,"0") || eq(remaining,"0")) {
+                    while(indent>=arm) skip_line();
+                } else view(parent,arm,eq(cond,"1")?remaining:format("(%s&&%s)", remaining, cond));
                 if (indent != level) break;
                 bool elif=take("elif");
                 if (!elif && !take("else")) break;
-                remaining = format("(%s&&!%s)", remaining, cond);
+                if (eq(cond,"1"))remaining="0";
+                else if(!eq(remaining,"0") && !eq(cond,"0")) remaining = format("(%s&&!%s)", remaining, cond);
                 if (!elif && !take("if")) {
-                    view(parent, block(level), remaining);
+                    int fallback=block(level);
+                    if(eq(remaining,"0")){while(indent>=fallback)skip_line();}
+                    else view(parent,fallback,remaining);
                     break;
                 }
             }
@@ -815,7 +847,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if (fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

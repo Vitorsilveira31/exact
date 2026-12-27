@@ -97,7 +97,9 @@ export function describe(ex, read, i) {
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
-      'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step'].includes(key)) attrs[key] = value;
+      'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
+      'title','spellcheck'].includes(key)) attrs[key] = value;
+    else if (key==='autofocus') { if (value==='true') attrs.autofocus=''; }
     else if ((tag==='audio' || tag==='video') && ['paused','volume','muted','playbackRate','playback'].includes(key))
       attrs['data-'+key.toLowerCase()]=value;
     else if (key==='scrollFollowEnd') attrs['data-follow-end']=value;

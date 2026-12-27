@@ -1,4 +1,4 @@
-#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST)) && !defined(_GNU_SOURCE)
+#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
@@ -1225,6 +1225,9 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_FIELDBOOK_HOST
+    if (!book_open()) return 1;
+#endif
 #ifdef EX_STOCK_HOST
     start_labels();
 #endif

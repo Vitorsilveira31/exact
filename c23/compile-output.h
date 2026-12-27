@@ -1,0 +1,337 @@
+static void generate(void) {
+    if(modern) puts("#define EX_MODERN 1");
+    if (local_chat) puts("#define EX_LOCAL_CHAT 1");
+    if (chat_history) puts("#define EX_CHAT_HISTORY 1");
+    if (fieldbook) {
+        puts("#define EX_FIELDBOOK 1");
+        const char *source[]={"edits","committed","draft","selectedId"};
+        const char *symbol[]={"EDITS","COMMITTED","DRAFT","SELECTION"};
+        for(int i=0;i<4;++i) {
+            Binding *b=lookup(source[i]);
+            if(!b || !b->writable)fail("missing library binding %s",source[i]);
+            printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
+        }
+    }
+    if (player) puts("#define EX_PLAYER 1");
+    if (remote_section) puts("#define EX_SDUI 1");
+    if (terminal_surface) puts("#define EX_TERMINAL 1");
+    if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
+    if (input_shape) puts("#define EX_VIEWER 1");
+    if (browser_module) puts("#define EX_WEBVIEW 1");
+    if (check_page) puts("#define EX_CHECK_PAGE 1");
+    if (article_pane) puts("#define EX_ARTICLE 1");
+    if(frame_module) puts("#define EX_FRAME 1");
+    if(crop_type) puts("#define EX_BADGE 1");
+    if(stock_type) puts("#define EX_STOCK 1");
+    if(history_site>=0) puts("#define EX_HISTORY 1");
+    if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    if(reflow_used)puts("#define EX_REFLOW 1");
+    if(canvas_used)puts("#define EX_CANVAS 1");
+    if (meter_used) puts("#define EX_METER 1");
+    if(album_used)puts("#define EX_SHARED 1");
+    live_config();
+    puts("#ifndef EX_CONFIG");
+    if (show_modal) presentation=true;
+    if (presentation) puts("#define EX_PRESENTATION 1");
+    if (effects_used) puts("#define EX_EFFECTS 1");
+    if (selections) printf("static MessageSelection selected[%d];\n",selections);
+    if (word_count) printf("static Words words[%d];\n",word_count);
+    emit_pages();
+    emit_assets();
+    emit_faces();
+    if (task_count) printf("#define EX_TIMERS %d\n",task_count);
+    emit_frames();
+    emit_design();
+    emit_routes();
+    emit_sources();
+    emit_providers();
+    emit_services();
+    emit_map_config();
+    printf("static Node nodes[%d];\n", count);
+    if (template_count) {
+        printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
+        printf("static const int template_end[%d]={\n",count);
+        for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);
+        puts("};");
+    }
+    if (lists) printf("static List lists[%d];\n", lists);
+    if (buffers) printf("static char buf[%d][CAP];\n", buffers);
+    puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
+    if (array_sites) printf("static ArrayJoin joins[%d];\n",array_sites);
+    for(int i=0; i<states; ++i)
+        if(!strncmp(field[i],"const Json *",12)) printf("static Document s%d_storage[2];\n",i);
+    puts("static struct Model { unsigned char reserved;");
+    if (terminal_surface) puts("unsigned newest;");
+    if (mutation_count) printf("Result replies[%d];\n",mutation_count);
+    if (task_count) puts("Timer timers[EX_TIMERS];");
+    if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
+    if (focus_used) puts("int focus;");
+    if(service_count) puts("ServiceCall calls[EX_SERVICES];");
+    if (storm_used) puts("Storm storm;");
+    if (activities_used) puts("ActivityStore activities;");
+    if (clock_used) puts("double epoch;");
+    if (fence_import) puts("FenceStore fences;");
+    if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
+    if (scheme_used) puts("char scheme[CAP];");
+    if (stream_count) puts("Feed feeds[EX_STREAMS];");
+    if (viewport_used) puts("Viewport viewport;");
+    if (geo_used) puts("GeoData geo;");
+    if (listen_used) puts("EchoData listener;");
+    if (presentation) puts("int dialog,prevented;");
+    if (effects_used) puts("EffectQueue effects;");
+    if(canvas_used)puts("Capture capture;");
+    if (meter_used) puts("float zoom;");
+    if(fieldbook || live_list || service_count) puts("int completed;");
+    if (axis_count) puts("const char *modes[EX_AXES];");
+    if (resource_count) puts("int refresh[EX_SOURCES];");
+    if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
+    if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
+    for (int i = 0; i < states; ++i)
+        puts(field[i]);
+    puts("} model, pending, previous;");
+    if (fieldbook) {
+        const char *props[]={"activeFolder","query","pageIndex","selectedId","edits","committed"};
+        puts("static int book_selection_changed(const struct Model *next) {");
+        for(int i=0;i<6;++i) {
+            Binding *b=lookup(props[i]);
+            if(!b || !b->writable)fail("missing library state %s",props[i]);
+            char *v=b->value.code;
+            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            else printf("if(%s!=next->%s)return 1;\n",v,v+6);
+        }
+        puts("return 0;}");
+    }
+    if (player) {
+        puts("static int queue_changed(const struct Model *next) {");
+        const char *keys[]={"orderVersion","position","moving","mode","stopAtEnd","notice","expanded",NULL};
+        for(int j=0;keys[j];++j) {
+            Binding *b=lookup(keys[j]);
+            if (!b || !b->writable) fail("missing playback state %s",keys[j]);
+            const char *v=b->value.code;
+            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            else printf("if(%s!=next->%s)return 1;\n",v,v+6);
+        }
+        puts("return 0;}");
+    }
+    for (int i = 0; i < derives; ++i) {
+        Expr e = derived_values[i];
+        printf("static %s %s;\n", ctype_name(e.type), e.code);
+    }
+    emit_maps();
+    emit_filters();
+    puts("static void initial(void) {");
+    if(album_used)puts("album_init();");
+    if (meter_used) puts("model.zoom=1;");
+    init_services();
+    if (storm_used) puts("storm_init();");
+    if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
+    if (geo_used) puts("geo_init(&model.geo);");
+    if (resource_count)
+        puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
+             "resources[i].value=NULL; resources[i].failed=0; }");
+    if (router) puts("nav_initial(route_table,&model.nav,model.tabs);");
+    for (int i = 0; i < states; ++i)
+        puts(init[i]);
+    puts("}");
+    if (local_chat) {
+        Action *opened=find_action("opened"), *append=find_action("append");
+        Binding *streamed=lookup("streamed"), *gate=lookup("receiving"), *finished=lookup("finished");
+        if (!opened || !append || !streamed || !gate || !finished) fail("missing streaming handlers");
+        int slot=resource_index("response");
+        printf("#define CHAT_SLOT %d\n#define CHAT_STREAMED %s\n#define CHAT_RECEIVING %s\n"
+               "#define CHAT_FINISHED %s\n#define chat_open act%td\n#define chat_append act%td\n",
+               slot,streamed->value.code,gate->value.code,finished->value.code,opened-actions,append-actions);
+    }
+    emit_calls();
+    for (int i = 0; i < statements; ++i)
+        puts(statement[i]);
+    if (presentation) {
+        puts("static void dialog_listener(int i,int cancel) { (void)cancel;switch(i){");
+        for(int i=0;i<count;++i)
+            if(nodes[i].on_cancel || nodes[i].on_close)
+                printf("case %d:if(cancel){%s}else{%s}break;\n",i,nodes[i].on_cancel ? nodes[i].on_cancel : "",
+                       nodes[i].on_close ? nodes[i].on_close : "");
+        puts("}}");
+    }
+    emit_store_bindings();
+    emit_media_events();
+    emit_gestures();
+    emit_releases();
+    emit_tools();
+    emit_component_events();
+    if(fence_import) {
+        puts("static void crossing(int inside,const Json *event){(void)event;if(inside){");
+        if(fence_enter) puts(fence_enter);
+        puts("}else{");
+        if(fence_leave) puts(fence_leave);
+        puts("}}");
+    }
+    emit_timer_actions();
+    if (template_count) puts("static void render_rows(int first,int last);");
+    puts("static void render(void) {");
+    for (int j=0; j<service_count; ++j) {
+        if (!services[j].when) continue;
+        printf("if ((%s) && !model.calls[%d].started) service_start(&model.calls[%d],%s);\n",
+            services[j].when,j,j,services[j].args);
+    }
+
+    int next_provider=0;
+    for (int i=0;i<=derives;++i) {
+        for (int j=0; j<resource_count; ++j)
+            if (resources[j].after==i) puts(resources[j].prepare);
+        while(next_provider<provider_count && after_derive[next_provider]==i) {
+            printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
+            ++next_provider;
+        }
+        if(i<derives) puts(derive[i]);
+    }
+    if (remote_section)
+        printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
+    emit_timer_conditions();
+    if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
+    if (template_count && resource_count)
+        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
+             "model.refresh[i]=0; }");
+    if(template_count) {
+        if (resource_count && !modern) fail("unsupported mixed projection with list templates");
+        printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
+    }
+    Repeat loop={0};
+    for (int i = 0; i < count; ++i) {
+        if (template_count && !loop.rows) printf("if (first<=%d && %d<last) {\n",i,i);
+        if (repeats[i].rows) {
+            loop=repeats[i];
+            if(nodes[i].limit_check) printf("if(json_count(%s)>%d) overflow=1;\n",nodes[i].limit_check,loop.rows);
+            puts("{ Node *tree=nodes;");
+            if(groups[i]) {
+                RowGroup *g=groups[i];
+                printf("struct Props{%s};static struct Props props[%d];\n",g->fields,g->argc);
+                for(int j=0;j<g->argc;++j) printf("props[%d]=(struct Props){%s};\n",j,g->values[j]);
+            }
+            if (loop.buffers) puts("char (*strings)[CAP]=buf;");
+            printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
+            if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
+        }
+        Node n = nodes[i];
+        printf(
+            "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
+            i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (n.inset) printf("nodes[%d].inset=1;\n",i);
+        if (n.row_key) printf("nodes[%d].row_key=%s;\n",i,n.row_key);
+        if (n.release_mask) printf("nodes[%d].release_mask=%d;\n",i,n.release_mask);
+        if (n.mask) printf("nodes[%d].mask=%d;\n",i,n.mask);
+        if (n.svg) printf("nodes[%d].svg=1;\n",i);
+        if (n.call && n.event==PRESS) printf("nodes[%d].pressable=1;\n",i);
+        if (n.asset)
+            printf("nodes[%d].asset=image%d;nodes[%d].asset_size=sizeof image%d;\n",i,n.asset,i,n.asset);
+        if (loop.rows && n.parent>=loop.first)
+            printf("nodes[%d].parent+=row*%d;\n",i,loop.size);
+        if (n.style_count) {
+            if (loop.rows)
+                printf("static Style table%d[%d][%d];Style *styles%d=table%d[row];\n",i,loop.rows,n.style_count,i,i);
+            else printf("static Style styles%d[%d];\n", i, n.style_count);
+            printf("nodes[%d].styles=styles%d;nodes[%d].style_count=%d;\n", i, i, i, n.style_count);
+            for (int j = 0; j < n.style_count; ++j)
+                printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
+        }
+        if (n.layer) printf("nodes[%d].layer=%s;\n",i,n.layer);
+        if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
+        if (n.rich) printf("nodes[%d].rich=1;\n", i);
+        if (n.list_rows) printf("nodes[%d].list_rows=1;\n", i);
+        if (n.tabular) printf("nodes[%d].tabular=1;\n", i);
+        if (n.font) printf("nodes[%d].font=%s;\n", i, n.font);
+        if (n.color) printf("nodes[%d].color=%s;\n", i, n.color);
+        printf("nodes[%d].padding_x=%d;\n", i, n.padding_x ? n.padding_x - 1 : n.padding);
+        if (n.absolute) printf("nodes[%d].absolute=1;\n", i);
+        if (n.relative) printf("nodes[%d].relative=1;\n", i);
+        if (n.controls) printf("nodes[%d].controls=%s;\n", i, n.controls);
+        if (n.nav_key) printf("nodes[%d].nav_key=%s;\n", i, n.nav_key);
+        if (n.nav_back) printf("nodes[%d].nav_back=%s;\n", i, n.nav_back);
+        if (n.selected) printf("nodes[%d].selected=%s;\n", i, n.selected);
+        if (n.height) printf("nodes[%d].height=%d;\n", i, n.height);
+        if (n.full_height) printf("nodes[%d].full_height=1;\n", i);
+        if (n.min_zero) printf("nodes[%d].min_zero=%d;\n", i, n.min_zero);
+        if (n.font_size) printf("nodes[%d].font_size=%d;\n", i, n.font_size);
+        if (n.margin_top) printf("nodes[%d].margin_top=%d;\n", i, n.margin_top);
+        if (n.tag) printf("nodes[%d].tag=\"%s\";\n", i, n.tag);
+        if (n.dom_id) printf("nodes[%d].dom_id=%s;\n", i, n.dom_id);
+        if (n.option) printf("nodes[%d].option=%s;\n", i, n.option);
+        printf("nodes[%d].top=%d;\n", i, n.top ? n.top - 1 : n.padding);
+        const char *dimension_keys[]={"width","height","font_size","padding","gap"};
+        for(int d=0;d<5;++d)
+            if (n.dimensions[d]) printf("nodes[%d].%s=pixel_size(%s);\n",i,dimension_keys[d],n.dimensions[d]);
+        if (n.dimensions[3]) {
+            printf("nodes[%d].padding_x=nodes[%d].padding;\n",i,i);
+            if(!n.top) printf("nodes[%d].top=nodes[%d].padding;\n",i,i);
+        }
+        if (n.dimensions[5]) printf("nodes[%d].top=pixel_size(%s);\n",i,n.dimensions[5]);
+        if (n.commit) printf("nodes[%d].commit=1;\n", i);
+        if (n.start) printf("nodes[%d].start=1;\n", i);
+        if (n.toggle) printf("nodes[%d].toggle=1;\n", i);
+        if (n.radio) printf("nodes[%d].radio=1;\n", i);
+        if (n.role) printf("nodes[%d].role=%s;\n", i, n.role);
+        if (n.name) printf("nodes[%d].name=%s;\n", i, n.name);
+        if (n.icon) printf("nodes[%d].icon=%s;\n", i, n.icon);
+        if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
+        if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
+        if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
+        printf("if (%s && %s) {\n", n.parent < 0 ? "1" :
+               format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
+               n.visible);
+        printf("nodes[%d].visible=1;\n", i);
+        if (n.tag && eq(n.tag,"video")) {
+            printf("nodes[%d].text=%s;\n",i,n.text);
+            attach_video_assets(i);
+        } else if (n.tag && eq(n.tag,"image") && !n.asset) {
+            printf("nodes[%d].text=%s;\n",i,n.text);
+            attach_image_assets(i);
+        } else if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
+        if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
+        if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
+        if (n.disabled) printf("nodes[%d].disabled=%s;\n", i, n.disabled);
+        if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
+        if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
+        puts("}");
+        if(n.state_end) {
+            printf("if(!nodes[%d].visible) {\n",i);
+            for(int state=n.state_first;state<n.state_end;++state) puts(init[state]);
+            puts("}");
+        }
+        Template t=templates[i];
+        if(t.sequence)
+            printf("reset_window(&windows[%d],%d,%d,nodes[%d].visible?%s:NULL);\n",t.slot,i,t.period,i,t.sequence);
+        if (loop.rows && i==loop.first+loop.size-1) {
+            puts("}}");
+            i+=(loop.rows-1)*loop.size;
+            loop=(Repeat){0};
+        }
+        if(template_count && !loop.rows) puts("}");
+    }
+    if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
+    if (resource_count && !template_count)
+        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
+             "model.refresh[i]=0; }");
+    puts("}");
+    puts("static int dispatch(int i,const char *value) {\n(void)value;");
+    emit_repeat_calls();
+    puts("switch(i) {");
+    if (router) {
+        printf("case -1: %s return 1;\n", back_call ? back_call :
+               "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
+        if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
+        else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
+    }
+    for (int i = 0; i < count; ++i) {
+        if (repeats[i].rows) {
+            i+=repeats[i].size*repeats[i].rows-1;
+            continue;
+        }
+        if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
+    }
+    puts("default: return 0;\n}\n}");
+    puts("#ifdef EX_TEST\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
+    for (int i = 0; i < steps; ++i)
+        puts(tests[i]);
+    printf("printf(\"%d tests, %%d failures\\n\",errors);\n", cases);
+    puts("return errors;\n}\n#endif\n#endif");
+}

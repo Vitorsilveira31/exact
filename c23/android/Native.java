@@ -17,6 +17,12 @@ final class Native {
     static native boolean chatHistory();
     static native boolean playlist();
     static native boolean sdui();
+    static native boolean fieldbook();
+    static native int bookVersion();
+    static native byte[] bookData();
+    static native boolean bookRestore(byte[] data);
+    static native boolean bookDirty();
+    static native boolean bookFocus(boolean focused);
     static native byte[] demoText(int index);
     static native double demoValue(int index);
     static native byte[] demoData(int index);

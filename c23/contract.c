@@ -370,163 +370,13 @@ static Expr transform(Expr list,bool sort) {
     emit(format("if (!(%s)){%s=0;break;}}",value,output));
     return (Expr){BOOL,output};
 }
-static Expr call(char *id) {
-    if (eq(id,"sortBy")) {
-        Expr list=expression(0);
-        if (list.type&ARRAY) {
-            need(",");
-            return transform(list,true);
-        }
-        char *xs=as(list,NUMBERS);
-        need(","); char *item=name();need("=>");need(item);need(")");
-        return (Expr){NUMBERS,format("sort_numbers(%s)",xs)};
-    }
-    if (eq(id,"sum")) {
-        Expr values=expression(0); need(")");
-        as(values,NUMBER);
-        return values;
-    }
-    if (eq(id,"formatId")) {
-        char *v=as(expression(0),STRING);
-        need(")");
-        return (Expr){STRING,v};
-    }
-    if (eq(id,"searchParam")) {
-        char *entry=as(expression(0),ENTRY);
-        need(",");
-        char *key=as(expression(0),STRING);
-        need(")");
-        return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
-    }
-    if (eq(id,"parseNumber")) {
-        char *arg = as(expression(0), STRING);
-        need(")");
-        return (Expr){NUMBER | OPTIONAL,format("parse_numeric(%s)", arg)};
-    }
-    if (eq(id,"first")) {
-        Expr list=expression(0);
-        if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
-        need(")");
-        return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
-    }
-    if(router && eq(id,"params")){
-        need(router);need(",");char *route=as(expression(0),STRING);need(")");
-        need(".");need("join");need("(");need("\"\"");need(")");
-        return (Expr){STRING,format("nav_param(%s,nav_top(%s),%s,1)",buffer(),active_stack,route)};
-    }
-    if(router && eq(id,"path")) {
-        char *route=as(expression(0),STRING);
-        char *arg=take(",")?as(expression(0),STRING):"NULL";
-        need(")");
-        return (Expr){STRING,format("nav_path(%s,route_table,%s,%s)",buffer(),route,arg)};
-    }
-    if (eq(id,"performanceNow")) {
-        need(")");
-        return (Expr){NUMBER,"clock_ms"};
-    }
-    if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {
-        char *n=as(expression(0),NUMBER);
-        need(")");
-        if (eq(id,"range")) return (Expr){RANGE,n};
-        return (Expr){NUMBER,format("integral(%s,%d)",n,eq(id,"ceil"))};
-    }
-    if (eq(id, "round")) {
-        char *n = as(expression(0), NUMBER);
-        need(")");
-        return (Expr){NUMBER, format("nearest(%s)", n)};
-    }
-    if(live_list && (eq(id,"failed") || eq(id,"current"))) {
-        char *saved=p;
-        char *target=name();
-        for(int j=0;j<provider_count;++j) if(eq(provider_names[j],target) && (j==live_feed || j==live_window)){
-            need(")");
-            bool ok=eq(id,"current");
-            return (Expr){BOOL,j==live_feed?(ok?"(channel.open && !channel.failed)":"channel.failed"):
-                              (ok?"(!live_page.failed)":"live_page.failed")};
-        }
-        p=saved;
-    }
-    if(eq(id,"failure")) return failure_projection();
-    if(eq(id,"failed") || eq(id,"pending")) {
-        char *saved=p;
-        char *target=name();
-        for(int j=0;j<mutation_count;++j) if(eq(target,mutations[j].name)) {
-            need(")");
-            return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};
-        }
-        if(eq(id,"failed") && history_site>=0 && eq(target,provider_names[history_site])) {
-            need(")");
-            return (Expr){BOOL,"transcript.failed"};
-        }
-        if (eq(id,"failed")) for (int j=0; j<provider_count; ++j)
-            if (failed_reads[j] && eq(provider_names[j],target)) {
-                need(")");
-                return (Expr){BOOL,failed_reads[j]};
-            }
-        if(eq(id,"pending")) for(int j=0;j<provider_count;++j)
-            if(pending_reads[j] && eq(provider_names[j],target)) {
-                need(")");
-                return (Expr){BOOL,pending_reads[j]};
-            }
-        p=saved;
-    }
-    if (eq(id, "current") || eq(id, "failed") || eq(id,"pending")) return resource_status(id);
-    if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
-        return route_call(id);
-    if (eq(id, "min") || eq(id, "max")) {
-        char *a = as(expression(0), NUMBER);
-        need(",");
-        char *b = as(expression(0), NUMBER);
-        need(")");
-        return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
-    }
-    for(int k=0;k<shape_count;++k)
-        if(eq(id,shapes[k].name)) return construct_record((Type)(RECORD+k));
-    Function *f = NULL;
-    for (int i = 0; i < function_count; ++i)
-        if (eq(id, functions[i].name)) f = &functions[i];
-    if (!f) fail("unknown function '%s'", id);
-    if (f->active) fail("recursive call to '%s'", id);
-    Expr args[MAX_ARGS];
-    for (int i = 0; i < f->count; ++i) {
-        if (i) need(",");
-        args[i] = expression(0);
-        as(args[i], f->types[i]);
-    }
-    need(")");
-    // Expand a pure function with only its parameters in scope.
-    char *saved_p = p;
-    int saved_line = line, saved_scope = scope;
-    scope = bound;
-    for (int i = 0; i < f->count; ++i)
-        bind(f->params[i], args[i], false);
-    f->active = true;
-    for (int j=0;j<f->local_count;++j) {
-        p=f->locals[j];
-        char *key=name();
-        need("=");
-        Expr value=expression(0);
-        if (!end()) fail("unexpected binding suffix %.40s",p);
-        bind(key,value,false);
-    }
-    p = f->rhs;
-    line = f->line;
-    Expr result = expression(0);
-    if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
-    if (!end()) fail("unexpected function body near %.40s", p);
-    f->active = false;
-    p = saved_p;
-    line = saved_line;
-    bound = scope;
-    scope = saved_scope;
-    return result;
-}
-
+#include "compile-functions.h"
 static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
     return format("&lists[%d]", lists++);
 }
 static char *single_lists[256];
+static int literal_lengths[256];
 static int singleton_count;
 static Expr primary(void) {
     if (take("match")) return match_option();
@@ -557,7 +407,10 @@ static Expr primary(void) {
             return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
         }
         char *list=format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args);
-        if (n==1) single_lists[singleton_count++]=list;
+        if (n>0) {
+            literal_lengths[singleton_count]=n;
+            single_lists[singleton_count++]=list;
+        }
         return (Expr){LIST,list};
     }
     if (take("(")) {
@@ -640,6 +493,10 @@ static Expr atom(void) {
             if (take("includes")) {
                 need("(");char *value=as(expression(0),NUMBER);need(")");
                 x=(Expr){BOOL,format("has_number(%s,%s)",x.code,value)};
+            } else if (take("at")) {
+                need("(");char *index=as(expression(0),NUMBER);need(")");
+                if (builder_count==256) fail("too many array projections");
+                x=(Expr){OPTIONAL|NUMBER,format("number_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
             } else if (chat_history && take("map")) {
                 need("(");char *key=name();need("=>");need("messageAt");need("(");
                 Expr source=expression(0);
@@ -809,6 +666,25 @@ static Expr expression(int prec) {
                {">", 4},  {"+", 5},   {"-", 5},  {"*", 6},  {"%", 6}, {"/",6}, {"&&",2}, {"||",1}, {NULL, 0}};
     enter();
     Expr x = atom();
+    if (take("with")) {
+        if (x.type<RECORD || x.type>=ARRAY) fail("with requires a record");
+        Shape *shape=&shapes[x.type-RECORD];
+        bool changed[MAX_FIELDS]={0};
+        need("{");
+        char *entries="";
+        int count=0;
+        do {
+            char *key=name();
+            int j=0;
+            while(j<shape->count && !eq(shape->fields[j],key))++j;
+            if(j==shape->count || changed[j])fail("invalid update %s",key);
+            changed[j]=true; ++count;
+            need(":");entries=format("%s%s",entries,field_init(key,shape->types[j]));
+        }while(take(","));
+        need("}");
+        if (shape->count>24 || builder_count==256)fail("record too large");
+        x.code=format("update_record(&objects[%d],%s,(Json[]){%s{0}},%d)",builder_count++,x.code,entries,count);
+    }
     for (;;) {
         int i = 0;
         while (ops[i].token && !(ops[i].rank > prec && !end() && take(ops[i].token)))
@@ -817,13 +693,18 @@ static Expr expression(int prec) {
         char *op = ops[i].token;
         int rank = ops[i].rank;
         Expr y = expression(rank);
+        if (rank==3 && (x.type&OPTIONAL) && y.type==OPTIONAL) {
+            x=(Expr){BOOL,format("(%s%sNULL)",x.code,op)};
+            continue;
+        }
         char *a = x.code, *b = as(y, x.type);
         if (x.type >= LIST) fail("unsupported collection or record operator");
         if (rank <= 2) {
             as(x, BOOL);
             x = (Expr){BOOL, format("(%s%s%s)", a, rank == 1 ? "||" : "&&", b)};
         } else if (rank == 3 && x.type == STRING) {
-            x = (Expr){BOOL, format("(%sequal(%s,%s))", eq(op,"!=") ? "!" : "", a, b)};
+            if (a[0]=='"' && b[0]=='"') x=(Expr){BOOL,eq(a,b)==eq(op,"==")?"1":"0"};
+            else x = (Expr){BOOL, format("(%sequal(%s,%s))", eq(op,"!=") ? "!" : "", a, b)};
         } else if (rank == 4 && x.type == STRING) {
             x = (Expr){BOOL, format("(compare(%s,%s)%s0)", a, b, op)};
         } else if (rank <= 4) {
@@ -878,7 +759,7 @@ static void emit(char *s) {
     statement[statements++] = s;
 }
 static char *assign(char *lhs, Expr rhs) {
-    if ((rhs.type & ARRAY) || (enum_decl.type && rhs.type==enum_decl.type))
+    if (rhs.type & (ARRAY|OPTIONAL))
         return format("%s=save_rows(%s_storage,%s,%s);",lhs,lhs+strlen("pending."),lhs,rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
     return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
@@ -985,6 +866,7 @@ static Binding *resolve(char *id) {
     if (b || scope >= 0) return b;
     for (int i = 0; i < declared; ++i) {
         Derive *d = &decls[i];
+        if (!d->id)continue;
         if (!eq(d->id, id)) continue;
         if (d->active) fail("cycle through derive '%s'", id);
         d->active = true;
@@ -1025,6 +907,49 @@ static void parse(void) {
             }
         } else if (take("style")) style_decl();
         else if (take("keyframes")) keyframes_decl();
+        else if (take("data")) {
+            char *id=name();
+            need(":");
+            Type t=type();
+            need("=");need("["); next();
+            char *entries="[";
+            if (data_count==64)fail("too many data sets");
+            int rows=0;
+            while(!take("]")) {
+                if (indent<=0) fail("unclosed data literal");
+                if (rows<EX_ROWS) {
+                    char *line_start=p;
+                    if (alpha(*p)) {
+                        name();
+                        if (take("(") && take("id") && take("=")) {
+                            space();
+                            if(*p=='"') {
+                                char *value=string();
+                                if (take(",") || take(")")) fixed_ids[data_count].ids[rows]=value;
+                            }
+                        }
+                    }
+                    p=line_start;
+                }
+                entries=format("%s%s",entries,p);
+                p+=strlen(p);next();++rows;
+            }
+            char *after=p;
+            int n=(int)strlen(entries);
+            if (entries[n-1]==',') entries[n-1]=0;
+            p=format("%s]",entries);
+            Expr set=expression(0);
+            as(set,t);
+            if (t&ARRAY) shapes[(t&~ARRAY)-RECORD].rows=rows;
+            char *key=format("d%d",derives);
+            derived_values[derives]=(Expr){t,key};
+            derive[derives++]=format("%s=%s;",key,set.code);
+            bind(id,(Expr){t,key},false);
+            fixed_ids[data_count].list=key;
+            fixed_ids[data_count++].count=rows<EX_ROWS?rows:EX_ROWS;
+            decls[declared++]=(Derive){id,NULL,line,false};
+            p=after;next();
+        }
         else if (take("shape")) shape_decl(false);
         else if (take("type")) shape_decl(true);
         else if (take("enum")) variant_decl();
@@ -1045,7 +970,7 @@ static void parse(void) {
         }
         if (take("resource")) {
             int old_providers=provider_count, old_resources=resource_count;
-            if (!modern) for (int j=0;j<declared;++j) resolve(decls[j].id);
+            if (!modern || fieldbook) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
             if (provider_count>old_providers) after_derive[old_providers]=derives;
             else if (resource_count>old_resources) resources[resource_count-1].after = derives;
@@ -1055,7 +980,7 @@ static void parse(void) {
             char *id = name();
             if (lookup(id)) fail("duplicate name '%s'", id);
             for (int j = 0; j < declared; ++j)
-                if (eq(decls[j].id, id)) fail("duplicate name '%s'", id);
+                if (decls[j].id && eq(decls[j].id, id)) fail("duplicate name '%s'", id);
             need("=");
             space();
             if (*p && p[strlen(p)-1]=='{') {
@@ -1128,322 +1053,7 @@ static void parse(void) {
 }
 
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
-static void generate(void) {
-    if(modern) puts("#define EX_MODERN 1");
-    if (local_chat) puts("#define EX_LOCAL_CHAT 1");
-    if (chat_history) puts("#define EX_CHAT_HISTORY 1");
-    if (player) puts("#define EX_PLAYER 1");
-    if (remote_section) puts("#define EX_SDUI 1");
-    if (terminal_surface) puts("#define EX_TERMINAL 1");
-    if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
-    if (input_shape) puts("#define EX_VIEWER 1");
-    if (browser_module) puts("#define EX_WEBVIEW 1");
-    if (check_page) puts("#define EX_CHECK_PAGE 1");
-    if (article_pane) puts("#define EX_ARTICLE 1");
-    if(frame_module) puts("#define EX_FRAME 1");
-    if(crop_type) puts("#define EX_BADGE 1");
-    if(stock_type) puts("#define EX_STOCK 1");
-    if(history_site>=0) puts("#define EX_HISTORY 1");
-    if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
-    if(reflow_used)puts("#define EX_REFLOW 1");
-    if(canvas_used)puts("#define EX_CANVAS 1");
-    if (meter_used) puts("#define EX_METER 1");
-    if(album_used)puts("#define EX_SHARED 1");
-    live_config();
-    puts("#ifndef EX_CONFIG");
-    if (show_modal) presentation=true;
-    if (presentation) puts("#define EX_PRESENTATION 1");
-    if (effects_used) puts("#define EX_EFFECTS 1");
-    if (selections) printf("static MessageSelection selected[%d];\n",selections);
-    if (word_count) printf("static Words words[%d];\n",word_count);
-    emit_pages();
-    emit_assets();
-    emit_faces();
-    if (task_count) printf("#define EX_TIMERS %d\n",task_count);
-    emit_frames();
-    emit_design();
-    emit_routes();
-    emit_sources();
-    emit_providers();
-    emit_services();
-    emit_map_config();
-    printf("static Node nodes[%d];\n", count);
-    if (template_count) {
-        printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
-        printf("static const int template_end[%d]={\n",count);
-        for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);
-        puts("};");
-    }
-    if (lists) printf("static List lists[%d];\n", lists);
-    if (buffers) printf("static char buf[%d][CAP];\n", buffers);
-    puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
-    if (array_sites) printf("static ArrayJoin joins[%d];\n",array_sites);
-    for(int i=0; i<states; ++i)
-        if(!strncmp(field[i],"const Json *",12)) printf("static Document s%d_storage[2];\n",i);
-    puts("static struct Model { unsigned char reserved;");
-    if (terminal_surface) puts("unsigned newest;");
-    if (mutation_count) printf("Result replies[%d];\n",mutation_count);
-    if (task_count) puts("Timer timers[EX_TIMERS];");
-    if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
-    if (focus_used) puts("int focus;");
-    if(service_count) puts("ServiceCall calls[EX_SERVICES];");
-    if (storm_used) puts("Storm storm;");
-    if (activities_used) puts("ActivityStore activities;");
-    if (clock_used) puts("double epoch;");
-    if (fence_import) puts("FenceStore fences;");
-    if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
-    if (scheme_used) puts("char scheme[CAP];");
-    if (stream_count) puts("Feed feeds[EX_STREAMS];");
-    if (viewport_used) puts("Viewport viewport;");
-    if (geo_used) puts("GeoData geo;");
-    if (listen_used) puts("EchoData listener;");
-    if (presentation) puts("int dialog,prevented;");
-    if (effects_used) puts("EffectQueue effects;");
-    if(canvas_used)puts("Capture capture;");
-    if (meter_used) puts("float zoom;");
-    if(live_list || service_count) puts("int completed;");
-    if (axis_count) puts("const char *modes[EX_AXES];");
-    if (resource_count) puts("int refresh[EX_SOURCES];");
-    if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
-    if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
-    for (int i = 0; i < states; ++i)
-        puts(field[i]);
-    puts("} model, pending, previous;");
-    if (player) {
-        puts("static int queue_changed(const struct Model *next) {");
-        const char *keys[]={"orderVersion","position","moving","mode","stopAtEnd","notice","expanded",NULL};
-        for(int j=0;keys[j];++j) {
-            Binding *b=lookup(keys[j]);
-            if (!b || !b->writable) fail("missing playback state %s",keys[j]);
-            const char *v=b->value.code;
-            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
-            else printf("if(%s!=next->%s)return 1;\n",v,v+6);
-        }
-        puts("return 0;}");
-    }
-    for (int i = 0; i < derives; ++i) {
-        Expr e = derived_values[i];
-        printf("static %s %s;\n", ctype_name(e.type), e.code);
-    }
-    emit_maps();
-    emit_filters();
-    puts("static void initial(void) {");
-    if(album_used)puts("album_init();");
-    if (meter_used) puts("model.zoom=1;");
-    init_services();
-    if (storm_used) puts("storm_init();");
-    if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
-    if (geo_used) puts("geo_init(&model.geo);");
-    if (resource_count)
-        puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
-             "resources[i].value=NULL; resources[i].failed=0; }");
-    if (router) puts("nav_initial(route_table,&model.nav,model.tabs);");
-    for (int i = 0; i < states; ++i)
-        puts(init[i]);
-    puts("}");
-    if (local_chat) {
-        Action *opened=find_action("opened"), *append=find_action("append");
-        Binding *streamed=lookup("streamed"), *gate=lookup("receiving"), *finished=lookup("finished");
-        if (!opened || !append || !streamed || !gate || !finished) fail("missing streaming handlers");
-        int slot=resource_index("response");
-        printf("#define CHAT_SLOT %d\n#define CHAT_STREAMED %s\n#define CHAT_RECEIVING %s\n"
-               "#define CHAT_FINISHED %s\n#define chat_open act%td\n#define chat_append act%td\n",
-               slot,streamed->value.code,gate->value.code,finished->value.code,opened-actions,append-actions);
-    }
-    emit_calls();
-    for (int i = 0; i < statements; ++i)
-        puts(statement[i]);
-    if (presentation) {
-        puts("static void dialog_listener(int i,int cancel) { (void)cancel;switch(i){");
-        for(int i=0;i<count;++i)
-            if(nodes[i].on_cancel || nodes[i].on_close)
-                printf("case %d:if(cancel){%s}else{%s}break;\n",i,nodes[i].on_cancel ? nodes[i].on_cancel : "",
-                       nodes[i].on_close ? nodes[i].on_close : "");
-        puts("}}");
-    }
-    emit_store_bindings();
-    emit_media_events();
-    emit_gestures();
-    emit_releases();
-    emit_tools();
-    emit_component_events();
-    if(fence_import) {
-        puts("static void crossing(int inside,const Json *event){(void)event;if(inside){");
-        if(fence_enter) puts(fence_enter);
-        puts("}else{");
-        if(fence_leave) puts(fence_leave);
-        puts("}}");
-    }
-    emit_timer_actions();
-    if (template_count) puts("static void render_rows(int first,int last);");
-    puts("static void render(void) {");
-    for (int j=0; j<service_count; ++j) {
-        if (!services[j].when) continue;
-        printf("if ((%s) && !model.calls[%d].started) service_start(&model.calls[%d],%s);\n",
-            services[j].when,j,j,services[j].args);
-    }
-
-    int next_provider=0;
-    for (int i=0;i<=derives;++i) {
-        for (int j=0; j<resource_count; ++j)
-            if (resources[j].after==i) puts(resources[j].prepare);
-        while(next_provider<provider_count && after_derive[next_provider]==i) {
-            printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
-            ++next_provider;
-        }
-        if(i<derives) puts(derive[i]);
-    }
-    if (remote_section)
-        printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
-    emit_timer_conditions();
-    if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
-    if (template_count && resource_count)
-        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
-             "model.refresh[i]=0; }");
-    if(template_count) {
-        if (resource_count && !modern) fail("unsupported mixed projection with list templates");
-        printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);
-    }
-    Repeat loop={0};
-    for (int i = 0; i < count; ++i) {
-        if (template_count && !loop.rows) printf("if (first<=%d && %d<last) {\n",i,i);
-        if (repeats[i].rows) {
-            loop=repeats[i];
-            if(nodes[i].limit_check) printf("if(json_count(%s)>%d) overflow=1;\n",nodes[i].limit_check,loop.rows);
-            puts("{ Node *tree=nodes;");
-            if(groups[i]) {
-                RowGroup *g=groups[i];
-                printf("struct Props{%s};static struct Props props[%d];\n",g->fields,g->argc);
-                for(int j=0;j<g->argc;++j) printf("props[%d]=(struct Props){%s};\n",j,g->values[j]);
-            }
-            if (loop.buffers) puts("char (*strings)[CAP]=buf;");
-            printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
-            if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
-        }
-        Node n = nodes[i];
-        printf(
-            "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
-            i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
-        if (n.inset) printf("nodes[%d].inset=1;\n",i);
-        if (n.row_key) printf("nodes[%d].row_key=%s;\n",i,n.row_key);
-        if (n.release_mask) printf("nodes[%d].release_mask=%d;\n",i,n.release_mask);
-        if (n.mask) printf("nodes[%d].mask=%d;\n",i,n.mask);
-        if (n.svg) printf("nodes[%d].svg=1;\n",i);
-        if (n.call && n.event==PRESS) printf("nodes[%d].pressable=1;\n",i);
-        if (n.asset)
-            printf("nodes[%d].asset=image%d;nodes[%d].asset_size=sizeof image%d;\n",i,n.asset,i,n.asset);
-        if (loop.rows && n.parent>=loop.first)
-            printf("nodes[%d].parent+=row*%d;\n",i,loop.size);
-        if (n.style_count) {
-            if (loop.rows)
-                printf("static Style table%d[%d][%d];Style *styles%d=table%d[row];\n",i,loop.rows,n.style_count,i,i);
-            else printf("static Style styles%d[%d];\n", i, n.style_count);
-            printf("nodes[%d].styles=styles%d;nodes[%d].style_count=%d;\n", i, i, i, n.style_count);
-            for (int j = 0; j < n.style_count; ++j)
-                printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
-        }
-        if (n.layer) printf("nodes[%d].layer=%s;\n",i,n.layer);
-        if (n.full_width) printf("nodes[%d].full_width=1;\n", i);
-        if (n.rich) printf("nodes[%d].rich=1;\n", i);
-        if (n.list_rows) printf("nodes[%d].list_rows=1;\n", i);
-        if (n.tabular) printf("nodes[%d].tabular=1;\n", i);
-        if (n.font) printf("nodes[%d].font=%s;\n", i, n.font);
-        if (n.color) printf("nodes[%d].color=%s;\n", i, n.color);
-        printf("nodes[%d].padding_x=%d;\n", i, n.padding_x ? n.padding_x - 1 : n.padding);
-        if (n.absolute) printf("nodes[%d].absolute=1;\n", i);
-        if (n.relative) printf("nodes[%d].relative=1;\n", i);
-        if (n.controls) printf("nodes[%d].controls=%s;\n", i, n.controls);
-        if (n.nav_key) printf("nodes[%d].nav_key=%s;\n", i, n.nav_key);
-        if (n.nav_back) printf("nodes[%d].nav_back=%s;\n", i, n.nav_back);
-        if (n.selected) printf("nodes[%d].selected=%s;\n", i, n.selected);
-        if (n.height) printf("nodes[%d].height=%d;\n", i, n.height);
-        if (n.full_height) printf("nodes[%d].full_height=1;\n", i);
-        if (n.min_zero) printf("nodes[%d].min_zero=%d;\n", i, n.min_zero);
-        if (n.font_size) printf("nodes[%d].font_size=%d;\n", i, n.font_size);
-        if (n.margin_top) printf("nodes[%d].margin_top=%d;\n", i, n.margin_top);
-        if (n.tag) printf("nodes[%d].tag=\"%s\";\n", i, n.tag);
-        if (n.dom_id) printf("nodes[%d].dom_id=%s;\n", i, n.dom_id);
-        if (n.option) printf("nodes[%d].option=%s;\n", i, n.option);
-        printf("nodes[%d].top=%d;\n", i, n.top ? n.top - 1 : n.padding);
-        const char *dimension_keys[]={"width","height","font_size","padding","gap"};
-        for(int d=0;d<5;++d)
-            if (n.dimensions[d]) printf("nodes[%d].%s=pixel_size(%s);\n",i,dimension_keys[d],n.dimensions[d]);
-        if (n.dimensions[3]) {
-            printf("nodes[%d].padding_x=nodes[%d].padding;\n",i,i);
-            if(!n.top) printf("nodes[%d].top=nodes[%d].padding;\n",i,i);
-        }
-        if (n.dimensions[5]) printf("nodes[%d].top=pixel_size(%s);\n",i,n.dimensions[5]);
-        if (n.commit) printf("nodes[%d].commit=1;\n", i);
-        if (n.start) printf("nodes[%d].start=1;\n", i);
-        if (n.toggle) printf("nodes[%d].toggle=1;\n", i);
-        if (n.radio) printf("nodes[%d].radio=1;\n", i);
-        if (n.role) printf("nodes[%d].role=%s;\n", i, n.role);
-        if (n.name) printf("nodes[%d].name=%s;\n", i, n.name);
-        if (n.icon) printf("nodes[%d].icon=%s;\n", i, n.icon);
-        if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
-        if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
-        if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
-        printf("if (%s && %s) {\n", n.parent < 0 ? "1" :
-               format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
-               n.visible);
-        printf("nodes[%d].visible=1;\n", i);
-        if (n.tag && eq(n.tag,"video")) {
-            printf("nodes[%d].text=%s;\n",i,n.text);
-            attach_video_assets(i);
-        } else if (n.tag && eq(n.tag,"image") && !n.asset) {
-            printf("nodes[%d].text=%s;\n",i,n.text);
-            attach_image_assets(i);
-        } else if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
-        if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
-        if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
-        if (n.disabled) printf("nodes[%d].disabled=%s;\n", i, n.disabled);
-        if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
-        if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
-        puts("}");
-        if(n.state_end) {
-            printf("if(!nodes[%d].visible) {\n",i);
-            for(int state=n.state_first;state<n.state_end;++state) puts(init[state]);
-            puts("}");
-        }
-        Template t=templates[i];
-        if(t.sequence)
-            printf("reset_window(&windows[%d],%d,%d,nodes[%d].visible?%s:NULL);\n",t.slot,i,t.period,i,t.sequence);
-        if (loop.rows && i==loop.first+loop.size-1) {
-            puts("}}");
-            i+=(loop.rows-1)*loop.size;
-            loop=(Repeat){0};
-        }
-        if(template_count && !loop.rows) puts("}");
-    }
-    if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
-    if (resource_count && !template_count)
-        puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
-             "model.refresh[i]=0; }");
-    puts("}");
-    puts("static int dispatch(int i,const char *value) {\n(void)value;");
-    emit_repeat_calls();
-    puts("switch(i) {");
-    if (router) {
-        printf("case -1: %s return 1;\n", back_call ? back_call :
-               "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
-        if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
-        else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
-    }
-    for (int i = 0; i < count; ++i) {
-        if (repeats[i].rows) {
-            i+=repeats[i].size*repeats[i].rows-1;
-            continue;
-        }
-        if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
-    }
-    puts("default: return 0;\n}\n}");
-    puts("#ifdef EX_TEST\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
-    for (int i = 0; i < steps; ++i)
-        puts(tests[i]);
-    printf("printf(\"%d tests, %%d failures\\n\",errors);\n", cases);
-    puts("return errors;\n}\n#endif\n#endif");
-}
-
+#include "compile-output.h"
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
     if (argc != 2) {

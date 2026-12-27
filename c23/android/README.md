@@ -178,6 +178,12 @@ No server is launched. The artifact route shows the Contract's closed
 preview without creating a browser. This host implements the bundled
 widgets only and cannot execute arbitrary remote widget documents.
 
+Fieldbook stores the library and pending draft in a private, atomic JSON
+file of at most 1 MiB. Each text field accepts up to 16 KiB in UTF-8.
+The three columns scroll horizontally on smaller screens. Android keeps
+one document per process, so New Window is disabled. Keyboard shortcuts
+accept Control or Meta. Markdown preview uses the local text formatter.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

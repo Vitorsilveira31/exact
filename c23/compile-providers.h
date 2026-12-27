@@ -76,7 +76,26 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"playlist")) {
+    if (eq(id,"exactPage")) {
+        fieldbook=true;
+        result=provider_result();
+        provider_reads[i]="book_page()";
+    } else if (fieldbook && eq(id,"listNotes")) {
+        char *folder=as(expression(0),STRING);need(",");
+        char *term=as(expression(0),STRING);need(",");
+        char *page=as(expression(0),NUMBER);need(",");
+        char *selected=as(expression(0),NUMBER);
+        result=provider_result();
+        provider_reads[i]=format("book_list(%s,%s,%s,%s)",folder,term,page,selected);
+        pending_reads[i]=failed_reads[i]="0";
+    } else if (fieldbook && eq(id,"writingStats")) {
+        char *text=as(expression(0),STRING);
+        need(")");need("when");char *active=as(expression(0),BOOL);
+        need("as");need("shape");result=record_type();
+        need("else");need("empty");need("(");need(")");
+        provider_reads[i]=format("((%s)?book_stats(%s):NULL)",active,text);
+        pending_reads[i]=failed_reads[i]="0";
+    } else if (eq(id,"playlist")) {
         result=provider_result();
         provider_shape(result,"Queue",2);
         player=true;

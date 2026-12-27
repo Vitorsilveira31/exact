@@ -21,6 +21,10 @@ typedef struct {
     unsigned refresh;
 } ResourceDecl;
 static char *remote_name, *remote_section, *remote_active;
+static bool fieldbook;
+// Fixed "data" literals can specialize a view that selects one icon by ID.
+static struct {char *list,*ids[EX_ROWS];int count;} fixed_ids[64];
+static int data_count;
 static bool remote_mutations, local_chat, chat_history, player;
 static int array_sites, selections;
 static Shape shapes[MAX_SHAPES];
@@ -72,6 +76,7 @@ static void shape_decl(bool object) {
 }
 static char *list_buffer(void);
 static Expr project(Type t, char *code) {
+    if (t == NUMBERS) code=format("number_array(%s)",code);
     if (t == LIST) code = format("json_list(%s,%s)", list_buffer(), code);
     if (t == STRING) code = format("json_text(%s)", code);
     if (t == NUMBER) code = format("json_num(%s)", code);
@@ -81,6 +86,15 @@ static Expr project(Type t, char *code) {
 static Expr record_member(Expr obj) {
     char *key = name();
     Shape *s = &shapes[obj.type - RECORD];
+    if (eq(key,"id") && !strncmp(obj.code,"json_item(d",11)) {
+        int slot,row,n=0;
+        if (sscanf(obj.code,"json_item(d%d,%d)%n",&slot,&row,&n)==2 && n && !obj.code[n]) {
+            for(int j=0;j<data_count;++j) {
+                if (slot!=atoi(fixed_ids[j].list+1) || row<0 || row>=fixed_ids[j].count) continue;
+                if(fixed_ids[j].ids[row]) return (Expr){STRING,fixed_ids[j].ids[row]};
+            }
+        }
+    }
     for (int i=0;i<s->count;++i)
         if (s->numeric_id[i] && eq(key,s->fields[i]))
             return (Expr){STRING,format("decimal(%s,json_num(json_member(%s,\"%s\")))",buffer(),obj.code,key)};

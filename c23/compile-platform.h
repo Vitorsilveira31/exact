@@ -42,6 +42,11 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (take("openWindow")) {
+        effects_used=true;
+        need("(");as(expression(0),STRING);need(",");need("reuse");need("=");need("false");need(")");
+        return "emit_effect(&pending.effects,\"openWindow\",&(Json){.kind=J_OBJECT});";
+    }
     if (take("fastSeek")) {
         effects_used=true;
         need("(");char *id=field_init("id",STRING);
@@ -72,6 +77,10 @@ static char *platform_action(void) {
         return format("emit_effect(&pending.effects,\"saveFile\",%s);",object_call(format("%s%s%s",key,text,file),3));
     }
     if (take("close")) {
+        if (fieldbook) {
+            need("(");as(expression(0),STRING);need(")");
+            return "pending.dialog=0;";
+        }
         effects_used=true;
         need("("); need(")");
         return format("emit_effect(&pending.effects,\"close\",%s);",object_call("",0));

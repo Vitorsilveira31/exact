@@ -644,7 +644,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app,"sdui-demo")) sdui_demo();
+    if (EQ(app,"fieldbook")) fieldbook();
+    else if (EQ(app,"sdui-demo")) sdui_demo();
     else if (EQ(app,"player")) player();
     else if (EQ(app,"chat")) chat_history();
     else if (EQ(app, "local-chat")) local_chat();

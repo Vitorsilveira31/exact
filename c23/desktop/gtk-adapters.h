@@ -29,7 +29,14 @@
 #include "gtk-chat.h"
 #endif
 
+#ifdef EX_FIELDBOOK_HOST
+#include "gtk-fieldbook.h"
+#endif
+
 static void module_actions(void) {
+#ifdef EX_FIELDBOOK_HOST
+    book_actions();
+#endif
 #ifdef EX_TERMINAL_HOST
     terminal_actions();
 #endif
@@ -62,6 +69,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_FIELDBOOK_HOST
+    book_close();
+#endif
 #ifdef EX_PLAYER_HOST
     stop_player();
 #endif
@@ -89,6 +99,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
+#ifdef EX_FIELDBOOK_HOST
+    return "Fieldbook";
+#endif
 #ifdef EX_TERMINAL_HOST
     return "Terminals";
 #elif defined(EX_VIEWER_HOST)

@@ -31,10 +31,10 @@ export function attachList(ex, index, el, read, write, refresh) {
   }
   function draw() {
     queued = 0;
-    if (CHAT_HISTORY && !el.clientHeight) return;
+    if ((CHAT_HISTORY || FIELDBOOK) && !el.clientHeight) return;
     const count = ex.ex_list_count(index);
     let offset = row => ex.ex_list_offset(index, row);
-    if (CHAT_HISTORY && count && el.id!=='timeline') {
+    if ((CHAT_HISTORY || FIELDBOOK) && count && el.id!=='timeline') {
       // A long message or a wrapped source line can exceed its estimate.
       // Only the visible rows are mounted. Prefixes use their last measured
       // heights and an estimate for rows not yet seen at this width.
@@ -61,7 +61,7 @@ export function attachList(ex, index, el, read, write, refresh) {
     const page = document.createDocumentFragment();
     for (let row=left; row<count && offset(row)<bottom; ++row) {
       if (!ex.ex_list_bind(index,row)) break;
-      if (LOCAL_CHAT || CHAT_HISTORY) {
+      if (LOCAL_CHAT || CHAT_HISTORY || FIELDBOOK) {
         const wrapper=document.createElement('div');
         wrapper.setAttribute('role','listitem');
         wrapper.setAttribute('aria-posinset',String(row+1));
@@ -69,6 +69,7 @@ export function attachList(ex, index, el, read, write, refresh) {
         Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px',
           display:'flex',flexDirection:'column'});
         const nodes=new Map([[index,wrapper]]);
+        const key=FIELDBOOK && read(ex.ex_list_key(index,row));
         for (let i=index+1;i<ex.ex_list_end(index);i++) {
           if (!ex.ex_visible(i)) continue;
           const { name, attrs, style, text }=describe(ex, read, i);
@@ -77,6 +78,7 @@ export function attachList(ex, index, el, read, write, refresh) {
           for (const key in style) el.style.setProperty(key,style[key]);
           el.textContent=text;
           if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
+            if (FIELDBOOK && read(ex.ex_list_key(index,row))!==key) return;
             if (ex.ex_list_bind(index,row) && ex.ex_press(i)) refresh();
             ex.ex_list_bind(index,-1);
           });
@@ -98,11 +100,12 @@ export function attachList(ex, index, el, read, write, refresh) {
       page.append(node);
     }
     ex.ex_list_bind(index,-1);
-    surface.replaceChildren(page);
-    if (CHAT_HISTORY) {
+    if (!FIELDBOOK || page.childNodes.length!==surface.childNodes.length ||
+        [...page.childNodes].some((node,i)=>!node.isEqualNode(surface.childNodes[i]))) surface.replaceChildren(page);
+    if (CHAT_HISTORY || FIELDBOOK) {
       let changed=false;
       if (sizes) for (const [i,row] of Array.from(surface.children).entries()) {
-        const h=row.getBoundingClientRect().height;
+        const h=row.getBoundingClientRect().height+(FIELDBOOK ? ex.ex_gap(index) : 0);
         if (h && sizes[left+i]!==h) { sizes[left+i]=h; changed=true; }
       }
       if (changed) schedule();

@@ -34,6 +34,13 @@ static GtkWidget *conversation_record(int list, int row) {
             if (*property(i, "reorderFor")) player_drag(w);
 #endif
             if (*ex_label(i)) atk_object_set_name(gtk_widget_get_accessible(w), ex_label(i));
+#ifdef EX_FIELDBOOK_HOST
+            if (ex_rich_button(i)) {
+                GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, ex_gap(i));
+                gtk_container_add(GTK_CONTAINER(w), body);
+                gtk_widget_set_margin_bottom(w, ex_gap(list));
+            }
+#endif
             if (i == root) gtk_button_set_relief(GTK_BUTTON(w), GTK_RELIEF_NONE);
         } else if (kind == EX_TEXT) w = gtk_label_new(NULL);
         else {
@@ -56,6 +63,13 @@ static GtkWidget *conversation_record(int list, int row) {
             gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
             gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
             modern_label(w, i);
+#ifdef EX_FIELDBOOK_HOST
+            int limit = pixels(property(i, "line-clamp"));
+            if (limit > 0) {
+                gtk_label_set_lines(GTK_LABEL(w), limit);
+                gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
+            }
+#endif
             if (!strcmp(property(i, "white-space"), "nowrap")) {
                 gtk_label_set_line_wrap(GTK_LABEL(w), FALSE);
                 gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
@@ -69,6 +83,9 @@ static GtkWidget *conversation_record(int list, int row) {
 #endif
         if (i == root) continue;
         GtkWidget *parent = items[ex_parent(i) - root];
+#ifdef EX_FIELDBOOK_HOST
+        if (GTK_IS_BUTTON(parent)) parent = gtk_bin_get_child(GTK_BIN(parent));
+#endif
         if (GTK_IS_BUTTON(parent)) gtk_container_add(GTK_CONTAINER(parent), w);
         else gtk_box_pack_start(GTK_BOX(parent), w, ex_flex(i) > 0, TRUE, 0);
     }
@@ -120,6 +137,7 @@ static void conversation_target(RecordList *list) {
     list->offset += list->shift;
 }
 
+#ifndef EX_FIELDBOOK_HOST
 static void conversation_scroll(const Json *args) {
     const char *id = json_text(json_member(args, "id"));
     const char *block = json_text(json_member(args, "block"));
@@ -142,6 +160,8 @@ static void conversation_scroll(const Json *args) {
         }
     }
 }
+
+#endif
 
 #ifdef EX_PLAYER_HOST
 static void player_dragging(GtkGestureDrag *drag, double x, double y, gpointer data) {

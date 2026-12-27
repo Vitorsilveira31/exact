@@ -19,6 +19,7 @@ static Expr failure_projection(void) {
     for (int i=0;i<mutation_count;++i)
         if (eq(mutations[i].name,id))
             return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",i)};
+    if(fieldbook && eq(id,"library")) return (Expr){failure_type|OPTIONAL,"(const Json *)NULL"};
     fail("unknown mutation '%s'",id);
 }
 typedef struct {
@@ -84,7 +85,7 @@ static void mutation_decl(void) {
     char *key = name();
     need("as");
     need("shape");
-    Type t = take("bool")?BOOL:take("string")?STRING:record_type();
+    Type t = take("number")?NUMBER:take("bool")?BOOL:take("string")?STRING:record_type();
     int index = mutation_count++;
     mutations[index] = (Mutation){key, t};
     if (live_list || modern) {
@@ -109,6 +110,23 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
+    if (fieldbook) {
+        char *arg="NULL", *id="0", *revision="0";
+        int event=eq(op,"saveNote")?1:eq(op,"checkpointDraft")?2:eq(op,"discardDraft")?3:
+                  eq(op,"libraryVersion")?4:eq(op,"removeNote")?5:0;
+        if (!event) fail("unknown library mutation %s",op);
+        if (event<=2) {
+            Expr note=expression(0);
+            if (note.type<RECORD || note.type>=ARRAY || !eq(shapes[note.type-RECORD].name,"Note"))
+                fail("expected a note");
+            arg=note.code;
+        } else if (event==5) {
+            id=as(expression(0),NUMBER);need(",");revision=as(expression(0),NUMBER);
+        }
+        need(")");
+        return format("book_mutate(&pending.replies[%d],%d,%s,%s,%s);pending.completed=%d;",
+                      i,event,arg,id,revision,then_action[i]?i+1:0);
+    }
     for (int j=0; j<source_count; ++j) {
         SourceDecl *s=&sources[j];
         if (!eq(op,s->name)) continue;

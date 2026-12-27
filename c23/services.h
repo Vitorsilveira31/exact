@@ -9,6 +9,17 @@ typedef struct {
     o->root = provider_object(count ? o->cells : NULL, count);
     return &o->root;
 }
+[[maybe_unused]] static const Json *update_record(ObjectStorage *o,const Json *base,const Json *changes,int n) {
+    int j=0;
+    for(const Json *v=base?base->first:NULL;v;v=v->next) {
+        if (j==24){overflow=1;return NULL;}
+        o->cells[j]=*v;
+        for(int k=0;k<n;++k)if(equal(changes[k].key,v->key))o->cells[j]=changes[k];
+        o->cells[j++].next=NULL;
+    }
+    o->root=provider_object(j?o->cells:NULL,j);
+    return &o->root;
+}
 [[maybe_unused]] static const Json *record_list(ObjectStorage *o, const Json **items, int n) {
     for(int i=0;i<n;++i) {
         o->cells[i]=*items[i];

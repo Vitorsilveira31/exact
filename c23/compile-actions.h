@@ -4,6 +4,7 @@ static void state_decl(void) {
     char *id = name();
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
+    if(typed && take("?")) t|=OPTIONAL;
     need("=");
     if (enum_decl.type && take(enum_decl.name)) {
         need("."); need(enum_decl.empty);
@@ -12,6 +13,14 @@ static void state_decl(void) {
         init[states++]=format("model.%s=NULL;",key);
         bind(id,(Expr){enum_decl.type,format("model.%s",key)},true);
         next(); return;
+    }
+    if (typed && t>=RECORD && (t&OPTIONAL) && take("none")) {
+        char *key=format("s%d",states);
+        field[states]=format("const Json *%s;",key);
+        init[states++]=format("model.%s=NULL;",key);
+        bind(id,(Expr){t,format("model.%s",key)},true);
+        next();
+        return;
     }
     if (typed && (t & ARRAY) && !(t & OPTIONAL)) {
         need("["); need("]");
@@ -122,7 +131,8 @@ static void body(int parent) {
             emit(set_mode());
         } else if (take("refresh")) {
             char *which=name();
-            if (chat_history && (eq(which,"input") || eq(which,"thread")))
+            if (fieldbook && eq(which,"library")) emit(";");
+            else if (chat_history && (eq(which,"input") || eq(which,"thread")))
                 emit("emit_effect(&pending.effects,\"openDocument\",&(Json){.kind=J_OBJECT});");
             else if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
             else if (reporter && eq(which,reporting_name)) {
@@ -144,13 +154,14 @@ static void body(int parent) {
                 next(); continue;
             }
             space();
-            if (*p && p[strlen(p)-1]=='{') {
+            if (*p && (p[strlen(p)-1]=='{' || p[strlen(p)-1]=='(')) {
+                char endchar=p[strlen(p)-1]=='{' ? '}' : ')';
                 char *value=p;
                 do {
                     p+=strlen(p);next();
                     if (indent<level) fail("unclosed match");
                     value=format("%s %s",value,p);
-                } while (*p!='}');
+                } while (*p!=endchar);
                 p=value;
             }
             Expr e = expression(0);
@@ -188,6 +199,7 @@ static void body(int parent) {
             need("=");
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : expression(0);
+            if (rhs.type==OPTIONAL && (b->value.type&OPTIONAL)) rhs.type=b->value.type;
             as(rhs, b->value.type);
             // All reads use the state at entry. Publish the whole action at once.
             emit(assign(format("pending.%s", b->value.code + strlen("model.") + (rhs.type == LIST)),

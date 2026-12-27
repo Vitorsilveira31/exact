@@ -81,6 +81,7 @@ public final class Main extends Activity {
     LocalChat chat;
     Playlist playlist;
     private boolean sdui;
+    private Fieldbook book;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
     private boolean[] metadata;
@@ -111,7 +112,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || chat != null || playlist != null || sdui
+                if ((forms != null || chat != null || playlist != null || sdui || book != null
                         || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
@@ -170,6 +171,7 @@ public final class Main extends Activity {
         if (Native.localChat() || Native.chatHistory()) chat = new LocalChat(this, sockets, views, forma);
         if (Native.playlist()) playlist = new Playlist(this, views, forma);
         sdui = Native.sdui();
+        if (Native.fieldbook()) book = new Fieldbook(this,forma);
         if (chat != null || playlist != null) documentSave = new DocumentSave(this);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
@@ -216,7 +218,7 @@ public final class Main extends Activity {
             if (parent >= 0 && views[parent] instanceof Sdui) continue;
             if (parent >= 0 && scene.owns(parent)) continue;
             templateEnd = Native.listEnd(i);
-            int transcript = History.template(i);
+            int transcript = book == null ? History.template(i) : -1;
             if (transcript >= 0) templateEnd = Native.listEnd(transcript);
             View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
@@ -238,6 +240,7 @@ public final class Main extends Activity {
             if (shared != null) shared.prepare(i, view);
             if (view instanceof Shared.Tray) flow[i] = ((Shared.Tray)view).content;
             if (view instanceof LocalChat.Toolbar) flow[i] = ((LocalChat.Toolbar)view).content;
+            if (view instanceof Fieldbook) flow[i] = book.content;
             if (view instanceof Reflow.Window) flow[i] = ((Reflow.Window)view).content;
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof Surfaces.Sections) flow[i] = ((Surfaces.Sections)view).content;
@@ -310,6 +313,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (book != null && view instanceof Lists) grow = 1;
                 if (chat != null && chat.history != null && row && Native.fullHeight(i) != 0)
                     grow = chat.history.split(i, parent, grow);
                 if (fixture != null && "tr".equals(decode(Native.tag(parent)))) grow = 1;
@@ -322,7 +326,8 @@ public final class Main extends Activity {
                 if (forms != null && forms.stretch(i, parent)) grow = 1;
                 if (frame != null && forma.has(i, "flex")) grow = Forma.number(forma.prop(i, "flex"));
                 if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
-                if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
+                if ((tour == null || reflow != null) && !(book != null && container instanceof Orientation.Wrap)
+                        && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
@@ -345,12 +350,15 @@ public final class Main extends Activity {
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
+                if (book != null && !row && grow > 0) height = 0;
+                if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
                 if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
-                    container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT,
-                            Native.height(i) > 0 ? height : WRAP_CONTENT, 1));
+                    boolean fixed = book != null && Native.width(i) > 0;
+                    container.addView(view, new RadioGroup.LayoutParams(fixed ? w : WRAP_CONTENT,
+                            Native.height(i) > 0 ? height : WRAP_CONTENT, fixed ? 0 : 1));
                 } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
                     container.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
                 } else {
@@ -383,6 +391,7 @@ public final class Main extends Activity {
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (playlist != null && playlist.shortcut(event)) return true;
+        if (book != null && book.shortcut(event)) return true;
         if (chat != null && chat.shortcut(event)) return true;
         return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
     }
@@ -425,6 +434,7 @@ public final class Main extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused && activities != null) activities.reconcile();
+        if (book != null && !refreshing && Native.bookFocus(focused)) refresh();
     }
 
     @Override protected void onPause() {
@@ -617,6 +627,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (book != null) {
+            View v = book.create(i);
+            if (v != null) return v;
+        }
         if (sdui) {
             View panel = Sdui.mount(this,i);
             if (panel != null) return panel;
@@ -685,8 +699,9 @@ public final class Main extends Activity {
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
-                Material.Field field = material.new Field("none".equals(forma.prop(i, "appearance")));
+                Material.Field field = material.new Field(book != null || "none".equals(forma.prop(i, "appearance")));
                 surfaces.field(i, field);
+                if (book != null) book.limit(field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 if ("textarea".equals(decode(Native.tag(i)))) {
                     field.setSingleLine(false);
@@ -881,6 +896,7 @@ public final class Main extends Activity {
             if (view instanceof Player) ((Player) view).update(forma);
             if (playlist != null) playlist.layout(i,view);
             if (view instanceof Sdui) ((Sdui)view).sync();
+            if (book != null) book.update(i,view);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (forms != null) forms.update(i, view);
@@ -898,7 +914,9 @@ public final class Main extends Activity {
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
                 if (chat != null && "markdown".equals(forma.prop(i, "markup")))
-                    chat.format(text, value);
+                    LocalChat.format(text, value);
+                else if (book != null && "markdown-preview".equals(view.getTag()))
+                    book.format(text,value);
                 else if (!editing && !TextUtils.equals(value, text.getText())) {
                     text.setText(value);
                     if (text instanceof EditText) ((EditText) text).setSelection(text.length());
@@ -915,6 +933,7 @@ public final class Main extends Activity {
         if (navigation != null) navigation.sync();
         if (fixture != null) fixture.sync();
         if (chat != null) chat.sync();
+        if (book != null) book.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
         int target = playlist == null ? Native.takeFocusTarget() : -1;

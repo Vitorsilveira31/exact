@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_FIELDBOOK_HOST
+#include "gtk-fieldbook-test.h"
+#endif
 #ifdef EX_SDUI_HOST
 #include "gtk-sdui-test.h"
 #endif
@@ -590,6 +593,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_SDUI_HOST
     else if (!strcmp(fixture, "sdui-demo")) check_sdui();
+#endif
+#ifdef EX_FIELDBOOK_HOST
+    else if (!strcmp(fixture, "fieldbook")) check_fieldbook();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

@@ -476,6 +476,9 @@ static gboolean scroll_sections(GtkWidget *w, GdkEventScroll *event, gpointer da
 #include "gtk-gestures.h"
 
 static GtkWidget *modern_scroll(GtkWidget *w, int i) {
+#ifdef EX_FIELDBOOK_HOST
+    if (!strcmp(ex_id(i), "notes-scroll")) return w;
+#endif
     GtkWidget *gesture = gesture_frame(w, i);
     if (gesture) return gesture;
     bool list = !strcmp(ex_tag(i), "list");
@@ -743,6 +746,9 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_FIELDBOOK_HOST
+    if (!strcmp(ex_tag(i), "range")) return book_scale(i);
+#endif
 #ifdef EX_SDUI_HOST
     if (demo_surface(i)) return demo_widget(i);
 #endif
@@ -896,6 +902,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_FIELDBOOK_HOST
+    if (ex_visible(i)) book_update(w, i);
+#endif
 #ifdef EX_SDUI_HOST
     if (ex_visible(i)) demo_update(w, i);
 #endif

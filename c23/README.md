@@ -143,3 +143,14 @@ pendulum simulation runs in a sandboxed frame on request. This offline
 copy omits the network probe. The native adapters show the preview and
 support the specific showcase interactions implemented in C. They do
 not implement a general remote SDUI engine.
+
+## Fieldbook
+
+Each host stores notes and the last draft in a private JSON snapshot,
+separate from the upstream database. The C implementation supports 512
+notes, 40 per page, within a 1 MiB snapshot and 16 KiB per body. The Web
+host uses storage on the current origin. Use a dedicated local origin to
+keep test data separate. Both Web and GTK check for external edits before
+saving. Web storage cannot guarantee atomic writes across tabs. Android
+uses one window. On narrow screens the minimum layout scrolls horizontally.
+The Markdown preview supports a subset of formatting.

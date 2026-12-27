@@ -60,6 +60,20 @@ typedef struct {
     double items[2*EX_ROWS];
 #endif
 } Numbers;
+[[maybe_unused]] static Numbers number_array(const Json *list) {
+    Numbers result={0};
+    for(const Json *v=list?list->first:NULL;v;v=v->next) {
+        if(result.count==(int)(sizeof result.items/sizeof result.items[0])){overflow=1;break;}
+        result.items[result.count++]=json_num(v);
+    }
+    return result;
+}
+[[maybe_unused]] static const Json *number_at(Json *slot,Numbers list,int index) {
+    if(index<0)index+=list.count;
+    if(index<0 || index>=list.count)return NULL;
+    *slot=(Json){.kind=J_NUMBER,.number=list.items[index]};
+    return slot;
+}
 [[maybe_unused]] static Numbers join_numbers(Numbers a, Numbers b) {
     if (a.count+b.count>(int)(sizeof a.items/sizeof a.items[0])) { overflow=1; return a; }
     for (int i=0;i<b.count;++i) a.items[a.count++]=b.items[i];

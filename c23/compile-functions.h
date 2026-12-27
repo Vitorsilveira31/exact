@@ -1,0 +1,151 @@
+static Expr call(char *id) {
+    if (eq(id,"sortBy")) {
+        Expr list=expression(0);
+        if (list.type&ARRAY) {
+            need(",");
+            return transform(list,true);
+        }
+        char *xs=as(list,NUMBERS);
+        need(","); char *item=name();need("=>");need(item);need(")");
+        return (Expr){NUMBERS,format("sort_numbers(%s)",xs)};
+    }
+    if (eq(id,"sum")) {
+        Expr values=expression(0); need(")");
+        as(values,NUMBER);
+        return values;
+    }
+    if (eq(id,"formatId")) {
+        char *v=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,v};
+    }
+    if (eq(id,"searchParam")) {
+        char *entry=as(expression(0),ENTRY);
+        need(",");
+        char *key=as(expression(0),STRING);
+        need(")");
+        return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
+    }
+    if (eq(id,"parseNumber")) {
+        char *arg = as(expression(0), STRING);
+        need(")");
+        return (Expr){NUMBER | OPTIONAL,format("parse_numeric(%s)", arg)};
+    }
+    if (eq(id,"first")) {
+        Expr list=expression(0);
+        if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
+        need(")");
+        return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
+    }
+    if(router && eq(id,"params")){
+        need(router);need(",");char *route=as(expression(0),STRING);need(")");
+        need(".");need("join");need("(");need("\"\"");need(")");
+        return (Expr){STRING,format("nav_param(%s,nav_top(%s),%s,1)",buffer(),active_stack,route)};
+    }
+    if(router && eq(id,"path")) {
+        char *route=as(expression(0),STRING);
+        char *arg=take(",")?as(expression(0),STRING):"NULL";
+        need(")");
+        return (Expr){STRING,format("nav_path(%s,route_table,%s,%s)",buffer(),route,arg)};
+    }
+    if (eq(id,"performanceNow")) {
+        need(")");
+        return (Expr){NUMBER,"clock_ms"};
+    }
+    if (eq(id,"ceil") || eq(id,"floor") || eq(id,"range")) {
+        char *n=as(expression(0),NUMBER);
+        need(")");
+        if (eq(id,"range")) return (Expr){RANGE,n};
+        return (Expr){NUMBER,format("integral(%s,%d)",n,eq(id,"ceil"))};
+    }
+    if (eq(id, "round")) {
+        char *n = as(expression(0), NUMBER);
+        need(")");
+        return (Expr){NUMBER, format("nearest(%s)", n)};
+    }
+    if(live_list && (eq(id,"failed") || eq(id,"current"))) {
+        char *saved=p;
+        char *target=name();
+        for(int j=0;j<provider_count;++j) if(eq(provider_names[j],target) && (j==live_feed || j==live_window)){
+            need(")");
+            bool ok=eq(id,"current");
+            return (Expr){BOOL,j==live_feed?(ok?"(channel.open && !channel.failed)":"channel.failed"):
+                              (ok?"(!live_page.failed)":"live_page.failed")};
+        }
+        p=saved;
+    }
+    if(eq(id,"failure")) return failure_projection();
+    if(eq(id,"failed") || eq(id,"pending")) {
+        char *saved=p;
+        char *target=name();
+        for(int j=0;j<mutation_count;++j) if(eq(target,mutations[j].name)) {
+            need(")");
+            return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};
+        }
+        if(eq(id,"failed") && history_site>=0 && eq(target,provider_names[history_site])) {
+            need(")");
+            return (Expr){BOOL,"transcript.failed"};
+        }
+        if (eq(id,"failed")) for (int j=0; j<provider_count; ++j)
+            if (failed_reads[j] && eq(provider_names[j],target)) {
+                need(")");
+                return (Expr){BOOL,failed_reads[j]};
+            }
+        if(eq(id,"pending")) for(int j=0;j<provider_count;++j)
+            if(pending_reads[j] && eq(provider_names[j],target)) {
+                need(")");
+                return (Expr){BOOL,pending_reads[j]};
+            }
+        p=saved;
+    }
+    if (eq(id, "current") || eq(id, "failed") || eq(id,"pending")) return resource_status(id);
+    if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
+        return route_call(id);
+    if (eq(id, "min") || eq(id, "max")) {
+        char *a = as(expression(0), NUMBER);
+        need(",");
+        char *b = as(expression(0), NUMBER);
+        need(")");
+        return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
+    }
+    for(int k=0;k<shape_count;++k)
+        if(eq(id,shapes[k].name)) return construct_record((Type)(RECORD+k));
+    Function *f = NULL;
+    for (int i = 0; i < function_count; ++i)
+        if (eq(id, functions[i].name)) f = &functions[i];
+    if (!f) fail("unknown function '%s'", id);
+    if (f->active) fail("recursive call to '%s'", id);
+    Expr args[MAX_ARGS];
+    for (int i = 0; i < f->count; ++i) {
+        if (i) need(",");
+        args[i] = expression(0);
+        as(args[i], f->types[i]);
+    }
+    need(")");
+    // Expand a pure function with only its parameters in scope.
+    char *saved_p = p;
+    int saved_line = line, saved_scope = scope;
+    scope = bound;
+    for (int i = 0; i < f->count; ++i)
+        bind(f->params[i], args[i], false);
+    f->active = true;
+    for (int j=0;j<f->local_count;++j) {
+        p=f->locals[j];
+        char *key=name();
+        need("=");
+        Expr value=expression(0);
+        if (!end()) fail("unexpected binding suffix %.40s",p);
+        bind(key,value,false);
+    }
+    p = f->rhs;
+    line = f->line;
+    Expr result = expression(0);
+    if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
+    if (!end()) fail("unexpected function body near %.40s", p);
+    f->active = false;
+    p = saved_p;
+    line = saved_line;
+    bound = scope;
+    scope = saved_scope;
+    return result;
+}

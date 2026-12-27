@@ -169,7 +169,7 @@ final class LocalChat {
     private static final Pattern INLINE = Pattern.compile(
             "([*][*]|[_][_]|[*]|[_]|`)([^*_`\\n]+?)\\1");
 
-    void format(TextView view, String source) {
+    static void format(TextView view, String source) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         boolean fenced = false, first = true;
         for (String line : source.split("\n", -1)) {

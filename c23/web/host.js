@@ -11,7 +11,8 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && sources(ex, read, refresh);
+const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -54,7 +55,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
   const sheet = SHEETS && attrs.navigationpresentation === 'modal';
-  const el = sheet ? document.createElement('dialog') :
+  const el = FIELDBOOK && attrs['data-testid']==='markdown-preview' ? document.createElement('div') :
+    sheet ? document.createElement('dialog') :
     tag === 'image' && name === 'svg' ? icon(read(ex.ex_icon(i)) || read(ex.ex_text(i))) :
     ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name);
   if (glyph) el.append(icon(glyph));
@@ -73,6 +75,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     else el.checked=!!ex.ex_checked(i);
   });
   if (kind===4 || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
+    if (FIELDBOOK) return book.input(i,el);
     const ptr = write(el.value,0,LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
@@ -170,7 +173,10 @@ function refresh() {
     for (const key in style) if (style[key] !== old?.style[key]) el.style.setProperty(key, style[key]);
     for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
     if (name==='input' && attrs.type==='checkbox') el.checked=!!ex.ex_checked(i);
-    else if (name === 'input' || name==='select' || name==='textarea') {
+    else if (FIELDBOOK && name==='textarea' && el.localName==='div') {
+      const value=read(ex.ex_text(i));
+      if (value!==item.value) book.preview(el,item.value=value);
+    } else if (name === 'input' || name==='select' || name==='textarea') {
       const value = attrs.type==='range' ? attrs.value ?? read(ex.ex_text(i)) : read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
@@ -199,7 +205,8 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI) updateRequests();
+  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK) updateRequests();
+  if (FIELDBOOK) book.update();
   if (LOCAL_CHAT) chat.update();
   if (CHAT_HISTORY) conversation.update();
   if (PLAYER) player.update();
@@ -212,6 +219,7 @@ function refresh() {
   if (PANES) panes.commands();
 }
 refresh();
+if (FIELDBOOK) book.workspace();
 if (SDUI) (await import('./sdui.js')).showcase(ex,read);
 if (GROUPED) {
   for (const list of document.querySelectorAll('[data-exact-list-style="inset-grouped"]')) {

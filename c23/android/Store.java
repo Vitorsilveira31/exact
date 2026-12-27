@@ -64,7 +64,7 @@ final class Store {
         return new File(context.getNoBackupFilesDir(), "live-" + mode + ".bin");
     }
 
-    private static final class Persistence {
+    static class Persistence {
         private final AtomicFile file;
         private final ExecutorService disk = Executors.newSingleThreadExecutor();
         private byte[] pending;
@@ -73,10 +73,19 @@ final class Store {
         private volatile int version = -1;
         Persistence(AtomicFile file) { this.file = file; }
 
+        int limit() { return LIMIT; }
+        int revision() { return Native.storeVersion(); }
+        byte[] snapshot() { return Native.storeData(); }
+        boolean load(byte[] data) { return Native.storeLoad(data) != 0; }
+        void failure(boolean reading) {
+            Log.w("Exact", reading ? "Unable to load the message store. Keeping the existing file."
+                                   : "Unable to persist the message store.");
+        }
+
         void restore() {
             try (FileInputStream in = file.openRead()) {
                 long n = in.getChannel().size();
-                if (n <= 0 || n > LIMIT) throw new IOException();
+                if (n <= 0 || n > limit()) throw new IOException();
                 byte[] bytes = new byte[(int)n];
                 int off = 0;
                 while (off < n) {
@@ -84,21 +93,21 @@ final class Store {
                     if (read <= 0) throw new EOFException();
                     off += read;
                 }
-                if (Native.storeLoad(bytes) == 0) throw new IOException();
-                version = Native.storeVersion();
+                if (!load(bytes)) throw new IOException();
+                version = revision();
             } catch (FileNotFoundException firstLaunch) {
                 // The first mutation creates the snapshot.
             } catch (IOException failure) {
                 writable = false;
-                Log.w("Exact", "Unable to load the message store. Keeping the existing file.");
+                failure(true);
             }
         }
 
         synchronized void persist() {
-            int current = Native.storeVersion();
+            int current = revision();
             if (!writable || version == current) return;
-            byte[] bytes = Native.storeData();
-            if (bytes == null || bytes.length == 0 || bytes.length > LIMIT) return;
+            byte[] bytes = snapshot();
+            if (bytes == null || bytes.length == 0 || bytes.length > limit()) return;
             version = current;
             pending = bytes;
             if (!writing) {
@@ -126,7 +135,7 @@ final class Store {
                 } catch (IOException e) {
                     file.failWrite(stream);
                     version = -1;
-                    Log.w("Exact", "Unable to persist the message store.");
+                    failure(false);
                 }
             }
         }

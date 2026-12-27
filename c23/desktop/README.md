@@ -68,6 +68,7 @@ The checks cover the following interactions.
 | `chat` | Cancel and retry, three inline image formats, virtual lists, Markdown, starred notes, shortcuts and search matches |
 | `player` | Local selection, playlist order, playback controls, seeking, video display, drag, keyboard and export |
 | `sdui-demo` | Feed updates, scratchpad preservation, mortgage chart, quiz, formula, diagram and artifact preview |
+| `fieldbook` | Note creation, editing, local recovery, search, 96-note pagination, Markdown preview, timer and conflicting writes |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -288,3 +289,24 @@ Contract's preview and closed sandbox state.
 This covers the showcase's supplied screens and actions. General X3RS
 streaming, arbitrary X3WD programs and interactive web artifacts are
 outside this GTK adapter.
+
+## Fieldbook
+
+Fieldbook keeps its library and pending draft in
+`$XDG_DATA_HOME/exact-fieldbook/library.json`, defaulting to
+`~/.local/share/exact-fieldbook/library.json`. The directory and files
+must be private to the current user. GTK uses atomic writes and
+monitors the directory for changes. New Window launches an independent
+process with its own selection. Clean windows reload published changes.
+
+If a second writer changed the file during an edit, GTK retains that
+file and saves this window's changes in a private `conflict-*.json`
+beside it. The warning gives its location. Keep using the window to
+review that separate copy. To reconcile manually, copy the desired
+note text into a new note in the main library.
+
+The Contract's Meta shortcuts also accept Control on Linux. Try
+Control+N for a new note, Control+S to save and Control+Shift+P to
+toggle preview. Preview applies native text tags for headings, quoted
+text, emphasis and inline or fenced code. The test uses a temporary
+private library, simulates a second writer and intercepts New Window.

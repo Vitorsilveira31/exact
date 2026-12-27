@@ -8,6 +8,8 @@
 #undef EX_CONFIG
 #if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
 enum { CAP = 65536 };
+#elif defined(EX_FIELDBOOK)
+enum { CAP = 16385 };
 #elif defined(EX_PLAYER) || defined(EX_STOCK)
  enum { CAP = 16384 };
 #elif defined(EX_HISTORY) || defined(EX_LIVE_LIST)
@@ -336,6 +338,7 @@ static const char *meter_level(char *dst,double value) {
 #include "chat-history.h"
 #include "playlist.h"
 #include "sdui.h"
+#include "fieldbook.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -455,6 +458,9 @@ void ex_init(void) {
     for (size_t j = 0; j < sizeof model; ++j)
         ((unsigned char *)&model)[j] = 0;
     initial();
+#ifdef EX_FIELDBOOK
+    book_init();
+#endif
 #ifdef EX_PLAYER
     player_queue=NULL;
     emit_effect(&model.effects,"openPlaylist",&(Json){.kind=J_OBJECT});
@@ -638,7 +644,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#if defined(EX_PLAYER) || defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+#if defined(EX_FIELDBOOK) || defined(EX_PLAYER) || defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }
@@ -670,7 +676,15 @@ static int commit(void) {
         model.replies[completion[CHAT_SLOT]-1]=(Result){.failed=1};
     }
 #endif
-#if defined(EX_LIVE_LIST) || defined(EX_SERVICES)
+#ifdef EX_FIELDBOOK
+    const Json *old_book=book;
+    if(book_next)book=book_next;
+    book_next=NULL;
+    if (old_book!=book || book_selection_changed(&previous))
+        book_rows_version=book_rows_version==2147483647?1:book_rows_version+1;
+    if(model.completed)render();
+#endif
+#if defined(EX_LIVE_LIST) || defined(EX_SERVICES) || defined(EX_FIELDBOOK)
     if(model.completed) {
         int n=model.completed;
         model.completed=0;
@@ -682,6 +696,10 @@ static int commit(void) {
     render();
 #ifdef EX_SAMPLE_DATA
     sample_deliver();
+#endif
+#ifdef EX_FIELDBOOK
+    if (overflow)book=old_book;
+    else if(book!=old_book)book_revision=book_revision==2147483647?1:book_revision+1;
 #endif
     if (!overflow) return 1;
     model = previous;
@@ -818,3 +836,4 @@ int ex_message(int i, const char *s) {
     return (equal(ex_tag(i), "exact-swatch") || is_meter(i) || equal(property(i,"surface"),"terminal")) && text_event(i, s);
 }
 #include "chat-events.h"
+#include "fieldbook-events.h"
