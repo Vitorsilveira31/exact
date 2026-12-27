@@ -18,6 +18,29 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_requestCount(JNIEnv *, jclass) 
     return ex_request_count();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoToken(JNIEnv *, jclass) {
+    return ex_geo_token();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_takeFocus(JNIEnv *, jclass) {
+    return ex_take_focus();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoStatus(JNIEnv *, jclass, jint available, jint state,
+                                                          jint accuracy) {
+    return ex_geo_status(available, state, accuracy);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoReply(JNIEnv *env, jclass, jint token,
+                                                         jdouble lat, jdouble lon, jstring error) {
+    // The module's error codes are ASCII. A successful fix passes NULL.
+    const char *code = error ? (*env)->GetStringUTFChars(env, error, NULL) : NULL;
+    if (error && !code) return 0;
+    int result = ex_geo_reply(token, lat, lon, code);
+    if (error) (*env)->ReleaseStringUTFChars(env, error, code);
+    return result;
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respond(JNIEnv *env, jclass, jint slot, jint token,
                                                        jbyteArray bytes) {
     jsize n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;

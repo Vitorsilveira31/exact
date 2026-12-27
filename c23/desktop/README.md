@@ -78,6 +78,21 @@ change their spacing. The runtime computes orientation and screen wake
 requests. Like the original Linux host, this build leaves display rotation
 and idle behavior to the system.
 
+With `APP=../apps/module-fixture/app.contract`, the Linux host uses
+[`@exact/geolocation`'s substitute](../../packages/geolocation/exact.json).
+The initial state is `prompt`. Locate displays `error POSITION_UNAVAILABLE`.
+The package has no Linux location provider. No device location is read.
+
+Launching `APP=../apps/listen-fixture/app.contract` starts a local Unix
+listener at `/tmp/exact-listen-fixture/echo.sock`. This build accepts only
+that path, inside a user-owned private directory (0700), and clients with
+the same effective UID. Stop closes its connections. Takes over lets a
+second instance replace the listening socket. Existing clients stay with
+the first instance, which resumes after the second removes its socket.
+Linux uses a 30-second first-line timeout, 16 clients and a 950-byte UTF-8
+line limit. The fixture echoes ordinary lines, holds `later` for Answer
+later and closes on `bye`. Focus presents the GTK window.
+
 With `APP=../apps/windows-desk/app.contract`, try a sample, New document,
 or editing the title and body. Save As clears the unsaved flag in the
 Contract. It writes no file. Opening files, applying the font, making the
@@ -117,7 +132,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
   cc -std=c23 $(pkg-config --cflags gtk+-3.0) \
     -c desktop/linux-test.c -o "$out/test.o" || exit 1
   errors=0
-  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture \
+  for name in hello select-walk-fixture material-specimens windows-desk orientation-fixture module-fixture \
               counter input-change testid-dynamic when-else \
               checkbox-checked checkbox-unchecked filled-button filled-button-disabled filled-button-icon \
               icon-button icon-button-outlined icon-button-tonal icon-toggle-checked outlined-button \
@@ -126,7 +141,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
               tonal-button tonal-button-disabled navigation-bar top-app-bar top-app-bar-up
   do
     case "$name" in
-      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture) file=../apps/$name/app ;;
+      hello|select-walk-fixture|material-specimens|windows-desk|orientation-fixture|module-fixture) file=../apps/$name/app ;;
       counter) file=../semantics/corpus/counter ;;
       input-change) file=../semantics/corpus/actions/$name ;;
       testid-dynamic|when-else) file=../semantics/corpus/views/$name ;;
@@ -146,6 +161,24 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
     GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name-dark" || errors=1
   done
   exit "$errors"
+)
+```
+
+The listener test uses an isolated temporary directory and local clients.
+It checks framing, deferred answers, disconnects, overflow, takeover
+and refusal to replace a regular file.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/listen-fixture/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_LISTEN_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/listen
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/listen listen-fixture
 )
 ```
 

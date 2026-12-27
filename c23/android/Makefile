@@ -19,14 +19,14 @@ lib := $(out)/lib/$(ABI)/libexact.so
 .PHONY: apk
 apk: $(out)/$(ABI)/exact.apk
 
-$(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Forma.java Orientation.java Makefile
+$(out)/dev_exact_c23_Native.h: Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java Makefile
 	mkdir -p $(out)/classes
-	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) Main.java Native.java Material.java Forma.java Orientation.java
+	javac --release 11 -cp "$(platform)" -d $(out)/classes -h $(out) Main.java Native.java Material.java Forma.java Orientation.java LocationProvider.java
 
 $(out)/classes.dex: $(out)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(out) $(out)/classes/dev/exact/c23/*.class
 
-$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../build/app.h $(out)/dev_exact_c23_Native.h
+$(lib): bridge.c ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../build/app.h $(out)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(out) bridge.c ../exact.c -o $@
@@ -42,6 +42,9 @@ $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 	@if grep -q '^#define EX_SOURCES ' ../build/app.h; then \
 		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
 	else cp $< $@; fi
+	@if grep -q '^#define EX_GEO ' ../build/app.h; then \
+		sed -i '/<application /i\    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />' $@; \
+	fi
 
 $(out)/$(ABI)/exact.apk: $(lib) $(out)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml
 	mkdir -p $(@D)

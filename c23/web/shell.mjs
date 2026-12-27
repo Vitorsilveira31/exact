@@ -79,6 +79,7 @@ const bundle = await Bun.build({
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
+    EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
     EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),
     EXACT_FONTS: JSON.stringify(fonts.size > 0),

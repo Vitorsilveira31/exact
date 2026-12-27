@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **8 of 60 entry points**. A launch means compilation
+The current result is **10 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -39,7 +39,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/large-live-list](../apps/large-live-list/app.contract) | Line 31 · `state conversation = "" persist` |
 | [apps/library-gate](../apps/library-gate/app.contract) | app.forma Line 9 · `icons` |
 | [apps/lights](../apps/lights/app.contract) | Line 4 · `use … from "@exact/local-network"` |
-| [apps/listen-fixture](../apps/listen-fixture/app.contract) | Line 21 · `resource echo = echo(path, on, takeover) as shape Echo else em…` |
+| [apps/listen-fixture](../apps/listen-fixture/app.contract) | Echo, deferred replies and focus. The Unix socket requires Linux. Browser and Android show the unsupported state |
 | [apps/llp](../apps/llp/app.contract) | Line 19 · `theme` |
 | [apps/map-demo](../apps/map-demo/app.contract) | Line 8 · `use … from "@exact/maps"` |
 | [apps/markdown](../apps/markdown/app.contract) | Line 20 · `theme` |
@@ -48,7 +48,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/messages](../apps/messages/app.contract) | Line 1 · `use … from "./shapes.contract"` |
 | [apps/messages-stress](../apps/messages-stress/app.contract) | Line 41 · `resource history = history(count, revision, batch, echo, offse…` |
 | [apps/metronome](../apps/metronome/app.contract) | Line 18 · `use … from "@exact/alarms"` |
-| [apps/module-fixture](../apps/module-fixture/app.contract) | Line 7 · `use … from "@exact/geolocation"` |
+| [apps/module-fixture](../apps/module-fixture/app.contract) | Geolocation status and lookup through the C provider. Tests use synthetic coordinates |
 | [apps/mosaic](../apps/mosaic/app.contract) | Line 5 · `use … from "@exact/convex"` |
 | [apps/motion-gallery](../apps/motion-gallery/app.contract) | Line 16 · `style Tile` |
 | [apps/native-fixture](../apps/native-fixture/app.contract) | Line 47 · `resource surfaceClock = exactTime() as shape SurfaceClock` |

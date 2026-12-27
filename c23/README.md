@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **8 of 60 application entry
+C for the selected screen and its actions. **10 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,13 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Module Fixture](../apps/module-fixture/app.contract) calls a C port of
+  the original location source. Only the Locate action requests a position.
+  Linux uses the package substitute. Automated tests use synthetic inputs.
+* [Listen Fixture](../apps/listen-fixture/app.contract) maps local socket
+  events in C, displays the latest 20 messages and keeps pending replies
+  in order. Starting this example on Linux opens its declared Unix socket.
+  The browser and Android show the unsupported state from the original app.
 * [Orientation Fixture](../apps/orientation-fixture/app.contract) resolves
   the orientation requests from the page, nested sheets and independent
   controls. The dialog only requests a wake lock while open. The actual
@@ -111,7 +118,7 @@ a fallback.
   State precedes derives, then actions and the view.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
-  plans, `app.json`, external components, modules, persistence,
+  plans, `app.json`, external components, general modules, persistence,
   general networking, TypeScript logic, full CSS, arbitrary SVG or motion. Larger
   examples including Calendar and Shelf cannot run yet. The Material
   launcher displays its original prompt. Build an individual specimen
@@ -130,7 +137,9 @@ The first command compiles the inline tests of selected
 [semantics fixtures](../semantics/corpus) and two boundary tests. It also runs
 the original Weather Now app against deterministic JSON responses and checks
 theme changes in both Forma examples. The orientation checks follow the
-interactions from the original app’s drive script.
+interactions from the original app's drive script. The provider tests
+exercise permission changes, stale positions, echo, delayed replies,
+disconnects and the message history limit without opening a socket.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

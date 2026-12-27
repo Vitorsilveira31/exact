@@ -17,6 +17,10 @@ final class Native {
     static native int requestToken(int slot);
     static native byte[] requestUrl(int slot);
     static native int respond(int slot, int token, byte[] json);
+    static native int geoToken();
+    static native int geoStatus(int available, int state, int accuracy);
+    static native int geoReply(int token, double latitude, double longitude, String error);
+    static native int takeFocus();
     static native int canBack();
     static native int back();
     static native int dialog();

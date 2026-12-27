@@ -57,6 +57,20 @@ locks and Android requests the corresponding orientation. Device policy
 can override the request. Robolectric checks requests and wake flags.
 Physical rotation and display sleep require a device.
 
+`APP=../apps/module-fixture/app.contract` reads the foreground location
+permission state at startup. Tap Locate to request a position. Only
+Contracts using the location provider declare fine and coarse permissions.
+Android can grant approximate access. Like the
+[original module](../../packages/geolocation/android/Geolocation.kt), the
+adapter accepts a fix up to ten minutes old. Otherwise it requests a
+single high accuracy fix, preferring fused location and falling back to GPS.
+The app shows the coordinates or the module error on screen.
+
+`APP=../apps/listen-fixture/app.contract` exercises the original
+[unsupported branch](../../apps/listen-fixture/app.ts) on Android.
+The buttons can change state and focus the page. Android does not host
+the desktop Unix socket listener.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -100,6 +114,6 @@ The C23 adapter does not implement route transitions or predictive
 Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
-IDs, offline Weather Now responses, theme changes, orientation locks and
-the Material specimens.
+IDs, offline Weather Now responses, theme changes, orientation locks,
+simulated location permissions, listener controls and the Material specimens.
 These checks do not establish pixel parity.

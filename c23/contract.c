@@ -551,7 +551,14 @@ static void body(int parent) {
             emit("}");
             continue;
         }
-        if (take("setMode")) {
+        if (take("focus")) {
+            need("(");
+            need(")");
+            focus_used = true;
+            emit("pending.focus=1;");
+        } else if (take("send")) {
+            emit(send_stmt());
+        } else if (take("setMode")) {
             emit(set_mode());
         } else if (take("refresh")) {
             int which = resource_index(name());
@@ -742,6 +749,7 @@ static Binding *resolve(char *id) {
 static void parse(void) {
     next();
     if (indent != 0) fail("expected component");
+    while (!indent && take("use")) module_import();
     if (take("routes")) parse_routes();
     while (indent == 0) {
         if (take("shape")) shape_decl();
@@ -754,6 +762,10 @@ static void parse(void) {
     name();
     int level = block(0);
     while (indent == level) {
+        if (take("mutation")) {
+            mutation_decl();
+            continue;
+        }
         if (take("resource")) {
             if (action_count || declared) fail("declare resources before actions and derives");
             resource_decl();
@@ -819,11 +831,15 @@ static void generate(void) {
     emit_design();
     emit_routes();
     emit_sources();
+    emit_providers();
     printf("static Node nodes[%d];\n", count);
     if (lists) printf("static List lists[%d];\n", lists);
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     puts("static struct Model { unsigned char reserved;");
+    if (focus_used) puts("int focus;");
+    if (geo_used) puts("GeoData geo;");
+    if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
@@ -836,6 +852,7 @@ static void generate(void) {
         printf("static %s %s;\n", ctype_name(e.type), e.code);
     }
     puts("static void initial(void) {");
+    if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)
         puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
              "resources[i].value=NULL; resources[i].failed=0; }");
@@ -846,6 +863,8 @@ static void generate(void) {
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
     puts("static void render(void) {");
+    for (int i=0; i<provider_count; ++i)
+        printf("provider%d=%s;\n",i,provider_reads[i]);
     for (int i = 0; i < resource_count; ++i) puts(resources[i].prepare);
     for (int i = 0; i < derives; ++i)
         puts(derive[i]);

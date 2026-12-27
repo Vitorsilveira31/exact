@@ -443,6 +443,164 @@ static void check_orientation(void) {
     CHECK(ex_orientation() == 3);
 }
 
+#ifdef EX_LISTEN_HOST
+#include <errno.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static char *private_dir;
+static struct sockaddr_un address = {.sun_family = AF_UNIX};
+
+const char *test_listen_dir(void) {
+    if (!private_dir) {
+        private_dir = g_dir_make_tmp("exact-listen-XXXXXX", NULL);
+        g_assert_nonnull(private_dir);
+        int len = g_snprintf(address.sun_path, sizeof address.sun_path, "%s/echo.sock", private_dir);
+        g_assert_cmpint(len, <, (int)sizeof address.sun_path);
+    }
+    return private_dir;
+}
+
+static int client(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(connect(fd, (struct sockaddr *)&address, sizeof address), ==, 0);
+    return fd;
+}
+
+static void send_text(int fd, const char *line) {
+    size_t n = strlen(line);
+    CHECK(send(fd, line, n, MSG_NOSIGNAL) == (ssize_t)n);
+}
+
+static void expect_response(int fd, const char *line) {
+    char bytes[2048];
+    size_t remain = strlen(line);
+    while (remain) {
+        ssize_t n = recv(fd, bytes, MIN(remain, sizeof bytes), MSG_DONTWAIT);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            g_main_context_iteration(NULL, TRUE);
+            continue;
+        }
+        CHECK(n > 0);
+        if (n <= 0) return;
+        CHECK(!memcmp(bytes, line, n));
+        line += n;
+        remain -= n;
+    }
+}
+
+static gboolean listener_deadline(gpointer data) {
+    (void)data;
+    g_error("Timed out waiting for the fixture's local socket");
+    return G_SOURCE_REMOVE;
+}
+
+static void await_line(const char *id, const char *value) {
+    while (!find(window, id)) g_main_context_iteration(NULL, TRUE);
+    text(id, value);
+}
+
+static void check_listener(void) {
+    guint timeout = g_timeout_add_seconds(15, listener_deadline, NULL);
+    text("path", "/tmp/exact-listen-fixture/echo.sock");
+    text("status", "listening");
+    CHECK(!find(window, "unsupported"));
+    struct stat original, newer;
+    CHECK(!stat(address.sun_path, &original) && (original.st_mode & 0777) == 0600);
+    int a = client();
+    send_text(a, "São Paulo\r\nlater\n");
+    expect_response(a, "echo: São Paulo\n");
+    await_line("line-1", "1: São Paulo");
+    await_line("line-2", "1: later");
+    int b = client();
+    send_text(b, "later\n");
+    await_line("line-3", "2: later");
+    GtkWidget *answer = find(window, "answer");
+    CHECK(GTK_IS_BUTTON(answer));
+    if (GTK_IS_BUTTON(answer))
+        CHECK(!g_strcmp0(gtk_button_get_label(GTK_BUTTON(answer)), "Answer later (2)"));
+    tap("answer");
+    expect_response(a, "later: answered\n");
+    await_line("line-4", "1 ended (app)");
+    close(a);
+    tap("answer");
+    expect_response(b, "later: answered\n");
+    await_line("line-5", "2 ended (app)");
+    close(b);
+    a = client();
+    send_text(a, "hi\nbye\n");
+    expect_response(a, "echo: hi\n");
+    await_line("line-7", "3: bye");
+    await_line("line-8", "3 ended (app)");
+    close(a);
+    a = client();
+    char limit[952];
+    memset(limit, 'a', 950);
+    limit[950] = '\r';
+    limit[951] = 0;
+    send_text(a, limit);
+    send_text(a, "\n");
+    limit[950] = '\n';
+    expect_response(a, "echo: ");
+    expect_response(a, limit);
+    limit[950] = 'a';
+    send_text(a, limit);
+    await_line("line-10", "4 ended (overflow)");
+    close(a);
+    a = client();
+    send_text(a, "later\n");
+    await_line("line-11", "5: later");
+    close(a);
+    await_line("line-12", "5 ended (peer)");
+    if (GTK_IS_BUTTON(answer))
+        CHECK(!g_strcmp0(gtk_button_get_label(GTK_BUTTON(answer)), "Answer later (0)"));
+    tap("focus");
+    tap("toggle");
+    text("status", "off");
+    CHECK(stat(address.sun_path, &original) && errno == ENOENT);
+    // The test claims a competing socket inside its private directory.
+    int other = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_assert_cmpint(bind(other, (struct sockaddr *)&address, sizeof address), ==, 0);
+    g_assert_cmpint(listen(other, 4), ==, 0);
+    CHECK(!stat(address.sun_path, &original));
+    tap("toggle");
+    text("status", "error AddressInUse: socket is listening");
+    tap("take-over");
+    text("status", "listening");
+    CHECK(!stat(address.sun_path, &newer) && newer.st_ino != original.st_ino);
+    close(other);
+    a = client();
+    send_text(a, "again\n");
+    expect_response(a, "echo: again\n");
+    close(a);
+    // A replacement keeps its name when the displaced holder stops.
+    CHECK(!unlink(address.sun_path));
+    other = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_assert_cmpint(bind(other, (struct sockaddr *)&address, sizeof address), ==, 0);
+    g_assert_cmpint(listen(other, 4), ==, 0);
+    CHECK(!stat(address.sun_path, &original));
+    tap("toggle");
+    CHECK(!stat(address.sun_path, &newer) && newer.st_ino == original.st_ino);
+    close(other);
+    CHECK(!unlink(address.sun_path));
+    CHECK(g_file_set_contents(address.sun_path, "keep", 4, NULL));
+    tap("toggle");
+    text("status", "error Refused: not a user-owned socket");
+    tap("toggle");
+    CHECK(!stat(address.sun_path, &original) && S_ISREG(original.st_mode) && original.st_size == 4);
+    CHECK(!unlink(address.sun_path));
+    char *lock = g_strconcat(address.sun_path, ".lock", NULL);
+    CHECK(!unlink(lock));
+    g_free(lock);
+    CHECK(!rmdir(private_dir));
+    g_clear_pointer(&private_dir, g_free);
+    g_source_remove(timeout);
+}
+#endif
+
 #ifdef EX_HTTP_HOST
 #include <curl/curl.h>
 extern void drain_requests(void);
@@ -560,6 +718,18 @@ static gboolean drive(gpointer data) {
         check_desk();
     } else if (!strcmp(fixture, "orientation-fixture")) {
         check_orientation();
+    } else if (!strcmp(fixture, "module-fixture")) {
+        text("status", "prompt");
+        text("here", "none");
+        tap("locate");
+        text("here", "error POSITION_UNAVAILABLE");
+        tap("locate");
+        text("status", "prompt");
+        text("here", "error POSITION_UNAVAILABLE");
+#ifdef EX_LISTEN_HOST
+    } else if (!strcmp(fixture, "listen-fixture")) {
+        check_listener();
+#endif
     } else if (!strcmp(fixture, "theme-fixture") || !strcmp(fixture, "theme-fixture-dark")) {
         check_theme(g_str_has_suffix(fixture, "-dark"));
     } else if (!strcmp(fixture, "forma-host") || !strcmp(fixture, "forma-host-dark")) {

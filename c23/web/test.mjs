@@ -18,6 +18,8 @@ const samples = [
   ['theme-fixture', 'apps/theme-fixture/app.contract'],
   ['forma-host', 'apps/forma-host/app.contract'],
   ['orientation-fixture', 'apps/orientation-fixture/app.contract'],
+  ['module-fixture', 'apps/module-fixture/app.contract'],
+  ['listen-fixture', 'apps/listen-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -93,6 +95,17 @@ function screenAPIs() {
   } });
 }
 
+function locationAPI() {
+  const permission = window.geoPermission = { state: 'prompt' };
+  const requests = window.positions = [];
+  Object.defineProperty(navigator, 'permissions', { value: {
+    query: async ({ name }) => name === 'geolocation' ? permission : null,
+  } });
+  Object.defineProperty(navigator, 'geolocation', { value: {
+    getCurrentPosition(success, failure, options) { requests.push({ success, failure, options }); },
+  } });
+}
+
 async function exercise(dir, sample, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
   page.setDefaultTimeout(20000);
@@ -105,6 +118,7 @@ async function exercise(dir, sample, width, scheme, variant) {
     return route.fulfill({ path });
   });
   const weather = sample === 'weather-now' && await weatherFixture(page);
+  if (sample === 'module-fixture') await page.addInitScript(locationAPI);
   if (sample === 'orientation-fixture') {
     await page.addInitScript(screenAPIs);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -322,6 +336,50 @@ async function exercise(dir, sample, width, scheme, variant) {
       await step('side-none', 'portrait');
       await step('page-sideways', 'portrait');
       assert.equal(await id('page-word').innerText(), 'Page: sideways');
+    } else if (sample === 'module-fixture') {
+      await page.waitForFunction(() => !!window.geoPermission.onchange);
+      assert.equal(await page.evaluate(() => window.positions.length), 0);
+      assert.equal(await id('status').innerText(), 'prompt');
+      assert.equal(await id('here').innerText(), 'none');
+      await capture();
+      const permission = state => page.evaluate(state => {
+        window.geoPermission.state = state;
+        return window.geoPermission.onchange();
+      }, state);
+      await permission('granted');
+      assert.equal(await id('status').innerText(), 'granted');
+      await id('locate').click();
+      await id('locate').click();
+      assert.deepEqual(await page.evaluate(() => window.positions.map(r => r.options)),
+        [{ maximumAge: 600000 }, { maximumAge: 600000 }]);
+      await page.evaluate(() => {
+        window.positions[1].success({ coords: { latitude: -23.55, longitude: -46.63 } });
+        window.positions[0].failure({ code: 3 });
+      });
+      assert.equal(await id('here').innerText(), '-23.55,-46.63');
+      await capture();
+      await permission('denied');
+      assert.equal(await id('status').innerText(), 'denied');
+      for (const [code, expected] of [[3, 'TIMEOUT'], [2, 'POSITION_UNAVAILABLE'], [1, 'PERMISSION_DENIED']]) {
+        await id('locate').click();
+        await page.evaluate(code => window.positions.at(-1).failure({ code }), code);
+        assert.equal(await id('here').innerText(), 'error ' + expected);
+      }
+    } else if (sample === 'listen-fixture') {
+      await page.getByText('unsupported', { exact: true }).waitFor();
+      assert.equal(await id('unsupported').innerText(), 'This host cannot listen.');
+      assert.equal(await id('path').innerText(), '/tmp/exact-listen-fixture/echo.sock');
+      assert.equal(await id('toggle').innerText(), 'Stop');
+      assert.equal(await id('take-over').innerText(), 'Waits');
+      await capture();
+      await id('toggle').click();
+      await id('take-over').click();
+      assert.equal(await id('toggle').innerText(), 'Listen');
+      assert.equal(await id('take-over').innerText(), 'Takes over');
+      await id('answer').click();
+      assert.equal(await id('answer').innerText(), 'Answer later (0)');
+      await id('focus').click();
+      assert.equal(await id('status').innerText(), 'unsupported');
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -419,13 +477,16 @@ try {
   for (const [sample, path] of samples) {
     if (process.argv.length > 2 && !process.argv.slice(2).includes(sample)) continue;
     try {
-      if (process.env.EXACT_BUILD_REFERENCE === '1') {
+      // Module Fixture's original data binding only ships on native hosts.
+      const comparable = sample !== 'module-fixture';
+      if (comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.
         // Minimal manifests isolate the screen from unrelated app data and shells.
         const stage = resolve('build/reference-input', sample);
         mkdirSync(stage, { recursive: true });
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
+        if (sample === 'listen-fixture') copyFileSync('../apps/listen-fixture/app.ts', resolve(stage, 'app.ts'));
         const design = '../' + path.replace(/\.contract$/, '.forma');
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
         // The real Forma Host roster includes an Apple-only module. The
@@ -442,7 +503,7 @@ try {
       execFileSync('make', ['web', 'APP=../' + path], { stdio: 'inherit' });
       for (const [width, scheme] of [[390, 'light'], [1024, 'dark']]) {
         const actual = await exercise('build/web', sample, width, scheme, 'c23');
-        if (reference) {
+        if (reference && comparable) {
           const expected = await exercise(resolve(reference, sample), sample, width, scheme, 'reference');
           assert.equal(expected.length, actual.length);
           for (let i = 0; i < actual.length; ++i) {

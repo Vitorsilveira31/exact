@@ -40,6 +40,7 @@ function mount(ex) {
   const wide = EXACT_TABS && matchMedia('(min-width: 840px)');
   const router = EXACT_ROUTED && navigation(ex, read, write, refresh);
   const updateRequests = EXACT_SOURCES && sources(ex, read, refresh);
+  const locate = EXACT_GEO && geolocation(ex, write, refresh);
   const paint = EXACT_DESIGN && design(ex, read);
   const screens = EXACT_SCREENS && presentation(ex, items, refresh);
 
@@ -286,6 +287,8 @@ function mount(ex) {
     if (EXACT_SCREENS) screens();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
+    if (EXACT_GEO) locate();
+    if (ex.ex_take_focus()) window.focus();
   }
   refresh();
   if (EXACT_ICONS) icons();
@@ -351,6 +354,47 @@ function design(ex, read) {
     const color = read(ex.ex_color(i));
     item.color = color || parent?.color;
     if (color || (boundary && item.color)) el.style.color = css(item.color);
+  };
+}
+
+// Mirror packages/geolocation/web: checking permission must never prompt.
+// Only a new token from the program starts a position request.
+function geolocation(ex, write, refresh) {
+  const geo = navigator.geolocation;
+  let permission, generation = 0, requested = 0;
+  async function status() {
+    const next = ++generation;
+    let state = 0;
+    if (geo && navigator.permissions) {
+      try {
+        const result = await navigator.permissions.query({ name: 'geolocation' });
+        if (next !== generation) return;
+        if (permission) permission.onchange = null;
+        permission = result;
+        permission.onchange = status;
+        state = { prompt: 1, granted: 2, denied: 3 }[result.state] || 0;
+      } catch { /* Permissions API not available for geolocation. */ }
+    }
+    if (next === generation && ex.ex_geo_status(+!!geo, state, 0)) refresh();
+  }
+  window.addEventListener('focus', status);
+  document.addEventListener('visibilitychange', status);
+  queueMicrotask(status);
+  return () => {
+    const token = ex.ex_geo_token();
+    if (token <= 0 || token === requested) return;
+    requested = token;
+    const failure = error => {
+      const code = error?.code === 1 ? 'PERMISSION_DENIED' : error?.code === 3 ? 'TIMEOUT' : 'POSITION_UNAVAILABLE';
+      if (ex.ex_geo_reply(token, 0, 0, write(code))) refresh();
+    };
+    try {
+      geo.getCurrentPosition(({ coords }) => {
+        if (ex.ex_geo_reply(token, coords.latitude, coords.longitude, 0)) refresh();
+      }, failure, { maximumAge: 600000 });
+    } catch (error) {
+      failure(error);
+    }
   };
 }
 

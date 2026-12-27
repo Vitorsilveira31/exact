@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -49,9 +49,10 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -q '^#define EX_SOURCES ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
 
 windows: build/exact-windows.exe
@@ -69,7 +70,7 @@ CASES = counter actions/if-else actions/last-write-wins actions/let actions/para
         actions/refused-taps actions/swap actions/input-change views/when-else \
         text/length text/trim text/templates text/concat text/search text/compare actions/else-if derives/chain \
         views/testid-dynamic components/props fns/basic fns/in-actions text/template-escapes text/controls \
-        routes/tabs routes/verbs routes/fragment
+        routes/tabs routes/verbs routes/fragment resources/module
 .PHONY: test
 test: build/contract
 	@errors=0; for f in $(addprefix $(CORPUS)/,$(CASES)) tests/limits tests/lists; do \
@@ -90,6 +91,11 @@ test: build/contract
 	build/contract ../apps/orientation-fixture/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/orientation.c -o build/tests/orientation && \
 	build/tests/orientation || errors=1; \
+	for app in listen-fixture module-fixture; do \
+		build/contract ../apps/$$app/app.contract > build/tests/app.h && \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/providers.c -o build/tests/providers && \
+		build/tests/providers "$$app" || errors=1; \
+	done; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

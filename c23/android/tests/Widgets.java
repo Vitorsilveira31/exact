@@ -5,7 +5,11 @@ import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.location.Location;
+import android.location.LocationManager;
+import android.location.LocationRequest;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -24,9 +28,12 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLocationManager;
 import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPaint;
@@ -41,7 +48,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import static android.Manifest.permission.ACCESS_COARSE_LOCATION;
+import static android.Manifest.permission.ACCESS_FINE_LOCATION;
 import static android.content.pm.ActivityInfo.*;
+import static android.content.pm.PackageManager.PERMISSION_DENIED;
+import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
 import static org.junit.Assert.*;
 
@@ -50,7 +61,7 @@ import static org.junit.Assert.*;
 public final class Widgets {
     @Test public void originalContract() throws Exception {
         String contract = System.getProperty("contract");
-        if (contract.equals("theme-fixture") || contract.equals("forma-host")) {
+        if (contract.equals("theme-fixture") || contract.equals("forma-host") || contract.equals("module-fixture")) {
             // Start a second Activity under the other OS scheme. The C
             // document keeps its state, as it does after a configuration change.
             RuntimeEnvironment.setQualifiers("+notnight");
@@ -70,6 +81,13 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "module-fixture":
+                    if (night) moduleDenied(activity.get(), root);
+                    else moduleFixture(activity, root);
+                    break;
+                case "listen-fixture":
+                    listenFixture(root);
+                    break;
                 case "orientation-fixture":
                     orientation(activity.get(), root);
                     break;
@@ -158,6 +176,111 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    private static Location fix(String provider, double lat, double lon, long age) {
+        Location point = new Location(provider);
+        point.setLatitude(lat);
+        point.setLongitude(lon);
+        point.setAccuracy(5);
+        point.setTime(System.currentTimeMillis() - age);
+        point.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos() - TimeUnit.MILLISECONDS.toNanos(age));
+        return point;
+    }
+
+    // Robolectric's in-memory permissions and synthetic provider never
+    // request coordinates or permissions from a real device.
+    private static void moduleFixture(ActivityController<Main> activity, View root) {
+        Main main = activity.get();
+        ShadowActivity permissions = Shadow.extract(main);
+        ShadowLocationManager locations = Shadow.extract(main.getSystemService(LocationManager.class));
+        String fused = LocationManager.FUSED_PROVIDER;
+        locations.setLocationEnabled(true);
+        locations.setProviderEnabled(fused, true);
+        TextView status = root.findViewWithTag("status");
+        TextView here = root.findViewWithTag("here");
+        assertEquals("prompt", status.getText());
+        assertEquals("none", here.getText());
+        assertEquals(0, Native.geoToken());
+        assertNull(permissions.getLastRequestedPermission());
+        tap(root, "locate");
+        var ask = permissions.getLastRequestedPermission();
+        assertArrayEquals(new String[]{ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION}, ask.requestedPermissions);
+        assertTrue(Native.geoToken() > 0);
+        permissions.grantPermissions(ACCESS_COARSE_LOCATION);
+        locations.setLastKnownLocation(fused, fix(fused, 12.25, -45.5, 599000));
+        main.onRequestPermissionsResult(ask.requestCode, ask.requestedPermissions,
+                new int[]{PERMISSION_DENIED, PERMISSION_GRANTED});
+        assertEquals("granted", status.getText());
+        assertEquals("12.25,-45.5", here.getText());
+        assertEquals(0, Native.geoToken());
+        assertTrue(locations.getLocationRequests(fused).isEmpty());
+        locations.setLastKnownLocation(fused, fix(fused, 1, 2, 601000));
+        tap(root, "locate");
+        int stale = Native.geoToken();
+        assertTrue(stale > 0);
+        var request = locations.getLocationRequests(fused).get(0);
+        assertEquals(LocationRequest.QUALITY_HIGH_ACCURACY, request.getQuality());
+        assertEquals(5000L, request.getIntervalMillis());
+        tap(root, "locate");
+        assertEquals(0, Native.geoReply(stale, 0, 0, null));
+        assertEquals(1, locations.getLocationRequests(fused).size());
+        locations.simulateLocation(fix(fused, -7.25, 9.5, 0));
+        ShadowLooper.idleMainLooper();
+        assertEquals("-7.25,9.5", here.getText());
+        locations.removeProvider(fused);
+        locations.removeProvider(LocationManager.GPS_PROVIDER);
+        tap(root, "locate");
+        assertEquals("error POSITION_UNAVAILABLE", here.getText());
+        activity.pause();
+        permissions.denyPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION);
+        activity.resume();
+        assertEquals("prompt", status.getText());
+    }
+
+    // The prior grant was revoked. Check an explicit denial in the newly
+    // created Activity, including the history used by a later Locate.
+    private static void moduleDenied(Main main, View root) {
+        ShadowActivity permissions = Shadow.extract(main);
+        TextView status = root.findViewWithTag("status");
+        TextView here = root.findViewWithTag("here");
+        assertEquals("prompt", status.getText());
+        tap(root, "locate");
+        var ask = permissions.getLastRequestedPermission();
+        main.onRequestPermissionsResult(ask.requestCode, ask.requestedPermissions,
+                new int[]{PERMISSION_DENIED, PERMISSION_DENIED});
+        assertEquals("denied", status.getText());
+        assertEquals("error PERMISSION_DENIED", here.getText());
+        tap(root, "locate");
+        assertEquals(0, Native.geoToken());
+        assertEquals("error PERMISSION_DENIED", here.getText());
+    }
+
+    private static void listenFixture(View root) {
+        assertEquals(-1, Native.geoToken());
+        TextView status = root.findViewWithTag("status");
+        TextView toggle = root.findViewWithTag("toggle");
+        TextView takeover = root.findViewWithTag("take-over");
+        TextView answer = root.findViewWithTag("answer");
+        assertEquals("unsupported", status.getText());
+        assertEquals("This host cannot listen.", ((TextView) root.findViewWithTag("unsupported")).getText());
+        assertEquals("/tmp/exact-listen-fixture/echo.sock", ((TextView) root.findViewWithTag("path")).getText());
+        assertEquals("Stop", toggle.getText());
+        assertEquals("Waits", takeover.getText());
+        tap(root, "toggle");
+        tap(root, "take-over");
+        assertEquals("Listen", toggle.getText());
+        assertEquals("Takes over", takeover.getText());
+        tap(root, "answer");
+        assertEquals("Answer later (0)", answer.getText());
+        tap(root, "focus");
+        assertTrue(root.isFocused());
+        assertEquals(0, Native.takeFocus());
+        tap(root, "toggle");
+        tap(root, "take-over");
+        assertEquals("unsupported", status.getText());
+        assertEquals("Stop", toggle.getText());
+        assertEquals("Waits", takeover.getText());
     }
 
     private static void tap(View root, String tag) {

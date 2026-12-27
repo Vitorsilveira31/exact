@@ -1,3 +1,6 @@
+#if defined(EX_LISTEN_HOST) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "exact.h"
 #include <gtk/gtk.h>
 #include <string.h>
@@ -7,6 +10,11 @@ static GtkWidget **widgets;
 static gboolean rendering;
 static GtkWidget *overlay, *shade;
 static int presented = -1;
+static void refresh(void);
+
+#ifdef EX_LISTEN_HOST
+#include "gtk-listen.h"
+#endif
 
 #ifdef EX_HTTP_HOST
 #include <curl/curl.h>
@@ -21,7 +29,6 @@ typedef struct {
 } Request;
 static GTask **requests;
 static bool closing;
-static void refresh(void);
 static void start_requests(void);
 
 static size_t receive(char *data, size_t size, size_t count, void *output) {
@@ -393,6 +400,13 @@ static void update_layers(void) {
 
 static void refresh(void) {
     rendering = TRUE;
+#ifdef EX_LISTEN_HOST
+    update_listener();
+#endif
+    // packages/geolocation has no Linux provider. The resource starts at
+    // the module's default status and its position substitute fails.
+    int ticket = ex_geo_token();
+    if (ticket > 0) ex_geo_reply(ticket, 0, 0, "POSITION_UNAVAILABLE");
     for (int i = 0; i < ex_count(); ++i) {
         GtkWidget *w = widgets[i];
         if (!w) continue;
@@ -466,6 +480,7 @@ static void refresh(void) {
     }
     update_layers();
     rendering = FALSE;
+    if (ex_take_focus()) gtk_window_present(GTK_WINDOW(gtk_widget_get_toplevel(widgets[0])));
 #ifdef EX_HTTP_HOST
     start_requests();
 #endif
@@ -884,6 +899,9 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_LISTEN_HOST
+    ex_listen_enable();
+#endif
 #ifdef EX_HTTP_HOST
     requests = g_new0(GTask *, ex_request_count());
 #endif
@@ -956,6 +974,9 @@ int main(int argc, char **argv) {
     drain_requests();
     g_free(requests);
     curl_global_cleanup();
+#endif
+#ifdef EX_LISTEN_HOST
+    stop_listening();
 #endif
     g_free(widgets);
     return status;

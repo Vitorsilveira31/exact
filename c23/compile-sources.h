@@ -129,6 +129,7 @@ static Expr resource_status(char *key) {
     return (Expr){BOOL, eq(key, "current") ? format("(source_value(&resources[%d])!=NULL)", i)
                                              : format("source_failed(&resources[%d])", i)};
 }
+#include "compile-providers.h"
 static void resource_decl(void) {
     if (resource_count == MAX_REQUESTS) fail("too many resources");
     int i = resource_count++;
@@ -139,7 +140,11 @@ static void resource_decl(void) {
     for (int j = 0; j < source_count; ++j)
         if (eq(sources[j].name, id)) r->source = &sources[j];
     SourceDecl *s = r->source;
-    if (!s) fail("unsupported data provider '%s'", id);
+    if (!s) {
+        --resource_count;
+        provider_decl(r->name, id);
+        return;
+    }
     need("(");
     char *args = "";
     for (int k = 0; k < s->count; ++k) {

@@ -465,7 +465,8 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
-                for (int j = 0; j < EX_ROWS; ++j) {
+                int rows = listen_used && eq(s->name,"Line") ? EX_ECHO_ROWS : EX_ROWS;
+                for (int j = 0; j < rows; ++j) {
                     restore(first);
                     bind(item, (Expr){element, format("json_item(%s,%d)", list, j)}, false);
                     if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
@@ -635,7 +636,7 @@ static void view(int parent, int level, char *visible) {
                 if (indent != child) fail("expected a title beside the image");
             }
             need("text");
-            n->text = as(atom(), STRING);
+            n->text = as(expression(0), STRING);
             if (take("testId")) {
                 need("=");
                 n->label_id = string();

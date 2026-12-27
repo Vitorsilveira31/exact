@@ -1,0 +1,125 @@
+// Native providers are selected by their declared source signatures.
+// Each port defines its input types and the record fields it supplies.
+static bool geo_import, geo_used, listen_used, focus_used;
+static char *provider_reads[MAX_REQUESTS], *answer_mutation;
+static int provider_count;
+static Type geo_type;
+static void module_import(void) {
+    bool status = false, shape = false;
+    // Only the implemented projection is exposed. A request for other
+    // imports still fails before code generation.
+    do {
+        char *id = name();
+        if (eq(id, "geolocationStatus"))
+            status = true;
+        else if (eq(id, "GeolocationStatus"))
+            shape = true;
+        else
+            fail("unknown module import '%s'", id);
+    } while (take(","));
+    need("from");
+    need("\"@exact/geolocation\"");
+    if (geo_import || !status || !shape) fail("expected geolocation status and its shape");
+    if (shape_count == MAX_SHAPES) fail("too many shapes");
+    geo_import = true;
+    geo_type = (Type)(RECORD + shape_count);
+    shapes[shape_count++] = (Shape){.name = "GeolocationStatus",
+                                    .fields = {"available", "state", "accuracy"},
+                                    .types = {BOOL, STRING, STRING},
+                                    .count = 3};
+    next();
+}
+static void provider_field(Type t, const char *key, Type expected) {
+    Shape *s = &shapes[t - RECORD];
+    for (int i = 0; i < s->count; ++i)
+        if (eq(key, s->fields[i]) && s->types[i] == expected) return;
+    fail("provider requires field %s.%s", s->name, key);
+}
+static void provider_shape(Type t, const char *key, int count) {
+    Shape *s = &shapes[t - RECORD];
+    if (!eq(s->name, key) || s->count != count) fail("expected %s shape with %d fields", key, count);
+}
+static Type provider_result(void) {
+    need(")");
+    need("as");
+    need("shape");
+    Type result = record_type();
+    if (take("else")) {
+        need("empty");
+        need("(");
+        need(")");
+    }
+    return result;
+}
+static void provider_decl(char *binding, char *id) {
+    if (provider_count == MAX_REQUESTS) fail("too many local sources");
+    int i = provider_count++;
+    Type result;
+    need("(");
+    if (geo_import && eq(id, "geolocationStatus")) {
+        result = provider_result();
+        if (result != geo_type) fail("expected GeolocationStatus");
+        geo_used = true;
+        provider_reads[i] = "geo_status_record(&model.geo)";
+    } else if (geo_import && eq(id, "here")) {
+        char *asked = as(expression(0), NUMBER);
+        result = provider_result();
+        provider_shape(result, "Spot", 1);
+        provider_field(result, "text", STRING);
+        geo_used = true;
+        provider_reads[i] = format("geo_position_record(&model.geo,%s)", asked);
+    } else if (eq(id, "echo")) {
+        if (listen_used) fail("only one local listener supported");
+        char *path = as(expression(0), STRING);
+        need(",");
+        char *on = as(expression(0), BOOL);
+        need(",");
+        char *takeover = as(expression(0), BOOL);
+        result = provider_result();
+        provider_shape(result, "Echo", 4);
+        provider_field(result, "status", STRING);
+        provider_field(result, "supported", BOOL);
+        provider_field(result, "waiting", NUMBER);
+        Shape *s = &shapes[result - RECORD];
+        Type row = NUMBER;
+        for (int j = 0; j < s->count; ++j)
+            if (eq(s->fields[j], "lines")) row = s->types[j];
+        if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
+        row = (Type)(row & ~ARRAY);
+        provider_shape(row, "Line", 2);
+        provider_field(row, "key", STRING);
+        provider_field(row, "text", STRING);
+        listen_used = true;
+        provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
+    } else
+        fail("unsupported data provider '%s'", id);
+    bind(binding, (Expr){result, format("provider%d", i)}, false);
+    next();
+}
+static void mutation_decl(void) {
+    char *key = name();
+    need("as");
+    need("shape");
+    Type t = record_type();
+    if (!listen_used || answer_mutation) fail("unsupported mutation '%s'", key);
+    provider_shape(t, "Sent", 1);
+    provider_field(t, "sent", BOOL);
+    answer_mutation = key;
+    next();
+}
+static char *send_stmt(void) {
+    if (!answer_mutation) fail("unknown mutation");
+    need(answer_mutation);
+    need("=");
+    need("answerLater");
+    need("(");
+    need(")");
+    return "echo_answer(&pending.listener);";
+}
+static void emit_providers(void) {
+    if (geo_used) puts("#define EX_GEO 1");
+    if (listen_used) puts("#define EX_LISTEN 1");
+    if (focus_used) puts("#define EX_FOCUS 1");
+    for (int i = 0; i < provider_count; ++i)
+        printf("static const Json *provider%d;\n", i);
+}

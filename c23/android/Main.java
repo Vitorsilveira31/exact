@@ -47,6 +47,7 @@ public final class Main extends Activity {
     private Material material;
     private Forma forma;
     private Orientation orientation;
+    private LocationProvider location;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -70,6 +71,7 @@ public final class Main extends Activity {
         material = new Material(this, dark);
         forma = new Forma(this, material, dark);
         orientation = new Orientation(this, material, this::up);
+        if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -185,7 +187,28 @@ public final class Main extends Activity {
         else super.onBackPressed();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (location != null) location.resume();
+    }
+
+    @Override protected void onPause() {
+        if (location != null) location.pause();
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (location != null) location.save(state);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] names, int[] results) {
+        super.onRequestPermissionsResult(requestCode, names, results);
+        if (location != null && requestCode == LocationProvider.REQUEST) location.answered(names, results);
+    }
+
     @Override public void onDestroy() {
+        if (location != null) location.destroy();
         if (network != null) {
             network.shutdownNow();
             network = null;
@@ -429,6 +452,11 @@ public final class Main extends Activity {
         }
         refreshing = false;
         orientation.sync(views);
+        if (Native.takeFocus() != 0) {
+            views[0].setFocusableInTouchMode(true);
+            views[0].requestFocus();
+        }
         if (network != null) syncRequests();
+        if (location != null) location.sync();
     }
 }

@@ -220,6 +220,7 @@ static int offset(int v, int n) {
 }
 #include "navigation.h"
 #include "sources.h"
+#include "providers.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
 
@@ -342,6 +343,7 @@ static int commit(void) {
     return 0;
 }
 #include "presentation.h"
+#include "provider-events.h"
 
 static int event(int i, const char *value) {
 #ifdef EX_PRESENTATION
