@@ -158,6 +158,9 @@ typedef struct {
     return &dst->root;
 }
 
+#ifndef EX_NUMBER_CAP
+#define EX_NUMBER_CAP EX_ROWS
+#endif
 // Keep one intermediate concatenation before a bounded slice. Values are
 // copied into the pending model, independently of the current action.
 typedef struct {
@@ -169,7 +172,7 @@ typedef struct {
 #elif defined(EX_CHAT_HISTORY)
     double items[4096];
 #else
-    double items[2*EX_ROWS];
+    double items[2*EX_NUMBER_CAP];
 #endif
 } Numbers;
 [[maybe_unused]] static Json numbers_field(const char *key,ObjectStorage *o,Numbers values,bool flags) {
@@ -242,6 +245,30 @@ typedef struct {
     }
     return result;
 }
+#ifdef EX_SELECTION_INDEX
+// Keep one slot per distinct selection. Signed zeroes and all NaNs
+// share a slot, matching the includes comparison below.
+[[maybe_unused]] static int selection_count(Numbers visible, Numbers selected) {
+    enum { slots=2*(sizeof selected.items / sizeof *selected.items)+1 };
+    int index[slots]={0}, count=0;
+    for (int lookup=0;lookup<=1;++lookup) {
+        const Numbers *list=lookup ? &visible : &selected;
+        for (int i=0;i<list->count;++i) {
+            double value=list->items[i];
+            unsigned long long bits=(value==0 || value!=value) ? 0 : (Binary64){.value=value}.bits;
+            int at=(int)((bits^(bits>>32)^(bits>>21))%slots);
+            while (index[at]) {
+                double item=selected.items[index[at]-1];
+                if (item==value || (item!=item && value!=value)) break;
+                if (++at==slots) at=0;
+            }
+            if (lookup) count+=index[at]!=0;
+            else index[at]=i+1;
+        }
+    }
+    return count;
+}
+#endif
 // includes uses SameValueZero, while indexOf never finds NaN.
 [[maybe_unused]] static int number_index(Numbers list, double value, bool includes) {
     for (int i = 0; i < list.count; ++i) {

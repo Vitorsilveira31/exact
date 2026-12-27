@@ -199,7 +199,7 @@ static Type type(void) {
     if (take("number")) {
         if (!take("[")) return NUMBER;
         int limit=*p==']' ? EX_ROWS : integer();
-        if (limit<1 || limit>EX_ROWS) fail("unsupported number list capacity");
+        if (limit<1 || limit>1024) fail("unsupported number list capacity");
         declared_limit=limit;
         declared_flags=false;
         if (limit>number_limit) number_limit=limit;
@@ -705,8 +705,11 @@ static Expr atom(void) {
                 need("(");
                 char *value = as(expression(0), item);
                 need(")");
+                bool direct=includes && numeric_map && x.code==numeric_map->first_capture &&
+                            value==numeric_map->item && item==NUMBER;
                 char *index = format("number_index(%s,%s,%d)", x.code, value, includes);
                 x = includes ? (Expr){BOOL, format("(%s>=0)", index)} : (Expr){NUMBER, index};
+                if (direct) numeric_map->direct_lookup=x.code;
             } else if (take("at")) {
                 need("(");char *index=as(expression(0),NUMBER);need(")");
                 if (builder_count==256) fail("too many array projections");

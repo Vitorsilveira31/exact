@@ -182,6 +182,10 @@ test-compiler: build/contract
 		$(HOSTCC) $(CFLAGS) -I"$$dir" exact.c tests/derive.c -lm -o "$$dir/check"; \
 		"$$dir/check"; \
 	done
+	mkdir -p build/selection
+	build/contract --web ../contract/corpus/selection-count.contract > build/selection/app.h
+	$(HOSTCC) $(CFLAGS) -Ibuild/selection exact.c tests/selection.c -lm -o build/selection/check
+	build/selection/check
 	mkdir -p build/records
 	build/contract --test-oracle ../contract/corpus/records.contract > build/records/app.h
 	$(HOSTCC) $(CFLAGS) -DEX_TEST -Ibuild/records exact.c tests/records.c -lm -o build/records/check

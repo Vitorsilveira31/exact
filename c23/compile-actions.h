@@ -1,6 +1,7 @@
 // State, action declarations and atomic updates.
 static bool blur_used, focus_target_used;
 static int presentation_commands;
+static int state_number_limit[MAX_LINES];
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
@@ -8,6 +9,7 @@ static void state_decl(void) {
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     if(typed && take("?")) t|=OPTIONAL;
+    if (t==NUMBERS) state_number_limit[states]=declared_limit;
     need("=");
     if(shop_app && eq(id,"cart")) {
         need("emptyCart");need("(");need(")");
@@ -36,6 +38,7 @@ static void state_decl(void) {
     }
     if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
         e=(Expr){NUMBERS,"((Numbers){0})"};
+    if (typed && t==NUMBERS && e.type==RANGE) e=typed_argument(e,t);
     if (typed) as(e, t);
     if (!typed && e.type == OPTIONAL && eq(e.code, "NULL"))
         e.type = caltrain ? STRING | OPTIONAL : OPEN_OPTION;
@@ -258,6 +261,7 @@ static void body(int parent) {
             bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
+            if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
             if (rhs.type & OPTIONAL) {
                 if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
                 else if (b->value.type == OPEN_OPTION) constrain_option(b->value, rhs.type);

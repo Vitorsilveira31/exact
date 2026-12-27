@@ -48,6 +48,8 @@ static void generate(void) {
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
+    if (number_limit>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_limit);
+    if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
     if (ordered_projection) {
         puts("#define EX_SORTED_ROWS 1024");
@@ -323,6 +325,10 @@ static void generate(void) {
     }
     puts("static void render(void) {");
     check_persisted_bounds();
+    if (number_limit>EX_ROWS) {
+        for (int i=0;i<states;++i) if (state_number_limit[i])
+            printf("if(model.s%d.count>%d)overflow=1;\n",i,state_number_limit[i]);
+    }
     for (int j=0; j<service_count; ++j) {
         if (!services[j].when) continue;
         printf("if ((%s) && !model.calls[%d].started) service_start(&model.calls[%d],%s);\n",

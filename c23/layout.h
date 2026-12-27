@@ -54,7 +54,7 @@ static bool rendering_text, refused_text;
         refused_text = true;
         return 0;
     }
-    if (!(n >= 0 && n <= EX_ROWS && (int)n == n)) {
+    if (!(n >= 0 && n <= EX_NUMBER_CAP && (int)n == n)) {
         overflow = 1;
         return 0;
     }

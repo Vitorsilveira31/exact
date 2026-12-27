@@ -4,8 +4,9 @@ typedef struct NumericMap {
     struct NumericMap *outer;
     int first, count;
     Binding *captures[32];
-    char *params, *args;
+    char *params, *args, *item, *first_capture, *direct_lookup;
 } NumericMap;
+static bool selection_index;
 static NumericMap *numeric_map;
 static char *numeric_helpers[512];
 static int numeric_count;
@@ -26,7 +27,9 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
         map->params = format("%s,%s c%d", map->params, type, i);
         map->args = format("%s,%s", map->args, arg.code);
     }
-    return (Expr){binding->value.type, format("c%d", i)};
+    char *code=format("c%d",i);
+    if (!i) map->first_capture=code;
+    return (Expr){binding->value.type,code};
 }
 // A callback can reuse its object and text buffers on every iteration.
 // Copy the full result before invoking it again, including nested arrays.
@@ -185,6 +188,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     numeric_map=&map;
     Expr input={element,records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
     if (matrix) input=project(element,"row");
+    map.item=input.code;
     bind_iteration(item,input,index,"((double)i)");
     Expr value=expression(0);
     numeric_map=map.outer;
@@ -195,6 +199,16 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
         if (!desc) need("\"asc\"");
     }
     need(")");
+    // Only the exact predicate selected.includes(item) can reuse a
+    // selection index. Looking up an index or a computed key still scans.
+    if (filter && source.type==NUMBERS && map.count==1 && map.direct_lookup==value.code) {
+        char *start=p;
+        if (take(".") && take("length")) {
+            selection_index=true;
+            return (Expr){NUMBER,format("selection_count(%s%s)",source.code,map.args)};
+        }
+        p=start;
+    }
     char *test="";
     if (filter) {
         test=format("if (!(%s)) continue;",as(value,BOOL));
