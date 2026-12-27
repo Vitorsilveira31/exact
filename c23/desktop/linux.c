@@ -553,6 +553,9 @@ static void refresh(void) {
 #ifdef EX_LIVE_LIST_HOST
     update_store();
 #endif
+#ifdef EX_LOCAL_CHAT_HOST
+    chat_effects();
+#endif
 #ifdef EX_SURFACES_HOST
     perform_effects();
 #endif

@@ -76,7 +76,11 @@ typedef struct {
     int start, count;
     struct {
         const char *kind;
+#ifdef EX_LOCAL_CHAT
+        char args[2*CAP+512];
+#else
         char args[4096];
+#endif
     } items[8];
 } EffectQueue;
 [[maybe_unused]] static void emit_effect(EffectQueue *q, const char *kind, const Json *args) {

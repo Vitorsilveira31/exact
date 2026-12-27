@@ -230,7 +230,8 @@ final class Lists extends FrameLayout {
             decorate(i, child);
             int w = Native.width(i) > 0 ? dp(Native.width(i)) : across ? WRAP_CONTENT : MATCH_PARENT;
             int h = Native.height(i) > 0 ? dp(Native.height(i)) : Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+            int grow = across ? Native.flex(i) : 0;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(grow > 0 ? 0 : w, h, grow);
             if (box.getChildCount() != 0) {
                 if (across) lp.setMarginStart(dp(Native.gap(parent)));
                 else lp.topMargin = dp(Native.gap(parent));
@@ -278,6 +279,7 @@ final class Lists extends FrameLayout {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(Native.kind(root) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         decorate(root, box);
+        if (Native.kind(root) == Native.BUTTON) box.setEnabled(Native.disabled(root) == 0);
         pressable(box, root, row);
         String description = decode(Native.label(root));
         if (!description.isEmpty()) box.setContentDescription(description);
@@ -290,6 +292,12 @@ final class Lists extends FrameLayout {
                 child = list;
             } else if ("scroll".equals(decode(Native.tag(i)))) {
                 child = scroll(i, end, row);
+            } else if (Native.kind(root) == Native.BUTTON && Native.kind(i) == Native.ROW) {
+                LinearLayout line = new LinearLayout(getContext());
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                children(line, i, end);
+                child = line;
             } else if ("image".equals(decode(Native.tag(i))) && ((Main)getContext()).shared != null) {
                 Shared.Photo photo = ((Main)getContext()).shared.new Photo();
                 photo.update(i);

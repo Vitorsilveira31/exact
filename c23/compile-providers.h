@@ -76,7 +76,19 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"startReporting")) {
+    if (local_chat && eq(id,"transcript")) {
+        Expr pairs=expression(0);
+        if (!(pairs.type&ARRAY)) fail("expected transcript exchanges");
+        need(",");
+        char *markdown=as(expression(0),BOOL);
+        need(")"); need("when");
+        char *active=as(expression(0),BOOL);
+        need("as"); need("shape");
+        result=record_type();
+        need("else"); need("empty"); need("("); need(")");
+        provider_reads[i]=format("((%s)?chat_transcript(%s,%s):NULL)",active,pairs.code,markdown);
+        pending_reads[i]=failed_reads[i]="0";
+    } else if (eq(id,"startReporting")) {
         reporter=true;
         int slot=reporting_slot=service_call(id,-1);
         reporting_name=binding;

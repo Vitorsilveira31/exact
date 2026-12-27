@@ -13,6 +13,9 @@ final class Native {
 
     private static native void init();
     static native boolean modern();
+    static native boolean localChat();
+    static native boolean prevented();
+    static native int chatFeed(int i, int token, byte[] chunk, boolean last);
     static native double meterFraction(int i);
     static native int meterPinch(int i, double scale);
     static native int meterTap(int i);

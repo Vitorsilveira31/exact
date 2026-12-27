@@ -23,7 +23,7 @@ export function describe(ex, read, i) {
   const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
-      'nav','article','table','caption','thead','tbody','tr','th','td',
+      'nav','article','table','caption','thead','tbody','tr','th','td','textarea',
       'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
@@ -97,7 +97,8 @@ export function describe(ex, read, i) {
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
-      'enterkeyhint','href','value','scope','alt','loading','fetchpriority'].includes(key)) attrs[key] = value;
+      'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength'].includes(key)) attrs[key] = value;
+    else if (key==='scrollFollowEnd') attrs['data-follow-end']=value;
     else if (key==='markup') markup = value;
     else if (key === 'detents') stops = value;
     else if (key === 'viewport-fit') viewport = value;

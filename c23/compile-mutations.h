@@ -124,6 +124,10 @@ static char *send_stmt(void) {
         char *args="", *body="";
         for (int k=0;k<s->count;++k) {
             if(k) need(",");
+            if (s->compound) {
+                body=format("%s%s",body,field_init(s->params[k],s->types[k]));
+                continue;
+            }
             char *arg=as(expression(0),s->types[k]);
             if(s->types[k]==NUMBER) arg=format("decimal(%s,%s)",buffer(),arg);
             if(s->json) body=format("%s{\"%s\",%s,%d},",body,s->params[k],arg,s->types[k]==NUMBER);
@@ -133,7 +137,9 @@ static char *send_stmt(void) {
         remote_mutations=true;
         return format("source_url(pending.urls[%d],%s,(const SourceArg[]){%s{0}});"
                       "%spending.refresh[%d]=1;pending.replies[%d]=(Result){.pending=1};",
-                      slot,s->url,args,s->json ? format("source_body(pending.bodies[%d],(const BodyArg[]){%s{0}});",slot,body) : "",slot,i);
+                      slot,s->url,args,s->compound ?
+                      format("encoded(pending.bodies[%d],4*CAP,%s);",slot,object_call(body,s->count)) :
+                      s->json ? format("source_body(pending.bodies[%d],(const BodyArg[]){%s{0}});",slot,body) : "",slot,i);
     }
     if(eq(op,"capture") || eq(op,"captureRust")) {
         provider_shape(t,"Captured",2);

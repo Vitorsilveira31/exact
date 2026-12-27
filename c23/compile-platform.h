@@ -29,6 +29,22 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (take("saveFile")) {
+        effects_used=true;
+        need("(");
+        char *key=field_init("key",STRING);
+        need(","); need("text"); need("=");
+        char *text=field_init("text",STRING);
+        need(","); need("suggestedName"); need("=");
+        char *file=field_init("suggestedName",STRING);
+        need(")");
+        return format("emit_effect(&pending.effects,\"saveFile\",%s);",object_call(format("%s%s%s",key,text,file),3));
+    }
+    if (take("close")) {
+        effects_used=true;
+        need("("); need(")");
+        return format("emit_effect(&pending.effects,\"close\",%s);",object_call("",0));
+    }
     if (take("postMessage")) {
         need("("); need("\"newest\""); need(","); need("\"terminal\""); need(")");
         terminal_surface=true;

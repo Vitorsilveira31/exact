@@ -89,7 +89,7 @@ static void configure_document(GtkWidget *w, int i) {
         gtk_widget_set_halign(w, GTK_ALIGN_START);
 }
 
-static void document_code(GtkLabel *label, const char *text, PangoAttrList *attrs) {
+[[maybe_unused]] static void document_code(GtkLabel *label, const char *text, PangoAttrList *attrs) {
     if (!g_str_has_prefix(text, "```\n") || !g_str_has_suffix(text, "\n```") || strlen(text) < 8) return;
     char *code = g_strndup(text + 4, strlen(text) - 8);
     gtk_label_set_text(label, code);

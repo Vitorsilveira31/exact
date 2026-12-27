@@ -27,6 +27,30 @@ export function attachList(ex, index, el, read, write, refresh) {
     const page = document.createDocumentFragment();
     for (let row=left; row<count && offset(row)<bottom; ++row) {
       if (!ex.ex_list_bind(index,row)) break;
+      if (LOCAL_CHAT) {
+        const wrapper=document.createElement('div');
+        wrapper.setAttribute('role','listitem');
+        wrapper.setAttribute('aria-posinset',String(row+1));
+        wrapper.setAttribute('aria-setsize',String(count));
+        Object.assign(wrapper.style,{position:'absolute',left:'0',right:'0',top:offset(row)+'px'});
+        const nodes=new Map([[index,wrapper]]);
+        for (let i=index+1;i<ex.ex_list_end(index);i++) {
+          if (!ex.ex_visible(i)) continue;
+          const { name, attrs, style, text }=describe(ex, read, i);
+          const el=document.createElement(name);
+          for (const key in attrs) el.setAttribute(key,attrs[key]);
+          for (const key in style) el.style.setProperty(key,style[key]);
+          el.textContent=text;
+          if (ex.ex_pressable(i)) el.addEventListener('click',()=>{
+            if (ex.ex_list_bind(index,row) && ex.ex_press(i)) refresh();
+            ex.ex_list_bind(index,-1);
+          });
+          nodes.get(ex.ex_parent(i)).append(el);
+          nodes.set(i,el);
+        }
+        page.append(wrapper);
+        continue;
+      }
       const { name, attrs, style, text } = describe(ex, read, index+1);
       const node = document.createElement(name);
       node.setAttribute('role','listitem');

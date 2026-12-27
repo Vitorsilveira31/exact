@@ -145,6 +145,17 @@ Android transport permits PATCH with a JSON body only for an individual
 numeric note on this reserved example domain. Back cancels the previous
 read. The widget tests inject the original JSON data over mock connections.
 
+Local Chat starts disconnected. Connect requests Ollama's model catalogue
+at `127.0.0.1:11434/api/tags` on the Android device. Review shows the
+outgoing messages before Send once posts them to `/api/chat`. Any program
+listening on that port can read them. The transport uses a direct socket
+without redirects or credentials. Stop closes a pending stream. The
+60-second read timeout applies between chunks.
+
+The Android document picker chooses destinations for explicit saves.
+Formatting covers headings, list markers, emphasis and code, with no HTML
+or remote resources. Wide action bars scroll horizontally on small screens.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

@@ -3,8 +3,11 @@ const char *ex_map_config(void) { return map_config; }
 #else
 const char *ex_map_config(void) {return "";}
 #endif
+static int prevented_event;
+int ex_prevented(void) { return prevented_event; }
 #ifdef EX_COMPONENT_EVENTS
 int ex_event(int i, int kind, const char *data) {
+    prevented_event = 0;
     if (!data || !ex_visible(i) || ex_disabled(i) || !(ex_event_mask(i) & kind)) return 0;
     int len = 0;
     while (len < CAP && data[len])
@@ -31,8 +34,14 @@ int ex_event(int i, int kind, const char *data) {
         if (!zoom || zoom->kind != J_NUMBER || zoom->number < 0 || zoom->number > 30) return 0;
     }
     pending = model;
-    if (!component_event(i, kind, data, camera)) return 0;
-    return commit();
+#ifdef EX_PRESENTATION
+    pending.prevented = 0;
+#endif
+    if (!component_event(i, kind, data, camera) || !commit()) return 0;
+#ifdef EX_PRESENTATION
+    prevented_event = model.prevented;
+#endif
+    return 1;
 }
 #else
 int ex_event(int i, int kind, const char *data) {

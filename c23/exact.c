@@ -6,7 +6,9 @@
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
-#ifdef EX_STOCK
+#ifdef EX_LOCAL_CHAT
+enum { CAP = 65536 };
+#elif defined(EX_STOCK)
  enum { CAP = 16384 };
 #elif defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 enum { CAP = 4096 };
@@ -328,6 +330,9 @@ static const char *meter_level(char *dst,double value) {
     }
 }
 #endif
+#ifdef EX_LOCAL_CHAT
+static const Json *chat_transcript(const Json *, int);
+#endif
 #include <app.h>
 
 static const char *property(int i, const char *key);
@@ -341,7 +346,10 @@ void ex_init(void) {
 #ifdef EX_LIVE_LIST
     store_reset();
 #endif
-    model = (struct Model){0};
+    // Initialize in place. A compound literal can consume multiple MiB
+    // of stack space on small JNI and native UI threads at -O0.
+    for (size_t j = 0; j < sizeof model; ++j)
+        ((unsigned char *)&model)[j] = 0;
     initial();
     render();
     if (overflow) {
@@ -534,6 +542,12 @@ int ex_timer_token(int j) {
 static int commit(void) {
     previous = model;
     model = pending;
+#ifdef EX_LOCAL_CHAT
+    if (CHAT_STREAMED && !CHAT_RECEIVING && resources[CHAT_SLOT].token) {
+        resources[CHAT_SLOT].token=0;
+        model.replies[completion[CHAT_SLOT]-1]=(Result){.failed=1};
+    }
+#endif
 #if defined(EX_LIVE_LIST) || defined(EX_SERVICES)
     if(model.completed) {
         int n=model.completed;
@@ -562,6 +576,7 @@ static int commit(void) {
 #include "live-events.h"
 #include "service-events.h"
 #include "report.h"
+#include "local-chat.h"
 #ifndef EX_WEBVIEW
 const char *ex_page_html(const char *path) { (void)path; return ""; }
 #endif

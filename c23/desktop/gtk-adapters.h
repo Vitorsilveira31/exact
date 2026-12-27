@@ -25,6 +25,10 @@
 #include "gtk-terminal.h"
 #endif
 
+#ifdef EX_LOCAL_CHAT_HOST
+#include "gtk-chat.h"
+#endif
+
 static void module_actions(void) {
 #ifdef EX_TERMINAL_HOST
     terminal_actions();

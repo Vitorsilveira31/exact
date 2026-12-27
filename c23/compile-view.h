@@ -377,11 +377,17 @@ static void view(int parent, int level, char *visible) {
             need("key");
             need("=");
             if (sequence.type==NUMBERS) {
-                need(item);
-                if (index || !number_limit) fail("expected bounded numeric list");
-                int child=block(level), before=bound;
+                int size=number_limit;
+                if (!strncmp(list,"((Numbers){.count=",18)) size=atoi(list+18);
+                if (index || !size) fail("expected bounded numeric list");
+                int before=bound;
+                bind(item,(Expr){NUMBER,format("(%s).items[0]",list)},false);
+                Expr key=atom();
+                if (key.type!=STRING && key.type!=NUMBER) fail("expected scalar key");
+                bound=before;
+                int child=block(level);
                 Position first=position();
-                for (int j=0;j<number_limit;++j) {
+                for (int j=0;j<size;++j) {
                     restore(first);
                     bind(item,(Expr){NUMBER,format("(%s).items[%d]",list,j)},false);
                     view(parent,child,format("(%s&&%d<(%s).count)",visible,j,list));
@@ -608,7 +614,7 @@ static void view(int parent, int level, char *visible) {
             meta->visible=visible;
             need("title"); need("=");
             meta->styles[0].key="title";
-            meta->styles[0].value=string();
+            meta->styles[0].value=as(atom(),STRING);
             meta->style_count=1;
             if (take("status")) {
                 need("=");

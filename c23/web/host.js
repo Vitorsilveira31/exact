@@ -11,7 +11,7 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
-const updateRequests = SOURCE && sources(ex, read, refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -25,6 +25,7 @@ const panes = PANES && (await import('./panes.js')).panes(ex,read,write,refresh)
 const viewer = VIEWER && (await import('./viewer.js')).attachVideo;
 const terminal = TERMINAL && (await import('./terminal.js')).attachTerminal;
 const content = METADATA && (await import('./fixture.js')).content(ex,read);
+const chat = LOCAL_CHAT && (await import('./chat.js')).localChat(ex,read,write,refresh,items);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -70,7 +71,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     else el.checked=!!ex.ex_checked(i);
   });
   if (kind===4 || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
-    const ptr = write(el.value);
+    const ptr = write(el.value,0,LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
   if (kind===4) el.addEventListener('keydown',e=>{
@@ -156,11 +157,12 @@ function refresh() {
     for (const key in style) if (style[key] !== old?.style[key]) el.style.setProperty(key, style[key]);
     for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
     if (name==='input' && attrs.type==='checkbox') el.checked=!!ex.ex_checked(i);
-    else if (name === 'input' || name==='select') {
+    else if (name === 'input' || name==='select' || name==='textarea') {
       const value = read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
-      if (METADATA && node.markup==='markdown') content.markdown(el,text);
+      if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
+      else if (METADATA && node.markup==='markdown') content.markdown(el,text);
       else el.textContent = text;
     }
     item.old = node;
@@ -182,7 +184,8 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE) updateRequests();
+  if (SOURCE && !LOCAL_CHAT) updateRequests();
+  if (LOCAL_CHAT) chat.update();
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();
   if (BADGE) badge.services();

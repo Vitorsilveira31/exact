@@ -12,9 +12,12 @@ void ex_set_time(double ms) {
 static int take_control(const char **request) {
     const char *name = *request;
     *request = NULL;
-    if (!name || overflow) return -1;
+    if (!name || !*name || overflow) return -1;
     for (int i = 0; i < ex_count(); ++i)
         if (ex_visible(i) && equal(name, ex_dom_id(i))) return i;
+    if (request == &model.focus_request)
+        for (int i = 0; i < ex_count(); ++i)
+            if (ex_visible(i) && equal(name, ex_id(i))) return i;
     return -1;
 }
 int ex_take_fullscreen(void) { return take_control(&model.screen_request); }

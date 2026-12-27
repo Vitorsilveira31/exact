@@ -688,6 +688,13 @@ static Expr atom(void) {
                                                   : -1;
             if (mode == -1) fail("unsupported string method '%s'", method);
             need("(");
+            // Host strings are validated UTF-8 with no embedded NULs.
+            if (!mode && take("\"\\u{0}\"")) {
+                need(")");
+                as(x, STRING);
+                x=(Expr){BOOL,"0"};
+                continue;
+            }
             char *needle = as(expression(0), STRING);
             need(")");
             x = (Expr){BOOL, format("search(%s,%s,%d)", as(x, STRING), needle, mode)};
@@ -1014,6 +1021,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
@@ -1108,6 +1116,15 @@ static void generate(void) {
     for (int i = 0; i < states; ++i)
         puts(init[i]);
     puts("}");
+    if (local_chat) {
+        Action *opened=find_action("opened"), *append=find_action("append");
+        Binding *streamed=lookup("streamed"), *gate=lookup("receiving"), *finished=lookup("finished");
+        if (!opened || !append || !streamed || !gate || !finished) fail("missing streaming handlers");
+        int slot=resource_index("response");
+        printf("#define CHAT_SLOT %d\n#define CHAT_STREAMED %s\n#define CHAT_RECEIVING %s\n"
+               "#define CHAT_FINISHED %s\n#define chat_open act%td\n#define chat_append act%td\n",
+               slot,streamed->value.code,gate->value.code,finished->value.code,opened-actions,append-actions);
+    }
     emit_calls();
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);

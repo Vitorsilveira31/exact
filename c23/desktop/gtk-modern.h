@@ -85,7 +85,11 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
+#ifdef EX_LOCAL_CHAT_HOST
+        chat_markdown(label, ex_text(i), attrs);
+#else
         document_code(label, ex_text(i), attrs);
+#endif
     } else if (!strcmp(property(i, "white-space"), "normal")) {
         char *text = normal_whitespace(ex_text(i));
         gtk_label_set_text(label, text);

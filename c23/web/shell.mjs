@@ -26,6 +26,7 @@ const gestures = indices.some(i => ex.ex_gesture_mask(i) || Array.from(
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
+const chat = readFileSync('build/app.h','utf8').includes('#define EX_LOCAL_CHAT 1');
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -90,7 +91,7 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
-if (grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+if (chat || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
@@ -100,7 +101,8 @@ if (dynamic) {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat,
+    SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',

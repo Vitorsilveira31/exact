@@ -98,7 +98,8 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes; do
+            navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
+            local-chat; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -112,6 +113,10 @@ query and fragment navigation, local validation and all five feed updates.
 Notes reads its test responses from `apps/notes/data`. Its mock connections
 cover retries, drafts, edited and empty PATCH bodies, failed saves, the
 list refresh and cancellation on Back without resolving the example host.
+Local Chat uses an in-memory socket for model discovery, failure and
+retry, a single answer, a chunked reply split within a UTF-8 character
+and stopping a pending stream. Clipboard and document-picker interactions
+stay in Robolectric.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

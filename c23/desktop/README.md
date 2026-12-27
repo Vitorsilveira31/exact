@@ -64,6 +64,7 @@ The checks cover the following interactions.
 | `surface-terminal` | Generated log, drag, pinch, follow latest, pane limit and measurement grid |
 | `web-fixture` | Original SVGs, guide fragments, product filters, cart, local form and timed packing feed |
 | `notes` | Independent retry, retained draft, pin, cancelled read, failed and successful PATCH, cleared title and Back |
+| `local-chat` | Model catalogue, review, request body, streamed UTF-8, cancellation, history, exports and leave confirmation |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -221,3 +222,18 @@ The network transport uses the example's reserved HTTPS origin
 responses from the Notes fixtures and checks failed reads and saves,
 including Back during a delayed detail request. It never contacts the
 reserved host.
+
+## Local Chat
+
+Connect loads a model catalogue from Ollama on the contract's loopback
+port 11434. Only Send once posts the text you reviewed to `/api/chat`.
+Check the selected model and the previous exchange, if included, before
+sending. A local service may retain the content. No proxy or redirects
+are used. The stream reader waits up to 60 seconds for more data and
+passes chunks to the C parser on the GTK thread.
+
+Use Control+H for history. Escape dismisses a review, history, export
+or closing prompt. Format displays headings, bullets, emphasis and code
+without executing HTML. Save opens a file chooser and Copy writes plain
+text. Tests substitute the catalogue, model replies, file chooser and
+clipboard. They never contact a running Ollama instance.

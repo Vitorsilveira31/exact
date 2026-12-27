@@ -536,6 +536,7 @@ final class Surfaces {
                 JSONObject args = new JSONObject(json);
                 if (main.frame != null && main.frame.effect(kind, args)) continue;
                 if (main.panes != null && main.panes.effect(kind, args)) continue;
+                if (main.chat != null && main.chat.effect(kind, args)) continue;
                 switch (kind) {
                     case "scrollIntoView":
                         main.scrollIntoView(args.getString("id"), args.getString("key"),

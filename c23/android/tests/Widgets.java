@@ -87,7 +87,8 @@ public final class Widgets {
                 || contract.equals("apple-list") || contract.equals("studio") || contract.equals("apple-gestures")
                 || contract.equals("frame") || contract.equals("navigation-forms") || contract.equals("sentry")
                 || contract.equals("form-check") || contract.equals("reading-room") || contract.equals("live-video")
-                || contract.equals("surface-terminal") || contract.equals("web-fixture")) {
+                || contract.equals("surface-terminal") || contract.equals("web-fixture")
+                || contract.equals("local-chat")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -116,6 +117,8 @@ public final class Widgets {
         if (map != null) activity.get().tiles = map;
         LiveFixture live = contract.equals("large-live-list") ? new LiveFixture() : null;
         if (live != null) activity.get().sockets = live;
+        LocalChatFixture local = contract.equals("local-chat") ? new LocalChatFixture() : null;
+        if (local != null) activity.get().sockets = local;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -165,6 +168,9 @@ public final class Widgets {
                     break;
                 case "notes":
                     NotesFixture.exercise(activity.get(), root, requests);
+                    break;
+                case "local-chat":
+                    local.exercise(activity.get(), root, requests);
                     break;
                 case "live-video":
                     viewer.exercise(root, requests);

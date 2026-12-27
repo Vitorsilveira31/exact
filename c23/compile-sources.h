@@ -10,7 +10,7 @@ typedef struct {
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     Type types[MAX_ARGS], result;
-    bool post, json, patch;
+    bool post, json, patch, compound;
     int count;
 } SourceDecl;
 typedef struct {
@@ -19,7 +19,7 @@ typedef struct {
     int completion, after;
     unsigned refresh;
 } ResourceDecl;
-static bool remote_mutations;
+static bool remote_mutations, local_chat;
 static int array_sites;
 static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
@@ -123,7 +123,10 @@ static void source_decl(void) {
             s->params[i] = name();
             need(":");
             s->types[i] = type();
-            if (s->types[i] != STRING && s->types[i] != NUMBER) fail("expected a URL scalar");
+            if (s->types[i] != STRING && s->types[i] != NUMBER) {
+                if (s->types[i]!=BOOL && !(s->types[i]&ARRAY)) fail("expected a URL or JSON value");
+                s->compound=true;
+            }
         } while (take(","));
         need(")");
     }
@@ -143,6 +146,7 @@ static void source_decl(void) {
     const char *authority = p + (loopback?8:9);
     int len = strcspn(authority, "/?\"");
     if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
+    if (eq(p,"\"http://127.0.0.1:11434/api/chat\"")) local_chat=true;
     s->url = string();
     s->pointer = "\"\"";
     next();
@@ -162,6 +166,7 @@ static void source_decl(void) {
         s->json=true;
         next();
     }
+    if (s->compound && !s->json) fail("structured parameters require JSON");
     if (indent > 0) fail("unsupported source directive");
 }
 static int resource_index(char *id) {

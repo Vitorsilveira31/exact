@@ -68,7 +68,7 @@ static char *field_init(const char *key, Type t) {
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
     if (t == STRING) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
-    if (t >= RECORD && !(t & ARRAY)) return format("nested_object(\"%s\",%s),", key, v);
+    if (t >= RECORD) return format("nested_object(\"%s\",%s),", key, v);
     fail("unsupported record field '%s'", key);
 }
 static Expr construct_record(Type t) {

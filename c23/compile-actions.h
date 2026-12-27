@@ -67,6 +67,14 @@ static void body(int parent) {
         if(take("match")){match_statement(level);continue;}
         char *platform=platform_action();
         if(platform) emit(platform);
+        else if (local_chat && take("setRangeText")) {
+            need("("); need("\"draft\""); need(",");
+            char *value=as(expression(0),STRING);
+            need(","); need("0"); need(","); need("4096"); need(","); need("\"end\""); need(")");
+            Action *edit=find_action("edit");
+            if (!edit || edit->count!=1 || edit->types[0]!=STRING) fail("missing draft edit action");
+            emit(format("act%td(%s);",edit-actions,value));
+        }
         else if (take("preventDefault")) {
             need("(");
             need(")");
@@ -79,7 +87,7 @@ static void body(int parent) {
                 emit("pending.focus=1;");
             } else {
                 targets=true;
-                emit(format("pending.focus_request=%s;",string()));
+                emit(format("pending.focus_request=%s;",as(expression(0),STRING)));
                 need(")");
             }
         } else if (fence_import && take("removeGeofence")) {

@@ -54,7 +54,7 @@ public final class Main extends Activity {
     CanvasGallery gallery;
     private Reflow reflow;
     Player.Factory media = android.media.MediaPlayer::new;
-    Streams.Factory sockets = java.net.Socket::new;
+    Streams.Factory sockets = () -> new java.net.Socket(java.net.Proxy.NO_PROXY);
     private Streams streams;
     private Storm storm;
     private Orientation orientation;
@@ -78,6 +78,7 @@ public final class Main extends Activity {
     private Viewer viewer;
     private Terminal terminal;
     private Fixture fixture;
+    LocalChat chat;
     private boolean[] metadata;
     private Images images;
     private final boolean modern = Native.modern();
@@ -106,7 +107,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || (navigation != null || badge != null || frame != null || terminal != null)
+                if ((forms != null || chat != null || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
@@ -161,6 +162,7 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
+        if (Native.localChat()) chat = new LocalChat(this, sockets, views, forma);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
@@ -226,6 +228,7 @@ public final class Main extends Activity {
             if (reflow != null) reflow.attach(i, view);
             if (shared != null) shared.prepare(i, view);
             if (view instanceof Shared.Tray) flow[i] = ((Shared.Tray)view).content;
+            if (view instanceof LocalChat.Toolbar) flow[i] = ((LocalChat.Toolbar)view).content;
             if (view instanceof Reflow.Window) flow[i] = ((Reflow.Window)view).content;
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof Surfaces.Sections) flow[i] = ((Surfaces.Sections)view).content;
@@ -250,6 +253,7 @@ public final class Main extends Activity {
             type.attach(i, view, forma);
             surfaces.attach(i, view);
             if (fixture != null) fixture.prepare(i, view);
+            if (chat != null) chat.prepare(i, view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -355,11 +359,16 @@ public final class Main extends Activity {
     }
 
     private void up() {
+        if (chat != null) {
+            chat.closeRequest();
+            return;
+        }
         if (surfaces.dismiss()) return;
         if ((Native.dialog() >= 0 ? Native.dismiss() : Native.back()) != 0) refresh();
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (chat != null && chat.shortcut(event)) return true;
         return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
     }
 
@@ -380,7 +389,7 @@ public final class Main extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (Native.canBack() != 0) up();
+        if (chat != null || Native.canBack() != 0) up();
         else super.onBackPressed();
     }
 
@@ -442,9 +451,11 @@ public final class Main extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (people != null) people.result(requestCode, resultCode, data);
+        if (chat != null) chat.result(requestCode, resultCode, data);
     }
 
     @Override public void onDestroy() {
+        if (chat != null) chat.destroy();
         if (koma != null) koma.destroy();
         if (sentry != null) sentry.destroy();
         if (panes != null) panes.destroy();
@@ -534,6 +545,7 @@ public final class Main extends Activity {
             int token = Native.requestToken(i);
             if (tokens[i] == token) continue;
             tokens[i] = token;
+            if (chat != null) chat.cancel(i);
             if (jobs[i] != null) {
                 jobs[i].cancel(true);
                 jobs[i] = null;
@@ -544,6 +556,10 @@ public final class Main extends Activity {
             String url = decode(Native.requestUrl(slot));
             String method = decode(Native.requestMethod(slot));
             byte[] body = Native.requestBody(slot);
+            if (chat != null) {
+                jobs[i] = network.submit(chat.request(slot, token, method, url, body));
+                continue;
+            }
             jobs[i] = network.submit(() -> {
                 if (modern && (url.startsWith(Studio.ORIGIN + "/") || url.startsWith(Forms.ORIGIN + "/"))) {
                     Studio.Result result = Studio.fetch(sockets, method, url, body);
@@ -579,6 +595,7 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (chat != null && chat.toolbar(i)) return new LocalChat.Toolbar(this);
         if (fixture != null) {
             View element = fixture.create(i);
             if (element != null) return element;
@@ -768,7 +785,7 @@ public final class Main extends Activity {
     private void refresh() {
         refreshing = true;
         boolean canBack = Native.canBack() != 0;
-        syncBack(canBack);
+        syncBack(canBack || chat != null);
         boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
         boolean[] hasChild = new boolean[views.length];
         String title = null;
@@ -851,7 +868,9 @@ public final class Main extends Activity {
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
-                if (!editing && !TextUtils.equals(value, text.getText())) {
+                if (chat != null && "markdown".equals(forma.prop(i, "markup")))
+                    chat.format(text, value);
+                else if (!editing && !TextUtils.equals(value, text.getText())) {
                     text.setText(value);
                     if (text instanceof EditText) ((EditText) text).setSelection(text.length());
                 }
@@ -866,13 +885,16 @@ public final class Main extends Activity {
         orientation.sync(views);
         if (navigation != null) navigation.sync();
         if (fixture != null) fixture.sync();
+        if (chat != null) chat.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
         int target = Native.takeFocusTarget();
         if (target >= 0) {
             views[target].setFocusableInTouchMode(true);
             views[target].requestFocus();
-            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+            if (chat != null && views[target] instanceof EditText)
+                getWindow().getInsetsController().show(WindowInsets.Type.ime());
+            else getWindow().getInsetsController().hide(WindowInsets.Type.ime());
         }
         int screen = Native.takeFullscreen();
         if (screen >= 0 && views[screen] instanceof Player) ((Player) views[screen]).fullscreen();

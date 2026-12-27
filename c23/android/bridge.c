@@ -1,6 +1,9 @@
 #include <string.h>
 #include "dev_exact_c23_Native.h"
 #include "exact.h"
+#define EX_CONFIG
+#include <app.h>
+#undef EX_CONFIG
 
 static_assert(EX_COLUMN == dev_exact_c23_Native_COLUMN && EX_ROW == dev_exact_c23_Native_ROW &&
               EX_TEXT == dev_exact_c23_Native_TEXT && EX_BUTTON == dev_exact_c23_Native_BUTTON &&
@@ -16,6 +19,30 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_count(JNIEnv *, jclass) {
 
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_modern(JNIEnv *, jclass) {
     return ex_modern() != 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_prevented(JNIEnv *, jclass) {
+    return ex_prevented() != 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_localChat(JNIEnv *, jclass) {
+#ifdef EX_LOCAL_CHAT
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_chatFeed(JNIEnv *env, jclass, jint i, jint token,
+                                                          jbyteArray bytes, jboolean last) {
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n > dev_exact_c23_Native_MAX_RESPONSE) return 0;
+    if (!n) return ex_chat_feed(i, token, NULL, 0, last);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int result = ex_chat_feed(i, token, (const char *)data, n, last);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return result;
 }
 
 JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_meterFraction(JNIEnv *, jclass, jint i) {
@@ -717,7 +744,11 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, 
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_input(JNIEnv *env, jclass, jint i, jbyteArray bytes) {
     // The Contract-specific length limit is enforced by ex_input.
+#ifdef EX_LOCAL_CHAT
+    char value[4096 * 3 + 1]; // At most 4096 UTF-16 units in the draft.
+#else
     char value[4096];
+#endif
     jsize n = (*env)->GetArrayLength(env, bytes);
     if (n >= (jsize)sizeof(value)) return 0;
     (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)value);

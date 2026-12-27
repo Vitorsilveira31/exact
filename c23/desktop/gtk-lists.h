@@ -46,7 +46,7 @@ static void style_record(GtkWidget *w, int i) {
     }
 }
 
-#if defined(EX_SHARED_HOST) || defined(EX_SURFACES_HOST)
+#if defined(EX_SHARED_HOST) || defined(EX_SURFACES_HOST) || defined(EX_LOCAL_CHAT_HOST)
 // A bound row belongs to a recycled template. Restore the row's index
 // immediately before delivering its action, then release the template.
 static void press_record(GtkButton *button, gpointer data) {
@@ -60,6 +60,28 @@ static void press_record(GtkButton *button, gpointer data) {
 
 #ifdef EX_SHARED_HOST
 static GtkWidget *shared_row(int i, int row);
+#elif defined(EX_LOCAL_CHAT_HOST)
+static GtkWidget *row_controls(int i, int row) {
+    int root = i + 1;
+    GtkWidget *button = gtk_button_new();
+    style_record(button, root);
+    gtk_widget_set_sensitive(button, !ex_disabled(root));
+    atk_object_set_name(gtk_widget_get_accessible(button), ex_label(root));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ex_gap(root + 1));
+    gtk_container_add(GTK_CONTAINER(button), box);
+    for (int j = root + 1; j < ex_list_end(i); ++j) {
+        if (!ex_visible(j) || ex_kind(j) != EX_TEXT) continue;
+        GtkWidget *label = gtk_label_new(NULL);
+        style_record(label, j);
+        modern_label(label, j);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        if (ex_flex(j)) gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+        gtk_box_pack_start(GTK_BOX(box), label, ex_flex(j) > 0, TRUE, 0);
+    }
+    g_object_set_data(G_OBJECT(button), "row", GINT_TO_POINTER(row));
+    g_signal_connect(button, "clicked", G_CALLBACK(press_record), GINT_TO_POINTER(i));
+    return button;
+}
 #else
 static GtkWidget *row_controls(int i, int row) {
     int root = i + 1;
@@ -103,7 +125,7 @@ static GtkWidget *row_controls(int i, int row) {
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
-#if defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST)
+#if defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST) || defined(EX_LOCAL_CHAT_HOST)
     if (ex_pressable(root)) {
 #ifdef EX_SHARED_HOST
         GtkWidget *item = shared_row(i, row);

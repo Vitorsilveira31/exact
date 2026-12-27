@@ -22,6 +22,8 @@ EX_API(ex_request_count) int ex_request_count(void);
 EX_API(ex_request_token) int ex_request_token(int i);
 EX_API(ex_request_body) const char *ex_request_body(int i);
 EX_API(ex_request_method) const char *ex_request_method(int i);
+// Supply arbitrary chunks of a streaming local chat response, 65535 bytes at a time.
+EX_API(ex_chat_feed) int ex_chat_feed(int i,int token,const char *data,int length,int final);
 EX_API(ex_respond_status) int ex_respond_status(int i,int token,int status,const char *bytes,int length);
 EX_API(ex_request_url) const char *ex_request_url(int i);
 EX_API(ex_respond) int ex_respond(int i, int token, const char *json, int length);
@@ -78,6 +80,8 @@ EX_API(ex_pressable) int ex_pressable(int i);
 enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256, EX_REACHSTART=512, EX_REACHEND=1024, EX_SWIPE=2048, EX_IMAGE_LOAD=16384, EX_IMAGE_ERROR=32768, EX_HOVER=4096 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
+// Whether the most recent component event prevented its default action.
+EX_API(ex_prevented) int ex_prevented(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);
 // Each effect carries a name and JSON arguments. Consume once, in order.
 EX_API(ex_effect_kind) const char *ex_effect_kind(void);
