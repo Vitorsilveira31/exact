@@ -3,6 +3,7 @@
 #include "exact.h"
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -86,6 +87,39 @@ static int integer(void) {
     }
     return n;
 }
+// Scan the same decimal forms as Contract. Restricting the token before
+// strtod preserves a following member access and excludes C literal syntax.
+// Emit non-integers and large values as exact binary64 hexadecimal literals.
+static char *number_literal(void) {
+    const char *start = p;
+    if (*p == '0' && digit(p[1])) fail("leading zero in numeric literal");
+    while (digit(*p)) ++p;
+    const char *whole = p;
+    if (*p == '.' && digit(p[1])) {
+        ++p;
+        while (digit(*p)) ++p;
+    }
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        if (*p == '+' || *p == '-') ++p;
+        if (!digit(*p)) fail("expected an exponent");
+        while (digit(*p)) ++p;
+    }
+    char *text = format("%.*s", (int)(p - start), start);
+    if (p == whole && p - start <= 9) return text;
+    char *end;
+    double value = strtod(text, &end);
+    if (*end || !(value <= DBL_MAX)) fail("invalid or oversized numeric literal");
+    return format("%a", value);
+}
+// Both decimal-formatting operations require a literal whole number.
+static int decimal_places(void) {
+    space();
+    if (!digit(*p)) fail("expected decimal places as a number literal");
+    double value = strtod(number_literal(), NULL);
+    if (value > 100 || (int)value != value) fail("expected 0 to 100 decimal places");
+    return (int)value;
+}
 static char source[1 << 20];
 static char *cursor, *limit;
 static void next(void) {
@@ -113,15 +147,19 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS,
-               VOCAB = 16, RECORD = 128, ARRAY = 256, OPTIONAL = 512 } Type;
+typedef enum {
+    NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
+    WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, VOCAB,
+    RECORD = 128, ARRAY = 256, OPTIONAL = 512
+} Type;
 typedef struct {
     Type type;
     char *code;
 } Expr;
 static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
-                              "const DeviceEvent *","const DeviceEvent *","double","const Words *","const Json *",NULL,"const NavStack *","Numbers"};
+                              "const DeviceEvent *", "const DeviceEvent *", "double", "const Words *",
+                              "const Json *", NULL, "const NavStack *", "Numbers", "Numbers"};
 static bool vocabulary(Type t) { return t >= VOCAB && t < RECORD; }
 static bool string_type(Type t) { return t == STRING || vocabulary(t); }
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[vocabulary(t) ? STRING : t]; }
@@ -453,13 +491,13 @@ static Expr primary(void) {
                 if (++n > EX_ROWS) fail("too many list elements");
                 Expr element=expression(0);
                 if(n==1) item=element.type;
-                if(item!=STRING && item!=NUMBER && (item<RECORD || item>=ARRAY)) fail("expected strings or records");
+                if (item > STRING && (item < RECORD || item >= ARRAY)) fail("expected scalar values or records");
                 args = format("%s%s,", args, as(element,item));
             } while (take(",") && (space(),*p!=']'));
             need("]");
         }
-        if (item==NUMBER)
-            return (Expr){NUMBERS,format("((Numbers){.count=%d,.items={%s}})",n,args)};
+        if (item == NUMBER || item == BOOL)
+            return (Expr){item == BOOL ? BOOLS : NUMBERS, format("((Numbers){.count=%d,.items={%s}})",n,args)};
         if(item>=RECORD){
             if(builder_count==256) fail("too many literals");
             return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
@@ -479,25 +517,10 @@ static Expr primary(void) {
     if (take("true")) return (Expr){BOOL, "1"};
     if (take("false")) return (Expr){BOOL, "0"};
     if (take("not") || take("!")) return (Expr){BOOL, format("(!%s)", as(atom(), BOOL))};
-    if (take("-")) return (Expr){NUMBER, format("number(-(double)%s)", as(atom(), NUMBER))};
+    if (take("-")) return (Expr){NUMBER, format("(-(double)%s)", as(atom(), NUMBER))};
     if (take("`")) return template_string();
     if (*p == '"') return (Expr){STRING, string()};
-    if (digit(*p)) {
-        char *digits=p;
-        while(digit(*p))++p;
-        if (p-digits>9) {
-            if (p-digits>19)fail("numeric literal too large");
-            return (Expr){NUMBER,format("%.*s.0",(int)(p-digits),digits)};
-        }
-        p=digits;
-        int n = integer();
-        if (*p == '.' && digit(p[1])) {
-            char *start = ++p;
-            while (digit(*p)) ++p;
-            return (Expr){NUMBER, format("%d.%.*s", n, (int)(p - start), start)};
-        }
-        return (Expr){NUMBER, format("%d", n)};
-    }
+    if (digit(*p)) return (Expr){NUMBER, number_literal()};
     char *id = name();
     if (eq(id,"parseId")) {
         need("<"); name(); need(","); need("string"); need(">"); need("(");
@@ -571,15 +594,21 @@ static Expr atom(void) {
         } else if (x.type==STRING && take("toLowerCase")) {
             need("(");need(")");
             x.code=format("lower_text(%s,%s)",buffer(),x.code);
-        } else if (x.type==NUMBERS) {
-            if (take("includes")) {
-                need("(");char *value=as(expression(0),NUMBER);need(")");
-                x=(Expr){BOOL,format("has_number(%s,%s)",x.code,value)};
+        } else if (x.type == NUMBERS || x.type == BOOLS) {
+            Type item = x.type == BOOLS ? BOOL : NUMBER;
+            bool includes = take("includes");
+            if (includes || take("indexOf")) {
+                need("(");
+                char *value = as(expression(0), item);
+                need(")");
+                char *index = format("number_index(%s,%s,%d)", x.code, value, includes);
+                x = includes ? (Expr){BOOL, format("(%s>=0)", index)} : (Expr){NUMBER, index};
             } else if (take("at")) {
                 need("(");char *index=as(expression(0),NUMBER);need(")");
                 if (builder_count==256) fail("too many array projections");
-                x=(Expr){OPTIONAL|NUMBER,format("number_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
-            } else if (chat_history && take("map")) {
+                x = (Expr){OPTIONAL | item, format("number_at(&objects[%d].root,%s,%s,%d)",
+                                                  builder_count++, x.code, index, item == BOOL)};
+            } else if (chat_history && item == NUMBER && take("map")) {
                 need("(");char *key=name();need("=>");need("messageAt");need("(");
                 Expr source=expression(0);
                 if (!(source.type&ARRAY)) fail("record list required");
@@ -587,21 +616,20 @@ static Expr atom(void) {
                 x=(Expr){source.type,format("select_messages(&selected[%d],%s,%s)",selections++,source.code,x.code)};
             } else if (take("concat")) {
                 need("(");
-                char *rhs=as(expression(0),NUMBERS);
+                char *rhs=as(expression(0),x.type);
                 need(")");
                 x.code=format("join_numbers(%s,%s)",x.code,rhs);
             } else if (take("slice")) {
                 need("(");
                 char *start=as(expression(0),NUMBER);
-                need(",");
-                char *end=as(expression(0),NUMBER);
+                char *end = take(",") ? as(expression(0),NUMBER) : "2147483647";
                 need(")");
                 x.code=format("slice_numbers(%s,%s,%s)",x.code,start,end);
             } else if (take("filter")) {
                 need("(");
                 char *param=name();
                 need("=>"); need(param); need("!=");
-                char *value=as(expression(0),NUMBER);
+                char *value=as(expression(0),item);
                 need(")");
                 x.code=format("without_number(%s,%s)",x.code,value);
             } else {
@@ -671,7 +699,7 @@ static Expr atom(void) {
             x.code=format("slice_rows(&joins[%d],%s,%s,%s)",array_sites++,x.code,start,end);
         } else if ((x.type & ARRAY) && take("at")) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
-            x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_at(%s,%s)",x.code,index)};
+            x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_at(%s,list_position(%s))",x.code,index)};
         } else if ((x.type & ARRAY) && take("concat")) {
             need("(");
             char *rhs=as(expression(0),x.type);
@@ -726,6 +754,11 @@ static Expr atom(void) {
             need(")");
             if(x.type==STRING) x.code=format("text_slice(%s,%s,%s,%s)",buffer(),x.code,a,b);
             else x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
+        } else if (take("toFixed")) {
+            need("(");
+            int places = decimal_places();
+            need(")");
+            x = (Expr){STRING, format("decimal_fixed(%s,%s,%d,false)", buffer(), as(x, NUMBER), places)};
         } else if (take("toString")) {
             if (x.type >= LIST) fail("cannot convert a collection or record to a string");
             need("(");
@@ -815,6 +848,10 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             continue;
         }
         char *a = x.code, *b = as(y, x.type);
+        if (rank == 3 && (x.type == NUMBERS || x.type == BOOLS)) {
+            x = (Expr){BOOL, format("(%snumbers_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
+            continue;
+        }
         if (rank == 3 && enum_for((Type)(x.type & ~OPTIONAL))) {
             x = (Expr){BOOL, format("(%sjson_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
             continue;
@@ -835,8 +872,11 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             x.code = concat(a, b);
         } else {
             as(x, NUMBER);
-            x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
-                                 : format("%s((double)%s%s%s)", (caltrain || player || time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
+            bool timestamp = caltrain || player || time_value ||
+                             (clock_used && eq(op, "+") && eq(b, "clock_ms"));
+            x.code = eq(op, "/") ? format("quotient(%s,%s)", a, b)
+                     : eq(op, "%") ? format("modulo(%s,%s)", a, b)
+                     : format("%s((double)%s%s%s)", timestamp ? "timestamp_value" : "", a, op, b);
         }
     }
     if (!prec && take("??")) {

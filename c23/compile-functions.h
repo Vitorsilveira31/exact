@@ -59,6 +59,13 @@ static Expr call(char *id) {
         need(")");
         return (Expr){STRING,format("nav_search(%s,%s,%s)",buffer(),entry,key)};
     }
+    if (eq(id, "formatDecimal")) {
+        char *arg = as(expression(0), NUMBER);
+        need(",");
+        int places = decimal_places();
+        need(")");
+        return (Expr){STRING, format("decimal_fixed(%s,%s,%d,true)", buffer(), arg, places)};
+    }
     if (eq(id,"parseNumber")) {
         char *arg = as(expression(0), STRING);
         need(")");

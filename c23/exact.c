@@ -115,19 +115,31 @@ static char *integer_text(char *dst, int n) {
     return 0;
 }
 [[maybe_unused]] static double nearest(double n) {
-    n = number(n);
-    int whole = (int)n;
-    return whole + (n - whole >= .5 ? 1.0 : n - whole < -.5 ? -1.0 : 0.0);
+    // Integer conversion below is exact for all nonintegral binary64s.
+    // Comparing the fractional part avoids rounding 0.49999999999999994 up.
+    if (!(n > -0x1p52 && n < 0x1p52) || n == 0) return n;
+    double whole = (long long)n;
+    double tail = n - whole;
+    if (tail >= .5) return whole + 1;
+    if (tail < -.5) return whole - 1;
+    return !whole && n < 0 ? -0.0 : whole;
 }
 [[maybe_unused]] static double modulo(double a, double b) {
     if (!b || !(a >= -DBL_MAX && a <= DBL_MAX) || b != b)
         return (Binary64){.bits = 0x7ff8000000000000ull}.value;
-    if (b > DBL_MAX || b < -DBL_MAX) return a;
-    if (a / b > 9.0e18 || a / b < -9.0e18) {
-        overflow = 1;
-        return 0;
+    double left = a < 0 ? -a : a;
+    double divisor = b < 0 ? -b : b;
+    if (left < divisor) return a;
+    // Binary long division keeps each subtraction exact even if the
+    // quotient cannot fit in a double. All scaling is by powers of two.
+    double step = divisor;
+    while (step <= left / 2) step *= 2;
+    for (;;) {
+        if (left >= step) left -= step;
+        if (!left || step == divisor) break;
+        step /= 2;
     }
-    return a - (long long)(a / b) * b;
+    return a < 0 ? -left : left;
 }
 
 // Like Exact's web host, count UTF-16 code units, including surrogate pairs.
@@ -189,7 +201,16 @@ static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byt
     }
     return order(*a) - order(*b);
 }
-[[maybe_unused]] static double choose(double a, double b, int minimum) { return (a < b) == minimum ? a : b; }
+[[maybe_unused]] static double choose(double a, double b, int minimum) {
+    if (a != a) return a;
+    if (b != b) return b;
+    if (a == 0 && b == 0) {
+        // min prefers -0 and max prefers +0, independent of argument order.
+        bool negative = (Binary64){.value = a}.bits >> 63;
+        return negative == minimum ? a : b;
+    }
+    return (a < b) == minimum ? a : b;
+}
 // Lists have a fixed upper bound so an edit never has to create a widget.
 // Store values inline. A later edit to the input that supplied a row cannot
 // change an item that was already added.
@@ -251,11 +272,20 @@ static void append_list(List *dst, const List *src, int start, int end) {
         if (!equal(src->item[j],value)) append_list(dst,src,j,j+1);
     return dst;
 }
-static int offset(int v, int n) {
+// ToIntegerOrInfinity for list access. Clamp before converting to int so
+// infinities and large finite values remain outside all list bounds.
+static int list_position(double index) {
+    if (index != index) return 0;
+    if (index >= 2147483647.) return 2147483647;
+    if (index <= -2147483647.) return -2147483647;
+    return (int)index;
+}
+static int offset(double index, int n) {
+    int v = list_position(index);
     if (v < 0) return v < -n ? 0 : v + n;
     return v > n ? n : v;
 }
-[[maybe_unused]] static const List *slice_list(List *dst, const List *src, int start, int end) {
+[[maybe_unused]] static const List *slice_list(List *dst, const List *src, double start, double end) {
     dst->count = 0;
     append_list(dst, src, offset(start, src->count), offset(end, src->count));
     return dst;

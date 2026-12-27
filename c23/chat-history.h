@@ -19,10 +19,6 @@ static const Json *select_messages(MessageSelection *selection, const Json *list
     selection->root=(Json){.kind=J_ARRAY,.first=n?selection->rows:NULL,.count=n};
     return &selection->root;
 }
-static bool has_number(Numbers numbers, double value) {
-    for (int i=0;i<numbers.count;++i) if(numbers.items[i]==value)return true;
-    return false;
-}
 static Numbers sort_numbers(Numbers values) {
     for (int j=1;j<values.count;++j) {
         int k=j;
@@ -37,17 +33,11 @@ static Numbers sort_numbers(Numbers values) {
 }
 #endif
 #if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_CHAT_HISTORY)
-[[maybe_unused]] static const Json *word_at(Json *dst,const Words *w,int i) {
+[[maybe_unused]] static const Json *word_at(Json *dst,const Words *w,double position) {
+    int i = list_position(position);
     if (i<0) i+=w->count;
     if (i<0 || i>=w->count) return NULL;
     *dst=(Json){.kind=J_STRING,.text=w->word[i]};
-    return dst;
-}
-static const Json *list_at(Json *dst,const List *l,int i) {
-    if (l->source) return json_at(l->source,i);
-    if (i<0) i+=l->count;
-    if (i<0 || i>=l->count) return NULL;
-    *dst=(Json){.kind=J_STRING,.text=l->item[i]};
     return dst;
 }
 [[maybe_unused]] static const Words *words_from_list(Words *w,const List *l) {
@@ -55,7 +45,7 @@ static const Json *list_at(Json *dst,const List *l,int i) {
     for (int i=0;i<l->count;++i) w->word[i]=l->item[i];
     return words_done(w);
 }
-[[maybe_unused]] static const Words *slice_words(Words *w,const Words *xs,int start,int end) {
+[[maybe_unused]] static const Words *slice_words(Words *w,const Words *xs,double start,double end) {
     w->count=0;
     int limit=offset(end,xs->count);
     for(int i=offset(start,xs->count);i<limit;++i) w->word[w->count++]=xs->word[i];

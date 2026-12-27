@@ -24,7 +24,11 @@ SHARED = {
     "derives": "chain types",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions",
+    "lists": "construct",
+    "format": "format-decimal to-fixed",
+    "numbers": "arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite print-stress",
     "records": "build-copy",
+    "typescript": "operators",
     "views": "testid-dynamic when-else",
     "text": "combining compare concat controls length parse-number search slice template-escapes templates tostring trim",
 }
@@ -37,7 +41,7 @@ INLINE = {
     "actions": "refused-taps",
     "actions/calls": "trap",
     "derives": "root-derive-nonfinite",
-    "numbers": "refuse-derive refuse-nonfinite",
+    "numbers": "floor-max-min print refuse-derive refuse-nonfinite",
     "views": "button-without-press press-on-child text-positional",
 }
 

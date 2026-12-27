@@ -49,6 +49,16 @@ static void decimal_subtract(DecimalInt *a, const DecimalInt *b) {
     while (a->size > 1 && !a->limb[a->size - 1]) --a->size;
 }
 
+// Extract a single decimal digit, leaving the exact remainder.
+static int decimal_digit(DecimalInt *n, const DecimalInt *den) {
+    int digit = 0;
+    while (decimal_compare(n, den) >= 0) {
+        decimal_subtract(n, den);
+        ++digit;
+    }
+    return digit;
+}
+
 // Emit the significant digits of a finite positive value and return their
 // count. At a power of two the preceding float can be twice as close.
 static int decimal_digits(double x, char digits[17], int *power) {
@@ -81,11 +91,7 @@ static int decimal_digits(double x, char digits[17], int *power) {
             --k;
             if (decimal_compare(&n, &den) < 0) continue;
         }
-        int digit = 0;
-        while (decimal_compare(&n, &den) >= 0) {
-            decimal_subtract(&n, &den);
-            ++digit;
-        }
+        int digit = decimal_digit(&n, &den);
         digits[count++] = (char)('0' + digit);
 
         // The lower and upper candidates differ by one in this position.
@@ -154,5 +160,60 @@ static int decimal_digits(double x, char digits[17], int *power) {
         dst[n++] = i < count ? digits[i] : '0';
     }
     dst[n] = 0;
+    return dst;
+}
+
+// toFixed rounds the exact binary value to a fixed number of fractional
+// digits. formatDecimal moves the point in an integer count of units.
+// Both use at most 309 integer digits (DBL_MAX) and 100 decimal places.
+[[maybe_unused]] static char *decimal_fixed(char *dst, double value, int places, bool units) {
+    dst[0] = 0;
+    if (!(value >= -DBL_MAX && value <= DBL_MAX)) return dst;
+    bool negative = value < 0;
+    double x = negative ? -value : value;
+    if (!units && x >= 1e21) return decimal(dst, value);
+
+    Binary64 raw = {.value = x};
+    int exponent = (int)((raw.bits >> 52) & 0x7ff);
+    uint64_t mantissa = raw.bits & ((1ull << 52) - 1);
+    if (exponent) mantissa |= 1ull << 52;
+    int shift = (exponent ? exponent : 1) - 1023 - 52;
+    DecimalInt n = decimal_int(mantissa), den = decimal_int(1);
+    if (shift < 0) decimal_shift(&den, -shift);
+    else decimal_shift(&n, shift);
+
+    int whole = 0;
+    while (decimal_compare(&n, &den) >= 0) {
+        decimal_scale(&den, 10);
+        ++whole;
+    }
+    // Reserve one digit for a carry. toFixed stops below 1e21 so its
+    // fractional digits fit comfortably in the same array.
+    char digits[310] = {'0'};
+    int count = 1, limit = whole + (units ? 0 : places);
+    for (int i = 0; i < limit; ++i) {
+        decimal_scale(&n, 10);
+        digits[count++] = (char)('0' + decimal_digit(&n, &den));
+    }
+    if (units) {
+        if (n.size > 1 || n.limb[0]) return dst;
+    } else {
+        // Ties round away from zero on the original binary64 value.
+        decimal_scale(&n, 2);
+        if (decimal_compare(&n, &den) >= 0) {
+            int i = count - 1;
+            while (digits[i] == '9') digits[i--] = '0';
+            ++digits[i];
+        }
+    }
+    int len = 0;
+    if (negative) dst[len++] = '-';
+    int start = digits[0] == '0';
+    if (start >= count - places) start = count - places - 1;
+    for (int i = start; i < count; ++i) {
+        if (i == count - places) dst[len++] = '.';
+        dst[len++] = i < 0 ? '0' : digits[i];
+    }
+    dst[len] = 0;
     return dst;
 }

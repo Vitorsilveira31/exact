@@ -23,7 +23,9 @@ typedef struct {
     return (Binary64){.bits = sign | (0x7ffull << 52)}.value;
 }
 [[maybe_unused]] static double integral(double x, bool ceiling) {
-    int whole = (int)number(x);
+    if (!(x > -0x1p52 && x < 0x1p52) || x == 0) return x;
+    double whole = (long long)x;
+    if (ceiling && x < 0 && !whole) return -0.0;
     return whole + (ceiling ? (double)(whole < x) : -(double)(whole > x));
 }
 [[maybe_unused]] static int pixel_size(double n) {
@@ -40,17 +42,11 @@ typedef struct {
     }
     return (int)n;
 }
-static int text_offset(double index, int length) {
-    if (index != index || index <= -length) return 0;
-    if (index >= length) return length;
-    return offset((int)index, length);
-}
-
 // A UTF-16 slice can keep half of an astral character. Emit one U+FFFD
 // for that unit so every host still receives well-formed UTF-8.
 [[maybe_unused]] static const char *text_slice(char *out, const char *s, double start, double stop) {
     int length = units(s);
-    int first = text_offset(start, length), last = text_offset(stop, length);
+    int first = offset(start, length), last = offset(stop, length);
     int n = 0;
     for (int i = 0; i < last && first < last && *s;) {
         int next = i + ((unsigned char)*s >= 0xf0 ? 2 : 1);

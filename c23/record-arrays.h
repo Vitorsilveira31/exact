@@ -56,7 +56,7 @@ typedef struct {
 
 [[maybe_unused]] static const Json *slice_rows(ArrayJoin *dst, const Json *list, double start, double end) {
     int count=json_count(list), n=0;
-    int begin=offset((int)number(start),count), limit=offset((int)number(end),count);
+    int begin=offset(start,count), limit=offset(end,count);
     int j=0;
     for (const Json *row=list?list->first:NULL; row && j<limit; row=row->next,++j) {
         if (j<begin) continue;
@@ -84,6 +84,12 @@ typedef struct {
     double items[2*EX_ROWS];
 #endif
 } Numbers;
+[[maybe_unused]] static bool numbers_equal(Numbers a, Numbers b) {
+    if (a.count != b.count) return false;
+    for (int i = 0; i < a.count; ++i)
+        if (a.items[i] != b.items[i]) return false;
+    return true;
+}
 [[maybe_unused]] static Numbers number_array(const Json *list) {
     Numbers result={0};
     for(const Json *v=list?list->first:NULL;v;v=v->next) {
@@ -92,10 +98,29 @@ typedef struct {
     }
     return result;
 }
-[[maybe_unused]] static const Json *number_at(Json *slot,Numbers list,int index) {
-    if(index<0)index+=list.count;
-    if(index<0 || index>=list.count)return NULL;
-    *slot=(Json){.kind=J_NUMBER,.number=list.items[index]};
+// includes uses SameValueZero, while indexOf never finds NaN.
+[[maybe_unused]] static int number_index(Numbers list, double value, bool includes) {
+    for (int i = 0; i < list.count; ++i) {
+        double item = list.items[i];
+        if (item == value || (includes && item != item && value != value)) return i;
+    }
+    return -1;
+}
+[[maybe_unused]] static const Json *number_at(Json *slot, Numbers list, double position, bool boolean) {
+    int index = list_position(position);
+    if (index < 0) index += list.count;
+    if (index < 0 || index >= list.count) return NULL;
+    *slot = (Json){.kind=boolean ? J_BOOL : J_NUMBER, .number=list.items[index]};
+    return slot;
+}
+[[maybe_unused]] static const Json *list_at(Json *slot, const List *list, double position) {
+    int index = list_position(position);
+#if defined(EX_SHEET) || defined(EX_CHAT_HISTORY) || defined(EX_FILES)
+    if (list->source) return json_at(list->source, index);
+#endif
+    if (index < 0) index += list->count;
+    if (index < 0 || index >= list->count) return NULL;
+    *slot = (Json){.kind=J_STRING, .text=list->item[index]};
     return slot;
 }
 [[maybe_unused]] static Numbers join_numbers(Numbers a, Numbers b) {
@@ -104,7 +129,7 @@ typedef struct {
     return a;
 }
 [[maybe_unused]] static Numbers slice_numbers(Numbers list, double start, double end) {
-    int a=offset((int)number(start),list.count), b=offset((int)number(end),list.count);
+    int a=offset(start,list.count), b=offset(end,list.count);
     Numbers out={0};
     for (int i=a;i<b;++i) out.items[out.count++]=list.items[i];
     return out;
