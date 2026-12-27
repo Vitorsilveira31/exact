@@ -48,6 +48,21 @@ class Imports(unittest.TestCase):
                     edited = edited.replace("reference-page", "manual-pane")
                 self.assertTrue(expected == self.generate("\ufeff// Header\n\n" + edited, "--web"))
 
+    def test_checkout_requires_reporter_package(self):
+        # A function name alone cannot opt an app into the sample transport.
+        text = (c23.parent / "apps/sentry/app.contract").read_text()
+        manifest = self.root / "app.json"
+        for flags in ((), ("--web",), ("--target", "linux"), ("--target", "android")):
+            with self.subTest(flags=flags):
+                manifest.write_text('{"packages":["local/other"]}')
+                self.generate(text, *flags, refusal="local/reporter")
+                manifest.write_text('{"packages":["local/reporter"]}')
+                self.assertIn(b"#define EX_SENTRY 1", self.generate(text, *flags))
+        manifest.unlink()
+        self.generate(text, refusal="local/reporter")
+        hello = (c23.parent / "apps/hello/app.contract").read_text()
+        self.assertNotIn(b"EX_SENTRY", self.generate(hello, "--web"))
+
     def test_cached_import(self):
         (self.root / "labels.contract").write_text('fn label() -> string = "A"\n')
         self.generate('use label from "./labels.contract"\n'

@@ -213,6 +213,7 @@ static void provider_decl(char *binding, char *id) {
         provider_reads[i]=format("((%s)?chat_transcript(%s,%s):NULL)",active,pairs.code,markdown);
         pending_reads[i]=failed_reads[i]="0";
     } else if (eq(id,"startReporting")) {
+        if (!reporter_package) fail("startReporting requires local/reporter in app.json");
         reporter=true;
         int slot=reporting_slot=service_call(id,-1);
         reporting_name=binding;

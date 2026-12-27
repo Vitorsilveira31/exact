@@ -141,8 +141,12 @@ permission dialogs and available capture surfaces.
   the Web and the interactive desktop screenshot portal on Linux. Its
   shortcut is local to the app. The Windows sample's global shortcut
   and simultaneous all-monitor capture are outside these checks.
-* Sentry emits checkout events to the sample's local receiver on port
-  48761. Start it as described in the [sample guide](../apps/sentry/GUIDE.md).
+* [Sentry](../apps/sentry) is an optional checkout example. The C23
+  reporter requires both `local/reporter` in the manifest's `packages`
+  and a `startReporting()` resource. The compiler rejects this resource
+  without the package. Building other apps does not turn on reporting.
+  The adapter sends the example's envelopes to `127.0.0.1:48761` only.
+  Start the receiver as described in the [sample guide](../apps/sentry/GUIDE.md).
   The receiver must be reachable at loopback on the runtime device.
   The C adapter covers display transactions, coupon errors, anonymous
   messages and linked feedback. SDK profiling, replay, native symbol
