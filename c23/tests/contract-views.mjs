@@ -279,6 +279,32 @@ try {
     assert.equal(await get('unnamed').getAttribute('aria-label'),'Add');
     assert.equal(await get('live-count').getAttribute('aria-live'),'polite');
   });
+  await check('routes/history-commits-native-cold',async (get,page)=>{
+    async function checkTab(other) {
+      // Both published pages keep the root's literal key "0". URL and
+      // conditional controls change independently of the covered pane.
+      await get('visit-home').waitFor();
+      await get('back').waitFor({state:other?'visible':'hidden'});
+      assert.equal(await get('visit-other').isVisible(),false);
+      if (other) assert.equal(await get('visit-other').evaluate(e=>e.inert),true);
+      assert.equal(new URL(page.url()).pathname,other?'/other':'/');
+      assert.equal(await get('back').isVisible(),other);
+    }
+    await checkTab(false);
+    await get('other-link').click();
+    await checkTab(true);
+    await page.goBack();
+    await checkTab(false);
+    await page.goForward();
+    await checkTab(true);
+    // A tab's root has no earlier visit in its own stack.
+    await get('back').click();
+    await checkTab(true);
+    const html=readFileSync('build/web/other/index.html');
+    await page.route('**/other',route=>route.fulfill({body:html,contentType:'text/html'}));
+    await page.reload();
+    await checkTab(true);
+  },'web/tests');
   await check('routes/history-commits-split',async get=>{
     const route=get('route');
     assert.equal(await route.textContent(),'List');

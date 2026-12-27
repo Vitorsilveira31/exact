@@ -82,6 +82,19 @@ static void enumerate_pages(RouteDecl *route) {
         build_url(format("%.*s/%s",(int)(param-pattern),pattern,value));
     }
 }
+// A literal outlet selects by the authored navigation key, even when
+// following a link changes the active tab. Limit this projection to
+// fixed, published tabs. Stack and split outlets have their own writers.
+static bool fixed_tab_outlet(void) {
+    if (!web_target || !tabbed || declared_splits || split_width || !count ||
+        !nodes[0].nav_key || nodes[0].nav_key[0]!='"') return false;
+    for (int i=0;i<route_count;++i) {
+        const RouteDecl *r=&routes[i];
+        if (!r->build || r->never || r->parent>=0 || !r->pattern_text ||
+            strchr(r->pattern_text,':')) return false;
+    }
+    return true;
+}
 static void emit_build_pages(void) {
     if (!web_target) return;
     // A data-driven publication emits no runtime. For fixed build routes
@@ -98,6 +111,7 @@ static void emit_build_pages(void) {
                 fail("expected fixed activate=never routes");
         }
     } else if (!data) {
+        live=fixed_tab_outlet();
         for (int i=0;i<count;++i) if (nodes[i].tag && eq(nodes[i].tag,"head")) live=true;
         if (!live || !route_count || !routes[0].pattern_text || !eq(routes[0].pattern_text,"/")) return;
         for (int i=0;i<route_count;++i)

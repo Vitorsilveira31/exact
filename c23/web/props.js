@@ -160,6 +160,10 @@ export function describe(ex, read, i, roles) {
         throw Error('href needs http, https, mailto, tel or a relative browser URL');
     }
     if (key==='href' && !value) continue;
+    if (key==='route-cover') {
+      attrs['data-route-pane']=attrs.inert='';
+      continue;
+    }
     if (svg && key==='background-color') {
       style[key]=value;
       continue;
@@ -274,6 +278,8 @@ export function describe(ex, read, i, roles) {
       ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   if (markup==='markdown') style.position ||= 'relative';
+  if ('data-route-pane' in attrs)
+    Object.assign(style,{visibility:'hidden',position:'fixed','inset-inline':'0','clip-path':'polygon(0 0)'});
   const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
   if (typeof LINK_ATOMS!=='undefined' && LINK_ATOMS && atoms) node.atoms=atoms;
   return node;

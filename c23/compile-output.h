@@ -216,6 +216,15 @@ static void generate(void) {
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
+    if (fixed_tab_outlet()) {
+        nodes[0].relative=true;
+        for (int i=1;i<count;++i) {
+            Node *child=&nodes[i];
+            if (child->parent!=0 || !child->nav_key || *child->nav_key!='"') continue;
+            child->relative=true;
+            if (!eq(child->nav_key,nodes[0].nav_key)) put_style(child,"route-cover","\"true\"");
+        }
+    }
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
     if (web_target && style_value(&nodes[0],"background-color")) {
         for (int j=0;j<nodes[0].style_count;++j) {
