@@ -164,6 +164,7 @@ static void generate(void) {
         if(!strncmp(field[i],"const Json *",12))
             printf("[[maybe_unused]] static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
     puts("static struct Model { unsigned char reserved;");
+    if (property_path) puts("int property_action;");
     for (int i=0;i<row_sets_used;++i)
         printf("RowIdentity keys%d[%d];\n",i,row_sets[i].count);
     if (terminal_surface) puts("unsigned newest;");
@@ -536,6 +537,7 @@ static void generate(void) {
              "model.refresh[i]=0; }");
     puts("}");
     puts("static int dispatch(int i,const char *value) {\n(void)value;");
+    if (property_path) puts("pending.property_action=0;");
     emit_repeat_calls();
     puts("switch(i) {");
     if (router) {
@@ -559,6 +561,7 @@ static void generate(void) {
         for (int i=0;i<sound_count;++i) printf("%s,\n",declared_sounds[i]);
         puts("NULL};");
     }
+    if (property_path) emit_properties();
     puts("static bool test_pending_providers(void) {");
     for (int i = 0; i < provider_count; ++i)
         if (pending_reads[i] && !eq(pending_reads[i], "0"))
@@ -566,6 +569,7 @@ static void generate(void) {
     puts("return false; }\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
     for (int i = 0; i < steps; ++i)
         puts(tests[i]);
+    if (property_path) property_totals();
     puts("errors+=test_clock_failures;");
     printf("printf(\"%d tests, %%d failures\\n\",errors);\n", cases);
     puts("return errors;\n}\n#endif\n#endif");

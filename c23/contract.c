@@ -11,7 +11,7 @@
 #include <string.h>
 
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
-static const char *path, *target;
+static const char *path, *target, *property_path;
 static int line, indent;
 static bool modern, shop_app, duo, web_target, performance_used;
 static void view_arguments(char *,size_t);
@@ -122,6 +122,17 @@ static int decimal_places(void) {
     return (int)value;
 }
 static char source[1 << 20];
+static size_t read_contract(char *text) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        perror(path);
+        exit(1);
+    }
+    size_t n = fread(text, 1, sizeof source, f);
+    if (ferror(f) || n == sizeof source || memchr(text, 0, n)) fail("invalid or oversized source");
+    fclose(f);
+    return n;
+}
 static char *cursor, *limit;
 static void next(void) {
     if (p && !end()) fail("unexpected syntax near %.40s", p);
@@ -1145,6 +1156,7 @@ static char *action_invocation(int event, bool direct) {
         ++n;
     }
     if (n != a->count) fail("wrong argument count for '%s'", id);
+    if (property_path) return format("pending.property_action=%td; act%td(%s);", a-actions+1, a-actions, args);
     return format("act%td(%s);", a - actions, args);
 }
 
@@ -1429,6 +1441,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
     if (argc == 3 && eq(argv[1], "--test-oracle")) test_oracle=true;
+    else if (argc == 4 && eq(argv[1], "--test-properties")) property_path=argv[2];
     else if (argc == 3 && eq(argv[1], "--test-asserts")) test_asserts=true;
     else if (argc == 3 && eq(argv[1], "--web")) target = "web";
     else if (argc == 4 && eq(argv[1], "--target")) {
@@ -1436,8 +1449,8 @@ int main(int argc, char **argv) {
         for (int i = 0; hosts[i]; ++i)
             if (eq(argv[2], hosts[i])) target = hosts[i];
     }
-    if (argc != 2 && !target && !test_oracle && !test_asserts) {
-        fputs("usage: contract [--test-oracle | --test-asserts | --web | --target HOST] app.contract > app.h\n", stderr);
+    if (argc != 2 && !target && !test_oracle && !test_asserts && !property_path) {
+        fputs("usage: contract [--test-oracle | --test-asserts | --test-properties SIDE | --web | --target HOST] app.contract > app.h\n", stderr);
         return 2;
     }
     web_target = target && eq(target, "web");
@@ -1445,14 +1458,7 @@ int main(int argc, char **argv) {
     read_manifest();
     read_languages(argv[0]);
     read_design();
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        perror(path);
-        return 1;
-    }
-    size_t n = fread(source, 1, sizeof source, f);
-    if (ferror(f) || n == sizeof source || memchr(source, 0, n)) fail("invalid or oversized source");
-    fclose(f);
+    size_t n = read_contract(source);
     // Split once. Replaying a for body must see the same line boundaries.
     view_arguments(source,n);
     limit = source + n;
@@ -1460,6 +1466,10 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    if (property_path) {
+        path = entry_path;
+        puts("#ifndef EX_TEST\n#error --test-properties requires EX_TEST\n#endif");
+    }
     if (test_asserts) puts("#ifndef EX_TEST\n#error --test-asserts requires EX_TEST\n#endif");
     if (test_oracle) {
         for (int i=0;i<oracle_forwards;++i)
@@ -1468,6 +1478,7 @@ int main(int argc, char **argv) {
         if (oracle_count) printf("#define EX_ORACLE_SOURCES %d\n",oracle_count);
     }
     generate();
+    free(property_script);
     free(look_reads);
     return fflush(stdout) || ferror(stdout) ? 1 : 0;
 }

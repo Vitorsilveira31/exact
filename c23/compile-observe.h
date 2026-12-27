@@ -121,7 +121,9 @@ static void pure_assertion(void) {
         "\"%%s:%d: assertion failed\\n\",%s); ++errors; }",ok,line,data_string(path,(int)strlen(path)));
     next();
 }
+#include "compile-properties.h"
 static void test_cases(void) {
+    if (property_path) property_sidecar();
     while (indent == 0 && take("test")) {
         char *title=string();
         if (oracle_count) {
@@ -133,11 +135,14 @@ static void test_cases(void) {
         }
         ++cases;
         if (steps==MAX_LINES) fail("too many test steps");
-        tests[steps++] = "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
+        tests[steps++] = property_path
+            ? "ex_init(); test_clock_start(); if (!ex_ready()) ++errors; else errors+=observe_properties(prior,checked,0);"
+            : "ex_init(); test_clock_start(); if (overflow && !boot_refused) ++errors;";
         int level = block(0);
         while (indent == level) {
             char *step;
             if (take("clock")) {
+                if (property_path) fail("expected synchronous property input");
                 if (take("until")) {
                     need("state");
                     char *check=test_state_check(true);
@@ -154,10 +159,14 @@ static void test_cases(void) {
                 }
                 if (!end()) fail("unexpected clock syntax");
             } else if (take("tap")) {
-                step = format("test_press(find(%s));", string());
+                char *id = string();
+                step = property_path ? property_input(format("ex_press(find(%s))", id))
+                                     : format("test_press(find(%s));", id);
             } else if (take("type")) {
                 char *i = format("find(%s)", string());
-                step = format("test_input(%s,%s);", i, string());
+                char *value = string();
+                step = property_path ? property_input(format("ex_input(%s,%s)", i, value))
+                                     : format("test_input(%s,%s);", i, value);
             } else {
                 need("expect");
                 char *check;
