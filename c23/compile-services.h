@@ -102,7 +102,9 @@ static int service_count;
 static Type stock_type, crop_type;
 static bool frame_module, camera_module, label_module, paste_module;
 static bool reporter;
+static Type location_permission;
 static Type service_type(const char *id, bool action) {
+    if (action && location_permission && eq(id,"geolocationPermission")) return location_permission;
     if (reporter && action) {
         if (eq(id,"checkoutDisplayed")) return BOOL;
         if (eq(id,"sendFeedback") || eq(id,"applyCoupon") || eq(id,"sendMessage")) return STRING;

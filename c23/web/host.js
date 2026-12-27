@@ -32,6 +32,20 @@ const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
 const store = SHOP && (await import('./shop.js')).shop(ex,read,write,refresh);
 const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh);
+// Permission status only. This operation never requests a position.
+const requests = PERMISSION_SITES && new Map();
+async function checkPermission(i) {
+  const token=ex.ex_service_token(i);
+  if (!token || requests.get(i)===token) return;
+  requests.set(i,token);
+  let state='prompt';
+  try { state=(await navigator.permissions.query({name:'geolocation'})).state; }
+  catch { /* Browsers without a Permissions API use the module fallback. */ }
+  if (token!==ex.ex_service_token(i)) return;
+  requests.delete(i);
+  const json=JSON.stringify({state});
+  if (ex.ex_service_reply(i,token,write(json),json.length)) refresh();
+}
 const updateTimers = TIMERS && timers(ex, refresh, sampleClock);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -296,6 +310,7 @@ function refresh() {
   if (PERSIST) saveSettings();
   if (METADATA) content.update();
   if (updateRequests) updateRequests();
+  if (PERMISSION_SITES) for (const i of PERMISSION_SITES) checkPermission(i);
   if (SHEET) workbook.update();
   if (FILES) files.update();
   if (FIELDBOOK) book.update();

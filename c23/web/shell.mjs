@@ -80,7 +80,9 @@ const persist = !!ex.ex_persist_count;
 const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_count() : 0}, (_, i) =>
   read(ex.ex_persist_key(i)).split(':').at(-1)));
 const localized = !!ex.ex_language;
-const dynamic = flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const permission = Array.from({length:ex.ex_service_count()},(_,i)=>i)
+  .filter(i=>read(ex.ex_service_name(i))==='geolocationPermission');
+const dynamic = permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -169,6 +171,7 @@ if (book) {
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
+    PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),

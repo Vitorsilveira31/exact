@@ -21,6 +21,9 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
     } else if (value && (equal(s->name,"applyCoupon") || equal(s->name,"sendFeedback") ||
                          equal(s->name,"sendMessage"))) {
         if (value->kind!=J_STRING || !*value->text) value=NULL;
+    } else if (value && equal(s->name,"geolocationPermission")) {
+        const char *state=json_text(json_member(value,"state"));
+        if (!equal(state,"granted") && !equal(state,"prompt") && !equal(state,"denied")) value=NULL;
     } else if (value && (equal(s->name,"enable") || equal(s->name,"captureScreens"))) {
         if(value->kind!=J_STRING || !*value->text) value=NULL;
     } else if (value && (equal(s->name,"requestCamera") || equal(s->name,"copyLabel"))) {

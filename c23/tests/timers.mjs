@@ -6,7 +6,9 @@ import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 async function run(name, test) {
-  execFileSync('make', ['web', 'APP=../semantics/corpus/timers/'+name+'.contract']);
+  const file=name==='package-call' ? '../apps/web-fixture/package-call/app.contract' :
+    '../semantics/corpus/timers/'+name+'.contract';
+  execFileSync('make', ['web', 'APP='+file]);
   const body = readFileSync('build/web/index.html');
   const url = 'https://clock.invalid/';
   const page = await browser.newPage();
@@ -31,6 +33,21 @@ async function run(name, test) {
       return due.length;
     };
   });
+  if (name==='package-call') await page.addInitScript(()=>{
+    const set=window.setTimeout;
+    const due=new Map();
+    window.setTimeout=(fn,delay,...args)=>{
+      if (delay<3600000) return set(fn,delay,...args);
+      due.set(delay,fn);
+      return delay;
+    };
+    window.fire=delay=>due.get(delay)();
+    window.queries=[];
+    navigator.permissions.query=request=>{
+      window.queries.push(request.name);
+      return new Promise(resolve=>{window.reply=()=>resolve({state:'denied'})});
+    };
+  });
   await page.goto(url);
   await test(page);
   assert.deepEqual(errors, []);
@@ -38,6 +55,17 @@ async function run(name, test) {
 }
 
 try {
+  await run('package-call',async page=>{
+    const log=page.getByTestId('log');
+    assert.equal(await log.textContent(),'');
+    await page.evaluate(()=>window.fire(3600000));
+    await page.waitForFunction(()=>window.queries.length>0);
+    await page.evaluate(()=>window.fire(3600010));
+    assert.equal(await log.textContent(),'l');
+    await page.evaluate(()=>window.reply());
+    await log.getByText('la',{exact:true}).waitFor({timeout:5000});
+    assert.deepEqual(await page.evaluate(()=>window.queries),['geolocation']);
+  });
   await run('now', async page => {
     await page.evaluate(() => { window.ms += 250.5; });
     await page.getByTestId('mark').dispatchEvent('click');

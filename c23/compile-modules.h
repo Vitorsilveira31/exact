@@ -59,6 +59,7 @@ static void module_import(void) {
     }
     for (int j = 0; j < n; ++j)
         if (!eq(aliases[j], names[j])) fail("unsupported package alias '%s'", aliases[j]);
+    const char *const location[]={"geolocationPermission","GeolocationPermission",NULL};
     const char *const geo[] = {"geolocationStatus", "GeolocationStatus", NULL};
     const char *const fences[] = {
         "addGeofence",   "removeGeofence", "geofences",     "geofencingStatus", "geofenceenter",
@@ -123,6 +124,11 @@ static void module_import(void) {
     } else if(take("\"@exact/calendar\"")) {
         exports=calendar;
         import_calendar();
+    } else if (take("\"@exact/location\"")) {
+        if (!location_package) fail("missing @exact/location in packages");
+        exports=location;
+        location_permission=imported_shape((Shape){.name="GeolocationPermission",
+            .fields={"state"},.types={STRING},.count=1});
     } else if (take("\"@exact/geolocation\"")) {
         exports = geo;
         geo_import = true;
