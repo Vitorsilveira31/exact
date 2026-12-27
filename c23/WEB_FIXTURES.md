@@ -1,26 +1,24 @@
 # Standalone Web fixtures
 
-Rust accepted **223 of 254** files. C23 emitted headers for **172 of those 223** and refused **51**.
+Rust accepted **223 of 254** files. C23 emitted headers for **180 of those 223** and refused **43**.
 
 Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
-| Pass | Yes | 172 |
-| Pass | No | 51 |
+| Pass | Yes | 180 |
+| Pass | No | 43 |
 | Fail | Yes | 5 |
 | Fail | No | 26 |
 
 Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact`. The tables show the first diagnostic from each compiler that refused the file.
 
-## Accepted by Rust only (51)
+## Accepted by Rust only (43)
 
 | Source | C23 diagnostic |
 | --- | --- |
 | [commit-windows/leaving-split/app.contract](../web/tests/commit-windows/leaving-split/app.contract) | <code>app.contract:22: string too long</code> |
-| [descriptions.contract](../web/tests/descriptions.contract) | <code>app.contract:30: expected a nonnegative integer</code> |
 | [fixtures/atom-press.contract](../web/tests/fixtures/atom-press.contract) | <code>app.contract:1: expected 'component' near atom person link="ref:"</code> |
-| [fixtures/button-captions.contract](../web/tests/fixtures/button-captions.contract) | <code>app.contract:54: expected a scalar style value</code> |
 | [fixtures/covered-members.contract](../web/tests/fixtures/covered-members.contract) | <code>app.contract:6: expected a scalar or record result</code> |
 | [fixtures/covered-routed.contract](../web/tests/fixtures/covered-routed.contract) | <code>app.contract:7: expected a scalar or record result</code> |
 | [fixtures/covered-shared.contract](../web/tests/fixtures/covered-shared.contract) | <code>app.contract:7: expected a scalar or record result</code> |
@@ -28,14 +26,9 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [fixtures/legend-gestures.contract](../web/tests/fixtures/legend-gestures.contract) | <code>app.contract:28: unsupported attribute 'transformDragFor'</code> |
 | [fixtures/list-window/query.contract](../web/tests/fixtures/list-window/query.contract) | <code>app.contract:5: a route must start with /</code> |
 | [fixtures/reply-visits.contract](../web/tests/fixtures/reply-visits.contract) | <code>app.contract:16: only HTTPS or loopback sources supported</code> |
-| [fixtures/selection-popover.contract](../web/tests/fixtures/selection-popover.contract) | <code>app.contract:5: unknown shape 'CompositionEvent'</code> |
-| [fixtures/snap-change.contract](../web/tests/fixtures/snap-change.contract) | <code>app.contract:3: unknown shape 'SnapEvent'</code> |
 | [fixtures/storefront/app.contract](../web/tests/fixtures/storefront/app.contract) | <code>app.contract:164: expected 'px' near 20" background-color="#fffdf9":</code> |
-| [fixtures/suggestions.contract](../web/tests/fixtures/suggestions.contract) | <code>app.contract:9: unsupported attribute 'list'</code> |
 | [fixtures/turn-blur-guard.contract](../web/tests/fixtures/turn-blur-guard.contract) | <code>app.contract:4: unexpected syntax near pending=Waiting:</code> |
 | [fixtures/viewport/contrast.contract](../web/tests/fixtures/viewport/contrast.contract) | <code>app.contract:1: unknown module near "exact:content"</code> |
-| [fixtures/viewport/gated.contract](../web/tests/fixtures/viewport/gated.contract) | <code>app.contract:6: expected 'as' near when window.width &gt;= 640 as shape Window</code> |
-| [fixtures/viewport/keyed-gate.contract](../web/tests/fixtures/viewport/keyed-gate.contract) | <code>app.contract:8: expected 'as' near when answers.join(",") == "ready" as sha</code> |
 | [fixtures/viewport/keyed-motion.contract](../web/tests/fixtures/viewport/keyed-motion.contract) | <code>app.contract:3: unsupported class property 'when'</code> |
 | [fixtures/viewport/motion.contract](../web/tests/fixtures/viewport/motion.contract) | <code>app.contract:6: unsupported class property 'when'</code> |
 | [fixtures/viewport/shared-shelves.contract](../web/tests/fixtures/viewport/shared-shelves.contract) | <code>app.contract:2: expected 'as' near</code> |
@@ -64,7 +57,6 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [routes/split-live.contract](../web/tests/routes/split-live.contract) | <code>app.contract:3: unexpected syntax near split width=320 minWidth=600 render=buil</code> |
 | [routes/split-reader.contract](../web/tests/routes/split-reader.contract) | <code>app.contract:2: unexpected syntax near split Shortcuts width=260 minWidth=700 m</code> |
 | [routes/split-widths.contract](../web/tests/routes/split-widths.contract) | <code>app.contract:3: unexpected syntax near split Home width=200 minWidth=350 render</code> |
-| [routes/static-control-paint.contract](../web/tests/routes/static-control-paint.contract) | <code>app.contract:3: expected a name near :hover:</code> |
 | [routes/visits.contract](../web/tests/routes/visits.contract) | <code>app.contract:26: missing route prop 'id'</code> |
 | [routes/widgets.contract](../web/tests/routes/widgets.contract) | <code>app.contract:74: unknown shape 'value'</code> |
 | [workloads/inbox.contract](../web/tests/workloads/inbox.contract) | <code>app.contract:23: unsupported number list capacity</code> |

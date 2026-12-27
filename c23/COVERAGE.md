@@ -359,14 +359,25 @@ The next checks exercise behavior beyond the decision to publish.
 
 [See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
 Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **172 of those 223** and refused 51. Five files generated a C23
+for **180 of those 223** and refused 43. Five files generated a C23
 header despite a Rust refusal. The remaining 26 failed both checks.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
 for both compilers. Sibling imports, application assets and custom providers
-are absent. Some files are fragments or deliberate refusal cases. This
-measures compilation only. It does not establish that the app will run,
-render the same pixels or respond to input correctly.
+are absent. Some files are fragments or deliberate refusal cases.
+
+**Startup.** A separate audit built HTML and unoptimized Wasm for all
+**180** shared cases. All 180 modules instantiated and returned a ready,
+nonempty tree after `ex_init`. This checks startup before the browser
+delivers events, device readings or network replies.
+
+**First frames.** In batches, 49 distinct files from this set matched
+the Rust initial PNG in Chromium at 390 × 810. The browser tests also
+exercise the C23 interactions. These files are separate from the 138
+app comparisons. Subsequent frames can still differ. In the 200-row
+[mail workload](../web/tests/workloads/pressure.contract), six of seven
+frames matched exactly. Clearing the filter left two button corner pixels
+one gray level apart.
 
 | Example accepted only by Rust | First gap in C23 |
 | --- | --- |
@@ -378,7 +389,10 @@ render the same pixels or respond to input correctly.
 
 **Browser checks.** The [range cases](tests/range-views.mjs) include
 a 4,096-button board, 1,024 retained rows and rollback after a negative
-extent. Simple dynamic ranges can use a shared template. Stateful and
+extent. The nested board test checks four independent scrolling lists,
+variable row heights and a skipped numeric key. Filtered numeric lists
+can share a template with a bound of 256 values by default, up to 1,024
+when the compiler infers a larger literal range. Stateful and
 nested rows remain subject to the compiler's expansion limits.
 [Query changes](tests/query-window.mjs) exercise visit identity, remounting,
 fragment focus and scroll. A [read-only results screen](tests/visit-inputs.mjs)
@@ -391,7 +405,14 @@ build routes publish their metadata and status codes. Interactive bodies
 still need Wasm. [Geometry checks](tests/geometry.mjs) cover resize notifications and
 measurements scoped to the initiating row. A [save dialog](tests/dialog-closure.mjs)
 checks a cancelled dismissal, a failed POST, retry and replacement while
-the close callback is pending.
+the close callback is pending. [Viewport tests](tests/viewport-segments.mjs)
+check conditional readings across a resize and a delayed response.
+Conditional readings of posture, density and segment counts remain unsupported.
+[Text controls](tests/selection-popover.mjs) cover UTF-16 selections,
+composition, blur, scroll completion and native popover state. The
+[suggestion lists](tests/selects.mjs) use unique literal datalist IDs
+in the same component. [Keyboard tests](tests/web-shortcuts.test.mjs)
+run the upstream app shortcuts and explicit link cases.
 Other checks cover [bound dialogs](tests/bound-dialogs.mjs),
 [typed pointers](tests/pointer-rows.mjs), display density, hover, styles,
 SVG filters and [wheel delivery](tests/wheel.mjs). A synthetic event
@@ -412,11 +433,14 @@ The five C23-only headers need review. They cover
 and [reading a state after writing it](../web/tests/fixtures/repeated-write-snapshot.contract).
 
 Run from the repository root with Bun and a prebuilt original CLI.
-The command prints a Markdown table of every discrepancy with links
+The first command prints a Markdown table of every discrepancy with links
 relative to this directory and the first diagnostic for each refusal.
+The second runs the startup audit. It reports missing headers separately
+and fails if a shared case fails to build or initialize.
 
 ~~~sh
 make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact
+make -s -C c23 audit-web-fixtures RUST_EXACT=/absolute/path/to/exact WASM_OPT=-O0
 ~~~
 
 ## Build times and output sizes
