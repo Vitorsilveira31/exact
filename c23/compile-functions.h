@@ -72,6 +72,103 @@ static Expr map_numbers(Expr source) {
     return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map.args)};
 }
 
+// Evaluate each key once. A text key may use a scratch buffer shared by
+// every iteration, so retain its bytes until the order has been computed.
+static Expr sort_items(Expr source, Expr key, char *params, char *args, bool desc) {
+    bool records=source.type&ARRAY, strings=source.type==LIST;
+    int id=numeric_count;
+    char *key_setup, *project, *keys;
+    if (key.type==NUMBER) {
+        key_setup="double weights[64];";
+        project=format("weights[i]=%s;",key.code);
+        keys="weights,NULL";
+    } else {
+        key_setup="static char labels[64][CAP];";
+        project=format("copy_text(labels[i],%s);",as(key,STRING));
+        keys="NULL,labels";
+    }
+    char *begin=records ? "int n=json_count(xs);const Json *rows[64],*row=xs?xs->first:NULL;" :
+                strings ? "int n=xs->count;" : "int n=xs.count;";
+    char *copy=records ? "rows[i]=row;row=row->next;" : "";
+    char *finish=records ?
+        "static Json out,items[64];out=(Json){.kind=J_ARRAY,.count=n,.first=n?items:NULL};"
+        "for(int i=0;i<n;++i){items[i]=*rows[order[i]];items[i].next=i+1<n?items+i+1:NULL;}return &out;" :
+        strings ? "out->count=0;for(int i=0;i<n;++i)append_list(out,xs,order[i],order[i]+1);return out;" :
+        "Numbers out={.count=n};for(int i=0;i<n;++i)out.items[i]=xs.items[order[i]];return out;";
+    add_numeric_helper(format(
+        "static %s ordered%d(%s%s){%s%sint order[64];if(n>64){overflow=1;n=0;}"
+        "for(int i=0;i<n;++i){%s%s}list_order(order,n,%s,%d);%s}",
+        ctype_name(source.type),id,strings?"List *out,":"",params,begin,key_setup,project,copy,keys,desc,finish));
+    return (Expr){source.type,format("ordered%d(%s%s)",id,strings?format("%s,",list_buffer()):"",args)};
+}
+
+// Capture parameters like numeric maps, including outer callback variables.
+// A scalar map produces a typed list. A later join/length/filter consumes it.
+static Expr sequence_callback(Expr source, bool filter, bool sort) {
+    bool records=source.type&ARRAY, strings=source.type==LIST;
+    Type element=records ? source.type&~ARRAY : strings ? STRING : source.type==BOOLS ? BOOL : NUMBER;
+    if (!sort) need("(");
+    bool pair=take("(");
+    char *item=name(), *index=pair && take(",") ? name() : NULL;
+    if (pair) need(")");
+    need("=>");
+    NumericMap map={.outer=numeric_map,.first=bound,.params="",.args=""};
+    numeric_map=&map;
+    Expr input={element,records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
+    bind(item,input,false);
+    if (index) bind(index,(Expr){NUMBER,"((double)i)"},false);
+    Expr value=expression(0);
+    numeric_map=map.outer;
+    bound=map.first;
+    bool desc=false;
+    if (sort && take(",")) {
+        desc=take("\"desc\"");
+        if (!desc) need("\"asc\"");
+    }
+    need(")");
+    char *test="";
+    if (filter) {
+        test=format("if (!(%s)) continue;",as(value,BOOL));
+        value=input;
+    }
+    int id=numeric_count;
+    const char *loop=records ? "int i=0;for(const Json *row=xs?xs->first:NULL;row;row=row->next,++i){(void)i;" :
+                     strings ? "for(int i=0;i<xs->count;++i){" : "for(int i=0;i<xs.count;++i){";
+    char *params=format("%s xs%s",ctype_name(source.type),map.params);
+    char *args=format("%s%s",source.code,map.args);
+    if (sort) return sort_items(source,value,params,args,desc);
+    if (value.type==NUMBER || value.type==BOOL) {
+        add_numeric_helper(format(
+            "static Numbers collect%d(%s){Numbers out={0};%s%s"
+            "if(out.count==(int)(sizeof out.items/sizeof *out.items)){overflow=1;break;}"
+            "out.items[out.count++]=%s;}return out;}",id,params,loop,test,value.code));
+        return (Expr){value.type==BOOL ? BOOLS : NUMBERS,format("collect%d(%s)",id,args)};
+    }
+    if (records && filter) {
+        add_numeric_helper(format(
+            "static const Json *collect%d(%s){static Json out,items[64];out=(Json){.kind=J_ARRAY};%s%s"
+            "if (out.count==64){overflow=1;return NULL;}Json *v=&items[out.count++];*v=*row;v->next=NULL;"
+            "if(out.count==1)out.first=v;else v[-1].next=v;}return &out;}",id,params,loop,test));
+        return (Expr){source.type,format("collect%d(%s)",id,args)};
+    }
+    char *body=as(value,STRING);
+    add_numeric_helper(format(
+        "static const List *collect%d(List *out,%s){out->count=0;%s%s"
+        "if(out->count==(int)(sizeof out->item/sizeof *out->item)){overflow=1;break;}"
+        "append_text(out->item[out->count++],sizeof *out->item,0,%s);}return out;}",id,params,loop,test,body));
+    return (Expr){LIST,format("collect%d(%s,%s)",id,list_buffer(),args)};
+}
+static Expr project_items(Expr source, bool filter) {
+    return sequence_callback(source,filter,false);
+}
+static Expr typed_empty(Expr x, Type expected) {
+    if (x.type==LIST && !strncmp(x.code,"literal_list(",13) && strstr(x.code,"(const char *[]){0})")) {
+        if ((expected&ARRAY) && !(expected&OPTIONAL)) return (Expr){expected,"&empty_records"};
+        if (expected==NUMBERS || expected==BOOLS) return (Expr){expected,"((Numbers){0})"};
+    }
+    return x;
+}
+
 static bool trig_used;
 static Expr call(char *id) {
     if (eq(id, "sin") || eq(id, "cos")) {
@@ -103,6 +200,12 @@ static Expr call(char *id) {
     }
     if (eq(id,"sortBy")) {
         Expr list=expression(0);
+        if (!files_app && !chat_history && !player) {
+            if (list.type!=NUMBERS && list.type!=LIST && !(list.type&ARRAY && !(list.type&OPTIONAL)))
+                fail("sortBy expects a list");
+            need(",");
+            return sequence_callback(list,false,true);
+        }
         if (list.type&ARRAY) {
             need(",");
             if (files_app) {
@@ -332,7 +435,7 @@ static Expr call(char *id) {
     }
     p = f->rhs;
     line = f->line;
-    Expr result = expression(0);
+    Expr result = typed_empty(expression(0),f->result);
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
     if (vocabulary(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);

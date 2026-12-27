@@ -75,7 +75,7 @@ ORACLE = {
     "derives": "reads-mutation",
     "edge": ("body-reads-clock-derive boot-refused-with-source key-infinity key-nan open-list-slot "
              "row-init-nonfinite timer-writes-row-slot"),
-    "lists": "at-index",
+    "lists": "at-index equality fn-over-lists index-callbacks join map-filter sort-by",
     "mutations": ("queue-then queue-timer-sends queue-two-sends refused-send send then "
                   "then-chain then-refused then-timer-race timer-send two-sends"),
     "options": "first-match",
@@ -83,6 +83,7 @@ ORACLE = {
     "resources": "gate gate-status-count-first gate-status-more-first pending-failed",
     "rows": "each-basic keyed-reorder row-slot-write-nonfinite row-state",
     "shell": "boot-answer refused-answer",
+    "text": "join-single",
     "timers": "timer-rows",
     "trace": "queue",
     "views": "each-empty",

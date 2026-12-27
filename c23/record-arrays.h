@@ -1,3 +1,29 @@
+[[maybe_unused]] static const Json empty_records={.kind=J_ARRAY};
+[[maybe_unused]] static bool strings_equal(const List *a, const List *b) {
+    if (a->count!=b->count) return false;
+    for (int i=0;i<a->count;++i)
+        if (!equal(a->item[i],b->item[i])) return false;
+    return true;
+}
+
+// Stable index order for bounded sortBy projections. Rust core-eval's
+// lists.rs normalizes NaN and both signed zeros to a single key.
+[[maybe_unused]] static void list_order(int *order, int count, double *numbers,
+                                        const char (*strings)[CAP], bool desc) {
+    for (int i=0;i<count;++i) {
+        if (numbers && numbers[i]!=numbers[i]) numbers[i]=0;
+        int j=i;
+        while (j>0) {
+            int k=order[j-1];
+            int relation=strings ? compare(strings[k],strings[i]) :
+                         (numbers[k]>numbers[i])-(numbers[k]<numbers[i]);
+            if (desc ? relation>=0 : relation<=0) break;
+            order[j--]=k;
+        }
+        order[j]=i;
+    }
+}
+
 // Each concat expression owns its links. The records may borrow fields
 // until the end of the current action or render.
 typedef struct {

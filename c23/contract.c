@@ -675,6 +675,8 @@ static Expr atom(void) {
             x=sequence_op(x,false,false);
         } else if (sheet_app && x.type==LIST && take("map")) {
             x=sequence_op(x,true,false);
+        } else if (x.type==LIST && take("map")) {
+            x=project_items(x,false);
         } else if (x.type==WORDS) {
             x=word_method(x);
         } else if ((x.type & ARRAY) && take("every")) {
@@ -695,7 +697,8 @@ static Expr atom(void) {
             x=(Expr){BOOL,format("map_contains%d(%s,1)",n,x.code)};
         } else if ((x.type & ARRAY) && take("map")) {
             if(sheet_app && strstr(p,"=> filledAt("))x=sequence_op(x,true,false);
-            else x=map_join(x);
+            else if (sheet_app || chat_history || files_app || player) x=map_join(x);
+            else x=project_items(x,false);
         } else if (x.type==STRING && take("indexOf")) {
             need("("); char *term=as(expression(0),STRING); need(")");
             x=(Expr){NUMBER,format("text_index(%s,%s)",x.code,term)};
@@ -712,12 +715,7 @@ static Expr atom(void) {
             need(")");
             x=(Expr){NUMBER,format("list_index(%s,%s)",x.code,value)};
         } else if (x.type==LIST && take("filter")) {
-            need("(");
-            char *v=name();
-            need("=>"); need(v); need("!=");
-            char *value=as(expression(0),STRING);
-            need(")");
-            x.code=format("except_value(%s,%s,%s)",list_buffer(),x.code,value);
+            x=project_items(x,true);
         } else if (x.type==LIST && take("join")) {
             need("(");
             char *sep=as(expression(0),STRING);
@@ -752,7 +750,7 @@ static Expr atom(void) {
             if (j==s->count)fail("unknown field");
             x=(Expr){s->types[j]|OPTIONAL,format("json_member(json_item(%s,0),\"%s\")",x.code,key)};
         } else if ((x.type & ARRAY) && take("filter")) {
-            x=filter_records(x);
+            x=scope>=0 && !modern && !album_used ? project_items(x,true) : filter_records(x);
         } else if ((x.type&ARRAY) && take("isEmpty")) {
             need("(");need(")");x=(Expr){BOOL,format("(json_count(%s)==0)",x.code)};
         } else if (x.type & ARRAY) {
@@ -903,7 +901,15 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             if (eq(x.code, "NULL")) x.type = y.type;
             if (eq(y.code, "NULL")) y.type = x.type;
         }
+        if (rank==3) {
+            x=typed_empty(x,y.type);
+            y=typed_empty(y,x.type);
+        }
         char *a = x.code, *b = as(y, x.type);
+        if (rank==3 && x.type==LIST) {
+            x=(Expr){BOOL,format("(%sstrings_equal(%s,%s))",eq(op,"!=") ? "!" : "",a,b)};
+            continue;
+        }
         if (rank == 3 && (x.type == NUMBERS || x.type == BOOLS)) {
             x = (Expr){BOOL, format("(%snumbers_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
             continue;
