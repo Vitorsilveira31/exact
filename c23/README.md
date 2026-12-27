@@ -37,8 +37,15 @@ make -C c23 android APP=../apps/apple-navigation/app.contract
   build tools 35.0.0 and NDK r28c. Set ANDROID_HOME and ANDROID_NDK_HOME.
   The debug APK is in c23/build/android/arm64-v8a/exact.apk. The samples
   share the package dev.exact.c23, so installing another replaces it.
-* The windows, macos and ios targets are experimental and unverified
-  for these Exact 3 examples.
+* [Windows](desktop/WINDOWS.md), [macOS and iOS](apple/README.md) are
+  experimental. They have no device or visual parity results here.
+
+The Make targets select the platform for local imports marked `by platform`.
+For example, the Web build reads the shared Caltrain deck, including its
+bundled iframe. Android reads the Android sibling. The headless build and
+hosts without a deck renderer use the Android card for this example.
+Use `build/contract --target linux app.contract` from c23/ to inspect
+the generated Linux header.
 
 ## Stocktake dependencies
 
@@ -51,13 +58,20 @@ before building Stocktake or running all Web tests. For Android, follow the
 
 ~~~sh
 make -C c23 test
+make -C c23 test-corpus
 bun install --frozen-lockfile
 CHROMIUM_PATH=/usr/bin/chromium make -C c23 test-web
 xvfb-run -a make -C c23 test-linux
 make -C c23 examples
 ~~~
 
-The first three test targets run the supported cases from the Makefile.
+The test target checks the compiler and exercises the original apps.
+Run `make -C c23 test-compiler` for the smaller suite covering imports,
+variants and persistence. The corpus target runs selected upstream
+programs and their own assertions. Supply `RUST_EXACT=/path/to/exact` to
+run the shared cases in both engines. The command reports cases that
+run only in the C23 inline test runner separately.
+
 See [Android widget tests](android/tests/README.md) for Robolectric with the C
 library loaded through JNI. Tests use controlled responses for sample
 addresses such as products.example and list.example. These domains do not
@@ -67,6 +81,23 @@ The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only
 checks initial rendering. Inspect [coverage](COVERAGE.md) for the distinction
 between launch, behavior and visual comparison.
+
+## Persisted state
+
+Root state marked `persist` uses JSON values and the Exact 3 field keys.
+Give the app a stable ID in app.json to isolate its fields. Apps without
+an ID share an empty identifier in the default key. A refused action
+does not save partial changes. Invalid fields keep their initial values.
+Tests cover scalar values, string enums, optional fields, lists and
+nested records within the C runtime's size limits.
+
+Web uses localStorage by default and listens for changes in other tabs.
+The manifest's `web_settings` can specify a versioned namespace, window
+scope and paths to older values. Linux stores private files under the
+user data directory. Android uses SharedPreferences. The experimental
+Apple and Windows adapters use NSUserDefaults and the user registry.
+
+## Build options
 
 For faster iteration, disable optimization for the app. Changing these
 flags rebuilds the selected artifact. Build one target at a time.

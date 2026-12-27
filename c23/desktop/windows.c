@@ -4,8 +4,102 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include "exact.h"
+#ifdef EX_HTTP_HOST
+#include "windows-http.h"
+#endif
+#ifdef EX_PERSIST_HOST
+#include "windows-persist.h"
+#endif
+#ifdef EX_LOCAL_ONLY_HOST
+#include <objbase.h>
+#endif
+
+#ifdef EX_TIMERS_HOST
+typedef struct {
+    int delay, token;
+    ULONGLONG due;
+} Deadline;
+#endif
+
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST) || defined(EX_LOCAL_ONLY_HOST) || defined(EX_PERSIST_HOST)
+#define EX_WINDOW_TASKS
+typedef struct {
+    ULONGLONG epoch;
+#ifdef EX_PERSIST_HOST
+    WinSettings settings;
+#endif
+#ifdef EX_TIMERS_HOST
+    Deadline *timers;
+#endif
+#ifdef EX_HTTP_HOST
+    WinRequest **requests;
+#endif
+#ifdef EX_LOCAL_ONLY_HOST
+    char identity[39];
+#endif
+} Tasks;
+
+static Tasks *tasks(HWND window) {
+    return (Tasks *)GetWindowLongPtr(window, GWLP_USERDATA);
+}
+
+static void mark_time(HWND window) {
+    ex_set_time((double)(GetTickCount64() - tasks(window)->epoch));
+}
+
+static void stop_tasks(HWND window) {
+    Tasks *state = tasks(window);
+    if (!state) return;
+    SetWindowLongPtr(window, GWLP_USERDATA, 0);
+#ifdef EX_PERSIST_HOST
+    close_settings(&state->settings);
+#endif
+#ifdef EX_HTTP_HOST
+    for (int i = 0; i < ex_request_count(); ++i) end_request(&state->requests[i]);
+    free(state->requests);
+#endif
+#ifdef EX_TIMERS_HOST
+    for (int i = 0; i < ex_timer_count(); ++i) KillTimer(window, 1 + i);
+    free(state->timers);
+#endif
+}
+#endif
+
+#ifdef EX_TIMERS_HOST
+static void sync_timers(HWND window) {
+    Deadline *timers = tasks(window)->timers;
+    for (int i = 0; i < ex_timer_count(); ++i) {
+        int delay = ex_timer_delay(i), token = ex_timer_token(i);
+        Deadline *timer = &timers[i];
+        if (timer->delay == delay && timer->token == token) continue;
+        if (timer->delay > 0) KillTimer(window, 1 + i);
+        *timer = (Deadline){0};
+        if (delay <= 0) continue;
+        ULONGLONG due = GetTickCount64() + delay;
+        if (SetTimer(window, 1 + i, delay, NULL)) *timer = (Deadline){delay, token, due};
+    }
+}
+#endif
+
+#ifdef EX_LOCAL_ONLY_HOST
+static void process_identity(Tasks *state) {
+    for (int i = 0; i < ex_request_count(); ++i) {
+        if (strcmp(ex_request_url(i), "local:processIdentity")) continue;
+        if (!state->identity[0]) {
+            GUID id;
+            wchar_t wide[39];
+            if (SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(&id, wide, 39) == 39) {
+                state->identity[0] = state->identity[37] = '"';
+                for (int j = 1; j <= 36; ++j) state->identity[j] = (char)wide[j];
+            }
+        }
+        ex_respond(i, ex_request_token(i), state->identity, (int)strlen(state->identity));
+    }
+}
+#endif
 
 // Containers own layout. Leaves are native child windows in document order.
 typedef struct {
@@ -181,6 +275,12 @@ static void layout(HWND window) {
 
 static void refresh(HWND window) {
     rendering = true;
+#ifdef EX_LOCAL_ONLY_HOST
+    process_identity(tasks(window));
+#endif
+#ifdef EX_PERSIST_HOST
+    save_settings(&tasks(window)->settings);
+#endif
     HDC dc = GetDC(window);
     for (int i = ex_count() - 1; i >= 0; --i) {
         if (nodes[i].view) update_control(i, dc);
@@ -189,11 +289,21 @@ static void refresh(HWND window) {
     ReleaseDC(window, dc);
     layout(window);
     rendering = false;
+#ifdef EX_HTTP_HOST
+    sync_requests(window, tasks(window)->requests);
+#endif
+#ifdef EX_TIMERS_HOST
+    sync_timers(window);
+#endif
 }
 
 static void command(HWND window, HWND view, int i, int event) {
     if (rendering || !view || i < 0 || i >= ex_count() || nodes[i].view != view)
         return;
+#ifdef EX_WINDOW_TASKS
+    if (!tasks(window)) return;
+    mark_time(window);
+#endif
     int kind = ex_kind(i);
     if (kind == EX_INPUT && event == EN_CHANGE) {
         wchar_t text[CAP];
@@ -209,6 +319,42 @@ static void command(HWND window, HWND view, int i, int event) {
 
 static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
+#ifdef EX_HTTP_HOST
+    case HTTP_EVENT:
+        if (tasks(window)) {
+            mark_time(window);
+            if (advance_request(tasks(window)->requests, w, (int)l)) refresh(window);
+        }
+        return 0;
+#endif
+#if defined(EX_TIMERS_HOST) || defined(EX_HTTP_HOST)
+    case WM_TIMER:
+        if (!tasks(window) || !w) return 0;
+        mark_time(window);
+#ifdef EX_TIMERS_HOST
+        if (w <= (UINT_PTR)ex_timer_count()) {
+            int i = (int)w - 1;
+            Deadline *timer = &tasks(window)->timers[i];
+            // KillTimer leaves messages already in the queue. Ignore a
+            // previous key's wakeup until the new deadline is due.
+            if (timer->delay <= 0) return 0;
+            ULONGLONG now = GetTickCount64();
+            if (now < timer->due) {
+                SetTimer(window, w, (UINT)(timer->due - now), NULL);
+                return 0;
+            }
+            KillTimer(window, w);
+            timer->delay = 0;
+            if (timer->token == ex_timer_token(i) && ex_timer_fire(i)) refresh(window);
+            else sync_timers(window);
+            return 0;
+        }
+#endif
+#ifdef EX_HTTP_HOST
+        if (advance_request(tasks(window)->requests, w - 1 - ex_timer_count(), 0)) refresh(window);
+#endif
+        return 0;
+#endif
     case WM_COMMAND:
         command(window, (HWND)l, LOWORD(w) - FIRST_ID, HIWORD(w));
         return 0;
@@ -234,6 +380,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_DESTROY:
+#ifdef EX_WINDOW_TASKS
+        stop_tasks(window);
+#endif
         PostQuitMessage(0);
         return 0;
     }
@@ -300,6 +449,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR args, int show)
                                CW_USEDEFAULT, CW_USEDEFAULT, px(480), px(560),
                                NULL, NULL, instance, NULL);
     if (!window || !create_views(window, instance)) return 1;
+#ifdef EX_WINDOW_TASKS
+    Tasks state = {.epoch = GetTickCount64()};
+#ifdef EX_HTTP_HOST
+    state.requests = calloc(ex_request_count(), sizeof *state.requests);
+    if (!state.requests) return 1;
+#endif
+#ifdef EX_TIMERS_HOST
+    state.timers = calloc(ex_timer_count(), sizeof *state.timers);
+    if (!state.timers) return 1;
+#endif
+#ifdef EX_PERSIST_HOST
+    open_settings(&state.settings);
+#endif
+    SetWindowLongPtr(window, GWLP_USERDATA, (LONG_PTR)&state);
+#endif
     refresh(window);
     ShowWindow(window, show);
     MSG message;

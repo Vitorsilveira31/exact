@@ -13,7 +13,7 @@ int ex_train_focus(int node,int on) {
 #endif
 }
 int ex_train_load(void) {
-#ifdef EX_CALTRAIN
+#ifdef train_recordDeckLoad
     for(int i=0;i<ex_count();++i)
         if(ex_visible(i) && equal(ex_id(i),"deck-card")) {
             pending=model;

@@ -16,6 +16,7 @@ import { tryCapture, mockDisplay } from './test-koma.mjs';
 import { tryReports, mockReports } from './test-sentry.mjs';
 import { tryCheck, tryReading } from './test-panes.mjs';
 import { tryViewer, mockVideo } from './test-viewer.mjs';
+import { meterPaint, tryMeter } from './test-meter.mjs';
 import { tryTerminal } from './test-terminal.mjs';
 import { tryFixture } from './test-fixture.mjs';
 import { tryNotes, mockNotes } from './test-notes.mjs';
@@ -51,9 +52,17 @@ const selected = parity ? Object.keys(parityFrames) : process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 // Compare freshly painted pixels on both sides. A partial repaint can
 // round native control edges differently depending on the previous tile.
+// Use the software WebGPU backend from the upstream surface browser tests
+// only for explicit comparisons with apps that publish Rust GPU workers.
+const args = reference ? ['--disable-partial-raster'] : [];
+const gpu = !!reference && selected.some(name=>name.startsWith('surface-'));
+if (gpu)
+  args.push('--enable-unsafe-webgpu','--use-webgpu-adapter=swiftshader','--use-angle=swiftshader',
+    '--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface','--enable-gpu-rasterization');
 const browser = await chromium.launch({
+  headless: !(gpu && process.env.DISPLAY),
   executablePath: process.env.CHROMIUM_PATH,
-  args: reference ? ['--disable-partial-raster'] : [],
+  args,
 });
 
 async function exercise(sample, directory, width, scheme, variant, identities) {
@@ -178,9 +187,10 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
   try {
     await page.goto(origin+'/');
     await page.waitForSelector('body > :not(script,style)');
+    if (sample === 'surface-meter') await meterPaint(page,40,0.4,width-48);
     if (sample === 'apple-tabs') await id('row-2').waitFor();
     if (inventory) await id('item-1').waitFor();
-    if (sample === 'studio') await page.getByText('current',{exact:true}).waitFor();
+    if (control) await control.settle();
     if (sample === 'form-check' || sample === 'reading-room')
       await page.frameLocator('#reference iframe').locator('h1').waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
@@ -329,33 +339,7 @@ async function exercise(sample, directory, width, scheme, variant, identities) {
       assert.deepEqual(requests,['/rows/1','/search/blue','/rows/2']);
       await capture();
     } else if (sample === 'surface-meter') {
-      const pixel = x => id('meter').evaluate((canvas,fraction) => {
-        const context = canvas.getContext('2d');
-        return [...context.getImageData(Math.floor(canvas.width*fraction),1,1,1).data];
-      },x);
-      assert.equal(await words('level'),'Level 0.4');
-      assert.equal(await id('meter').getAttribute('aria-description'),'40 percent');
-      assert.deepEqual(await pixel(0.2),[40,180,90,255]);
-      assert.deepEqual(await pixel(0.6),[204,204,204,255]);
-      await tap('meter');
-      assert.equal(await words('taps'),'Taps 1');
-      await tap('high');
-      assert.deepEqual(await pixel(0.6),[40,180,90,255]);
-      await tap('low');
-      assert.deepEqual(await pixel(0.4),[204,204,204,255]);
-      await id('meter').evaluate(el => {
-        for (const [event,pointerId,clientX] of [
-          ['pointerdown',2,40],['pointerdown',3,90],['pointermove',3,140],
-          ['pointerup',3,140],['pointerup',2,40],
-        ]) el.dispatchEvent(new PointerEvent(event,{ pointerId,clientX,pointerType:'touch' }));
-      });
-      assert.equal(await words('zoom'),'Zoom 2');
-      assert.equal(await id('meter').getAttribute('aria-description'),'25 percent');
-      assert.deepEqual(await pixel(0.4),[40,180,90,255]);
-      await page.setViewportSize({width:width+16,height:810});
-      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-      assert.deepEqual(await pixel(0.6),[204,204,204,255]);
-      await capture();
+      await tryMeter(page,id,width,capture);
     } else if (sample === 'process-identity') {
       const initial = await words('identity');
       assert.match(initial,/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);

@@ -1,13 +1,5 @@
 // Read only the public tile settings. In particular, Android credentials
 // and unrelated package configuration are never included in generated C.
-#define EX_JSON_READER
-#define equal eq
-static int nav_hex(unsigned char c) {
-    return isxdigit(c) ? (digit(c) ? c - '0' : tolower(c) - 'a' + 10) : -1;
-}
-#include "json.h"
-#undef equal
-#undef EX_JSON_READER
 static bool map_import;
 static Type camera_type, marker_type;
 static void import_map(void) {
@@ -50,17 +42,7 @@ static void config_string(const char *s) {
 }
 static void emit_map_config(void) {
     if (!map_import) return;
-    const char *last = strrchr(path, '/');
-    char *filename = format("%.*sapp.json", last ? (int)(last - path + 1) : 0, path);
-    FILE *f = fopen(filename, "rb");
-    if (!f) fail("cannot read map settings");
-    static Document config;
-    static char input[JSON_BYTES];
-    int length = (int)fread(input, 1, sizeof input, f);
-    if (ferror(f)) fail("cannot read app.json");
-    fclose(f);
-    const Json *root = json_read(&config, input, length);
-    const Json *web = json_member(json_member(json_member(root, "packages"), "@exact/maps"), "web");
+    const Json *web = json_member(json_member(json_member(manifest, "packages"), "@exact/maps"), "web");
     const char *tiles = json_text(json_member(web, "tiles"));
     const char *credit = json_text(json_member(web, "attribution"));
     double max = json_num(json_member(web, "maxZoom"));

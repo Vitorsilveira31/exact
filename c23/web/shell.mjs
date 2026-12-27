@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { binding, describe } from './props.js';
+import { settingsPlan } from './settings.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 const title = app.name || app.app?.name || '';
@@ -67,7 +68,10 @@ if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
     symbols[name] = art[2];
   }
 }
-const dynamic = routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const persist = !!ex.ex_persist_count;
+const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_count() : 0}, (_, i) =>
+  read(ex.ex_persist_key(i)).split(':').at(-1)));
+const dynamic = persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -140,7 +144,11 @@ if (book) {
 let markup = '', policy='';
 if (dynamic) {
   const defs = {
-    SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
+    PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,
+    PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
+    PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),
+    PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
+    PERSIST: persist, SOURCE: sources, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,

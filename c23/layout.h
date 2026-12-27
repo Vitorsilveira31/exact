@@ -17,11 +17,10 @@ typedef struct {
     return &record;
 }
 [[maybe_unused]] static double quotient(double a, double b) {
-    if (!b) {
-        overflow = 1;
-        return 0;
-    }
-    return number(a / b);
+    if (b != 0) return a / b;
+    if (a == 0 || a != a) return (Binary64){.bits = 0x7ff8000000000000ull}.value;
+    uint64_t sign = ((Binary64){.value = a}.bits ^ (Binary64){.value = b}.bits) & (1ull << 63);
+    return (Binary64){.bits = sign | (0x7ffull << 52)}.value;
 }
 [[maybe_unused]] static double integral(double x, bool ceiling) {
     int whole = (int)number(x);
@@ -41,26 +40,34 @@ typedef struct {
     }
     return (int)n;
 }
-// Match Contract's UTF-16 indices. Reject a slice through a surrogate
-// pair since a native host cannot receive an unpaired UTF-16 unit.
+static int text_offset(double index, int length) {
+    if (index != index || index <= -length) return 0;
+    if (index >= length) return length;
+    return offset((int)index, length);
+}
+
+// A UTF-16 slice can keep half of an astral character. Emit one U+FFFD
+// for that unit so every host still receives well-formed UTF-8.
 [[maybe_unused]] static const char *text_slice(char *out, const char *s, double start, double stop) {
     int length = units(s);
-    int first = offset((int)number(start), length);
-    int last = offset((int)number(stop), length);
+    int first = text_offset(start, length), last = text_offset(stop, length);
     int n = 0;
-    for (int i = 0; i < last && *s;) {
-        int next = i + ((unsigned char)*s >= 240 ? 2 : 1);
-        if ((first > i && first < next) || last < next) overflow = 1;
-        do {
-            if (i >= first) {
-                if (n >= CAP - 1) {
-                    overflow = 1;
-                    break;
-                }
-                out[n++] = *s;
+    for (int i = 0; i < last && first < last && *s;) {
+        int next = i + ((unsigned char)*s >= 0xf0 ? 2 : 1);
+        const char *bytes = s;
+        next_character(&s);
+        if (next > first) {
+            int size = (int)(s - bytes);
+            if (i < first || next > last) {
+                bytes = "\xef\xbf\xbd";
+                size = 3;
             }
-            ++s;
-        } while (((unsigned char)*s & 192) == 128);
+            if (size > CAP - 1 - n) {
+                overflow = 1;
+                break;
+            }
+            for (int j = 0; j < size; ++j) out[n++] = bytes[j];
+        }
         i = next;
     }
     out[n] = 0;

@@ -165,6 +165,25 @@ static void attrs(Node *n) {
             else n->blurred=handler(PRESS);
             continue;
         }
+        if (n->tag && eq(n->tag, "iframe") && !eq(k, "testId")) {
+            // Accept only the bundled local page. The standalone document
+            // gives it an opaque origin and forwards approved strings.
+            need("=");
+            if (eq(k, "src") && !n->frame_source) {
+                need("\"/deck/index.html\"");
+                n->frame_source = true;
+            } else if (eq(k, "sandbox") && !n->frame_sandbox) {
+                need("\"allow-scripts allow-same-origin\"");
+                n->frame_sandbox = true;
+            } else if (eq(k, "load") && !n->loaded) {
+                n->loaded = handler(PRESS);
+            } else if (eq(k, "message") && !n->call) {
+                n->message = true;
+                n->event = INPUT;
+                n->call = handler(INPUT);
+            } else fail("unsupported or duplicate frame attribute '%s'", k);
+            continue;
+        }
         if(caltrain && (eq(k,"focus") || eq(k,"blur"))) {
             need("=");
             char *event=handler(PRESS);
@@ -721,24 +740,28 @@ static void attrs(Node *n) {
     n->is_heading = heading;
     n->toggle = toggle;
 }
-typedef struct { char *key; bool flag; Node defaults; } StyleClass;
+typedef struct { const char *owner; char *key; bool flag; Node defaults; } StyleClass;
 static StyleClass classes[128];
 static int class_count;
+static StyleClass *style_class(LocalName ref) {
+    for (int i = 0; i < class_count; ++i)
+        if (classes[i].owner == ref.owner && eq(classes[i].key, ref.name)) return &classes[i];
+    return NULL;
+}
 static void style_decl(void) {
     if (class_count==128) fail("too many style classes");
     char *id=name();
-    for (int j=0;j<class_count;++j)
-        if (eq(classes[j].key,id)) fail("duplicate style class");
+    check_local(id);
+    if (style_class((LocalName){path, id})) fail("duplicate style class");
     StyleClass *entry=&classes[class_count++];
+    entry->owner = path;
     entry->key=id;
     Node *d=&entry->defaults;
     int saved=bound;
     if (take("=")) {
-        char *parent=name();
-        int j=0;
-        while(j<class_count-1 && !eq(parent,classes[j].key))++j;
-        if(j==class_count-1 || classes[j].flag) fail("expected a base style");
-        *d=classes[j].defaults;
+        StyleClass *parent = style_class(resolve_local(name()));
+        if (!parent || parent == entry || parent->flag) fail("expected a base style");
+        *d = parent->defaults;
         need("with");
     } else if (take("(")) {
         char *param=name();
@@ -811,13 +834,10 @@ static char *specialize_style(char *value,char *flag) {
 }
 static void apply_class(Node *n) {
     if (!n->class_name) return;
-    const Node *base=NULL;
-    for (int j=0;j<class_count;++j)
-        if (eq(classes[j].key,n->class_name)) {
-            if(classes[j].flag!=(n->class_arg!=NULL))fail("wrong style argument count");
-            base=&classes[j].defaults;
-        }
-    if (!base) fail("unknown style class '%s'",n->class_name);
+    StyleClass *style = style_class(resolve_local(n->class_name));
+    if (!style) fail("unknown style class '%s'", n->class_name);
+    if (style->flag != (n->class_arg != NULL)) fail("wrong style argument count");
+    const Node *base = &style->defaults;
     if(duo) {
         if(!n->font)n->font=base->font;
         n->absolute|=base->absolute;
@@ -858,6 +878,10 @@ static void check_attrs(Node *n) {
     if (n->aria_checked) {
         if (n->kind != EX_BUTTON || !n->role) fail("aria-checked requires a radio button");
         n->checked = n->aria_checked;
+    }
+    if (n->tag && eq(n->tag, "iframe")) {
+        if (!n->frame_source || !n->frame_sandbox || !n->loaded || !n->call) fail("incomplete bundled frame");
+        n->call = format("if(equal(value,\"deck-ready\")){%s}%s", n->loaded, n->call);
     }
     if (shop_app && n->tag && eq(n->tag,"item-entry"))return;
     if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;

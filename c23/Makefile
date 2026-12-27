@@ -13,8 +13,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
-build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
+RUNTIME = decimal.h parse-number.h persist.h releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
+build/contract: Makefile contract.c exact.h compile-symbols.h compile-persist.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-manifest.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -22,7 +22,13 @@ build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h c
 # Web expands unkeyed stacks into multiple frames. Keep its header
 # separate so building a native app cannot overwrite the Wasm input.
 generate: header_dir = build
-generate: contract_flags =
+linux: host = linux
+android: host = android
+windows: host = windows
+macos: host = macos
+ios: host = ios
+ios-device: host = ios
+generate: contract_flags = $(if $(host),--target $(host))
 generate-web: header_dir = build/wasm
 generate-web: contract_flags = --web
 generate generate-web: build/contract
@@ -65,6 +71,7 @@ linux: build/exact-linux
 build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
+	if grep -q '^#define EX_PERSIST ' build/app.h; then http="$$http -DEX_PERSIST_HOST"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h && ! grep -q '^#define EX_MODERN ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
@@ -103,8 +110,14 @@ build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/shee
 	$(CC) $(CFLAGS) -I. -Ibuild -o $@ desktop/linux.c exact.c $$(pkg-config --cflags --libs gtk+-3.0) $$http -lm
 
 windows: build/exact-windows.exe
-build/exact-windows.exe: desktop/windows.c $(RUNTIME) build/app.h
-	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32 -lm
+build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/windows-persist.h desktop/native-http.h $(RUNTIME) build/app.h
+	@set -e; extra=''; \
+	if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then extra="$$extra -DEX_HTTP_HOST -lwinhttp"; fi; \
+	if grep -q '^#define EX_LOCAL_CHAT ' build/app.h; then extra="$$extra -DEX_LOCAL_CHAT_HOST"; fi; \
+	if grep -q '^#define EX_TIMERS ' build/app.h; then extra="$$extra -DEX_TIMERS_HOST"; fi; \
+	if grep -q '^#define EX_PERSIST ' build/app.h; then extra="$$extra -DEX_PERSIST_HOST -ladvapi32"; fi; \
+	if grep -q '^#define EX_LOCAL_ONLY ' build/app.h; then extra="$$extra -DEX_LOCAL_ONLY_HOST -lole32"; fi; \
+	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32 $$extra -lm
 
 macos ios ios-device: generate
 	$(MAKE) -C apple $@
@@ -116,8 +129,32 @@ android: generate
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web
-test: build/contract
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
+test-compiler: build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/imports.py build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/variants.py build/contract
+	mkdir -p build/persist
+	build/contract tests/persist/app.contract > build/persist/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/persist exact.c tests/persist.c -o build/persist/check -lm
+	build/persist/check
+	mkdir -p build/persist-records
+	build/contract ../semantics/corpus/persist/records.contract > build/persist-records/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/persist-records exact.c tests/persist-records.c -o build/persist-records/check -lm
+	build/persist-records/check
+
+test-corpus: build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+
+test-linux-persist: build/contract
+	mkdir -p build/gtk/persist
+	build/contract --target linux tests/persist/app.contract > build/gtk/persist/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/persist -DEX_PERSIST_HOST -DEX_MODERN_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/persist-gtk.c exact.c -o build/gtk/persist/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	@set -e; settings=$$(mktemp -d); export XDG_DATA_HOME="$$settings"; \
+		trap '$(RM) -r "$$settings"' EXIT; \
+		build/gtk/persist/check edit; build/gtk/persist/check reload
+
+test: test-compiler
 	@set -e; for name in $(APPS); do \
 		dir=build/tests/$$name; mkdir -p "$$dir"; \
 		build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
@@ -126,15 +163,19 @@ test: build/contract
 	done
 
 test-web:
+	$(MAKE) web APP=tests/persist/app.contract
+	$(BUN) tests/persist.mjs
+	$(BUN) tests/persist-settings.mjs
 	$(BUN) web/test.mjs $(APPS)
 
-test-linux: build/contract
+test-linux: test-linux-persist
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
-		build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
+		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \
 		extra=""; deps="gtk+-3.0"; \
 		if grep -q '^#define EX_HTTP_SOURCES ' "$$dir/app.h"; then \
 			extra="$$extra -DEX_HTTP_HOST"; deps="$$deps libcurl"; fi; \
+		if grep -q '^#define EX_PERSIST ' "$$dir/app.h"; then extra="$$extra -DEX_PERSIST_HOST"; fi; \
 		if grep -q '^#define EX_LISTS ' "$$dir/app.h"; then extra="$$extra -DEX_LIST_HOST"; fi; \
 		if grep -q '^#define EX_STOCK ' "$$dir/app.h"; then extra="$$extra -DEX_STOCK_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \
 		if grep -q '^#define EX_FRAME ' "$$dir/app.h"; then extra="$$extra -DEX_FRAME_HOST"; deps="$$deps gmodule-2.0 gio-unix-2.0"; fi; \

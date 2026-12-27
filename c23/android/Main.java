@@ -94,6 +94,7 @@ public final class Main extends Activity {
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
+    private Settings settings;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -107,6 +108,8 @@ public final class Main extends Activity {
 
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
+        int settingsCount = Native.persistCount();
+        if (settingsCount > 0) settings = new Settings(this, settingsCount);
         if (saved == null && Native.sheet()) Native.freshSheet();
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean dark = Native.dark(0, mode == Configuration.UI_MODE_NIGHT_YES ? 1 : 0) != 0;
@@ -882,6 +885,7 @@ public final class Main extends Activity {
     }
 
     private void refresh() {
+        if (settings != null) settings.save();
         refreshing = true;
         boolean canBack = Native.canBack() != 0;
         syncBack(canBack || chat != null || sheet != null);

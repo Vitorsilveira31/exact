@@ -11,44 +11,54 @@ static Type imported_shape(Shape s) {
     return (Type)(RECORD + shape_count++);
 }
 #include "compile-services.h"
+#include "compile-manifest.h"
 #include "compile-map.h"
 #include "compile-pages.h"
-static void import_local(char **names,int n);
+static void import_local(char **names, char **aliases, int n);
 static Type input_shape, size_shape;
+static char *item_normalizer;
 static void module_import(void) {
-    if (shop_app && (take("normalize as normalizeItemCode from \"local/item-code\"") ||
-                     take("item-entry from \"local/item-entry\""))) {next();return;}
-    if(duo && take("guide-list from \"local/guide-list\"")){next();return;}
-    if(duo && take("guide-segments, guide-search, guide-query from \"local/guide-list\"")){next();return;}
-    bool grouped=take("{");
-    if (grouped && end())next();
-    char *names[MAX_FIELDS];
+    bool grouped = take("{");
+    if (grouped && end()) next();
+    char *names[MAX_FIELDS], *aliases[MAX_FIELDS];
     int n = 0;
     do {
         if (n == MAX_FIELDS) fail("too many imports");
-        names[n++] = name();
-        if(!take(","))break;
-        if(grouped && end())next();
+        names[n] = name();
+        aliases[n] = take("as") ? name() : names[n];
+        for (int j = 0; j < n; ++j)
+            if (eq(aliases[n], aliases[j])) fail("duplicate import '%s'", aliases[n]);
+        ++n;
+        if (!take(",")) break;
+        if (grouped && end()) next();
         space();
-        if(grouped && *p=='}')break;
+        if (grouped && *p == '}') break;
     } while (true);
-    if (grouped) need("}");
-    if (n==1 && eq(names[0],"Browser") && take("as")) {
-        need("reference-page");
-        need("from");
-        need("\"@exact/webview\"");
-        browser_module=true;
+    if (grouped) {
+        if (end()) next();
+        need("}");
+    }
+    need("from");
+    space();
+    if (!strncmp(p, "\"./", 3) || !strncmp(p, "\"../", 4)) {
+        ++p;
+        import_local(names, aliases, n);
+        return;
+    }
+    if (n == 1 && eq(names[0], "Browser") && take("\"@exact/webview\"")) {
+        if (browser_module) fail("duplicate browser module");
+        browser_module = aliases[0];
         next();
         return;
     }
-    need("from");
-    if(take("\"./")) {
-        if (shop_app && (take("helpers.contract\"") || take("operations.contract\""))) {
-            next();return;
-        }
-        import_local(names,n);
+    if (shop_app && n == 1 && eq(names[0], "normalize") && take("\"local/item-code\"")) {
+        if (item_normalizer) fail("duplicate item normalizer");
+        item_normalizer = aliases[0];
+        next();
         return;
     }
+    for (int j = 0; j < n; ++j)
+        if (!eq(aliases[j], names[j])) fail("unsupported package alias '%s'", aliases[j]);
     const char *const geo[] = {"geolocationStatus", "GeolocationStatus", NULL};
     const char *const fences[] = {
         "addGeofence",   "removeGeofence", "geofences",     "geofencingStatus", "geofenceenter",
@@ -66,7 +76,13 @@ static void module_import(void) {
     static const char *const cropper[]={"Crop","edit","badge-preview",NULL};
     static const char *const form[]={"check-page",NULL}, *const reading[]={"article-pane",NULL};
     static const char *const monitor[]={"live-video","VideoInput","VideoSize",NULL};
-    if (take("\"local/live-video\"")) {
+    static const char *const guides[] = {"guide-list", "guide-segments", "guide-search", "guide-query", NULL};
+    static const char *const entry[] = {"item-entry", NULL};
+    if (duo && take("\"local/guide-list\"")) {
+        exports = guides;
+    } else if (shop_app && take("\"local/item-entry\"")) {
+        exports = entry;
+    } else if (take("\"local/live-video\"")) {
         exports=monitor;
         input_shape=imported_shape((Shape){.name="VideoInput",.count=9,
             .fields={"kind","x","y","dx","dy","code","text","modifiers","repeated"},
@@ -141,8 +157,6 @@ static void module_import(void) {
         while (exports[k] && !eq(names[j], exports[k]))
             ++k;
         if (!exports[k]) fail("unsupported module export '%s'", names[j]);
-        for (int h = 0; h < j; ++h)
-            if (eq(names[h], names[j])) fail("duplicate import '%s'", names[j]);
     }
     next();
 }

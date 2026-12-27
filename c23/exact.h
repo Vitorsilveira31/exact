@@ -16,6 +16,16 @@ enum { EX_ROWS = 16, EX_ECHO_ROWS = 20, EX_COINS = 40 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
+// An EX_PERSIST app stages validated JSON slots together. A refused apply
+// leaves the current model intact. Read each result before reusing the buffer.
+enum { EX_PERSIST_BYTES = 65536 };
+EX_API(ex_persist_count) int ex_persist_count(void);
+EX_API(ex_persist_key) const char *ex_persist_key(int i);
+EX_API(ex_persist_json) const char *ex_persist_json(int i);
+EX_API(ex_persist_buffer) char *ex_persist_buffer(void);
+EX_API(ex_persist_begin) void ex_persist_begin(void);
+EX_API(ex_persist_load) int ex_persist_load(int i, const char *json, int size);
+EX_API(ex_persist_apply) int ex_persist_apply(void);
 // A pending request has a positive token and a nonempty URL. An empty
 // response denotes failure. Supply at most 65,535 bytes on the UI thread.
 EX_API(ex_request_count) int ex_request_count(void);

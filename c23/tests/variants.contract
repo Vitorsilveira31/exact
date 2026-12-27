@@ -1,0 +1,59 @@
+enum Sort = *"asc" | "desc" | "none"
+enum Mode = Read | Write | Pause
+type Message = { text: string, rank: number }
+enum Load =
+  | Idle
+  | Failed(code: number, explanation: string)
+  | Ready(message: Message, mode: Mode, active: bool)
+  | Done
+
+fn label(m: Mode) -> string = match m { case Write => "write", case Read => "read", case _ => "pause" }
+
+component App:
+  state mode: Mode = Mode.Read
+  state load = Load.Failed(404, "Missing")
+  state previous: Load? = none
+  state sort: Sort = "asc"
+  state level: enum<"low", "high"> = "low"
+  derive sorted = match sort { case "asc" | "desc" => "sorted", case "none" => "unsorted" }
+  derive status = match load {
+    case Idle => "idle",
+    case Load.Failed(code, _) => `failed ${code}`,
+    case Ready(_, selected, _) => label(selected),
+    case Done => "done",
+  }
+  derive last = match previous { case none => "-", case some(x) => match x { case Ready(msg, _, _) => msg.text, case _ => "other" } }
+  action change(m: Mode, s: Sort):
+    previous = some(load)
+    mode = m
+    sort = s
+    match s:
+      "asc" | "desc":
+        level = "high"
+      _:
+        level = "low"
+    match load:
+      Failed(code, reason):
+        load = Load.Ready(Message(text=reason, rank=code), m, true)
+      Ready(_, _, _):
+        load = Load.Done
+      _:
+        load = Load.Idle
+  view:
+    column:
+      text(status, testId="status")
+      text(label(mode), testId="mode")
+      text(last, testId="previous")
+      text(`${sort} ${sorted} ${level}`, testId="sort")
+      if mode != Mode.Read && load == Load.Ready(Message(rank=404, text="Missing"), Mode.Write, true):
+        text("same", testId="same")
+      match load:
+        case Idle:
+          text("nothing", testId="idle")
+        Ready(message, choice, active):
+          if active:
+            text(`${message.text} ${label(choice)}`, testId="message")
+        _:
+          text("else", testId="fallback")
+      button("next", press=change(Mode.Write, "desc"), testId="next")
+      button("last", press=change(Mode.Pause, "none"), testId="last")

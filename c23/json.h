@@ -220,6 +220,24 @@ static const Json *json_member(const Json *obj, const char *field) {
 [[maybe_unused]] static double json_num(const Json *v) { return v ? v->number : 0; }
 
 #ifndef EX_JSON_READER
+// Tagged values can contain records, options and lists. Object fields
+// compare by name even when nested constructors used a different order.
+[[maybe_unused]] static bool json_equal(const Json *a, const Json *b) {
+    if (a == b) return true;
+    if (!a || !b || a->kind != b->kind || a->count != b->count) return false;
+    if (a->kind == J_STRING) return equal(a->text, b->text);
+    if (a->kind == J_NUMBER || a->kind == J_BOOL) return a->number == b->number;
+    const Json *other = b->first;
+    for (const Json *item = a->first; item; item = item->next) {
+        if (a->kind == J_OBJECT) {
+            other = b->first;
+            while (other && !equal(item->key, other->key)) other = other->next;
+        }
+        if (!other || !json_equal(item, other)) return false;
+        other = other->next;
+    }
+    return true;
+}
 [[maybe_unused]] static const List *json_list(List *out, const Json *list) {
 #ifdef EX_CHAT_HISTORY
     out->source=list;

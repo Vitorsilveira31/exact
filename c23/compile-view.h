@@ -18,6 +18,8 @@ typedef struct {
     int mask;
     char *custom[13],*limit_check;
     char *on_close,*on_cancel,*focused,*blurred,*change;
+    char *loaded;
+    bool frame_source, frame_sandbox;
     char *row_key, *release, *drop;
     int release_mask;
     char *gesture, *dimensions[6], *submit, *media[9];
@@ -97,14 +99,16 @@ static void skip_line(void) {
 static void index_components(void) {
     Position start = position();
     while (indent >= 0) {
-        if(duo && !indent && take("fn")){function();continue;}
-        if(duo && !indent && take("style")){style_decl();continue;}
-        if((duo || caltrain) && !indent && take("type")) {shape_decl(true);continue;}
+        if(!indent && take("fn")){function();continue;}
+        if(!indent && take("style")){style_decl();continue;}
+        if(!indent && take("type")) {shape_decl(true);continue;}
+        if (!indent && take("shape")) { shape_decl(false); continue; }
         if (!indent && take("component")) {
             if (component_count == 256) fail("too many components");
             char *id = name();
+            check_local(id);
             for (int i = 0; i < component_count; ++i)
-                if (eq(id, components[i].id)) fail("duplicate component '%s'", id);
+                if (components[i].at.path == path && eq(id, components[i].id)) fail("duplicate component '%s'", id);
             components[component_count++] = (Component){id, position()};
         }
         skip_line();
@@ -167,10 +171,12 @@ static char *arguments[MAX_NODES];
 static RowGroup *groups[MAX_NODES],*last_group;
 #include "compile-duo.h"
 static void component(int parent, int level, char *visible, char *id) {
+    LocalName ref = resolve_local(id);
     Component *def = NULL;
     for (int i = 0; i < component_count; ++i)
-        if (eq(id, components[i].id)) def = &components[i];
+        if (components[i].at.path == ref.owner && eq(ref.name, components[i].id)) def = &components[i];
     if (!def) fail("unknown component '%s'", id);
+    id = ref.name;
     char *keys[64];
     Expr args[64];
     int argc = 0;
@@ -214,6 +220,7 @@ static void component(int parent, int level, char *visible, char *id) {
             }
             if (at==argc) fail("expected argument '%s'",key);
             as(args[at],t);
+            if (vocabulary(t)) args[at].type = t;
             bind(key,args[at],false);
             keys[at]=keys[--argc];
             args[at]=args[argc];
@@ -257,6 +264,7 @@ static void component(int parent, int level, char *visible, char *id) {
                 ++i;
             if (i == argc) fail("missing prop '%s'", key);
             as(args[i], t);
+            if (vocabulary(t)) args[i].type = t;
             if(share) {
                 values=format("%s,%s",values,args[i].code);
                 if(!append) group->fields=format("%s%s a%d;",group->fields,ctype_name(t),arg_index);
@@ -304,6 +312,7 @@ static void component(int parent, int level, char *visible, char *id) {
     }
     int outer_action=first_action;
     first_action=action_count;
+    int first_call = forward_count;
     int initial_state=states;
     if(shop_app && eq(id,"ProductScreen")) {
         need("state variantId");skip_line();
@@ -352,6 +361,7 @@ static void component(int parent, int level, char *visible, char *id) {
         nodes[before].state_first=initial_state;
         nodes[before].state_end=after_states;
     }
+    resolve_calls(first_call);
     for (int j=first_action;j<action_count;++j) actions[j].name="";
     first_action=outer_action;
     if (indent > 0) fail("unexpected content after component view");
@@ -443,22 +453,17 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (take("match")) {
-            Expr x=expression(0);
-            if (!(x.type & OPTIONAL)) fail("expected an optional match value");
-            int arm=block(level);
-            if (modern) take("case"); else need("case");
-            need("some");
-            need("(");
-            char *key=name();
-            need(")");
-            int saved=bound;
-            bind(key,project((Type)(x.type&~OPTIONAL),x.code),false);
-            view(parent,block(arm),format("(%s&&%s)",visible,x.code));
-            bound=saved;
-            if (indent!=arm) fail("expected a none case");
-            if (modern) take("case"); else need("case");
-            need("none");
-            view(parent,block(arm),format("(%s&&!%s)",visible,x.code));
+            Match m = match_subject();
+            int arm = block(level), saved = bound;
+            char *remaining = visible;
+            while (indent == arm) {
+                char *condition = match_pattern(&m, false);
+                char *shown = m.wildcard ? remaining : format("(%s&&%s)", visible, condition);
+                view(parent, block(arm), shown);
+                bound = saved;
+                remaining = format("(%s&&!%s)", remaining, condition);
+            }
+            match_complete(&m, true);
             continue;
         }
         if (take("for")) {
@@ -789,6 +794,7 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         char *tag = name();
+        if (browser_module && eq(tag, browser_module)) tag = "reference-page";
         if (eq(tag,"outlet") && router) {
             Position start=position();
             for (int j=0; j<route_count; ++j) {
@@ -861,6 +867,9 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
             }
+        } else if (web_target && caltrain && eq(tag, "iframe")) {
+            n->kind = EX_COLUMN;
+            n->tag = tag;
         } else if ((caltrain || meter_used || terminal_surface) && eq(tag,"canvas")) {
             n->kind=EX_COLUMN;
             n->tag=tag;

@@ -62,7 +62,8 @@ static Expr call(char *id) {
     if (eq(id,"parseNumber")) {
         char *arg = as(expression(0), STRING);
         need(")");
-        return (Expr){NUMBER | OPTIONAL,format("parse_numeric(%s)", arg)};
+        if (builder_count == 256) fail("too many number parses");
+        return (Expr){NUMBER | OPTIONAL,format("parse_numeric_into(&objects[%d].root,%s)", builder_count++, arg)};
     }
     if (eq(id,"first")) {
         Expr list=expression(0);
@@ -145,11 +146,13 @@ static Expr call(char *id) {
         need(")");
         return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
     }
-    for(int k=0;k<shape_count;++k)
-        if(eq(id,shapes[k].name)) return construct_record((Type)(RECORD+k));
+    LocalName ref = resolve_local(id);
+    for (int k = 0; k < shape_count; ++k)
+        if ((!shapes[k].owner || shapes[k].owner == ref.owner) && eq(ref.name, shapes[k].name))
+            return construct_record((Type)(RECORD + k));
     Function *f = NULL;
     for (int i = 0; i < function_count; ++i)
-        if (eq(id, functions[i].name)) f = &functions[i];
+        if (functions[i].owner == ref.owner && eq(ref.name, functions[i].name)) f = &functions[i];
     if (!f) fail("unknown function '%s'", id);
     if (f->active) fail("recursive call to '%s'", id);
     Expr args[MAX_ARGS];
@@ -161,6 +164,7 @@ static Expr call(char *id) {
             return (Expr){STRING,format("row_word(&(%s)->indices,%s)",args[i].code,n)};
         }
         as(args[i], f->types[i]);
+        if (vocabulary(f->types[i])) args[i].type = f->types[i];
     }
     need(")");
     // Lower the multi-row reductions and indexed cell lookup to bounded
@@ -178,6 +182,8 @@ static Expr call(char *id) {
             return (Expr){NUMBER,format("sheet_jump(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
     }
     // Expand a pure function with only its parameters in scope.
+    const char *caller = path;
+    path = f->owner;
     char *saved_p = p;
     int saved_line = line, saved_scope = scope;
     scope = bound;
@@ -196,8 +202,10 @@ static Expr call(char *id) {
     line = f->line;
     Expr result = expression(0);
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
+    if (vocabulary(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
     f->active = false;
+    path = caller;
     p = saved_p;
     line = saved_line;
     bound = scope;

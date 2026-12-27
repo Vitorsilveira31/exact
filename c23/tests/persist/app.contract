@@ -1,0 +1,24 @@
+// Persistence follows only accepted turns (LLP 1116 D5).
+component App:
+  state tip = 18 persist
+  state units = "C" persist
+  state active = false persist
+  state recent: number[3] = [1] persist
+  state saved: string[] = [] persist
+  state zero = 0
+  action more:
+    tip = tip + 0.25
+    active = !active
+    recent = recent.concat([tip]).slice(-3, 99)
+    saved = saved.concat([units])
+  action edit(value: string):
+    units = value
+  action refuse:
+    tip = 99
+    zero = 1 / zero
+  view:
+    column:
+      text `${tip}% ${units} ${active} ${recent.length} ${saved.length}` testId="shown"
+      input value=units input=edit testId="units"
+      button "more" press=more testId="more"
+      button "refuse" press=refuse testId="refuse"

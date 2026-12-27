@@ -59,6 +59,12 @@ final class Native {
     static native int meterPinch(int i, double scale);
     static native int meterTap(int i);
     static native int count();
+    static native int persistCount();
+    static native byte[] persistKey(int index);
+    static native byte[] persistJson(int index);
+    static native void persistBegin();
+    static native boolean persistLoad(int index, byte[] data);
+    static native boolean persistApply();
     static native boolean usesStore();
     static native int storeVersion();
     static native byte[] storeData();

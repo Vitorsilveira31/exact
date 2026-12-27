@@ -589,6 +589,8 @@ static void modern_identity(void) {
     }
 }
 
+static guint photo_idle;
+
 #ifdef EX_HTTP_HOST
 // The original test server uses exactly four PNG URLs. Coalesce repeated
 // loads per URL. A repointed or retired view never consumes an old result.
@@ -599,7 +601,6 @@ typedef struct {
 } Photo;
 
 static GHashTable *photos;
-static guint photo_idle;
 static int loading_photos;
 
 static void free_photo(gpointer data) {
@@ -609,6 +610,7 @@ static void free_photo(gpointer data) {
     g_free(photo);
 }
 
+#ifndef EX_GTK_TEST
 static GdkPixbuf *png(const unsigned char *bytes, size_t length) {
     if (!bytes || length < 24 || memcmp(bytes, "\x89PNG\r\n\x1a\n", 8)) return NULL;
     guint32 width, height;
@@ -620,6 +622,7 @@ static GdkPixbuf *png(const unsigned char *bytes, size_t length) {
     g_object_unref(stream);
     return pixbuf;
 }
+#endif
 
 static void fetch_photo(GTask *task, gpointer object, gpointer data, GCancellable *cancel) {
     (void)object;
@@ -660,8 +663,7 @@ static Photo *photo_for(int i) {
     photo = g_new0(Photo, 1);
     photo->url = g_strdup(src);
     g_hash_table_insert(photos, photo->url, photo);
-    if (ex_asset_size(i)) photo->image = png(ex_asset_data(i), ex_asset_size(i));
-    else if (g_str_has_prefix(src, "http://127.0.0.1:1/")) {
+    if (g_str_has_prefix(src, "http://127.0.0.1:1/")) {
         const char *path = strrchr(src, '/') + 1;
         if (!strcmp(path, "image") || !strcmp(path, "fast") || !strcmp(path, "slow") || !strcmp(path, "fail")) {
             const char *slash = strstr(src, ":1/") + 3;
@@ -679,6 +681,7 @@ static Photo *photo_for(int i) {
     }
     return photo;
 }
+#endif
 
 static gboolean deliver_photos(gpointer data) {
     (void)data;
@@ -686,17 +689,32 @@ static gboolean deliver_photos(gpointer data) {
     bool changed = false;
     for (int i = 0; i < ex_count(); ++i) {
         if (!widgets[i] || !ex_visible(i) || strcmp(ex_tag(i), "image")) continue;
-        Photo *photo = g_object_get_data(G_OBJECT(widgets[i]), "photo");
-        if (!photo || photo->pending || strcmp(photo->url, ex_text(i))) continue;
-        if (photo == g_object_get_data(G_OBJECT(widgets[i]), "reported")) continue;
-        g_object_set_data(G_OBJECT(widgets[i]), "reported", photo);
-        changed |= ex_event(i, photo->image ? EX_IMAGE_LOAD : EX_IMAGE_ERROR,
-                            photo->image ? "" : "error") != 0;
+        if (!(ex_event_mask(i) & (EX_IMAGE_LOAD | EX_IMAGE_ERROR))) continue;
+        GObject *widget = G_OBJECT(widgets[i]);
+        const void *source = ex_asset_data(i);
+        GdkPixbuf *picture;
+        if (source) {
+            if (source == g_object_get_data(widget, "reported")) continue;
+            picture = document_image(widgets[i], i);
+        } else {
+#ifdef EX_HTTP_HOST
+            Photo *photo = g_object_get_data(widget, "photo");
+            if (!photo || photo->pending || strcmp(photo->url, ex_text(i))) continue;
+            if (photo == g_object_get_data(widget, "reported")) continue;
+            source = photo;
+            picture = photo->image;
+#else
+            continue;
+#endif
+        }
+        g_object_set_data(widget, "reported", (gpointer)source);
+        changed |= ex_event(i, picture ? EX_IMAGE_LOAD : EX_IMAGE_ERROR, picture ? "" : "error") != 0;
     }
     if (changed) refresh();
     return G_SOURCE_REMOVE;
 }
 
+#ifdef EX_HTTP_HOST
 static void modern_photo(GtkWidget *w, int i) {
     Photo *photo = ex_visible(i) ? photo_for(i) : NULL;
     g_object_set_data(G_OBJECT(w), "photo", photo);
@@ -737,8 +755,6 @@ void drain_photos(void) {
 }
 
 static void stop_photos(void) {
-    if (photo_idle) g_source_remove(photo_idle);
-    photo_idle = 0;
     drain_photos();
     g_clear_pointer(&photos, g_hash_table_unref);
 }
@@ -1007,9 +1023,17 @@ static void modern_update(GtkWidget *w, int i) {
 #ifdef EX_BADGE_HOST
     if (!strcmp(ex_tag(i), "badge-preview")) gtk_widget_queue_draw(w);
 #endif
+    if (!strcmp(ex_tag(i), "image") && !*ex_icon(i)) {
+        if (ex_asset_size(i)) {
+            if (!ex_visible(i)) g_object_set_data(G_OBJECT(w), "reported", NULL);
+            else if ((ex_event_mask(i) & (EX_IMAGE_LOAD | EX_IMAGE_ERROR)) && !photo_idle &&
+                     ex_asset_data(i) != g_object_get_data(G_OBJECT(w), "reported"))
+                photo_idle = g_idle_add(deliver_photos, NULL);
+        }
 #ifdef EX_HTTP_HOST
-    if (!strcmp(ex_tag(i), "image") && !*ex_icon(i) && !ex_asset_size(i)) modern_photo(w, i);
+        else modern_photo(w, i);
 #endif
+    }
     if (!ex_visible(i)) {
         if (*property(i, "detents")) g_object_set_data(G_OBJECT(w), "expanded", NULL);
         return;

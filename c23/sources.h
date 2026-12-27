@@ -88,11 +88,8 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     return v;
 }
 
+#include "parse-number.h"
 [[maybe_unused]] static const Json *parse_numeric(const char *s) {
-    static char bytes[CAP];
     static Json value;
-    int n=0;
-    while (n<CAP && s[n]) ++n;
-    const Json *v=json_read_into(bytes,CAP,&value,1,s,n);
-    return v && v->kind==J_NUMBER ? v : NULL;
+    return parse_numeric_into(&value, s);
 }

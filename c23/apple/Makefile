@@ -35,13 +35,20 @@ endif
 
 compiler = xcrun --sdk $(sdk) clang -target $(triple) -I.. -I../build -Wall -Wextra -Oz
 
-$(out)/core.o: ../exact.c ../releases.h ../report.h ../terminal.h ../local-chat.h ../chat-history.h ../chat-events.h ../playlist.h ../sdui.h ../sdui-data.h ../fieldbook.h ../fieldbook-events.h ../files.h ../files-events.h ../sheet.h ../sheet-events.h ../shop.h ../shop-events.h ../caltrain.h ../caltrain-events.h ../duo.h ../duo-events.h ../stock.h ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h Makefile
+features := $(shell sed -nE 's/^\#define (EX_HTTP_SOURCES|EX_STORM|EX_LOCAL_CHAT|EX_LOCAL_ONLY|EX_TIMERS|EX_PERSIST) [0-9]+$$/\1/p' ../build/app.h)
+ifneq ($(filter EX_HTTP_SOURCES EX_STORM,$(features)),)
+apple_flags += -DEX_HTTP_HOST
+transport := ,"NSAppTransportSecurity":{"NSExceptionDomains":{"127.0.0.1":{"NSExceptionAllowsInsecureHTTPLoads":true}}}
+endif
+apple_flags += $(addsuffix _HOST,$(addprefix -D,$(filter EX_LOCAL_CHAT EX_LOCAL_ONLY EX_TIMERS EX_PERSIST,$(features))))
+
+$(out)/core.o: ../exact.c ../decimal.h ../parse-number.h ../persist.h ../releases.h ../report.h ../terminal.h ../local-chat.h ../chat-history.h ../chat-events.h ../playlist.h ../sdui.h ../sdui-data.h ../fieldbook.h ../fieldbook-events.h ../files.h ../files-events.h ../sheet.h ../sheet-events.h ../shop.h ../shop-events.h ../caltrain.h ../caltrain-events.h ../duo.h ../duo-events.h ../stock.h ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h Makefile
 	mkdir -p $(@D)
 	$(compiler) -std=$(CSTD) -c $< -o $@
 
-$(out)/apple.o: main.m ../exact.h Makefile
+$(out)/apple.o: main.m http.h ../desktop/native-http.h ../exact.h ../build/app.h Makefile
 	mkdir -p $(@D)
-	$(compiler) -fobjc-arc -c $< -o $@
+	$(compiler) $(apple_flags) -fobjc-arc -c $< -o $@
 
 $(bin): $(out)/core.o $(out)/apple.o
 	mkdir -p $(@D)
@@ -49,7 +56,7 @@ $(bin): $(out)/core.o $(out)/apple.o
 
 metadata = {"CFBundleName":"ExactC23","CFBundleExecutable":"ExactC23", \
 	"CFBundlePackageType":"APPL","CFBundleIdentifier":"$(BUNDLE_ID)", \
-	"CFBundleVersion":"1","CFBundleShortVersionString":"0.1",$(platform)}
+	"CFBundleVersion":"1","CFBundleShortVersionString":"0.1",$(platform)$(transport)}
 
 package: $(bin)
 	printf '%s\n' '$(metadata)' | plutil -convert xml1 -o $(info) -

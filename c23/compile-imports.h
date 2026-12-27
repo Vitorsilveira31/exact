@@ -6,24 +6,8 @@ static struct {
     bool ready;
 } imports[IMPORT_LIMIT];
 static int import_count;
-static void import_local(char **names, int n) {
-    char *base = p;
-    while (alpha(*p) || digit(*p) || *p == '-' || *p == '/')
-        ++p;
-    if (p == base || *base == '/' || p[-1] == '/') fail("invalid import name");
-    char *name = format("%.*s.contract", (int)(p - base), base);
-    need(".contract\"");
-    if(caltrain && eq(name,"deck.contract")) {
-        need("by"); need("platform"); name="deck.android.contract";
-    }
-    const char *slash = strrchr(path, '/');
-    const char *file = format("%.*s%s", slash ? (int)(slash - path + 1) : 0, path, name);
-    for (int j = 0; j < import_count; ++j)
-        if (eq(imports[j].path, file)) {
-            if (!imports[j].ready) fail("circular local import");
-            next();
-            return;
-        }
+
+static void load_module(const char *file) {
     if (import_count == IMPORT_LIMIT) fail("too many imported files");
     Position outer = position();
     path = file;
@@ -40,18 +24,9 @@ static void import_local(char **names, int n) {
         fail("invalid or oversized imports");
     fclose(f);
     used += len + 1;
-    // Keep the private type and function names in this sibling module
-    // separate from the similarly named safe-area readers.
-    if(duo && eq(name,"scroll-policies.contract")) {
-        const char *local[]={"Controller","Hierarchy","describe","compare"};
-        for(int i=0;i<4;++i) {
-            size_t size=strlen(local[i]);
-            for(char *q=cursor;(q=strstr(q,local[i]));q+=size)
-                if((q==cursor || !part(q-1)) && !part(q+size))*q='_';
-        }
-    }
-    if(shop_app || duo)view_arguments(cursor,len);
     limit = cursor + len;
+    if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
+    view_arguments(cursor, limit - cursor);
     for (char *q = cursor; q < limit; ++q)
         if (*q == '\r' && q[1] == '\n')
             *q = ' ';
@@ -59,37 +34,97 @@ static void import_local(char **names, int n) {
             *q = 0;
     p = NULL;
     next();
-    while (!indent && take("use"))
-        module_import();
-    int first_shape = shape_count, first_function = function_count, first_component = component_count;
+    while (!indent && take("use")) module_import();
     while (!indent) {
-        if (take("shape"))
-            shape_decl(false);
+        if (take("shape")) shape_decl(false);
         else if (take("type")) shape_decl(true);
+        else if (take("enum")) variant_decl();
+        else if (take("assert")) skip_line();
         else if (take("style")) style_decl();
-        else if (take("fn"))
-            function();
-        else if (take("source"))
-            source_decl();
-        else
-            break;
+        else if (take("fn")) function();
+        else if (take("source")) source_decl();
+        else break;
     }
     if (indent >= 0) {
         if (indent || strncmp(p, "component ", 10)) fail("unsupported local declaration");
         index_components();
     }
-    for (int j = 0; j < n; ++j) {
-        bool found = false;
-        for (int k = first_shape; k < shape_count; ++k)
-            found |= eq(shapes[k].name, names[j]);
-        for (int k = first_component; k < component_count; ++k)
-            found |= eq(components[k].id, names[j]);
-        for (int k = first_function; k < function_count; ++k)
-            found |= eq(functions[k].name, names[j]);
-        if (!found) fail("missing local export '%s'", names[j]);
-    }
     imports[index].ready = true;
     restore(outer);
+}
+
+static const char *entry_path;
+static size_t directory_length(const char *file) {
+    const char *slash = strrchr(file, '/');
+    return slash ? (size_t)(slash + 1 - file) : 0;
+}
+
+static bool readable_contract(const char *file) {
+    FILE *f = fopen(file, "rb");
+    if (!f && errno == ENOENT) return false;
+    if (!f) fail("cannot read Contract '%s'", file);
+    fclose(f);
+    return true;
+}
+
+static const char *local_path(void) {
+    size_t length = directory_length(path);
+    const size_t root = directory_length(entry_path);
+    if (!take("./")) {
+        while (take("../")) {
+            if (length <= root) fail("import outside the app");
+            --length;
+            while (length > root && path[length - 1] != '/') --length;
+        }
+    }
+    char *base = p;
+    while (true) {
+        char *segment = p;
+        while (alpha(*p) || digit(*p) || *p == '-') ++p;
+        if (p == segment) fail("invalid import name");
+        if (*p != '/') break;
+        ++p;
+    }
+    char *stem = format("%.*s%.*s", (int)length, path, (int)(p - base), base);
+    bool deck = caltrain && p - base == 4 && !strncmp(base, "deck", 4);
+    need(".contract\"");
+    char *file = format("%s.contract", stem);
+    if (!take("by")) return file;
+    need("platform");
+    if (!readable_contract(file)) fail("could not open shared Contract '%s'", file);
+    if (target) {
+        char *sibling = format("%s.%s.contract", stem, target);
+        if (readable_contract(sibling)) return sibling;
+    }
+    // The headless and native hosts without a page renderer display the
+    // same accessible Contract card as the original Android host.
+    if (deck && !web_target) return format("%s.android.contract", stem);
+    return file;
+}
+
+static bool declares(const char *file, char *id) {
+    if (style_class((LocalName){file, id})) return true;
+    for (int i = 0; i < shape_count; ++i)
+        if (shapes[i].owner == file && eq(shapes[i].name, id)) return true;
+    for (int i = 0; i < component_count; ++i)
+        if (components[i].at.path == file && eq(components[i].id, id)) return true;
+    for (int i = 0; i < function_count; ++i)
+        if (functions[i].owner == file && eq(functions[i].name, id)) return true;
+    return false;
+}
+
+static void import_local(char **names, char **aliases, int n) {
+    const char *file = local_path();
+    if (eq(file, entry_path)) fail("circular local import");
+    int j = 0;
+    while (j < import_count && !eq(imports[j].path, file)) ++j;
+    if (j == import_count) load_module(file);
+    else if (!imports[j].ready) fail("circular local import");
+    file = imports[j].path;
+    for (int i = 0; i < n; ++i) {
+        if (!declares(file, names[i])) fail("missing local export '%s' in %s", names[i], file);
+        declare_import(aliases[i], file, names[i]);
+    }
     next();
 }
 

@@ -17,7 +17,22 @@ static bool shop_handler(const char *id,int level) {
         emit("nav_apply(route_table,&pending.nav,pending.tabs,NAV_SELECT,\"cart\");");
     } else if(eq(id,"moreCollection"))emit("shop_next(0);");
     else if(eq(id,"moreSearch"))emit("shop_next(1);");
-    else if(eq(id,"enterCode"))emit(format("shop_normalize(pending.%s,a0);",lookup("query")->value.code+6));
+    else if (eq(id, "enterCode")) {
+        if (!item_normalizer) fail("missing item-code import");
+        block(level);
+        need("send");
+        need("itemCode");
+        need("=");
+        need(item_normalizer);
+        need("(");
+        need("value");
+        need("=");
+        char *value = as(expression(0), STRING);
+        need(")");
+        emit(format("shop_normalize(pending.%s,%s);", lookup("query")->value.code + 6, value));
+        next();
+        return true;
+    }
     else if(eq(id,"choose"))emit("shop_choose(a0,a1);");
     else if(eq(id,"addSelected")) {
         Binding *add=lookup("add");

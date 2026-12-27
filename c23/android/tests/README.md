@@ -70,6 +70,11 @@ javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/andro
 
 run_widget_test() {
     source="../apps/$1/app.contract"
+    suite=Widgets
+    if test "$1" = persist; then
+        source=tests/persist/app.contract
+        suite=SettingsFixture
+    fi
     dir="$out/$1"
     graphics=LEGACY
     extra=
@@ -97,20 +102,20 @@ run_widget_test() {
                 order,initial:table([]),sorted:table([sorted]),edited:table([cell])}));
         ') || return 1
     fi
-    build/contract "$source" > "$dir/app.h" &&
+    build/contract --target android "$source" > "$dir/app.h" || return 1
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
-        -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" &&
+        -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" || return 1
     cases=false
     if test "$1" = koma; then cases="false true"; fi
     for button in $cases; do
         java -cp "$out:$deps/*$extra" -Dcontract="$1" -Djava.library.path="$dir" \
             -Dkoma.button="$button" -Drobolectric.graphicsMode="$graphics" \
             -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
-            org.junit.runner.JUnitCore dev.exact.c23.Widgets || return 1
+            org.junit.runner.JUnitCore "dev.exact.c23.$suite" || return 1
     done
 }
 errors=0
-for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
+for name in persist hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
@@ -120,6 +125,10 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
 done
 test "$errors" = 0
 ```
+
+The separate persist case preloads SharedPreferences and opens the
+Activity. It checks that an invalid field keeps its default, a refused
+action leaves storage intact and an accepted edit updates the JSON values.
 
 The Surface Terminal and Web Fixture checks draw the sample log and
 the two bundled SVGs with Android's native graphics library. The suite

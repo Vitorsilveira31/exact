@@ -20,18 +20,19 @@ export function railway(ex,write,refresh) {
   addEventListener('message',event=>{
     if (!active || event.source!==active.frame.contentWindow || event.origin!=='null' ||
         !ex.ex_visible(active.i)) return;
-    if (event.data==='deck-ready' && !active.ready) {
-      active.ready=true;
-      ex.ex_train_load();
+    if (event.data !== (active.ready ? 'deck-tapped' : 'deck-ready')) return;
+    const ptr = write(event.data);
+    if (ptr && ex.ex_message(active.i,ptr)) {
+      active.ready = true;
       refresh();
-    } else if (active.ready && event.data==='deck-tapped' && ex.ex_press(active.i)) refresh();
+    }
   });
   function attach(i,el,tag,attrs) {
     if (tag==='canvas') {
       const setup={glass:artwork,map,stack}[attrs['data-surface']];
       if (setup) surfaces.push({i,draw:setup(el,reduced)});
     }
-    if (attrs['data-testid']==='deck-card') guests.push({i,el});
+    if (tag==='iframe') guests.push({i,el,testId:attrs['data-testid']});
     if (ex.ex_kind(i)===1) el.addEventListener('focus',()=>{
       if (el.dataset.testid?.startsWith('dep-') && ex.ex_train_focus(i,1)) refresh();
     });
@@ -45,8 +46,8 @@ export function railway(ex,write,refresh) {
       });
     }
   }
-  function style({attrs,style}) {
-    if (attrs['data-testid']==='deck-card') style.display='none';
+  function style({attrs,style},tag) {
+    if (tag==='iframe') delete attrs['data-testid'];
     if (attrs['data-testid']?.startsWith('dep-')) attrs.tabindex='0';
     if (style['flex-direction'] && !style.display) style.display='flex';
     if (style['align-self']==='center' && style['max-width']) style['margin-inline']='auto';
@@ -63,11 +64,11 @@ export function railway(ex,write,refresh) {
     if (guest && !active) {
       const frame=document.createElement('iframe');
       frame.title='Exact deck fixture';
-      frame.dataset.testid='deck-frame';
+      if (guest.testId) frame.dataset.testid=guest.testId;
       frame.setAttribute('sandbox','allow-scripts');
       frame.srcdoc=DECK_HTML;
       active={i:guest.i,frame,ready:false};
-      guest.el.after(frame);
+      guest.el.append(frame);
     }
     for (const {i,draw} of surfaces) if (ex.ex_visible(i)) draw();
   }

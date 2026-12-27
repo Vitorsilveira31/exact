@@ -68,8 +68,10 @@ All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
 compares a fresh C23 screenshot with a fresh screenshot of the static
 Web build from the Exact 3 Rust publisher. It covers 42 states at
 390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
-The other 25 apps lack a complete reference run. This comparison covers
-neither native platforms nor other browser configurations.
+An additional four pairs matched for Surface Meter in a separate WebGPU
+run. That brings the total to 88 pairs across 15 apps. The other 24 apps
+lack a complete visual comparison. This comparison covers neither native
+platforms nor other browser configurations.
 
 | Original app | Identical PNG pairs |
 | --- | ---: |
@@ -100,6 +102,23 @@ cd c23
 EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
   bun web/test.mjs --parity
 ~~~
+
+For Surface Meter, publish the original Rust example under
+`$EXACT_REFERENCE/surface-meter`. Choose a Chromium build with WebGPU
+and SwiftShader. On Linux with Xvfb, run this separately from the 84
+standard comparisons because the Rust surface needs GPU compositing.
+
+~~~sh
+EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
+  xvfb-run -a bun web/test.mjs surface-meter
+~~~
+
+The test checks painted pixels before capturing the initial state. It
+changes the level, sends a two-finger pinch, verifies tap count and zoom,
+then resizes the viewport for the second capture at each width.
+The C23 surface draws directly to a canvas. The Rust reference uses a
+WebGPU worker. The separate Surface Terminal reference failed to start
+a Rust thread in this browser, so it has no matched pairs.
 
 Each pair is saved in build/screens under its app and viewport. The
 test checks the frame count and compares the entire PNG without masks

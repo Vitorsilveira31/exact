@@ -1,6 +1,5 @@
 // Read the design next to the root contract. Theme expressions are data,
 // never C identifiers. Split the light/dark alternatives once at build time.
-#include <errno.h>
 enum { AXES = 16, VARIANTS = 16, TOKENS = 512, OVERRIDES = 2048 };
 typedef struct {
     char *name, *value[VARIANTS], *scheme;
@@ -149,10 +148,10 @@ static void read_design(void) {
         if (*s == '\n' || *s == '\r') *s = *s == '\r' && s[1] == '\n' ? ' ' : 0;
     next();
     need("forma");
-    duo=eq(name(),"duolab");
+    name();
     next();
     while (!indent) {
-        if(duo && take("icons")) {
+        if(take("icons")) {
             int level=block(0);
             while(indent==level) {
                 design_name(); need("="); need("icon");need("(");

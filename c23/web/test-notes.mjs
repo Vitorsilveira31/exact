@@ -62,7 +62,12 @@ export async function tryNotes(page,id,notes,capture,variant) {
   await tap('save');
   await id('error').waitFor();
   await capture();
+  // The error clears when the retry starts. Wait for the successful PATCH
+  // before checking the bodies and navigating away.
+  const retry = page.waitForResponse(res => res.url()==='https://notes.example/notes/2'
+    && res.request().method()==='PATCH' && res.ok());
   await tap('save');
+  await retry;
   await id('error').waitFor({state:'hidden'});
   assert.deepEqual(notes.writes.map(([url,json])=>[url,json]),[
     ['/notes/2',{id:'2',title:'Ideas, sorted'}],['/notes/2',{id:'2',title:'Ideas, sorted'}]

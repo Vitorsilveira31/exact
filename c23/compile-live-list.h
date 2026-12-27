@@ -2,6 +2,7 @@
 static bool live_list;
 static int live_window = -1, live_feed = -1;
 static char *live_fields[3], *scroll_action;
+#include "compile-persist.h"
 static void live_config(void) {
     if (!live_list) return;
     const char *url = getenv("MESSAGE_SOCKET");

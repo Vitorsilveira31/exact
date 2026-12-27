@@ -67,7 +67,7 @@ static char *field_init(const char *key, Type t) {
     if (optional) need(")");
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
-    if (t == STRING) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
+    if (string_type(t)) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
     if (t == LIST) {
         if (builder_count==256) fail("too many string arrays");
         return format("strings_field(\"%s\",&objects[%d],%s),",key,builder_count++,v);
@@ -77,6 +77,7 @@ static char *field_init(const char *key, Type t) {
 }
 static Expr construct_record(Type t) {
     Shape *s = &shapes[t - RECORD];
+    if (s->vocabulary) fail("expected a string literal for '%s'", s->name);
     bool seen[MAX_FIELDS] = {0};
     char *entries = "";
     for (int j = 0; j < s->count; ++j) {

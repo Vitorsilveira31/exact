@@ -1,9 +1,10 @@
-// Resolve forward action references after the root scope has been read.
+// Resolve calls before leaving the component that declared the actions.
 // A macro keeps arguments evaluated against the same action snapshot.
 static struct {
     char *name;
+    Action *callee;
     int count;
-    Type types[MAX_ARGS];
+    Expr args[MAX_ARGS];
 } forwards[MAX_LINES];
 static int forward_count;
 static char *forward(char *id, bool arguments) {
@@ -18,12 +19,22 @@ static char *forward(char *id, bool arguments) {
             Action *target=find_action(id);
             Expr arg = (target && k<target->count && (target->types[k]&ARRAY) && take("[]")) ?
                 (Expr){target->types[k],"NULL"} : expression(0);
-            forwards[n].types[k] = arg.type;
+            forwards[n].args[k] = arg;
             args = format("%s%s%s", args, k ? "," : "", arg.code);
         } while (take(","));
         need(")");
     }
     return format("invoke%d(%s);", n, args);
+}
+static void resolve_calls(int first) {
+    for (int j = first; j < forward_count; ++j) {
+        if (forwards[j].callee) continue;
+        Action *a = find_action(forwards[j].name);
+        if (!a || a->count != forwards[j].count) fail("unresolved action %s", forwards[j].name);
+        for (int k = 0; k < a->count; ++k)
+            as(forwards[j].args[k], a->types[k]);
+        forwards[j].callee = a;
+    }
 }
 static void emit_calls(void) {
     if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count) return;
@@ -35,13 +46,9 @@ static void emit_calls(void) {
             printf("%s%s", k ? "," : "", ctype_name(a->types[k]));
         puts(");");
     }
-    for (int j = 0; j < forward_count; ++j) {
-        Action *a = find_action(forwards[j].name);
-        if (!a || a->count != forwards[j].count) fail("unresolved action %s", forwards[j].name);
-        for (int k = 0; k < a->count; ++k)
-            if (a->types[k] != forwards[j].types[k]) fail("action argument type mismatch");
-        printf("#define invoke%d act%td\n", j, a - actions);
-    }
+    resolve_calls(0);
+    for (int j = 0; j < forward_count; ++j)
+        printf("#define invoke%d act%td\n", j, forwards[j].callee - actions);
     if (!live_list && !remote_mutations && !fieldbook && !service_count) return;
     puts("static void complete_action(int n){switch(n){");
     for (int j = 0; j < mutation_count; ++j)
@@ -54,28 +61,21 @@ static void emit_calls(void) {
 }
 static void body(int parent);
 static void match_statement(int level) {
-    Expr e = expression(0);
-    if (!(e.type & OPTIONAL)) fail("expected optional match");
+    Match m = match_subject();
     int arm = block(level), saved = bound;
-    if (modern) take("case"); else need("case");
-    need("some");
-    need("(");
-    char *id = name();
-    need(")");
-    bind(id, project((Type)(e.type & ~OPTIONAL), e.code), false);
-    emit(format("if(%s){", e.code));
-    body(arm);
-    bound = saved;
-    if (indent != arm) fail("expected none case");
-    if (modern) take("case"); else need("case");
-    need("none");
-    emit("}else{");
-    char *q = cursor;
-    while (q < limit && !*q)
-        ++q;
-    if (q < limit && (int)strspn(q, " ") > arm)
-        body(arm);
-    else
-        next();
-    emit("}");
+    bool first = true;
+    while (indent == arm) {
+        char *condition = match_pattern(&m, false);
+        emit(format("%sif(%s){", first ? "" : "else ", condition));
+        first = false;
+        char *q = cursor;
+        while (q < limit && !*q) ++q;
+        if (q < limit && (int)strspn(q, " ") > arm) body(arm);
+        else if ((m.subject.type & OPTIONAL) && !m.wildcard && eq(m.seen[m.count - 1], "none"))
+            next();
+        else fail("expected an indented action body");
+        bound = saved;
+        emit("}");
+    }
+    match_complete(&m, false);
 }

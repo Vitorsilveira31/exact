@@ -97,17 +97,24 @@ static void configure_document(GtkWidget *w, int i) {
     pango_attr_list_insert(attrs, pango_attr_family_new("monospace"));
 }
 
-static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
-    int i = GPOINTER_TO_INT(data), size = ex_asset_size(i);
-    if (!ex_visible(i) || size <= 0 || !ex_asset_data(i)) return FALSE;
-    GdkPixbuf *picture = g_object_get_data(G_OBJECT(w), "document-image");
-    if (!picture) {
-        GInputStream *bytes = g_memory_input_stream_new_from_data(ex_asset_data(i), size, NULL);
-        picture = gdk_pixbuf_new_from_stream(bytes, NULL, NULL);
+static GdkPixbuf *document_image(GtkWidget *w, int i) {
+    const unsigned char *asset = ex_asset_data(i);
+    if (!asset || ex_asset_size(i) <= 0) return NULL;
+    if (asset != g_object_get_data(G_OBJECT(w), "document-source")) {
+        GInputStream *bytes = g_memory_input_stream_new_from_data(asset, ex_asset_size(i), NULL);
+        GdkPixbuf *picture = gdk_pixbuf_new_from_stream(bytes, NULL, NULL);
         g_object_unref(bytes);
-        if (!picture) return FALSE;
+        g_object_set_data(G_OBJECT(w), "document-source", (gpointer)asset);
         g_object_set_data_full(G_OBJECT(w), "document-image", picture, g_object_unref);
     }
+    return g_object_get_data(G_OBJECT(w), "document-image");
+}
+
+static gboolean draw_asset(GtkWidget *w, cairo_t *cr, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    if (!ex_visible(i)) return FALSE;
+    GdkPixbuf *picture = document_image(w, i);
+    if (!picture) return FALSE;
 #ifdef EX_CALTRAIN_HOST
     picture = train_image(w, picture);
 #endif

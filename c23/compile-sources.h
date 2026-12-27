@@ -2,8 +2,12 @@
 // declaration order. Optional and array modifiers retain their element type.
 enum { MAX_SHAPES = 128, MAX_FIELDS = 96, MAX_REQUESTS = 32 };
 typedef struct {
+    const char *owner;
+    Type vocabulary;
     char *name, *fields[MAX_FIELDS];
     Type types[MAX_FIELDS];
+    int bounds[MAX_FIELDS];
+    bool flags[MAX_FIELDS];
     bool numeric_id[MAX_FIELDS], default_false[MAX_FIELDS];
     int count, rows, period;
 } Shape;
@@ -33,18 +37,21 @@ static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
 
 static Type record_type(void) {
-    char *id = name();
+    LocalName ref = resolve_local(name());
     for (int i = 0; i < shape_count; ++i)
-        if (eq(shapes[i].name, id)) return (Type)(RECORD + i);
-    fail("unknown shape '%s'", id);
+        if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
+            return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    fail("unknown shape '%s'", ref.name);
 }
 static void shape_decl(bool object) {
     if (shape_count == MAX_SHAPES) fail("too many shapes");
     Shape *s = &shapes[shape_count];
+    s->owner = path;
     s->name = name();
+    check_local(s->name);
     if (eq(s->name,"Entry")) entry_shape=true;
     for (int i = 0; i < shape_count; ++i)
-        if (eq(s->name, shapes[i].name)) fail("duplicate shape");
+        if ((!shapes[i].owner || shapes[i].owner == path) && eq(s->name, shapes[i].name)) fail("duplicate shape");
     if (object) {need("=");need("{");}
     bool inline_type = object && !end();
     if (object && !inline_type) {
@@ -65,7 +72,9 @@ static void shape_decl(bool object) {
             char *number=strstr(p,", number>");
             s->numeric_id[s->count]=number && !memchr(p,'>',(size_t)(number-p));
         }
-        s->types[s->count++] = type();
+        s->types[s->count] = type();
+        s->bounds[s->count] = declared_limit;
+        s->flags[s->count++] = declared_flags;
         if (object) {
             if (s->types[s->count-1]==BOOL && take("=")) {
                 need("false");
@@ -84,7 +93,7 @@ static char *list_buffer(void);
 static Expr project(Type t, char *code) {
     if (t == NUMBERS) code=format("number_array(%s)",code);
     if (t == LIST) code = format("json_list(%s,%s)", list_buffer(), code);
-    if (t == STRING) code = format("json_text(%s)", code);
+    if (string_type(t)) code = format("json_text(%s)", code);
     if (t == NUMBER) code = format("json_num(%s)", code);
     if (t == BOOL) code = format("(json_num(%s)!=0)", code);
     return (Expr){t, code};
@@ -113,37 +122,6 @@ static Expr record_member(Expr obj) {
     fail("unknown member %s.%s", s->name, key);
 }
 #include "compile-variant.h"
-static Expr match_option(void) {
-    Expr what = expression(0);
-    if (enum_decl.type && what.type==enum_decl.type) return match_variant(what);
-    if (!(what.type & OPTIONAL)) fail("expected an optional value");
-    need("{");
-    need("case");
-    need("some");
-    need("(");
-    char *id = name();
-    need(")");
-    need("=>");
-    int saved = bound;
-    bind(id, project((Type)(what.type & ~OPTIONAL), what.code), false);
-    Expr yes = expression(0);
-    bound = saved;
-    need(",");
-    need("case");
-    need("none");
-    need("=>");
-    char *no;
-    if((yes.type & ARRAY) && take("[]"))no="NULL";
-    else {
-        Expr fallback=expression(0);
-        if(yes.type==OPTIONAL && (fallback.type&OPTIONAL))yes.type=fallback.type;
-        if(fallback.type==OPTIONAL && (yes.type&OPTIONAL))fallback.type=yes.type;
-        no=as(fallback,yes.type);
-    }
-    need("}");
-    if(duo && eq(what.code,"NULL"))return (Expr){yes.type,no};
-    return (Expr){yes.type, format("(%s?%s:%s)", what.code, yes.code, no)};
-}
 static void source_decl(void) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -338,8 +316,6 @@ static void emit_sources(void) {
     bool remote=false;
     for(int i=0;i<resource_count;++i)
         if(resources[i].source->result!=STRING)remote=true;
-    for (int i=0; i<source_count; ++i)
-        if (sources[i].patch && !enum_decl.type) { puts("#define EX_FORMS 1"); break; }
     if (remote_mutations) {
         puts("#define EX_REMOTE_MUTATIONS 1");
         printf("static const unsigned char posts[%d]={",resource_count);
@@ -361,7 +337,7 @@ static void emit_sources(void) {
         for (int j = 0; j < s->count; ++j) {
             Type t = s->numeric_id[j] ? NUMBER : s->types[j];
             int base = t & ~(ARRAY | OPTIONAL);
-            const char *kind = base == STRING || base == LIST ? "J_STRING" :
+            const char *kind = string_type((Type)base) || base == LIST ? "J_STRING" :
                                base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
             printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],
                    base == LIST || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");

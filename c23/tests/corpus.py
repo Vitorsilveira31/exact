@@ -1,0 +1,100 @@
+"""Replay selected Exact 3 semantics fixtures directly, including their assertions.
+
+The normal check only needs the C compiler. Pass --rust /path/to/exact to
+also run the shared cases with an existing Exact 3 CLI.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+
+
+C23 = Path(__file__).resolve().parent.parent
+CORPUS = C23.parent / "semantics/corpus"
+
+# Every case and assertion from each file runs. Keep the selection explicit
+# so losing a fixture or its tests fails the check.
+SHARED = {
+    "actions": "else-if if-else input-change last-write-wins let params swap",
+    "actions/calls": "chain child-same record record-locals sequence shadow",
+    "derives": "chain types",
+    "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
+    "fns": "basic in-actions",
+    "records": "build-copy",
+    "views": "testid-dynamic when-else",
+    "text": "combining compare concat controls length parse-number search slice template-escapes templates tostring trim",
+}
+
+# The differential corpus continues after a refused event. The sidecar
+# command stops at that step. Its text query also omits SVG tspan content.
+# Keep these assertions in the C suite and report their count separately.
+INLINE = {
+    "": "counter",
+    "actions": "refused-taps",
+    "actions/calls": "trap",
+    "derives": "root-derive-nonfinite",
+    "numbers": "refuse-derive refuse-nonfinite",
+    "views": "button-without-press press-on-child text-positional",
+}
+
+
+def run(command, directory, fixture):
+    result = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit(f"{fixture} failed in {command[0]}\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def check_group(group, directory, compiler, cc, rust=None):
+    files = tests = assertions = 0
+    for folder, names in group.items():
+        for stem in names.split():
+            fixture = CORPUS / folder / f"{stem}.contract"
+            source = fixture.read_text(encoding="utf-8")
+            starts = list(re.finditer(r"^test ", source, re.MULTILINE))
+            expects = len(re.findall(r"^  expect ", source, re.MULTILINE))
+            if not starts or not expects:
+                raise SystemExit(f"{fixture} has no scripted assertions")
+            header = run([compiler, fixture], directory, fixture)
+            (directory / "app.h").write_text(header, encoding="utf-8")
+            app = directory / "check"
+            run([*cc, "-DEX_TEST", "-I", directory, C23 / "exact.c", C23 / "headless.c",
+                 "-o", app, "-lm"], directory, fixture)
+            result = run([app], directory, fixture)
+            if result.strip() != f"{len(starts)} tests, 0 failures":
+                raise SystemExit(f"{fixture} reported an unexpected test count\n{result}")
+            if rust:
+                split = starts[0].start()
+                (directory / "app.contract").write_text(source[:split], encoding="utf-8")
+                (directory / "app.test.contract").write_text(source[split:], encoding="utf-8")
+                report = run([rust, "test", "app.test.contract"], directory, fixture)
+                if f"{len(starts)} tests, 0 failed" not in report.splitlines():
+                    raise SystemExit(f"{fixture} reported an unexpected Rust test count\n{report}")
+            files += 1
+            tests += len(starts)
+            assertions += expects
+    label = "C23 + Rust" if rust else "C23"
+    scope = "shared" if group is SHARED else "inline only"
+    print(f"{label} ({scope}) {files} programs, {tests} tests, {assertions} assertions", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--rust", type=Path, help="existing Exact 3 CLI")
+    args = parser.parse_args()
+    cc = shlex.split(os.environ.get("HOSTCC", "cc"))
+    cc.extend(shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra -O0")))
+    with tempfile.TemporaryDirectory() as tmp:
+        compiler = args.compiler.resolve()
+        rust = args.rust.resolve() if args.rust else None
+        check_group(SHARED, Path(tmp), compiler, cc, rust)
+        check_group(INLINE, Path(tmp), compiler, cc)
+
+
+if __name__ == "__main__":
+    main()

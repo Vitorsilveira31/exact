@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 export const studioOrigin = 'http://127.0.0.1:4740';
 
 export async function board(page) {
+  // Do not let a slow HTTP round trip outrun the 250 ms re-read.
+  await page.clock.install({time: new Date('2025-02-01T00:00:00Z')});
+  await page.clock.pauseAt(new Date('2025-02-01T00:30:00Z'));
   // Stand in for the server's global boot script using a harmless marker.
   await page.addInitScript(() => {
     const next = window.fetch;
@@ -17,6 +20,24 @@ export async function board(page) {
   const actions = [];
   const fixture = {
     actions,
+    async settle() {
+      const state = page.getByTestId('state-home');
+      async function paint(label) {
+        for (let i=0; i<8; i++) {
+          await page.clock.runFor(16);
+          if (await state.textContent({timeout:100}).catch(()=>null) === label) return;
+        }
+        assert.fail('Studio did not show '+label);
+      }
+      await paint('stale');
+      assert.equal(reads,1);
+      const read = page.waitForResponse(studioOrigin+'/board');
+      await page.clock.runFor(250);
+      await (await read).finished();
+      await paint('current');
+      await page.clock.runFor(350);
+      await page.clock.resume();
+    },
     get reads() { return reads; },
     async request(route,url) {
       const req = route.request();
@@ -53,8 +74,6 @@ export async function board(page) {
 export async function studio(page,id,fixture,capture) {
   const visible = text => page.getByText(text,{exact:true}).waitFor();
   await visible('current');
-  assert.equal(fixture.reads,2);
-  await page.waitForTimeout(350);
   assert.equal(fixture.reads,2);
   assert.equal(await id('cards').evaluate(el=>getComputedStyle(el).display),'grid');
   await visible('One · Two');

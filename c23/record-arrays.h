@@ -40,6 +40,20 @@ typedef struct {
     return value;
 }
 
+// An action can edit a record through several calls. The new value may
+// borrow strings from the pending document, so serialize it separately
+// before replacing that document. Never overwrite the committed snapshot.
+[[maybe_unused]] static const Json *save_patch(Document storage[2], const Json *current, const Json *record) {
+    static char bytes[JSON_BYTES];
+    JsonWriter w = {.out = bytes, .cap = JSON_BYTES};
+    json_encode(&w, record, 0);
+    if (overflow) return NULL;
+    Document *dest = &storage[current == storage[0].values];
+    const Json *value = json_read(dest, bytes, w.n);
+    if (!value) overflow = 1;
+    return value;
+}
+
 [[maybe_unused]] static const Json *slice_rows(ArrayJoin *dst, const Json *list, double start, double end) {
     int count=json_count(list), n=0;
     int begin=offset((int)number(start),count), limit=offset((int)number(end),count);

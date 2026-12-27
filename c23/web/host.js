@@ -11,6 +11,7 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
+const saveSettings = PERSIST && (await import('./persist.js')).persistence(ex,read,refresh);
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
@@ -169,7 +170,7 @@ function refresh() {
     if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
     const node = describe(ex, read, i);
     const { name, style, attrs, text } = node;
-    if (CALTRAIN) rail.style(node);
+    if (CALTRAIN) rail.style(node,read(ex.ex_tag(i)));
     if (DUO) duo.style(i,node,item);
     if (FILES && name==='img') files.image(i,item);
     // The published Shop fixture has no photo bytes. Empty local data
@@ -240,6 +241,7 @@ function refresh() {
     }
   }
   if (ROUTED) routes.update();
+  if (PERSIST) saveSettings();
   if (METADATA) content.update();
   if (updateRequests) updateRequests();
   if (SHEET) workbook.update();

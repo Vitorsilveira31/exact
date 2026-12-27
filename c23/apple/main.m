@@ -1,5 +1,9 @@
 #include "exact.h"
 #import <TargetConditionals.h>
+#ifdef EX_PERSIST_HOST
+#include <string.h>
+#endif
+@class EXTransfer, EXDeadline;
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -22,6 +26,22 @@ typedef UIControl EXControl;
 #endif
 @property(nonatomic, strong) NSMutableArray<EXView *> *nodes;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *layout;
+#ifdef EX_PERSIST_HOST
+@property(nonatomic, strong) NSMutableArray<NSData *> *saved;
+#endif
+#ifdef EX_LOCAL_ONLY_HOST
+@property(nonatomic, copy) NSString *identity;
+#endif
+#ifdef EX_TIMERS_HOST
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, EXDeadline *> *deadlines;
+#endif
+#ifdef EX_HTTP_HOST
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, EXTransfer *> *transfers;
+#endif
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+@property(nonatomic) NSTimeInterval epoch;
+- (void)markTime;
+#endif
 - (void)refresh;
 @end
 
@@ -29,9 +49,113 @@ static NSString *string(const char *utf8) {
     return [NSString stringWithUTF8String:utf8] ?: @"";
 }
 
+#ifdef EX_HTTP_HOST
+#include "http.h"
+#endif
+
+#ifdef EX_TIMERS_HOST
+@interface EXDeadline : NSObject
+@property(nonatomic) int token, delay;
+@property(nonatomic, strong) NSTimer *timer;
+@end
+@implementation EXDeadline
+@end
+#endif
+
+#ifdef EX_PERSIST_HOST
+// The C runtime reuses its JSON buffer on the next query.
+static NSData *settingData(int i, NSData *saved) {
+    const char *value = ex_persist_json(i);
+    size_t size = strlen(value);
+    if (saved && saved.length == size && (!size || !memcmp(saved.bytes, value, size))) return saved;
+    return [NSData dataWithBytes:value length:size];
+}
+#endif
+
 @implementation EXScreen
 
+#ifdef EX_PERSIST_HOST
+- (void)openSettings {
+    if (self.saved) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    ex_persist_begin();
+    for (int i = 0; i < ex_persist_count(); ++i) {
+        NSString *key = string(ex_persist_key(i));
+        NSData *value = [defaults objectForKey:key];
+        if (!value) continue;
+        if (![value isKindOfClass:NSData.class] || value.length >= EX_PERSIST_BYTES ||
+            !ex_persist_load(i, value.bytes, (int)value.length))
+            NSLog(@"Unable to load %@. Keeping the initial value.", key);
+    }
+    if (!ex_persist_apply()) NSLog(@"Settings refused. Keeping the initial values.");
+    self.saved = [NSMutableArray array];
+    for (int i = 0; i < ex_persist_count(); ++i) [self.saved addObject:settingData(i, nil)];
+}
+
+- (void)saveSettings {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    for (int i = 0; i < ex_persist_count(); ++i) {
+        NSData *value = settingData(i, self.saved[i]);
+        if (value == self.saved[i]) continue;
+        NSString *key = string(ex_persist_key(i));
+        if (!value.length) {
+            NSLog(@"Unable to save %@. Keeping the previous value.", key);
+            continue;
+        }
+        [defaults setObject:value forKey:key];
+        self.saved[i] = value;
+    }
+}
+#endif
+
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+- (void)markTime {
+    ex_set_time((NSProcessInfo.processInfo.systemUptime - self.epoch) * 1000.0);
+}
+
+- (void)dealloc {
+#ifdef EX_TIMERS_HOST
+    for (EXDeadline *deadline in _deadlines.allValues) [deadline.timer invalidate];
+#endif
+#ifdef EX_HTTP_HOST
+    for (EXTransfer *transfer in _transfers.allValues) [transfer cancel];
+#endif
+}
+#endif
+
+#ifdef EX_TIMERS_HOST
+- (void)syncTimers {
+    __weak EXScreen *weakScreen = self;
+    for (int i = 0; i < ex_timer_count(); ++i) {
+        int delay = ex_timer_delay(i), token = ex_timer_token(i);
+        EXDeadline *active = self.deadlines[@(i)];
+        if (active && active.delay == delay && active.token == token) continue;
+        if (active) {
+            [active.timer invalidate];
+            [self.deadlines removeObjectForKey:@(i)];
+        }
+        if (delay <= 0) continue;
+        EXDeadline *next = [EXDeadline new];
+        next.delay = delay;
+        next.token = token;
+        next.timer = [NSTimer timerWithTimeInterval:delay / 1000.0 repeats:NO block:^(NSTimer *timer) {
+            EXScreen *screen = weakScreen;
+            if (screen.deadlines[@(i)].timer != timer) return;
+            [screen.deadlines removeObjectForKey:@(i)];
+            [screen markTime];
+            if (ex_timer_token(i) == token && ex_timer_fire(i)) [screen refresh];
+            else [screen syncTimers];
+        }];
+        self.deadlines[@(i)] = next;
+        [NSRunLoop.mainRunLoop addTimer:next.timer forMode:NSRunLoopCommonModes];
+    }
+}
+#endif
+
 - (void)pressed:(EXControl *)sender {
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+    [self markTime];
+#endif
     ex_press((int)sender.tag);
     [self refresh];
 }
@@ -40,6 +164,9 @@ static NSString *string(const char *utf8) {
 - (void)controlTextDidChange:(NSNotification *)notification {
     NSTextField *field = notification.object;
     if ([(NSTextView *)field.currentEditor hasMarkedText]) return;
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+    [self markTime];
+#endif
     ex_input((int)field.tag, field.stringValue.UTF8String);
     [self refresh];
 }
@@ -106,6 +233,9 @@ static NSString *string(const char *utf8) {
 
 - (void)editing:(UITextField *)field {
     if (field.markedTextRange) return;
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+    [self markTime];
+#endif
     ex_input((int)field.tag, field.text.UTF8String ?: "");
     [self refresh];
 }
@@ -244,6 +374,22 @@ static NSString *string(const char *utf8) {
 }
 
 - (void)refresh {
+#ifdef EX_LOCAL_ONLY_HOST
+    for (int i = 0; i < ex_request_count(); ++i) {
+        if (![string(ex_request_url(i)) isEqualToString:@"local:processIdentity"]) continue;
+        if (!self.identity) self.identity = [NSString stringWithFormat:@"\"%@\"", NSUUID.UUID.UUIDString];
+        ex_respond(i, ex_request_token(i), self.identity.UTF8String, (int)self.identity.length);
+    }
+#endif
+#ifdef EX_PERSIST_HOST
+    [self saveSettings];
+#endif
+#ifdef EX_HTTP_HOST
+    syncRequests(self);
+#endif
+#ifdef EX_TIMERS_HOST
+    [self syncTimers];
+#endif
     BOOL changed = !self.layout;
     for (int i = 0; i < ex_count(); i++) {
         EXView *node = self.nodes[i];
@@ -267,6 +413,18 @@ static NSString *string(const char *utf8) {
 }
 
 - (void)loadView {
+#ifdef EX_PERSIST_HOST
+    [self openSettings];
+#endif
+#if defined(EX_HTTP_HOST) || defined(EX_TIMERS_HOST)
+    self.epoch = NSProcessInfo.processInfo.systemUptime;
+#endif
+#ifdef EX_TIMERS_HOST
+    self.deadlines = [NSMutableDictionary dictionary];
+#endif
+#ifdef EX_HTTP_HOST
+    self.transfers = [NSMutableDictionary dictionary];
+#endif
     self.nodes = [NSMutableArray array];
     for (int i = 0; i < ex_count(); i++) {
         EXView *node = [self makeNode:i];

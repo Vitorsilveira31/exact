@@ -534,6 +534,40 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_detents(JNIEnv *env, jcla
     return utf8(env, ex_detents());
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_persistCount(JNIEnv *, jclass) {
+#ifdef EX_PERSIST
+    return ex_persist_count();
+#else
+    return 0;
+#endif
+}
+
+#ifdef EX_PERSIST
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_persistKey(JNIEnv *env, jclass, jint index) {
+    return utf8(env, ex_persist_key(index));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_persistJson(JNIEnv *env, jclass, jint index) {
+    return utf8(env, ex_persist_json(index));
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_persistBegin(JNIEnv *, jclass) {
+    ex_persist_begin();
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_persistLoad(JNIEnv *env, jclass, jint index, jbyteArray bytes) {
+    int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (size < 1 || size >= EX_PERSIST_BYTES) return JNI_FALSE;
+    char *data = ex_persist_buffer();
+    (*env)->GetByteArrayRegion(env, bytes, 0, size, (jbyte *)data);
+    return !(*env)->ExceptionCheck(env) && ex_persist_load(index, data, size);
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_persistApply(JNIEnv *, jclass) {
+    return ex_persist_apply() != 0;
+}
+#endif
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_usesStore(JNIEnv *, jclass) {
     return ex_store_buffer() != NULL;
 }

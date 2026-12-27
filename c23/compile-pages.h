@@ -1,6 +1,7 @@
 // These examples use a closed set of bundled pages. The generated program
 // never opens a file or downloads a page in response to an input URL.
-static bool browser_module, check_page, article_pane;
+static char *browser_module;
+static bool check_page, article_pane;
 static bool page_tag(const char *tag) {
     return tag && ((browser_module && eq(tag, "reference-page")) ||
                    (check_page && eq(tag, "check-page")) ||
@@ -17,12 +18,9 @@ static int read_bundle_file(char *buf, int cap, const char *relative) {
     return n;
 }
 static void page_grants(void) {
-    static char bytes[JSON_BYTES];
-    static Document doc;
     const char *needed[] = {"browser.automation", "webview.download", "webview.upload",
                             "webview.snapshot", "webview.inspect"};
-    int n = read_bundle_file(bytes, sizeof bytes, "app.json");
-    const Json *grants = json_member(json_read(&doc, bytes, n), "grants");
+    const Json *grants = json_member(manifest, "grants");
     if (!grants || grants->kind != J_ARRAY) fail("missing page grants");
     for (int i = check_page ? 0 : 1; i < (check_page ? 1 : 5); ++i) {
         const Json *v = grants->first;

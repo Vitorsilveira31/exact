@@ -2,6 +2,7 @@
 // See contract/syntax and docs/contract-grammar.md for the full language.
 #include "exact.h"
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -9,7 +10,7 @@
 #include <string.h>
 
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
-static const char *path;
+static const char *path, *target;
 static int line, indent;
 static bool modern, shop_app, duo, web_target;
 static void view_arguments(char *,size_t);
@@ -113,7 +114,7 @@ static int block(int parent) {
 }
 
 typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS,
-               RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
+               VOCAB = 16, RECORD = 128, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
     char *code;
@@ -121,15 +122,23 @@ typedef struct {
 static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
                               "const DeviceEvent *","const DeviceEvent *","double","const Words *","const Json *",NULL,"const NavStack *","Numbers"};
-static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
+static bool vocabulary(Type t) { return t >= VOCAB && t < RECORD; }
+static bool string_type(Type t) { return t == STRING || vocabulary(t); }
+static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[vocabulary(t) ? STRING : t]; }
+static Type inline_vocabulary(void);
+static bool accepts_literal(Type, Expr);
 static Type record_type(void);
-static int number_limit;
+static int number_limit, declared_limit;
+static bool declared_flags;
 static bool terminal_surface, entry_shape, sheet_app, caltrain;
 static char *string(void);
 static Type type(void) {
+    declared_limit = 0;
+    declared_flags = false;
     if (caltrain && take("enum")) {
         need("<"); do {string();}while(take(",")); need(">"); return STRING;
     }
+    if (take("enum")) return inline_vocabulary();
     if (take("option")) {
         need("<");
         if (take("option")) fail("nested optional types are unsupported");
@@ -149,29 +158,46 @@ static Type type(void) {
         if (!take("[")) return NUMBER;
         int limit=*p==']' ? EX_ROWS : integer();
         if (limit<1 || limit>EX_ROWS) fail("unsupported number list capacity");
+        declared_limit=limit;
+        declared_flags=false;
         if (limit>number_limit) number_limit=limit;
         need("]");
         return NUMBERS;
     }
     if (take("string")) {
         if (take("[")) {
+            declared_limit=*p==']' ? EX_ROWS : integer();
+            if (declared_limit<1 || declared_limit>EX_ROWS) fail("unsupported string list capacity");
             need("]");
             return LIST;
         }
         return STRING;
     }
     if (take("bool")) {
-        if (take("[")) { need("]");return NUMBERS; }
+        if (take("[")) {
+            declared_limit=*p==']' ? EX_ROWS : integer();
+            if (declared_limit<1 || declared_limit>EX_ROWS) fail("unsupported boolean list capacity");
+            declared_flags=true;
+            need("]");
+            return NUMBERS;
+        }
         return BOOL;
     }
     if (shop_app && take("ScrollEvent"))return POINTER;
     if (take("PointerEvent")) return POINTER;
     if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
-    if (take("[")) { if(caltrain && digit(*p))integer(); need("]"); t = (Type)(ARRAY | t); }
+    if (take("[")) {
+        if (vocabulary(t)) fail("unsupported list of string enums");
+        declared_limit = digit(*p) ? integer() : -1;
+        if (!declared_limit) fail("expected a positive record list capacity");
+        need("]"); t = (Type)(ARRAY | t);
+    }
     return t;
 }
 static char *as(Expr e, Type t) {
+    if (t == STRING && vocabulary(e.type)) return e.code;
+    if (vocabulary(t) && accepts_literal(t, e)) return e.code;
     if (e.type != t)
         fail("type mismatch (expected %s)", t == NUMBER ? "number"
                                             : t == BOOL ? "bool"
@@ -282,7 +308,7 @@ static Expr template_string(void) {
         need("${");
         Expr x = expression(0);
         need("}");
-        if (x.type >= LIST) fail("cannot interpolate a collection or record");
+        if (x.type >= LIST && !vocabulary(x.type)) fail("cannot interpolate a collection or record");
         char *v = x.code;
         if (x.type == NUMBER) v = format("decimal(%s,%s)", buffer(), v);
         if (x.type == BOOL) v = format("(%s?\"true\":\"false\")", v);
@@ -293,7 +319,9 @@ static Expr template_string(void) {
     ++p;
     return (Expr){STRING, s};
 }
+#include "compile-symbols.h"
 typedef struct {
+    const char *owner;
     char *name, *params[MAX_ARGS], *rhs, *locals[32];
     int local_count;
     Type types[MAX_ARGS], result;
@@ -310,9 +338,11 @@ static int function_count;
 static void function(void) {
     if (function_count == 256) fail("too many functions");
     Function *f = &functions[function_count];
+    f->owner = path;
     f->name = name();
+    check_local(f->name);
     for (int i = 0; i < function_count; ++i)
-        if (eq(f->name, functions[i].name)) fail("duplicate function");
+        if (functions[i].owner == path && eq(f->name, functions[i].name)) fail("duplicate function");
     ++function_count;
     need("(");
     if (!take(")")) {
@@ -390,7 +420,7 @@ static char *single_lists[256];
 static int literal_lengths[256];
 static int singleton_count;
 static Expr primary(void) {
-    if (take("match")) return match_option();
+    if (take("match")) return match_expression();
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
     if(take("some")){
         need("(");Expr val=expression(0);need(")");
@@ -398,10 +428,19 @@ static Expr primary(void) {
             if(builder_count==256)fail("too many optional values");
             return (Expr){OPTIONAL|NUMBER,format("duo_number(&objects[%d].root,%s)",builder_count++,val.code)};
         }
-        if((val.type<RECORD && val.type!=STRING) || (val.type&OPTIONAL)) fail("expected a record option");
-        if(caltrain && val.type==STRING) {
-            if(builder_count==256)fail("too many options");
-            val.code=format("train_option(&objects[%d].root,%s)",builder_count++,val.code);
+        if (val.type & OPTIONAL) fail("nested optional values are unsupported");
+        if (caltrain && val.type == STRING) {
+            if (builder_count == 256) fail("too many options");
+            val.code = format("train_option(&objects[%d].root,%s)", builder_count++, val.code);
+        } else if (val.type < RECORD) {
+            if (builder_count == 256) fail("too many options");
+            const char *tag = string_type(val.type) ? "J_STRING,.text" :
+                              val.type == NUMBER ? "J_NUMBER,.number" :
+                              val.type == BOOL ? "J_BOOL,.number" : NULL;
+            if (!tag) fail("expected a scalar or record option");
+            int site = builder_count++;
+            val.code = format("(objects[%d].root=(Json){.kind=%s=%s},&objects[%d].root)",
+                              site, tag, val.code, site);
         }
         return (Expr){val.type|OPTIONAL,val.code};
     }
@@ -466,7 +505,8 @@ static Expr primary(void) {
         need(")");
         return (Expr){STRING,v};
     }
-    if (enum_decl.type && eq(id,enum_decl.name)) return make_variant();
+    Type tagged = enum_type(id);
+    if (tagged) return make_variant(tagged);
     if (take("(")) return call(id);
     if (router && eq(id, router)) {
         need(".");
@@ -481,7 +521,20 @@ static Expr primary(void) {
 static Expr atom(void) {
     enter();
     Expr x = primary();
-    while (take(".")) {
+    for (;;) {
+        if ((x.type & OPTIONAL) && take("?.")) {
+            Type base = (Type)(x.type & ~OPTIONAL);
+            if (base < RECORD || base >= ARRAY) fail("optional member requires a record");
+            Shape *s = &shapes[base - RECORD];
+            char *key = name();
+            int j = 0;
+            while (j < s->count && !eq(key, s->fields[j])) ++j;
+            if (j == s->count) fail("unknown member %s.%s", s->name, key);
+            x = (Expr){s->types[j] | OPTIONAL, format("json_member(%s,\"%s\")", x.code, key)};
+            continue;
+        }
+        if (!take(".")) break;
+        if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");
         if (x.type==POINTER || x.type==KEYBOARD) {
             char *field=name();
@@ -711,7 +764,11 @@ static Expr atom(void) {
     --depth;
     return x;
 }
+static Expr parse_expression(int prec, const char *slot, bool *patch);
 static Expr expression(int prec) {
+    return parse_expression(prec, NULL, NULL);
+}
+static Expr parse_expression(int prec, const char *slot, bool *patch) {
     static const struct {
         char *token;
         int rank;
@@ -736,6 +793,12 @@ static Expr expression(int prec) {
         }while(take(","));
         need("}");
         if (shape->count>24 || builder_count==256)fail("record too large");
+        // A self-update writes just the listed fields. The expressions for
+        // the fields still read the state at the start of the action.
+        if (slot && eq(slot, x.code)) {
+            *patch = true;
+            x.code = format("pending.%s", slot + strlen("model."));
+        }
         x.code=format("update_record(&objects[%d],%s,(Json[]){%s{0}},%d)",builder_count++,x.code,entries,count);
     }
     for (;;) {
@@ -746,11 +809,16 @@ static Expr expression(int prec) {
         char *op = ops[i].token;
         int rank = ops[i].rank;
         Expr y = expression(rank);
+        if (vocabulary(x.type)) x.type = STRING;
         if (rank==3 && (x.type&OPTIONAL) && y.type==OPTIONAL) {
             x=(Expr){BOOL,format("(%s%sNULL)",x.code,op)};
             continue;
         }
         char *a = x.code, *b = as(y, x.type);
+        if (rank == 3 && enum_for((Type)(x.type & ~OPTIONAL))) {
+            x = (Expr){BOOL, format("(%sjson_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
+            continue;
+        }
         if (x.type >= LIST) fail("unsupported collection or record operator");
         if (rank <= 2) {
             as(x, BOOL);
@@ -817,11 +885,14 @@ static void emit(char *s) {
 }
 static bool small_state[MAX_LINES];
 static char *assign(char *lhs, Expr rhs) {
-    if (rhs.type >= RECORD)
-        return format("%s=%s(%s_storage,%s,%s);",lhs,small_state[atoi(lhs+strlen("pending.s"))]?"sheet_save":"save_rows",
-                      lhs+strlen("pending."),lhs,rhs.code);
+    if (rhs.type >= RECORD) {
+        const char *key = lhs + strlen("pending.");
+        const char *save = small_state[atoi(key + 1)] ? "sheet_save" : "save_rows";
+        return format("%s=%s(%s_storage,model.%s,%s);", lhs, save, key, key, rhs.code);
+    }
+    if (rhs.type == NUMBER) return format("%s=slot_number(%s);", lhs, rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
-    return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
+    return string_type(rhs.type) ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
 }
 static bool targets;
@@ -953,7 +1024,7 @@ static Binding *resolve(char *id) {
         if (!end()) fail("unexpected syntax near %.40s", p);
         char *key = format("d%d", derives);
         derived_values[derives] = (Expr){e.type, key};
-        derive[derives++] = format("%s=%s;", key, e.code);
+        derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, e.code);
         bind(id, (Expr){e.type, key}, false);
         resolved[i]=bindings[bound-1];
         p = saved_p;
@@ -1131,7 +1202,12 @@ static void parse(void) {
                 root->styles[root->style_count++].value="model.scheme";
             }
             while(!indent) {
-                if(duo && take("type")){skip_line();continue;}
+                if (take("type") || take("fn") || take("style") || take("shape")) {
+                    skip_line();
+                    while (indent > 0) skip_line();
+                    if (!indent && take("}")) next();
+                    continue;
+                }
                 if(!take("component"))break;
                 skip_line();
                 while (indent > 0)
@@ -1162,12 +1238,19 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-output.h"
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
-    web_target = argc == 3 && !strcmp(argv[1], "--web");
-    if (argc != 2 && !web_target) {
-        fputs("usage: contract [--web] app.contract > app.h\n", stderr);
+    if (argc == 3 && eq(argv[1], "--web")) target = "web";
+    else if (argc == 4 && eq(argv[1], "--target")) {
+        const char *hosts[] = {"web", "linux", "android", "windows", "ios", "macos", NULL};
+        for (int i = 0; hosts[i]; ++i)
+            if (eq(argv[2], hosts[i])) target = hosts[i];
+    }
+    if (argc != 2 && !target) {
+        fputs("usage: contract [--web | --target HOST] app.contract > app.h\n", stderr);
         return 2;
     }
-    path = argv[web_target ? 2 : 1];
+    web_target = target && eq(target, "web");
+    entry_path = path = argv[argc - 1];
+    read_manifest();
     read_design();
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -1178,8 +1261,6 @@ int main(int argc, char **argv) {
     if (ferror(f) || n == sizeof source || memchr(source, 0, n)) fail("invalid or oversized source");
     fclose(f);
     // Split once. Replaying a for body must see the same line boundaries.
-    caltrain=strstr(source,"use DepartureActivity, DepartureState, ServiceAlertActivity,")==source;
-    shop_app=!strncmp(source,"use normalize as normalizeItemCode from \"local/item-code\"",strlen("use normalize as normalizeItemCode from \"local/item-code\""));
     view_arguments(source,n);
     limit = source + n;
     for (char *q = source; q < limit; ++q) {

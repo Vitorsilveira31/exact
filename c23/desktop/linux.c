@@ -1,9 +1,15 @@
-#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)) && !defined(_GNU_SOURCE)
+#if (defined(EX_PERSIST_HOST) || defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
 #include <gtk/gtk.h>
 #include <string.h>
+#ifdef EX_PERSIST_HOST
+#define EX_CONFIG
+#include <app.h>
+#undef EX_CONFIG
+#include "gtk-persist.h"
+#endif
 #include "gtk-theme.h"
 #include "gtk-charts.h"
 
@@ -573,6 +579,9 @@ static void refresh(void) {
 #endif
 #ifdef EX_LIVE_LIST_HOST
     update_store();
+#endif
+#ifdef EX_PERSIST_HOST
+    save_settings();
 #endif
 #if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
     chat_effects();
@@ -1253,6 +1262,9 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_PERSIST_HOST
+    open_settings();
+#endif
 #ifdef EX_MODERN_HOST
     if (!module_boot(argc, argv)) return 1;
 #endif
@@ -1384,6 +1396,7 @@ int main(int argc, char **argv) {
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
 #ifdef EX_MODERN_HOST
+    g_clear_handle_id(&photo_idle, g_source_remove);
     module_close();
 #endif
 #ifdef EX_CANVAS_HOST
@@ -1397,6 +1410,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef EX_LIVE_LIST_HOST
     stop_store();
+#endif
+#ifdef EX_PERSIST_HOST
+    close_settings();
 #endif
 #ifdef EX_HTTP_HOST
     closing = true;

@@ -26,7 +26,7 @@ static Json train_string(const char *key,const char *s) {
 static Json train_num(const char *key,double n) {
     return (Json){.key=key,.kind=J_NUMBER,.number=n};
 }
-static const Json *train_option(Json *slot,const char *value) {
+[[maybe_unused]] static const Json *train_option(Json *slot,const char *value) {
     *slot=train_string(NULL,value);
     return slot;
 }

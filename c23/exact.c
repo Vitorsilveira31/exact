@@ -106,34 +106,13 @@ static char *integer_text(char *dst, int n) {
     return dst;
 }
 
-[[maybe_unused]] static char *decimal(char *dst, double value) {
-    // OS event timestamps are integral milliseconds beyond signed int.
-    if(value>2147483647. && value<=9007199254740991. && (long long)value==value) {
-        char digits[16];
-        int k=0;
-        for(long long n=(long long)value;n;n/=10) digits[k++]='0'+n%10;
-        for(int j=0;j<k;++j) dst[j]=digits[k-1-j];
-        dst[k]=0;
-        return dst;
-    }
-    double v = number(value);
-    int integer = (int)v;
-    if (integer == v) return integer_text(dst, integer);
-    double fraction = v - integer;
-    if (fraction < 0) fraction = -fraction;
-    int tail = (int)(fraction * 1000000000.0 + 0.5);
-    if (tail == 1000000000) return integer_text(dst, (int)number(integer + (v < 0 ? -1.0 : 1.0)));
-    if (!tail) return integer_text(dst, integer);
-    int n = 0;
-    if (!integer && v < 0) dst[n++] = '-';
-    integer_text(dst + n, integer);
-    while (dst[n]) ++n;
-    dst[n++] = '.';
-    for (int place = 100000000; place; place /= 10)
-        dst[n++] = (char)('0' + (tail / place) % 10);
-    while (dst[n-1] == '0') --n;
-    dst[n] = 0;
-    return dst;
+#include "decimal.h"
+// Intermediate expressions may print and compare non-finite values.
+// Reject them when the expression writes to state or a numeric derive.
+[[maybe_unused]] static double slot_number(double value) {
+    if (value <= DBL_MAX && value >= -DBL_MAX) return value;
+    overflow = 1;
+    return 0;
 }
 [[maybe_unused]] static double nearest(double n) {
     n = number(n);
@@ -141,7 +120,10 @@ static char *integer_text(char *dst, int n) {
     return whole + (n - whole >= .5 ? 1.0 : n - whole < -.5 ? -1.0 : 0.0);
 }
 [[maybe_unused]] static double modulo(double a, double b) {
-    if (!b || a / b > 9.0e18 || a / b < -9.0e18) {
+    if (!b || !(a >= -DBL_MAX && a <= DBL_MAX) || b != b)
+        return (Binary64){.bits = 0x7ff8000000000000ull}.value;
+    if (b > DBL_MAX || b < -DBL_MAX) return a;
+    if (a / b > 9.0e18 || a / b < -9.0e18) {
         overflow = 1;
         return 0;
     }
@@ -161,17 +143,21 @@ static int whitespace(unsigned u) {
     return (u >= 9 && u <= 13) || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) ||
            u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff;
 }
+static unsigned next_character(const char **cursor) {
+    const char *s = *cursor;
+    unsigned u = (unsigned char)*s++;
+    if (u >= 0xc0) {
+        u &= u < 0xe0 ? 31 : u < 0xf0 ? 15 : 7;
+        while ((*s & 0xc0) == 0x80) u = u * 64 + (*s++ & 63);
+    }
+    *cursor = s;
+    return u;
+}
 [[maybe_unused]] static const char *trim(char *dst, const char *s) {
     int n = 0, keep = 0;
     while (*s) {
         const char *start = s;
-        unsigned u = (unsigned char)*s++;
-        if (u >= 0xc0) {
-            u &= u < 0xe0 ? 31 : u < 0xf0 ? 15 : 7;
-            while ((*s & 0xc0) == 0x80)
-                u = u * 64 + (*s++ & 63);
-        }
-        int space = whitespace(u);
+        int space = whitespace(next_character(&s));
         if (!space || n)
             while (start < s && n < CAP - 1)
                 dst[n++] = *start++;
@@ -740,6 +726,7 @@ static int commit(void) {
 #include "releases.h"
 #include "video.h"
 #include "store-events.h"
+#include "persist.h"
 #include "row-templates.h"
 #include "exclusions.h"
 #include "fence-events.h"
@@ -865,6 +852,9 @@ int ex_meter_pinch(int i, double scale) {
 #endif
 }
 int ex_message(int i, const char *s) {
+#ifdef EX_CALTRAIN
+    if (equal(ex_tag(i), "iframe")) return text_event(i, s);
+#endif
     return (equal(ex_tag(i), "exact-swatch") || is_meter(i) || equal(property(i,"surface"),"terminal")) && text_event(i, s);
 }
 #include "chat-events.h"

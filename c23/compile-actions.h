@@ -12,59 +12,37 @@ static void state_decl(void) {
         bind(id,(Expr){shop_type("Cart"),"shop_cart"},false);
         next();return;
     }
-    if (enum_decl.type && take(enum_decl.name)) {
-        need("."); need(enum_decl.empty);
-        char *key=format("s%d",states);
-        field[states]=format("const Json *%s;",key);
-        init[states++]=format("model.%s=NULL;",key);
-        bind(id,(Expr){enum_decl.type,format("model.%s",key)},true);
-        next(); return;
+    Expr e;
+    if (typed && (t & OPTIONAL) && take("none")) e = (Expr){t, "NULL"};
+    else if (typed && (t & ARRAY) && !(t & OPTIONAL) && take("[]")) e = (Expr){t, "NULL"};
+    else {
+        collect_video_literal();
+        e = expression(0);
     }
-    if (typed && t>=RECORD && (t&OPTIONAL) && take("none")) {
-        char *key=format("s%d",states);
-        field[states]=format("const Json *%s;",key);
-        init[states++]=format("model.%s=NULL;",key);
-        bind(id,(Expr){t,format("model.%s",key)},true);
-        next();
-        return;
-    }
-    if (typed && (t & ARRAY) && !(t & OPTIONAL)) {
-        need("["); need("]");
-        char *key=format("s%d",states);
-        field[states]=format("const Json *%s;",key);
-        init[states++]=format("model.%s=NULL;",key);
-        bind(id,(Expr){t,format("model.%s",key)},true);
-        next();
-        return;
-    }
-    collect_video_literal();
-    Expr e = expression(0);
     if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
         e=(Expr){NUMBERS,"((Numbers){0})"};
     if (typed) as(e, t);
     if(caltrain && e.type==OPTIONAL)e.type|=STRING;
-    if ((e.type>=RECORD && e.type<ARRAY) || (caltrain && (e.type&OPTIONAL))) {
-        char *key=format("s%d",states);
-        field[states]=format("const Json *%s;",key);
-        init[states++]=format("model.%s=%s;",key,e.code);
-        bind(id,(Expr){e.type,format("model.%s",key)},true);
-        next();return;
-    }
-    if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
+    Type binding_type = typed ? t : e.type;
     char *key = format("s%d", states);
+    char *target = format("model.%s", key);
+    if (take("persist")) keep_state(id, target, binding_type, typed, e.code);
+    if (e.type >= RECORD) {
+        field[states] = format("const Json *%s;", key);
+        init[states++] = format("%s=%s;", target, e.code);
+        bind(id, (Expr){binding_type, target}, true);
+        next();
+        return;
+    }
+    if (vocabulary(e.type)) e.type = STRING;
+    if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"
                            : e.type == LIST ? "List"
                                             : ctype_name(e.type),
                            key, e.type == STRING ? "[CAP]" : "");
-    char *target = format("model.%s", key);
-    if(take("persist")) {
-        int pos=eq(id,"conversation")?0:eq(id,"opened")?1:eq(id,"online")?2:-1;
-        if(pos<0 || e.type!=(pos==0?STRING:BOOL)) fail("unsupported persisted field");
-        live_fields[pos]=target;
-    }
     init[states++] = assign(target, e);
-    bind(id, (Expr){e.type, e.type == LIST ? format("&%s", target) : target}, true);
+    bind(id, (Expr){binding_type, e.type == LIST ? format("&%s", target) : target}, true);
     next();
 }
 static void body(int parent) {
@@ -196,7 +174,13 @@ static void body(int parent) {
             char *id = name();
             if(take("(")) {
                 Binding *callback=lookup(id);
-                if(duo && callback && callback->value.type==CALLBACK) {
+                if (callback && callback->value.type == CALLBACK) {
+                    if (!digit(*callback->value.code)) {
+                        need(")");
+                        emit(callback->value.code);
+                        next();
+                        continue;
+                    }
                     Action *a=&actions[atoi(callback->value.code)];
                     char *args="";
                     for(int i=0;i<a->count;++i) {
@@ -225,13 +209,19 @@ static void body(int parent) {
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
             need("=");
+            bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
-                       (Expr){b->value.type,"NULL"} : expression(0);
-            if (rhs.type==OPTIONAL && (b->value.type&OPTIONAL)) rhs.type=b->value.type;
+                       (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
+            if (rhs.type & OPTIONAL) {
+                if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
+                else infer_persisted_option(b, rhs.type);
+            }
             as(rhs, b->value.type);
-            // All reads use the state at entry. Publish the whole action at once.
-            emit(assign(format("pending.%s", b->value.code + strlen("model.") + (rhs.type == LIST)),
-                        rhs));
+            const char *key = b->value.code + strlen("model.") + (rhs.type == LIST);
+            if (patch) {
+                if (small_state[atoi(key + 1)]) fail("expected a record field");
+                emit(format("pending.%s=save_patch(%s_storage,model.%s,%s);", key, key, key, rhs.code));
+            } else emit(assign(format("pending.%s", key), rhs));
         }
         next();
     }

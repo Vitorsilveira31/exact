@@ -16,7 +16,7 @@ static void generate(void) {
     if (caltrain) {
         puts("#define EX_CALTRAIN 1");
         const char *events[]={"recordDeckLoad","recordDeckMessage","focusSearch","blurSearch"};
-        for(int i=0;i<4;++i) {
+        for(int i=web_target ? 2 : 0;i<4;++i) {
             Action *a=find_action((char *)events[i]);
             if(!a)fail("missing station handler");
             printf("#define train_%s act%td\n",events[i],a-actions);
@@ -28,7 +28,6 @@ static void generate(void) {
     if (player) puts("#define EX_PLAYER 1");
     if (remote_section) puts("#define EX_SDUI 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
-    if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
     if (browser_module) puts("#define EX_WEBVIEW 1");
     if (check_page) puts("#define EX_CHECK_PAGE 1");
@@ -37,7 +36,7 @@ static void generate(void) {
     if(crop_type) puts("#define EX_BADGE 1");
     if(stock_type) puts("#define EX_STOCK 1");
     if(history_site>=0) puts("#define EX_HISTORY 1");
-    if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    persistence_config();
     if(reflow_used)puts("#define EX_REFLOW 1");
     if(canvas_used)puts("#define EX_CANVAS 1");
     if (meter_used) puts("#define EX_METER 1");
@@ -74,7 +73,7 @@ static void generate(void) {
     if (array_sites) printf("static ArrayJoin joins[%d];\n",array_sites);
     for(int i=0; i<states; ++i)
         if(!strncmp(field[i],"const Json *",12))
-            printf("static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
+            printf("[[maybe_unused]] static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
     puts("static struct Model { unsigned char reserved;");
     if (terminal_surface) puts("unsigned newest;");
     if(duo)puts("int duo_blur;");
@@ -105,6 +104,7 @@ static void generate(void) {
     for (int i = 0; i < states; ++i)
         puts(field[i]);
     puts("} model, pending, previous;");
+    emit_persistence();
     if (fieldbook) {
         const char *props[]={"activeFolder","query","pageIndex","selectedId","edits","committed"};
         puts("static int book_selection_changed(const struct Model *next) {");
@@ -210,6 +210,7 @@ static void generate(void) {
         }
     }
     puts("static void render(void) {");
+    check_persisted_bounds();
     for (int j=0; j<service_count; ++j) {
         if (!services[j].when) continue;
         printf("if ((%s) && !model.calls[%d].started) service_start(&model.calls[%d],%s);\n",
