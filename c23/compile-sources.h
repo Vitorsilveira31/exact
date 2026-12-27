@@ -180,6 +180,12 @@ static void source_decl(void) {
     s->url = string();
     s->pointer = "\"\"";
     next();
+    // All HTTP hosts already request JSON. Do not silently ignore other headers.
+    if (indent==level && take("header")) {
+        need("\"Accept\"");
+        need("\"application/json\"");
+        next();
+    }
     if (indent == level && take("pointer")) {
         s->pointer = string();
         next();
@@ -214,7 +220,7 @@ static Expr resource_status(char *key) {
         return (Expr){BOOL,format("family%d.%s",i,key)};
     }
     if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
-    return (Expr){BOOL, eq(key, "current") ? format("(!resources[%d].changed && resources[%d].value!=NULL)", i,i)
+    return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
                                              : format("source_failed(&resources[%d])", i)};
 }
 #include "compile-providers.h"

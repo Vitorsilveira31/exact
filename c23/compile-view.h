@@ -691,6 +691,17 @@ static void view(int parent, int level, char *visible) {
                 int period=s->period;
                 bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
                                (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
+                // A page can exceed the eager row bound. Keep the last accepted
+                // page visible through refreshes of the same request.
+                if (modern && !in_repeat && parent>=0 && parent+1==count &&
+                    nodes[parent].list_rows && nodes[parent].custom[4]) {
+                    for (int j=0;j<resource_count;++j) {
+                        ResourceDecl *r=&resources[j];
+                        if (r->completion || r->family || r->source->result!=sequence.type) continue;
+                        projected=http_members=true;
+                        r->prepare=format("resources[%d].member=true;%s",j,r->prepare);
+                    }
+                }
                 if (projected) period=-4;
                 if (fieldbook && eq(s->name,"Note") && parent>=0) {
                     period=-4;

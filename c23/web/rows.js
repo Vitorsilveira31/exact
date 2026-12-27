@@ -92,9 +92,18 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
     }
     return row.nodes.get(index+1).el;
   }
+  function afterMargin(height) {
+    for (let i=0;i<ex.ex_style_count(index);++i) {
+      if (read(ex.ex_style_key(index,i))!=='reach-margin') continue;
+      const parts=read(ex.ex_style_value(index,i)).trim().split(/\s+/);
+      const after=parts[1] || parts[0];
+      return parseFloat(after)*(after.endsWith('%') ? height/100 : 1) || 0;
+    }
+    return 0;
+  }
   function draw() {
     const next=new Map(),count=ex.ex_list_count(index);
-    let first=0,last=count,bottom=0;
+    let first=0,last=count,end=false;
     if (virtual) {
       const inner=ex.ex_height(index)>0;
       const rect=host.getBoundingClientRect();
@@ -115,13 +124,20 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
           top=target;
         }
       }
+      const height=inner ? host.clientHeight : innerHeight;
+      const bottom=top+height;
+      // Reach the final row on intersection, excluding exact edge contact.
+      // If it sits outside the ordinary viewport band, mount it separately.
+      if (count && height && (ex.ex_event_mask(index)&1024))
+        end=prefix[count-1]<bottom+afterMargin(height) && top<prefix[count];
+      if (count>previousCount) reached=false;
       previousCount=count;
-      bottom=top+(inner ? host.clientHeight : innerHeight);
       first=Math.max(0,position(top)-2);
-      last=Math.min(count,position(bottom)+3);
+      last=Math.min(count,position(bottom)+(end ? 2 : 3));
     }
     let before=parent.firstChild;
-    for (let n=first;n<last;++n) {
+    for (let n=first;n<last || (end && n<count);++n) {
+      if (n>=last) n=count-1;
       if (!ex.ex_list_bind(index,n)) break;
       if (!ex.ex_visible(index+1)) continue;
       const key=read(ex.ex_row_key(index+1));
@@ -149,10 +165,9 @@ export function attachRows(ex,index,host,read,write,refresh,virtual) {
         if (prefix[n+1]-prefix[n]!==h) schedule();
       }
     }
-    const end=count>0 && bottom>=prefix[count]-0.5;
     if (end!==reached) {
       reached=end;
-      if (end && (ex.ex_event_mask(index)&1024) && ex.ex_event(index,1024,write(''))) refresh();
+      if (end && ex.ex_event(index,1024,write(''))) refresh();
     }
   }
   return draw;

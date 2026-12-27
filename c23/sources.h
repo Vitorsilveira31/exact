@@ -78,7 +78,14 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     r->changed=true;
 }
 [[maybe_unused]] static const Json *source_value(const Resource *r) {
-    return r->changed || !r->value || r->value->kind==J_NULL ? NULL : r->value;
+    if (!r->value || r->value->kind==J_NULL) return NULL;
+#ifdef EX_HTTP_MEMBERS
+    if (r->member && equal(r->url,r->desired)) return r->value;
+#endif
+    return r->changed ? NULL : r->value;
+}
+[[maybe_unused]] static bool source_current(const Resource *r) {
+    return !r->changed && !r->token && !r->failed && r->value;
 }
 [[maybe_unused]] static bool source_failed(const Resource *r) { return !r->changed && r->failed; }
 
@@ -103,7 +110,7 @@ typedef struct {
     bool pending, current;
     int failed;
 } SourceFamily;
-static void source_family(SourceFamily *family, Resource *slots, const List *ids,
+[[maybe_unused]] static void source_family(SourceFamily *family, Resource *slots, const List *ids,
                           const char *pattern, const char *param, bool refresh) {
     static char urls[EX_ROWS][CAP];
     int order[EX_ROWS], n=ids->count;
