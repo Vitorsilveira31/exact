@@ -40,6 +40,8 @@ static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
 static bool tabbed, fragment_read, stack_read, depth_read;
 static bool declared_splits, split_outlet;
 static RouteDecl *screen_route;
+static char *guard_pending, *guard_id, *guard_target, *guard_test;
+static RouteDecl *guard_route, *guard_redirect;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
 
@@ -240,15 +242,38 @@ static void route_block(int level, int parent) {
             if (!r->component && isupper((unsigned char)*p)) r->component=name();
         }
         next();
-        if (indent > level) route_block(indent, index);
+        if (web_target && indent>level && take("when")) {
+            if (!guard_pending) fail("a guarded route needs a pending component");
+            if (guard_route || parent<0) fail("expected one guarded child route");
+            guard_route=r;
+            guard_id=name();
+            need("else"); need("redirect");
+            guard_target=name();
+            next();
+            if (indent>level) fail("expected a single guard on a leaf");
+        } else if (indent > level) route_block(indent, index);
         if (r->width && route_count==index+1) fail("split route needs a child");
     }
     --depth;
 }
 static void parse_routes(void) {
     router = name();
+    if (web_target && take("pending")) { need("="); guard_pending=name(); }
     route_block(block(0), -1);
     if (!tabbed) tab_count = 1;
+    if (guard_pending) {
+        if (!guard_route || tabbed || declared_splits || query_count || !eq(routes[0].pattern_text,"/"))
+            fail("expected a guarded route under a static root");
+        for (int j=0;j<route_count;++j) {
+            RouteDecl *r=&routes[j];
+            if (r->detents || r->build || !r->component || (r->pattern_text && strchr(r->pattern_text,':')))
+                fail("expected static guarded paths with components");
+            if (eq(r->name,guard_target)) guard_redirect=r;
+            if (j && r->parent<0 && r->pattern_text) r->parent=0;
+        }
+        if (!guard_redirect || guard_redirect==guard_route || !guard_redirect->pattern_text)
+            fail("invalid guard redirect");
+    }
 }
 
 static void emit_routes(void) {
@@ -350,7 +375,7 @@ static char *restore_router(int slot) {
 }
 static char *nav_operation(void) {
     char *op = name();
-    char *verb = eq(op, "back")      ? "NAV_BACK"
+    char *verb = guard_pending && eq(op,"reset") ? "NAV_RESET" : eq(op, "back")      ? "NAV_BACK"
                  : eq(op, "select")  ? "NAV_SELECT"
                  : eq(op, "push")    ? "NAV_PUSH"
                  : eq(op, "replace") ? "NAV_REPLACE"
@@ -380,6 +405,11 @@ static char *nav_operation(void) {
         arg = as(look_expression(&address_reads,true), STRING);
     }
     need(")");
+    if (eq(op,"reset")) {
+        if (*load) fail("reset needs the active router");
+        return format("if(nav_apply(route_table,&pending.nav,pending.tabs,NAV_RESET,%s)){"
+                      "pending.guard_reset=pending.nav.next; pending.recheck=true;}",arg);
+    }
     return format("%snav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", load, verb, arg);
 }
 
@@ -407,7 +437,7 @@ static char *nav_statement(void){
         return format("pending.nav=preview%d_nav;for(int j=0;j<%d;++j) pending.tabs[j]=preview%d[j];",
                       slot,tab_count,slot);
     }
-    if(eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
+    if((guard_pending && eq(op,"reset")) || eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
         return nav_operation();
     char *cond=as(expression(-1),BOOL);
     need("?");

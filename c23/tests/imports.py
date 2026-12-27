@@ -341,5 +341,21 @@ class Imports(unittest.TestCase):
                 self.generate(variant, "--web", refusal=why)
 
 
+    def test_guarded_routes(self):
+        app = (c23.parent / "web/tests/fixtures/turn-blur-guard.contract").read_text()
+        self.generate(app, "--web")
+        for change, why in (
+            (app.replace("redirect login", "redirect missing"), "guard redirect"),
+            (app.replace("redirect login", "redirect detail"), "guard redirect"),
+            (app.replace("when allowed", "when unknown"), "boolean guard"),
+            (app.replace("when allowed", "when auth"), "boolean guard"),
+            (app.replace("() as shape", "() when true as shape"), "static guard source"),
+            (app.replace("when allowed", "when blocked"), "guard must depend"),
+            (app.replace(" pending=Waiting", ""), "pending component"),
+        ):
+            with self.subTest(refusal=why):
+                self.generate(change, "--web", refusal=why)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -140,7 +140,46 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('wheel',()=>cancelAnimationFrame(splitFrame),{passive:true});
     addEventListener('resize',()=>splitView(visit));
   }
+  let preparing=false,guardDepth;
+  function prepare() {
+    // Blur is synchronous. A nested blur action must amend the same
+    // history transaction, before a new pane or request is published.
+    if (preparing) return false;
+    preparing=true;
+    try {
+      const root=items[0].el;
+      if (visit && visit!==read(ex.ex_nav_key(0)) && root.contains(document.activeElement))
+        document.activeElement.blur();
+      const depth=ex.ex_guard_depth();
+      const reset=ex.ex_guard_reset();
+      if (online && (reset || current.path!==route())) {
+        const entry={path:route(),previous:reset?undefined:current.path};
+        try {
+          if (reset || depth===guardDepth) history.replaceState(entry,'',entry.path);
+          else history.pushState(entry,'',entry.path);
+        } catch {
+          ex.ex_guard_commit(0);
+          return false;
+        }
+        current=entry;
+      }
+      ex.ex_guard_commit(1);
+      if (online) publishRouter();
+      guardDepth=depth;
+      return true;
+    } finally {
+      preparing=false;
+    }
+  }
   function update(link) {
+    if (GUARD_PANES) {
+      const active=read(ex.ex_history_field(0,guardDepth-1,0));
+      for (const [index,name] of GUARD_PANES) {
+        const pane=items[index].el;
+        pane.inert=name!==active;
+        pane.hidden=pane.inert;
+      }
+    }
     if (STACK_FRAMES) updateFrames();
     const key = read(ex.ex_nav_key(0));
     if (layout) layout(key);
@@ -148,7 +187,11 @@ export function navigation(ex, items, read, write, refresh) {
     if (!ROUTE_SPLIT && key && key !== visit && visit) {
       if (QUERY_ROUTES || SAVED_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
       for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
-      if (LIVE_PAGES && ex.ex_route_level()<level) {
+      if (GUARD_PANES) {
+        const root=items[0].el;
+        if (!root.hasAttribute('tabindex')) root.tabIndex=-1;
+        root.focus({preventScroll:true});
+      } else if (LIVE_PAGES && ex.ex_route_level()<level) {
         if (document.activeElement===items[0].el) document.activeElement.blur();
       } else if (LIVE_PAGES) requestAnimationFrame(()=>{
         const active=document.activeElement;
@@ -210,7 +253,7 @@ export function navigation(ex, items, read, write, refresh) {
     }
     if (SAVED_ROUTES) publishRouter();
   }
-  return { update, back, attach:STACK_FRAMES && attach };
+  return { update, back, prepare:GUARD_PANES && prepare, attach:STACK_FRAMES && attach };
 }
 
 export function setupSheet(node, i, detents, back) {

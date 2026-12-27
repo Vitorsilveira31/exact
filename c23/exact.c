@@ -1176,6 +1176,31 @@ EX_API(ex_split_path) const char *ex_split_path(void) {
     return level>0 ? nav_frame(selected_stack(),level-1)->url : "";
 }
 #endif
+#if defined(__wasm__) && defined(EX_ROUTE_GUARD)
+// A synthetic blur may cause another action before history accepts the
+// first change. Keep the last published state across both model commits.
+static struct Model guard_saved;
+static int guard_token;
+static bool guard_failed;
+static const Json *guard_value;
+EX_API(ex_guard_reset) int ex_guard_reset(void) { return model.guard_reset!=guard_saved.guard_reset; }
+EX_API(ex_guard_depth) int ex_guard_depth(void) { return selected_stack()->count; }
+EX_API(ex_guard_commit) void ex_guard_commit(int accept) {
+    Resource *r=resources;
+    if (accept) {
+        guard_saved=model;
+        guard_token=r->token;
+        guard_failed=r->failed;
+        guard_value=r->value;
+    } else {
+        model=guard_saved;
+        r->token=guard_token;
+        r->failed=guard_failed;
+        r->value=guard_value;
+        render();
+    }
+}
+#endif
 #if defined(__wasm__) && defined(EX_SAVED_ROUTES)
 // Publish the committed stack, including inactive tabs. A URL alone cannot
 // distinguish two visits opened from the same saved router.

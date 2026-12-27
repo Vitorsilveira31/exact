@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
     int selected, next;
 } Navigation;
-enum { NAV_PUSH, NAV_REPLACE, NAV_SELECT, NAV_OPEN, NAV_BACK, NAV_GO };
+enum { NAV_PUSH, NAV_REPLACE, NAV_SELECT, NAV_OPEN, NAV_BACK, NAV_GO, NAV_RESET };
 
 static Visit *nav_last(NavStack *s) { return &s->entries[s->count - 1]; }
 [[maybe_unused]] static const Visit *nav_top(const NavStack *s) { return &s->entries[s->count - 1]; }
@@ -467,6 +467,15 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     page.name = table.routes[index].name;
     page.pattern = table.routes[index].pattern;
     page.tab = s->name;
+#ifdef EX_ROUTE_GUARD
+    if (op == NAV_RESET) {
+        // Guarded routers here have one stack. Validate the destination
+        // before clearing it and mint all visit ids above the old cursor.
+        if (table.tabs!=1) return 0;
+        s->count=0;
+        return nav_open(table,nav,tabs,index,&page);
+    }
+#endif
     if (op == NAV_OPEN) return nav_open(table, nav, tabs, index, &page);
     Visit *top = nav_last(s);
     if (op == NAV_REPLACE || equal(top->url, page.url)) {

@@ -16,6 +16,29 @@ static char *outlet_visibility(int index,char *current) {
 
 static void render_outlet(int parent,int level,char *visible) {
     Position start=position();
+    if (guard_pending) {
+        if (guard_test || parent!=0) fail("expected a single guarded outlet");
+        Binding *b=resolve(guard_id);
+        if (!b || b->value.type!=BOOL) fail("expected a boolean guard");
+        // Only one unparameterized GET and a derived predicate.
+        // Do not wait on an unrelated source or guess at its dependencies.
+        if (resource_count!=1 || resources[0].source->count || resources[0].source->post ||
+            resources[0].conditional || !resources[0].source->url_literal)
+            fail("expected one static guard source");
+        int slot=(int)(b-bindings);
+        if (look_bindings[slot].name!=b->name || !reads_name(look_bindings[slot].through,resources[0].name))
+            fail("guard must depend on a source");
+        guard_test=b->value.code;
+        if (count==MAX_NODES) fail("too many nodes");
+        int overlay=count++;
+        nodes[parent].relative=true;
+        nodes[overlay]=(Node){.tag="column",.kind=EX_COLUMN,.parent=parent,
+            .visible=format("(%s&&model.guard_wait)",visible),.instance=instance,.absolute=true,.inset=true};
+        p=")";
+        ++outlet_depth;
+        component(overlay,level,"1",guard_pending,NULL);
+        --outlet_depth;
+    }
     if (declared_splits) split_outlet=true;
     for (int j=0;j<route_count;++j) {
         RouteDecl *r=&routes[j];
@@ -24,11 +47,21 @@ static void render_outlet(int parent,int level,char *visible) {
         p=r->param ? format("%s=top(%s).params.%s)",r->param,router,r->param) :
             eq(r->name,"notfound") && !r->build ? format("url=top(%s).url)",router) : ")";
         char *current=format("equal(nav_top(%s)->name,\"%s\")",active_stack,r->name);
+        if (guard_pending)
+            current=format("(!model.guard_wait&&equal(nav_recent(%s,\"%s\")->name,\"%s\")%s)",
+                           active_stack,r->name,r->name,r==guard_route ? format("&&%s",guard_test) : "");
         char *shown=format("(%s&&%s)",visible,outlet_visibility(j,current));
         int first=count;
         ++outlet_depth;
         component(parent,level,shown,r->component,r);
         --outlet_depth;
+        if (guard_pending) {
+            if (count==first) fail("expected a guarded outlet root");
+            for (int i=first+1;i<count;++i)
+                if (nodes[i].parent==parent) fail("expected one guarded outlet root");
+            r->pane_node=first;
+            nodes[first].relative=true;
+        }
         if (!declared_splits) continue;
         if (count==first || r->pane_node) fail("expected one split outlet root");
         for (int i=first+1;i<count;++i)

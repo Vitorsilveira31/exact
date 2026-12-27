@@ -211,7 +211,16 @@ static void generate(void) {
             fail("expected a keyed split pane in a navigation stack");
         printf("#define EX_ROUTE_SPLIT %d\n#define EX_SPLIT_WIDTH %d\n",split_index,split_width);
     }
-    if (saved_navigation) puts("#define EX_SAVED_ROUTES 1");
+    if (guard_pending) {
+        if (!guard_test || resource_count!=1 || remote_mutations || service_count)
+            fail("expected a guarded outlet with one source");
+        puts("#define EX_ROUTE_GUARD 1");
+        printf("#define EX_GUARD_PANES [");
+        for (int j=0;j<route_count;++j)
+            printf("%s[%d,\"%s\"]",j?",":"",routes[j].pane_node,routes[j].name);
+        puts("]");
+    }
+    if (saved_navigation || guard_pending) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
@@ -394,6 +403,7 @@ static void generate(void) {
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (remote_mutations && template_headers) puts("HeaderValues headers[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
+    if (guard_pending) puts("int guard_reset; bool recheck,guard_wait;");
     for (int i = 0; i < states; ++i) {
         if (mounts[i].end) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         // Keep only self-contained scalar values. In particular a JSON
@@ -578,6 +588,17 @@ static void generate(void) {
             ++next_provider;
         }
         if(i<derives) puts(derive[i]);
+    }
+    if (guard_pending) {
+        // Reset invalidates an earlier authorization. Keep the last answer
+        // for plain labels until the guarded route has a fresh response.
+        puts("if(model.recheck) {"
+             "const Json *last=resources[0].value;resources[0].changed=true;"
+             "source_publish(resources,&sequence);resources[0].value=last;model.recheck=false;}");
+        printf("model.guard_wait=false; if(equal(nav_top(%s)->name,\"%s\")) {"
+               "if(resources[0].token||resources[0].changed) model.guard_wait=true;"
+               "else if(!(%s)) nav_apply(route_table,&model.nav,model.tabs,NAV_REPLACE,%s);}\n",
+               active_stack,guard_route->name,guard_test,guard_redirect->pattern);
     }
     if (remote_section)
         printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
@@ -780,7 +801,7 @@ static void generate(void) {
         printf("case -1: %s return 1;\n", back_call ? back_call :
                "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
         if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
-        else if (split_outlet) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
+        else if (split_outlet || guard_pending) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
         else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
     }
     for (int i = 0; i < count; ++i) {

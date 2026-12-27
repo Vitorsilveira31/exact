@@ -27,7 +27,7 @@ typedef struct {
     SourceDecl *source;
     int completion, after;
     unsigned refresh;
-    bool family;
+    bool family, conditional;
 } ResourceDecl;
 static bool http_members, http_payload;
 static int post_reads, template_headers;
@@ -541,7 +541,8 @@ static void resource_decl(void) {
         args = format("%s{\"%s\",%s},", args, s->params[k], value);
     }
     need(")");
-    char *active = take("when") ? as(expression(0), BOOL) : "1";
+    r->conditional=take("when");
+    char *active = r->conditional ? as(expression(0), BOOL) : "1";
     need("as");
     need("shape");
     Type result = type();

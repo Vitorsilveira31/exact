@@ -20,6 +20,7 @@ import {dragHandles} from './drag-handles.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
+import {guardedTurn} from './guarded-turn.mjs';
 import {queryWindow} from './query-window.mjs';
 import {savedAddress,splitAddress} from './scroll-ownership.mjs';
 import {declaredSplits,stackBranches} from './declared-splits.mjs';
@@ -159,6 +160,7 @@ try {
   await rangeViews(check);
   await fieldsets(check);
   await selects(check);
+  await guardedTurn(check);
   await queryWindow(check);
   await atomPress(check);
   await savedAddress(check);
