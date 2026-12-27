@@ -20,13 +20,18 @@ typedef struct {
     o->root=provider_object(j?o->cells:NULL,j);
     return &o->root;
 }
-[[maybe_unused]] static const Json *record_list(ObjectStorage *o, const Json **items, int n) {
-    for(int i=0;i<n;++i) {
-        o->cells[i]=*items[i];
-        o->cells[i].next=i+1<n?&o->cells[i+1]:NULL;
+static const Json *record_cells(Json *root, Json *cells, const Json **items, int n) {
+    for (int i=0;i<n;++i) {
+        if (!items[i]) { overflow=1; return NULL; }
+        cells[i]=*items[i];
+        cells[i].next=i+1<n ? cells+i+1 : NULL;
     }
-    o->root=(Json){.kind=J_ARRAY,.first=n?o->cells:NULL,.count=n};
-    return &o->root;
+    *root=(Json){.kind=J_ARRAY,.first=n ? cells : NULL,.count=n};
+    return root;
+}
+[[maybe_unused]] static const Json *record_list(ObjectStorage *o, const Json **items, int n) {
+    if (n>(int)(sizeof o->cells/sizeof *o->cells)) { overflow=1; return NULL; }
+    return record_cells(&o->root,o->cells,items,n);
 }
 [[maybe_unused]] static Json nested_object(const char *key, const Json *record) {
     Json obj = record ? *record : (Json){0};

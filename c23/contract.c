@@ -508,6 +508,7 @@ static Expr nested_literal(Expr *items,int n,Type item) {
     if (builder_count>=256) fail("too many array literals");
     return (Expr){type,format("nested_rows(&objects[%d],(Json[]){%s},%d)",builder_count++,args,n)};
 }
+static int literal_rows[ARRAY], max_literal_rows;
 static Expr primary(void) {
     if (take("match")) return match_expression();
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
@@ -537,23 +538,42 @@ static Expr primary(void) {
         int n = 0;
         char *args = "";
         Type item=STRING;
-        Expr items[EX_ROWS];
-        if (!take("]")) {
-            do {
-                if (++n > EX_ROWS) fail("too many list elements");
-                Expr element=expression(0);
-                items[n-1]=element;
-                if (n==1 || !empty_literal(element)) item=element.type;
-            } while (take(",") && (space(),*p!=']'));
-            need("]");
+        Expr items[256];
+        if (end()) next();
+        while (!take("]")) {
+            if (n==256) fail("too many list elements");
+            Expr element=expression(0);
+            items[n++]=element;
+            if (n==1 || !empty_literal(element)) item=element.type;
+            bool more=take(",");
+            if (end()) next();
+            if (!more) {
+                need("]");
+                break;
+            }
         }
+        if (n>EX_ROWS && (item<RECORD || item>=ARRAY)) fail("too many list elements");
         if (nested_row(item) || item==MATRIX || item==(NUMBER|OPTIONAL))
             return nested_literal(items,n,item);
         if (item>STRING && (item<RECORD || item>=ARRAY)) fail("expected scalar values or records");
-        for (int i=0;i<n;++i) args=format("%s%s,",args,as(items[i],item));
+        // Append in place. Rebuilding every prefix exhausts the compiler
+        // pool on long record literals with more than a few fields.
+        if (n) args=pool+used;
+        for (int i=0;i<n;++i) {
+            if (i) --used; // overwrite the previous terminator
+            format("%s,",as(items[i],item));
+        }
         if (item == NUMBER || item == BOOL)
             return (Expr){item == BOOL ? BOOLS : NUMBERS, format("((Numbers){.count=%d,.items={%s}})",n,args)};
         if(item>=RECORD){
+            if (n>EX_ROWS) {
+                if (n>max_literal_rows) max_literal_rows=n;
+                if (n>literal_rows[item]) literal_rows[item]=n;
+                int slot=numeric_count;
+                add_numeric_helper(format("static Json literal%d[%d];",slot,n+1));
+                return (Expr){item|ARRAY,format("record_cells(literal%d,literal%d+1,(const Json *[]){%sNULL},%d)",
+                                               slot,slot,args,n)};
+            }
             if(builder_count==256) fail("too many literals");
             return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
         }

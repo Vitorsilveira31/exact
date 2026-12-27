@@ -52,7 +52,7 @@ static void generate(void) {
     if (ordered_projection) {
         puts("#define EX_SORTED_ROWS 1024");
         puts("#define EX_PROJECTED_RESPONSE 262144");
-    }
+    } else if (max_literal_rows>64) printf("#define EX_SORTED_ROWS %d\n",max_literal_rows);
     for (int i=0;i<count;++i) if (projected_rows[i]) printf("#define EX_PROJECTED_%d 1\n",i);
     if (dates_used) puts("#define EX_DATES 1");
     if (trig_used) puts("#define EX_TRIG 1");
@@ -393,6 +393,7 @@ static void generate(void) {
             for (int state=m->first;state<m->end;++state) puts(init[state]);
             printf("model.mounted%d=true;\n}\n} else model.mounted%d=false;\n",m->first,m->first);
         }
+        if (component_values[i]) puts(component_values[i]);
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));

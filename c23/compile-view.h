@@ -61,6 +61,7 @@ typedef struct {
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
+static char *component_values[MAX_NODES];
 static bool presentation;
 // Noninteractive record rows share generated instructions. Give each row
 // independent node storage, scratch buffers and styles.
@@ -320,6 +321,13 @@ static void component(int parent, int level, char *visible, char *id) {
     provided_start=provided_count;
     slot=NULL;
     if (take("slot")) slot_bindings(&call,member);
+    bool large_props=false;
+    if (!in_repeat && !record_depth && max_literal_rows) {
+        for (int j=0;j<argc;++j) {
+            Type t=args[j].type;
+            if ((t&ARRAY) && !(t&OPTIONAL) && literal_rows[t&~ARRAY]) large_props=true;
+        }
+    }
     bool lane=false;
     for(int i=0;i<argc;++i)
         if(args[i].type>=RECORD && !strncmp(args[i].code,"provider",8)) lane=true;
@@ -435,6 +443,17 @@ static void component(int parent, int level, char *visible, char *id) {
             need("=");
             int reads = 0;
             Expr value = look_expression(&reads, true);
+            // Compute expensive list projections after mounting the owner.
+            // Otherwise every label and every repeated row scans the full list.
+            if (large_props && (!strncmp(value.code,"filter",6) || !strncmp(value.code,"join_strings(",13))) {
+                if (count==MAX_NODES) fail("too many nodes");
+                char *local=format("projected%d",numeric_count);
+                add_numeric_helper(format("static %s %s;",ctype_name(value.type),local));
+                char *gate=parent<0 ? "1" : format("nodes[%d].visible",parent);
+                component_values[count]=format("%sif (%s && (%s)) %s=%s;\n",
+                    component_values[count] ? component_values[count] : "",gate,visible,local,value.code);
+                value.code=local;
+            }
             bind_derive(key, value, reads);
             next();
         } else if (take("action")) action(member);
@@ -865,7 +884,9 @@ static void view(int parent, int level, char *visible) {
                 int rows = s->rows ? s->rows : EX_ROWS;
                 // Materialize bounded, editable rows only for plain containers.
                 // Lists use a single rebindable row template above.
-                bool mapped=mapped_type[element] && !s->rows;
+                bool large=literal_rows[element]>EX_ROWS;
+                if (large && rows<literal_rows[element]) rows=literal_rows[element];
+                bool mapped=mapped_type[element] && !s->rows && !large;
                 if (mapped) {
                     rows=64;
                     for (int j=0;j<s->count;++j) if (s->types[j]&ARRAY) rows=EX_ROWS;
@@ -918,7 +939,7 @@ static void view(int parent, int level, char *visible) {
                             (child->call && (child->event!=PRESS || strstr(child->call,"buf[")))))
                             fail("grid rows expect plain press actions");
                     }
-                    if (grid && !caltrain) nodes[start].limit_check=list;
+                    if ((grid || large) && !caltrain) nodes[start].limit_check=list;
                     int size=count-start;
                     if (!size || size>(MAX_NODES-start)/rows) fail("too many row nodes");
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
@@ -946,7 +967,7 @@ static void view(int parent, int level, char *visible) {
                     }
                     bound = before;
                 }
-                if (mapped && count>row_root) {
+                if ((mapped || large) && count>row_root) {
                     nodes[row_root].limit_check=list;
                     nodes[row_root].row_limit=rows;
                 }
