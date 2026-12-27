@@ -54,6 +54,43 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void pages(int form) {
+    int i = find(form ? "form" : "article");
+    CHECK(i >= 0 && EQ(ex_tag(find("reference")), "reference-page"));
+    CHECK(!*ex_page_html("/../app.json") && !*ex_page_html("https://example.org/"));
+    CHECK(!ex_event(find("reference"),65536,"Ignored"));
+    if (form) {
+        CHECK(EQ(style(i,"src"),"http://127.0.0.1:8080/"));
+        CHECK(strstr(ex_page_html("/"),"Plant labels"));
+        CHECK(EQ(ex_page_html("/"),ex_page_html("/index.html")));
+        tap("Type Maple");
+        CHECK(EQ(ex_effect_kind(),"type"));
+        CHECK(EQ(ex_effect_args(),"{\"target\":\"form\",\"selector\":\"#name\",\"text\":\"Maple\"}"));
+        ex_effect_pop();
+        CHECK(ex_event(i,65536,"Typed") && text("Typed")>=0);
+        tap("Preview");
+        CHECK(EQ(ex_effect_kind(),"click") && strstr(ex_effect_args(),"#preview"));
+        ex_effect_pop();
+        CHECK(ex_event(i,131072,"Label updated"));
+        tap("Read result");
+        CHECK(EQ(ex_effect_kind(),"read") && strstr(ex_effect_args(),"#result"));
+        ex_effect_pop();
+        CHECK(ex_event(i,65536,"Plant · Maple"));
+        CHECK(text("Label updated")>=0 && text("Plant · Maple")>=0);
+    } else {
+        CHECK(strstr(ex_page_html("/article.html"),"Salt marsh"));
+        CHECK(*ex_page_html("/shore.html") && *ex_page_html("/notes.css") && *ex_page_html("/reference.html"));
+        CHECK(!*ex_page_html("/"));
+        const char *buttons[]={"Focus article","Float or dock","Show or hide","Compare snapshot","Toggle inspection"};
+        const char *commands[]={"focus","float","toggle","capture","inspect"};
+        for (int j=0;j<5;++j) {
+            tap(buttons[j]);
+            CHECK(EQ(ex_effect_kind(),commands[j]) && EQ(ex_effect_args(),"{\"target\":\"article\"}"));
+            ex_effect_pop();
+            CHECK(ex_event(i,65536,commands[j]) && text(commands[j])>=0);
+        }
+    }
+}
 static void sentry(void) {
     const char *coupon = "0123456789abcdef0123456789abcdef";
     const char *feedback = "fedcba9876543210fedcba9876543210";
@@ -387,7 +424,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "sentry")) sentry();
+    if (EQ(app, "form-check") || EQ(app, "reading-room")) pages(EQ(app, "form-check"));
+    else if (EQ(app, "sentry")) sentry();
     else if (EQ(app, "koma")) koma();
     else if (EQ(app, "navigation-forms")) forms();
     else if (EQ(app, "frame")) frame();

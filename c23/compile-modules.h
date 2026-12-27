@@ -12,6 +12,7 @@ static Type imported_shape(Shape s) {
 }
 #include "compile-services.h"
 #include "compile-map.h"
+#include "compile-pages.h"
 static void import_local(char **names,int n);
 static void module_import(void) {
     bool grouped=take("{");
@@ -22,6 +23,14 @@ static void module_import(void) {
         names[n++] = name();
     } while (take(","));
     if (grouped) need("}");
+    if (n==1 && eq(names[0],"Browser") && take("as")) {
+        need("reference-page");
+        need("from");
+        need("\"@exact/webview\"");
+        browser_module=true;
+        next();
+        return;
+    }
     need("from");
     if(take("\"./")) {
         import_local(names,n);
@@ -42,7 +51,14 @@ static void module_import(void) {
     static const char *const stock[]={"Count","tally",NULL}, *const scanner[]={"requestCamera","camera-box","enable","camera-preview",NULL};
     static const char *const labels[]={"item-label",NULL}, *const paste[]={"copyLabel",NULL};
     static const char *const cropper[]={"Crop","edit","badge-preview",NULL};
-    if(take("\"local/cropper\"")) {
+    static const char *const form[]={"check-page",NULL}, *const reading[]={"article-pane",NULL};
+    if(take("\"local/webview-automation\"")) {
+        check_page=true;
+        exports=form;
+    } else if(take("\"local/reading-desk\"")) {
+        article_pane=true;
+        exports=reading;
+    } else if(take("\"local/cropper\"")) {
         exports=cropper;
         crop_type=imported_shape((Shape){.name="Crop",.count=2,
             .fields={"token","size"},.types={STRING,STRING}});

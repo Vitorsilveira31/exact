@@ -13,7 +13,14 @@
 #include "gtk-koma.h"
 #endif
 
+#ifdef EX_WEBVIEW_HOST
+#include "gtk-panes.h"
+#endif
+
 static void module_actions(void) {
+#ifdef EX_WEBVIEW_HOST
+    pane_actions();
+#endif
 #ifdef EX_SENTRY_HOST
     report_services();
 #endif
@@ -33,6 +40,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_WEBVIEW_HOST
+    stop_panes();
+#endif
 #ifdef EX_SENTRY_HOST
     stop_reporter();
 #endif
@@ -48,7 +58,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
-#ifdef EX_BADGE_HOST
+#ifdef EX_WEBVIEW_HOST
+    return *ex_page_html("/") ? "Form Check" : "Reading Room";
+#elif defined(EX_BADGE_HOST)
     return "Badge";
 #elif defined(EX_STOCK_HOST)
     return "Stocktake";

@@ -1,5 +1,12 @@
 void ex_set_time(double ms) {
-    if (ms >= clock_ms && ms <= 2147483647.0) clock_ms = ms;
+    if (ms >= clock_ms && ms <= 2147483647.0) {
+#ifdef EX_SENTRY
+        // The checkout protocol uses epoch milliseconds, including on the Web.
+        clock_ms = (int)ms;
+#else
+        clock_ms = ms;
+#endif
+    }
 }
 #ifdef EX_TARGETS
 static int take_control(const char **request) {

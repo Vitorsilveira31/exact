@@ -190,6 +190,23 @@ static void attrs(Node *n) {
             n->styles[j].key=k;n->styles[j].value=as(atom(),STRING);
             continue;
         }
+        if (page_tag(n->tag) && eq(k,"src")) {
+            need("=");
+            if(n->style_count>=64)fail("too many page props");
+            int j=n->style_count++;
+            n->styles[j].key=k;
+            n->styles[j].value=string();
+            continue;
+        }
+        if (page_tag(n->tag) && (eq(k,"onreply") || eq(k,"onnotice") || eq(k,"onstatus"))) {
+            need("=");
+            int j=eq(k,"onnotice") ? 11 : 10;
+            Action *a=find_action(name());
+            if (!a || a->count!=1 || a->types[0]!=STRING || n->custom[j]) fail("expected a page handler");
+            n->custom[j]=format("act%td(data);",a-actions);
+            n->mask|=EX_CHANGE<<j;
+            continue;
+        }
         if(n->tag && eq(n->tag,"camera-preview")) {
             if(eq(k,"feed") || eq(k,"grid")) {
                 need("=");
@@ -1247,7 +1264,7 @@ static void view(int parent, int level, char *visible) {
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
             else if((album_used || canvas_used) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
-        } else if ((frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
+        } else if (page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
         } else if (eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||

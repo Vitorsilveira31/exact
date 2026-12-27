@@ -32,7 +32,9 @@ int ex_service_reply(int i, int token, const char *bytes, int length) {
 #ifdef EX_SERVICE_RESULTS
     if (s->mutation >= 0) {
         pending.replies[s->mutation] = (Result){.external = value, .failed = !value};
-        if (value) pending.completed=s->mutation+1;
+        // A failed feedback attempt keeps its draft for retry. Providers
+        // with explicit cancellation handlers still receive an empty result.
+        if (value || !equal(s->name,"sendFeedback")) pending.completed=s->mutation+1;
     }
 #endif
     const Json *old = s->value;

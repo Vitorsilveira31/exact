@@ -21,6 +21,7 @@ const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh
 const camera = FRAME && (await import('./frame.js')).frame(ex,read,write,refresh);
 const capture = CAPTURE && (await import('./koma.js')).koma(ex,read,write,refresh);
 const report = SENTRY && (await import('./sentry.js')).sentry(ex,read,write,refresh);
+const panes = PANES && (await import('./panes.js')).panes(ex,read,write,refresh);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -84,6 +85,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
   });
   parent.append(el);
+  if (PANES) panes.attach(i,el,tag,attrs);
   if (GESTURES) motion.attach(el,i,tag,attrs);
   const draw = METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
@@ -171,6 +173,7 @@ function refresh() {
   if (FRAME) camera.services();
   if (CAPTURE) capture();
   if (SENTRY) report();
+  if (PANES) panes.commands();
 }
 refresh();
 if (GROUPED) {

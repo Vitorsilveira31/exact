@@ -29,6 +29,10 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if ((check_page && take("check-page")) || (article_pane && take("article-pane"))) {
+        effects_used=true;
+        return page_command();
+    }
     if (frame_module && take("camera-preview")) {
         need(".");
         char *command=name();

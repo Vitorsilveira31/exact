@@ -74,6 +74,7 @@ public final class Main extends Activity {
     Frame frame;
     Koma koma;
     private Sentry sentry;
+    Panes panes;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -167,6 +168,8 @@ public final class Main extends Activity {
         LinearLayout[] flow = new LinearLayout[views.length];
         Svg.Scene scene = new Svg.Scene(views.length);
         for (int i = 1; i < views.length; i++) {
+            if (modern && panes == null && "reference-page".equals(decode(Native.tag(i))))
+                panes = new Panes(this, forma, this::refresh);
             if (modern && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
                 gestures = new Gestures(page, views, forma, this::refresh);
             if (modern && navigation == null && forma.has(i, "navigationBar"))
@@ -278,6 +281,11 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (panes != null && row && forma.prop(i, "width").endsWith("%")) {
+                    String percent = forma.prop(i, "width");
+                    grow = Forma.number(percent.substring(0, percent.length() - 1));
+                    container.setWeightSum(100);
+                }
                 if (forms != null && forms.stretch(i, parent)) grow = 1;
                 if (frame != null && forma.has(i, "flex")) grow = Forma.number(forma.prop(i, "flex"));
                 if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
@@ -416,6 +424,7 @@ public final class Main extends Activity {
     @Override public void onDestroy() {
         if (koma != null) koma.destroy();
         if (sentry != null) sentry.destroy();
+        if (panes != null) panes.destroy();
         if (badge != null) badge.destroy();
         if (images != null) images.destroy();
         if (streams != null) streams.destroy();
@@ -530,6 +539,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (panes != null) {
+            View pane = panes.create(i);
+            if (pane != null) return pane;
+        }
         if (forms != null) {
             View form = forms.create(i);
             if (form != null) return form;

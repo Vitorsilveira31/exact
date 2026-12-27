@@ -58,6 +58,8 @@ The checks cover the following interactions.
 | `navigation-forms` | Draft validation, discard dialogs, PATCH conflict and retry, checkbox, select and nested links |
 | `koma` | One-shot action and local shortcut, simulated approval and cancellation |
 | `sentry` | Display timing, coupon error, feedback association, anonymous message and transport retry |
+| `form-check` | Independent form and reference, typing, click, page notice and result |
+| `reading-room` | Embedded CSS and links, tabs and history, search, zoom, visibility, snapshot and docking |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -157,3 +159,21 @@ error, feedback linked to the event, or an anonymous message. Use
 invented feedback without personal details. The worker uses a fixed
 endpoint and no proxy, redirect or external login. The test substitutes
 the receiver and checks identifiers, error responses and retry behavior.
+
+## Form Check and Reading Room
+
+Install WebKitGTK 4.1 development files (WebKit 2.40 or later, package
+`libwebkit2gtk-4.1-dev` on Debian). The host loads the original pages and
+stylesheet from the executable in an ephemeral WebKit session. The
+loopback URLs act as page origins. No HTTP server is needed.
+
+Form Check uses a separate script world for the action buttons and
+listens for messages from the active form only. The other copy of the
+form remains independent.
+
+In Reading Room the shore link opens a new tab. Use the toolbar or
+Control+T, Control+W and Control+1 through Control+4 to manage tabs.
+Control+F focuses search. Control+=, Control+- and Control+0 adjust
+zoom. The article can float in a separate window. Compare snapshot
+keeps an image of the visible article in memory until you switch back.
+Toggle inspection enables the WebKit inspector in the active tab.

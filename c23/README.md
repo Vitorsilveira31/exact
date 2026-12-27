@@ -96,3 +96,12 @@ permission dialogs and available capture surfaces.
   The C adapter covers display transactions, coupon errors, anonymous
   messages and linked feedback. SDK profiling, replay, native symbol
   upload, logs, metrics and offline queues are not implemented.
+
+## Local page examples
+
+Form Check and Reading Room bundle their original HTML and CSS. Linux
+needs WebKitGTK 4.1 development files, version 2.40 or later. The Linux
+suite runs WebKitGTK under Xvfb. The Web suite runs Chromium with isolated
+frames. Android tests cover the WebView callbacks through Robolectric.
+They do not run an actual Android browser engine. On Web, floating uses
+an in-page panel. The inspector on Web and Android is local to the app.

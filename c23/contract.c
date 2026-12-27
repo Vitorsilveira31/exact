@@ -951,6 +951,9 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
+    if (browser_module) puts("#define EX_WEBVIEW 1");
+    if (check_page) puts("#define EX_CHECK_PAGE 1");
+    if (article_pane) puts("#define EX_ARTICLE 1");
     if(frame_module) puts("#define EX_FRAME 1");
     if(crop_type) puts("#define EX_BADGE 1");
     if(stock_type) puts("#define EX_STOCK 1");
@@ -966,6 +969,7 @@ static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
     if (effects_used) puts("#define EX_EFFECTS 1");
     if (word_count) printf("static Words words[%d];\n",word_count);
+    emit_pages();
     emit_assets();
     emit_faces();
     if (task_count) printf("#define EX_TIMERS %d\n",task_count);

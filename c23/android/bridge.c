@@ -562,6 +562,11 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_reportFinish(JNIEnv *, jclass, 
     return ex_report_finish(i, token, ok);
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_page(JNIEnv *env, jclass, jbyteArray bytes) {
+    char path[128];
+    return utf8(env, short_name(env, bytes, path) ? ex_page_html(path) : "");
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respondStatus(JNIEnv *env, jclass, jint slot, jint token,
                                                              jint status, jbyteArray bytes) {
     int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;

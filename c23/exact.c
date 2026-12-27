@@ -557,6 +557,9 @@ static int commit(void) {
 #include "live-events.h"
 #include "service-events.h"
 #include "report.h"
+#ifndef EX_WEBVIEW
+const char *ex_page_html(const char *path) { (void)path; return ""; }
+#endif
 #include "stock.h"
 #include "effects.h"
 #include "component-events.h"

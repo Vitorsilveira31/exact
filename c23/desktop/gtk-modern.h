@@ -723,6 +723,10 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_WEBVIEW_HOST
+    GtkWidget *pane = pane_widget(i);
+    if (pane) return pane;
+#endif
 #ifdef EX_FRAME_HOST
     if (!strcmp(ex_tag(i), "camera-preview")) return make_finder(i);
 #endif

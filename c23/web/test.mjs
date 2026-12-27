@@ -14,10 +14,12 @@ import { tryFrame, mockCamera } from './test-frame.mjs';
 import { tryForms, mockInventory } from './test-forms.mjs';
 import { tryCapture, mockDisplay } from './test-koma.mjs';
 import { tryReports, mockReports } from './test-sentry.mjs';
+import { tryCheck, tryReading } from './test-panes.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame','navigation-forms','koma','sentry'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures',
+  'stocktake','badge','frame','navigation-forms','koma','sentry','form-check','reading-room'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -101,6 +103,8 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (sample === 'apple-tabs') await id('row-2').waitFor();
     if (inventory) await id('item-1').waitFor();
     if (sample === 'studio') await page.getByText('current',{exact:true}).waitFor();
+    if (sample === 'form-check' || sample === 'reading-room')
+      await page.frameLocator('#reference iframe').locator('h1').waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
@@ -132,6 +136,10 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryCapture(page,id,capture);
     } else if (sample === 'sentry') {
       await tryReports(page,id,reports,capture);
+    } else if (sample === 'form-check') {
+      await tryCheck(page,capture);
+    } else if (sample === 'reading-room') {
+      await tryReading(page,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

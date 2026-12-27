@@ -51,6 +51,10 @@ succeeds and the button case receives a simulated failure.
 Sentry uses a socket substitute for the transaction, coupon error, feedback
 and anonymous message. It validates independent event IDs, feedback linkage,
 body lengths in UTF-8, a refusal and retry, and redirect rejection.
+Form Check and Reading Room exercise the embedded documents, pane sizing,
+tab and dialog behavior and the WebView command bridge. Robolectric's
+WebView shadow simulates navigation, DOM replies and message callbacks.
+It does not render a live Chromium page or execute the page's JavaScript.
 
 ```sh
 make build/contract
@@ -91,7 +95,7 @@ errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms koma sentry; do
+            navigation-forms koma sentry form-check reading-room; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

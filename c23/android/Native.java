@@ -49,6 +49,7 @@ final class Native {
     static native int reportStart(int slot, int token, double epoch);
     static native byte[] reportEnvelope(int slot, int token, byte[] id, double now);
     static native int reportFinish(int slot, int token, int ok);
+    static native byte[] page(byte[] path);
     static native int requestCount();
     static native int streamCount();
     static native int streamToken(int slot);

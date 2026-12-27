@@ -113,6 +113,13 @@ Sentry Local posts only the checkout demo envelopes authored in C to
 and any feedback entered explicitly. The host supplies event IDs and clock
 values. It does not collect device data or follow redirects.
 
+Form Check and Reading Room use the HTML and CSS compiled into the C
+document. WebView network, file and content access are blocked. Form Check
+passes only ID-based operations to the local form. Reading Room has four
+tabs, local navigation, find, focus, visibility, an in-memory comparison
+image and a detachable Android dialog. Its inspector shows the current
+document source in the pane. Remote WebView debugging stays disabled.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.
