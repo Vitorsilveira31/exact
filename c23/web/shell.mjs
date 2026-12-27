@@ -332,7 +332,11 @@ if (ex.ex_build_page) {
   if (!duo && indices.some(i=>Array.from({length:ex.ex_style_count(i)},
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
+  const opening=sources && flags.includes('#define EX_CLIENT_ROUTES 1') && wasm.length<8*1024*1024 &&
+    !ex.ex_wants_viewport() && !ex.ex_live_page && !ex.ex_wall && !offsets && !persist && !localized &&
+    !history && !chat && !identity && !player && !sdui && !book && !files && !sheet && !shop && !train && !duo;
   const defs = {
+    OPENING: opening,
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
@@ -375,7 +379,7 @@ if (ex.ex_build_page) {
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata,
     HEAD_DEFAULT: title, LIVE_PAGES: !!ex.ex_live_page, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
-    SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: opening ? null : wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
     SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
     DUO:!!duo, DUO_THEME:duo ? duo.theme : {},
@@ -395,7 +399,11 @@ if (ex.ex_build_page) {
       sdui || train || duo ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
     policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train||duo?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
   }
-  markup = '<script type="module">' + script + '</script>';
+  // A streamed reply may follow the session. Do not wait for the
+  // parser to finish before activating the first controls.
+  if (opening) markup=(await import('./opening.mjs')).openingScript(wasm,binding)+
+    '<script>(async()=>{'+script+'})()</script>';
+  else markup = '<script type="module">' + script + '</script>';
 }
 if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
   const parts = [];

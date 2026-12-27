@@ -30,6 +30,7 @@ import {coveredRows} from './covered-rows.mjs';
 import {privateRows} from './private-rows.mjs';
 import {replyVisits} from './reply-visits.mjs';
 import {visitRequests} from './visit-requests.mjs';
+import {openingViews} from './opening-answers.mjs';
 import {storefront} from './storefront.mjs';
 import {requestValues} from './request-values.mjs';
 import {graphql} from './graphql.mjs';
@@ -177,6 +178,7 @@ try {
   await coveredRows(check);
   await privateRows(check);
   await visitInputs(check);
+  await openingViews(check);
   await visitRequests(check);
   await replyVisits(check);
   await check('fixtures/storefront/app',storefront,'web/tests');

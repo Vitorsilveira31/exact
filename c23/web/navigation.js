@@ -94,7 +94,7 @@ export function navigation(ex, items, read, write, refresh) {
   if (online) {
     const path = (LIVE_PAGES ? location.pathname.replace(/\/(index\.html)?$/,'') || '/' :
       location.pathname.endsWith('/index.html') ? '/' : location.pathname) + location.search + location.hash;
-    if (path !== '/') {
+    if (!OPENING && path !== '/') {
       const ptr = write(path);
       if (ptr) ex.ex_go(ptr);
     }

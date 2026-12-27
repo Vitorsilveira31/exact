@@ -1,4 +1,4 @@
-export function sources(ex, read, refresh) {
+export function sources(ex, read, refresh, opening) {
   const pending = new Map();
   // Save only the bytes returned for a mounted outlet's GET. The Wasm
   // model owns visit lifetimes and validates restored replies as usual.
@@ -24,7 +24,9 @@ export function sources(ex, read, refresh) {
       // A document served on loopback may read its own declared origin.
       // A public page never gains access to the user's loopback services.
       const sameLocal = url.origin===location.origin && url.hostname==='127.0.0.1';
-      const local = sameLocal || readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
+      const localSource=OPENING && location.protocol==='http:' && location.hostname==='127.0.0.1' &&
+        url.protocol==='http:' && url.hostname==='127.0.0.1';
+      const local = sameLocal || localSource || readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
         (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
       const get = method === 'GET' && (NOTES ? note || url.href==='https://notes.example/notes' :
@@ -45,11 +47,19 @@ export function sources(ex, read, refresh) {
       if (body) headers['Content-Type'] = 'application/json';
       // The Studio server installs a same-origin fetch wrapper in <head>.
       // Session authorization is entirely owned by that wrapper.
-      const response = diagnostics ? Response.json(await (await identity).processIdentity()) : await window.fetch(url, {
+      const early=OPENING && opening.get(i);
+      const adopted=early && early.token===token && early.url===url.href;
+      if (adopted) {
+        opening.delete(i);
+        controller.signal.addEventListener('abort',()=>early.controller.abort(),{once:true});
+      }
+      let response = adopted ? await early.response : diagnostics ? Response.json(await (await identity).processIdentity()) : await window.fetch(url, {
         method, headers, body, signal: controller.signal, redirect: 'error', credentials: 'omit',
         cache: 'no-store', referrerPolicy: 'no-referrer',
       });
-      if (!response.body) throw Error('Source unavailable');
+      if (adopted && response?.status===200 && !response.body)
+        response=new Response(await response.text());
+      if (!response?.body) throw Error('Source unavailable');
       const reader = response.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
@@ -107,6 +117,10 @@ export function sources(ex, read, refresh) {
       const request = {token,controller:new AbortController(),visit,url};
       pending.set(i, request);
       run(i, request);
+    }
+    if (OPENING && opening.size) {
+      for (const entry of opening.values()) entry.controller.abort();
+      opening.clear();
     }
   };
 }

@@ -10,10 +10,12 @@ import { attachList, timers } from './lists.js';
 import { navigation, setupSheet } from './navigation.js';
 import { gestures } from './gestures.js';
 
-const bytes = Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
-const { instance: { exports: ex } } = await WebAssembly.instantiate(bytes,UTC_OFFSETS ? {
+const launch=OPENING && document.body.exactOpening;
+if (OPENING) delete document.body.exactOpening;
+const bytes = !OPENING && Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
+const ex = OPENING ? launch.ex : (await WebAssembly.instantiate(bytes,UTC_OFFSETS ? {
   exact:{utcOffsetAt:(ms,p)=>$utcOffsetAt(ms,read(p)) ?? NaN}
-} : undefined);
+} : undefined)).instance.exports;
 const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
@@ -22,7 +24,7 @@ if (LOCALIZED) {
   for (const tag of navigator.languages) if (ex.ex_language(write(tag))) break;
   document.documentElement.lang = read(ex.ex_language_tag());
 }
-ex.ex_init();
+if (!OPENING) ex.ex_init();
 if (CONTRAST) document.querySelector('[data-exact-initial]')?.remove();
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
@@ -113,7 +115,7 @@ const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,wri
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
 const store = SHOP && (await import('./shop.js')).shop(ex,read,write,refresh);
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh, OPENING && launch.requests);
 // Permission status only. This operation never requests a position.
 const requests = PERMISSION_SITES && new Map();
 async function checkPermission(i) {

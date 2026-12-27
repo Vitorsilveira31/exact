@@ -37,6 +37,7 @@ static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
+static bool client_routes;
 static bool tabbed, fragment_read, stack_read, depth_read;
 static bool declared_splits, split_outlet;
 static RouteDecl *screen_route;
@@ -229,7 +230,8 @@ static void route_block(int level, int parent) {
         if (isupper((unsigned char)*p)) r->component=name();
         if (take("render")) {
             need("=");
-            if (!take("request")) {
+            if (web_target && take("client")) client_routes=true;
+            else if (!take("request")) {
                 need("build");
                 r->build=true;
                 if (take("pages")) enumerate_pages(r);
@@ -285,6 +287,7 @@ static void parse_routes(void) {
 static void emit_routes(void) {
     if (!router) return;
     emit_build_pages();
+    if (client_routes) puts("#define EX_CLIENT_ROUTES 1");
     if (fragment_read) puts("#define EX_ROUTE_FRAGMENT 1");
     puts("#define EX_ROUTES 1\nstatic const Route routes[] = {");
     for (int i = 0; i < route_count; ++i) {
