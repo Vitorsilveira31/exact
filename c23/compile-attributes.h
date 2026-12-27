@@ -1168,7 +1168,7 @@ static void check_attrs(Node *n) {
     if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");

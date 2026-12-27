@@ -150,9 +150,9 @@ function icon(name) {
   return svg;
 }
 
-for (let i = 0; i < ex.ex_count(); ++i) {
+function mount(i, previous) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i));
-  if (METADATA && tag==='head') continue;
+  if (METADATA && tag==='head') return i+1;
   const { name, attrs, stops } = describe(ex, read, i, roles);
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
@@ -174,7 +174,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     e.stopPropagation();
     const command=BOUND_DIALOGS && ex.ex_bound_command(i);
     if (command) return boundDialogs.get(Math.abs(command)-1)?.press(i,command<0);
-    if (ex.ex_press(i)) refresh();
+    if (ex.ex_press(i)) refresh(QUERY_ROUTES && name==='a');
   });
   if (kind===5) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input',()=>{
     if (ex.ex_press(i)) refresh();
@@ -278,7 +278,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   });
   // Browsers collect autofocus candidates when they enter the document.
   if ('autofocus' in attrs && ex.ex_visible(i)) el.setAttribute('autofocus','');
-  parent.append(el);
+  if (QUERY_ROUTES && previous) previous.replaceWith(el);
+  else parent.append(el);
   if (CALTRAIN) rail.attach(i,el,tag,attrs);
   if (DUO) duo.attach(i,el,tag,attrs);
   if (PANES) panes.attach(i,el,tag,attrs);
@@ -294,7 +295,21 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const updateShop=SHOP && (tag==='item-entry' ? store.entry(i,el) :
     attrs['data-testid']==='product-carousel' && store.gallery(i,el));
   items[i] = { el, glyph, draw, list, preview, anchor, updateShop };
-  if (end) i = end-1;
+  if (QUERY_ROUTES && i>0) items[i].routeKey=read(ex.ex_nav_key(i));
+  return end || i+1;
+}
+for (let i=0; i<ex.ex_count();) i=mount(i);
+
+// A keyed stack reuses its compiled template. On a new visit replace the
+// actual pane and its descendants, including their native control state.
+function remountVisits() {
+  for (let i=1; i<items.length; ++i) {
+    const item=items[i];
+    if (!item?.routeKey || !ex.ex_visible(i) || read(ex.ex_nav_key(i))===item.routeKey) continue;
+    let j=mount(i,item.el);
+    while (j<items.length && ex.ex_parent(j)>=i) j=mount(j);
+    i=j-1;
+  }
 }
 
 function updateImage(i, item, attrs) {
@@ -337,7 +352,8 @@ function updateImage(i, item, attrs) {
   } else queueMicrotask(img.onerror);
 }
 
-function refresh() {
+function refresh(link=false) {
+  if (QUERY_ROUTES && !STACK_FRAMES) remountVisits();
   if (EXIT_ROWS) exactExits.begin(items,ex);
   let scrolls;
   const modal = SHEETS ? ex.ex_modal() : -1;
@@ -477,7 +493,7 @@ function refresh() {
     }
   }
   if (BOUND_DIALOGS) for (const binding of boundDialogs.values()) binding.update();
-  if (ROUTED) routes.update();
+  if (ROUTED) routes.update(link);
   if (PERSIST) saveSettings();
   if (METADATA) content.update();
   if (updateRequests) updateRequests();

@@ -1084,6 +1084,12 @@ static bool input_text_ok(const char *s) {
 }
 #ifdef EX_ROUTES
 static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
+#if defined(__wasm__) && defined(EX_QUERY_ROUTES)
+// The Web shell distinguishes a replacement from a push on the same path.
+EX_API(ex_route_level) int ex_route_level(void) {
+    return model.nav.selected*EX_ROWS+selected_stack()->count;
+}
+#endif
 int ex_can_back(void) { return !overflow && (ex_dialog() >= 0 || selected_stack()->count > 1); }
 int ex_back(void) {
     if (ex_dialog() >= 0) return ex_dismiss();

@@ -3,6 +3,7 @@
 typedef struct {
     const char *name, *pattern;
     int parent, tab;
+    const char *const *identity;
 } Route;
 typedef struct {
     const Route *routes;
@@ -332,10 +333,44 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     return 1;
 }
 
-// A replacement keeps the visit when the route and decoded path
-// parameters are unchanged. A component can keep its local state then.
-static bool nav_same_entity(const Visit *a,const Visit *b) {
+[[maybe_unused]] static NavText nav_query(char *out, const Visit *entry, const char *key) {
+    int length=0;
+    while (key[length]) ++length;
+    const char *s=entry->url;
+    while (*s && *s!='?') ++s;
+    while (*s) {
+        const char *start=++s;
+        while (*s && *s!='&' && *s!='=') ++s;
+        char name[CAP]={0};
+        if (s==start && *s!='=') continue;
+        NavText decoded=nav_decode(name,start,(int)(s-start),true);
+        if (*s=='=') ++s;
+        start=s;
+        while (*s && *s!='&') ++s;
+        if (nav_equals(decoded.bytes,decoded.size,key,length))
+            return nav_decode(out,start,(int)(s-start),true);
+    }
+    return (NavText){.bytes=""};
+}
+[[maybe_unused]] static NavText nav_default(NavText value, const char *fallback) {
+    if (value.size) return value;
+    int size=0;
+    while (fallback[size]) ++size;
+    return (NavText){.bytes=fallback,.size=size};
+}
+[[maybe_unused]] static const char *nav_search(char *out, const Visit *entry, const char *key) {
+    return nav_string(nav_query(out,entry,key));
+}
+
+// Replace compares decoded path captures and identity queries. A query
+// default applies to outlet props only, never to raw visit identity.
+static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     if (!equal(a->name,b->name)) return false;
+    for (const char *const *key=route->identity;key && *key;++key) {
+        char l[CAP],r[CAP];
+        NavText x=nav_query(l,a,*key),y=nav_query(r,b,*key);
+        if (!nav_equals(x.bytes,x.size,y.bytes,y.size)) return false;
+    }
     const char *p=a->pattern,*left=a->url,*right=b->url;
     while (*p=='/') {
         int n=nav_segment(++p),x=nav_segment(++left),y=nav_segment(++right);
@@ -379,7 +414,7 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
     Visit *top = nav_last(s);
     if (op == NAV_REPLACE || equal(top->url, page.url)) {
         if (s->count==1 && !equal(page.name,top->name)) return 0;
-        page.id = nav_same_entity(top,&page) ? top->id : nav_id(nav);
+        page.id = nav_same_entity(&table.routes[index],top,&page) ? top->id : nav_id(nav);
         *top = page;
         return 1;
     }
@@ -441,7 +476,7 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
 }
 
 [[maybe_unused]] static const char *nav_path(char *out,RouteTable table,const char *name,
-                                              const char *const *params) {
+                                              const char *const *params, const char *const *query) {
     for (int i=0;i<table.count;++i) if (equal(table.routes[i].name,name)) {
         int n=0;
         const char *p=table.routes[i].pattern;
@@ -455,6 +490,16 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
             while (*s && !overflow) n=nav_write(out,n,*s++);
         }
         if (*params) break;
+        // Named arguments retain source order. Unlike path segments,
+        // an empty string or dot is a valid query value.
+        for (int j=0;query && query[j] && !overflow;j+=2) {
+            n=nav_write(out,n,j ? '&' : '?');
+            for (const char *k=query[j];*k;++k) n=nav_write(out,n,*k);
+            n=nav_write(out,n,'=');
+            char encoded[CAP];
+            const char *s=encode_uri_component(encoded,query[j+1]);
+            while (*s && !overflow) n=nav_write(out,n,*s++);
+        }
         out[n]=0;
         return out;
     }
@@ -466,27 +511,4 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
     for (int i=0; i<stack->count; ++i)
         if (stack->entries[i].id==id) return true;
     return false;
-}
-
-[[maybe_unused]] static NavText nav_query(char *out, const Visit *entry, const char *key) {
-    int length=0;
-    while (key[length]) ++length;
-    const char *s=entry->url;
-    while (*s && *s!='?') ++s;
-    while (*s) {
-        const char *start=++s;
-        while (*s && *s!='&' && *s!='=') ++s;
-        char name[CAP]={0};
-        if (s==start && *s!='=') continue;
-        NavText decoded=nav_decode(name,start,(int)(s-start),true);
-        if (*s=='=') ++s;
-        start=s;
-        while (*s && *s!='&') ++s;
-        if (nav_equals(decoded.bytes,decoded.size,key,length))
-            return nav_decode(out,start,(int)(s-start),true);
-    }
-    return (NavText){.bytes=""};
-}
-[[maybe_unused]] static const char *nav_search(char *out, const Visit *entry, const char *key) {
-    return nav_string(nav_query(out,entry,key));
 }

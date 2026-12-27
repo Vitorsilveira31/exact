@@ -19,6 +19,14 @@ static char *location_span(char *text) {
 // Contract router declarations and expressions. Names are validated identifiers.
 // URL literals use the same escaping as other Contract strings.
 typedef struct {
+    char *name, *fallback;
+    bool identity;
+} QueryDecl;
+static QueryDecl queries[MAX_LINES];
+static int query_count;
+typedef struct {
+    QueryDecl *query;
+    int queries;
     char *name, *pattern, *detents, *component;
     int parent, tab;
     bool build;
@@ -28,9 +36,86 @@ static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
-static bool tabbed;
+static bool tabbed, fragment_read;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
+
+static QueryDecl *route_query(const RouteDecl *route, const char *key) {
+    for (int i=0; i<route->queries; ++i)
+        if (eq(route->query[i].name,key)) return &route->query[i];
+    return NULL;
+}
+
+static void route_queries(RouteDecl *route) {
+    route->query=queries+query_count;
+    do {
+        if (query_count==MAX_LINES) fail("too many query parameters");
+        QueryDecl *query=&queries[query_count++];
+        query->name=name();
+        if (route_query(route,query->name)) fail("duplicate query parameter '%s'",query->name);
+        space();
+        if (*p==':' && !end()) { need(":"); need("string"); }
+        query->identity=take("identity");
+        query->fallback=take("=") ? string() : "\"\"";
+        if (!query->identity) query->identity=take("identity");
+        ++route->queries;
+    } while (take("&"));
+}
+
+// Match the outlet's declared props, without inserting query defaults
+// into the visit URL or changing a direct searchParam read.
+static Expr outlet_argument(const RouteDecl *route,char *key) {
+    char *visit=format("nav_top(%s)",active_stack);
+    QueryDecl *query=route_query(route,key);
+    if (query) {
+        char *span=format("nav_query(%s,%s,\"%s\")",buffer(),visit,key);
+        if (!eq(query->fallback,"\"\"")) span=format("nav_default(%s,%s)",span,query->fallback);
+        return (Expr){STRING,location_string(span)};
+    }
+    if (eq(key,"visitId")) return (Expr){STRING,format("decimal(%s,%s->id)",buffer(),visit)};
+    if (eq(key,"url")) return (Expr){STRING,format("%s->url",visit)};
+    if (eq(key,"entry")) return (Expr){ENTRY,visit};
+    fail("missing route prop '%s'",key);
+}
+
+static RouteDecl *named_route(char *code) {
+    char *saved=p;
+    for (int i=0;i<route_count;++i) {
+        p=format("\"%s\"",routes[i].name);
+        char *literal=string();
+        p=saved;
+        if (eq(literal,code)) return &routes[i];
+    }
+    fail("expected a route name literal for named query parameters");
+}
+
+static Expr route_path(void) {
+    char *route=as(expression(0),STRING), *args="", *query="", *keys[MAX_ARGS];
+    int count=0;
+    RouteDecl *decl=NULL;
+    while (take(",")) {
+        space();
+        char *start=p,*key=alpha(*p) ? name() : NULL;
+        if (key && take("=") && *p!='=' && *p!='>') {
+            if (!decl) decl=named_route(route);
+            if (!route_query(decl,key)) fail("unknown query parameter '%s'",key);
+            if (count==MAX_ARGS) fail("too many named query arguments");
+            for (int i=0;i<count;++i)
+                if (eq(keys[i],key)) fail("duplicate query argument '%s'",key);
+            keys[count++]=key;
+            query=format("%s\"%s\",%s,",query,key,as(expression(0),STRING));
+        } else {
+            if (count) fail("path parameters must precede query arguments");
+            p=start;
+            Expr value=expression(0);
+            char *arg=value.type==NUMBER ? format("decimal(%s,%s)",buffer(),value.code) : as(value,STRING);
+            args=format("%s%s,",args,arg);
+        }
+    }
+    need(")");
+    return (Expr){STRING,format("nav_path(%s,route_table,%s,(const char*[]){%sNULL},%s)",
+        buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
+}
 
 static void route_block(int level, int parent) {
     enter();
@@ -62,6 +147,7 @@ static void route_block(int level, int parent) {
             char *start=p;
             r->pattern = string();
             r->pattern_text=format("%.*s",(int)(p-start-2),start+1);
+            if (take("?")) route_queries(r);
             if (take("modal")) {
                 r->detents = "\"\"";
                 if(duo && take("sizing")){need("=");string();}
@@ -107,10 +193,19 @@ static void parse_routes(void) {
 static void emit_routes(void) {
     if (!router) return;
     emit_build_pages();
+    if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (fragment_read) puts("#define EX_ROUTE_FRAGMENT 1");
     puts("#define EX_ROUTES 1\nstatic const Route routes[] = {");
     for (int i = 0; i < route_count; ++i) {
         RouteDecl r = routes[i];
-        printf("{\"%s\",%s,%d,%d},\n", r.name, r.pattern, r.parent, r.tab);
+        printf("{\"%s\",%s,%d,%d,", r.name, r.pattern, r.parent, r.tab);
+        bool first=true;
+        for (int k=0;k<r.queries;++k) if (r.query[k].identity) {
+            if (first) printf("(const char *const[]){");
+            first=false;
+            printf("\"%s\",",r.query[k].name);
+        }
+        puts(first ? "NULL}," : "NULL}},");
     }
     puts("};\nstatic const int roots[] = {");
     for (int i = 0; i < tab_count; ++i)
@@ -256,6 +351,7 @@ static Expr stack_predecessor(Expr x) {
 }
 static Expr route_call(char *id) {
     if (eq(id, "fragment")) {
+        fragment_read=true;
         Expr entry=expression(0);
         need(")");
         if (oracle_entry && entry.type==oracle_entry)

@@ -536,16 +536,7 @@ static Expr call(char *id) {
         need(router);need(",");char *route=as(expression(0),STRING);need(")");
         return (Expr){LIST,format("nav_params(%s,%s,%s)",list_buffer(),active_stack,route)};
     }
-    if(router && eq(id,"path")) {
-        char *route=as(expression(0),STRING), *args="";
-        while(take(",")){
-            Expr v=expression(0);
-            char *arg=v.type==NUMBER?format("decimal(%s,%s)",buffer(),v.code):as(v,STRING);
-            args=format("%s%s,",args,arg);
-        }
-        need(")");
-        return (Expr){STRING,format("nav_path(%s,route_table,%s,(const char*[]){%sNULL})",buffer(),route,args)};
-    }
+    if (router && eq(id,"path")) return route_path();
     if (eq(id,"performanceNow")) {
         need(")");
         if (property_path) add_read(id, 0, CLOCK_READ);

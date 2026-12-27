@@ -3,7 +3,7 @@
 export function navigation(ex, items, read, write, refresh) {
   const online = /^https?:$/.test(location.protocol);
   const route = () => read(ex.ex_location());
-  let sheet, current, visit;
+  let sheet, current, visit, fragment, level;
   // A keyed page can reuse a scroll node across visits. Preserve the
   // position of independent panes and sheets when switching the root.
   const scrollers = [];
@@ -61,11 +61,25 @@ export function navigation(ex, items, read, write, refresh) {
       refresh();
     });
   }
-  function update() {
+  function update(link) {
     if (STACK_FRAMES) updateFrames();
     const key = read(ex.ex_nav_key(0));
     if (key && key !== visit && visit) {
+      if (QUERY_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
       for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
+    }
+    if (QUERY_ROUTES && ROUTE_FRAGMENT) {
+      const path = route();
+      const hash = path.indexOf('#');
+      const next = hash<0 ? '' : path.slice(hash+1);
+      if (next && (next!==fragment || key!==visit)) {
+        let id=next;
+        try { id=decodeURIComponent(next); } catch {}
+        const target=document.getElementById(id);
+        target?.focus({preventScroll:true});
+        target?.scrollIntoView({block:'start',behavior:'instant'});
+      }
+      fragment=next;
     }
     visit = key;
     const closing = sheet?.open;
@@ -89,8 +103,13 @@ export function navigation(ex, items, read, write, refresh) {
       if (mode) document.querySelector('meta[name=viewport]').content =
         'width=device-width,initial-scale=1,viewport-fit='+mode;
     }
+    const previousLevel = level;
+    if (QUERY_ROUTES) level = ex.ex_route_level();
     if (!online || current.path === route()) return;
-    if (closing && current.previous === route()) {
+    if (QUERY_ROUTES && !link && level===previousLevel) {
+      current={...current,path:route()};
+      history.replaceState(current,'',current.path);
+    } else if (closing && current.previous === route()) {
       history.back();
     } else {
       current = { path:route(), previous:current.path };

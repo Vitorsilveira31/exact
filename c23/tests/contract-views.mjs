@@ -11,6 +11,7 @@ import {wheel} from './wheel.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
+import {queryWindow} from './query-window.mjs';
 import {boundDialogs} from './bound-dialogs.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
@@ -48,6 +49,7 @@ try {
   await rangeViews(check);
   await fieldsets(check);
   await selects(check);
+  await queryWindow(check);
   await boundDialogs(check);
   await check('styles',async get=>{
     assert.equal(await css(get('card'),'padding'),'16px');

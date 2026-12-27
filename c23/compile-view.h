@@ -257,7 +257,7 @@ static bool action_parameter(Component *def, char *key) {
     }
     return false;
 }
-static void component(int parent, int level, char *visible, char *id) {
+static void component(int parent, int level, char *visible, char *id, const RouteDecl *outlet) {
     LocalName ref = resolve_local(id);
     Component *def = NULL;
     for (int i = 0; i < component_count; ++i)
@@ -310,6 +310,7 @@ static void component(int parent, int level, char *visible, char *id) {
             if(t==CALLBACK && take("(")) {
                 if(!take(")")){do {type();}while(take(","));need(")");}
             }
+            if (at==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); continue; }
             if (at==argc) fail("expected argument '%s'",key);
             args[at] = component_argument(args[at], t);
             bind(key,args[at],false);
@@ -364,6 +365,7 @@ static void component(int parent, int level, char *visible, char *id) {
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;
+            if (i==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); next(); continue; }
             if (i == argc) fail("missing prop '%s'", key);
             args[i] = share ? typed_argument(args[i], t) : component_argument(args[i], t);
             if(share) {
@@ -1121,6 +1123,7 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         char *tag = name();
+        if (web_target && eq(tag,"a")) tag="link";
         if (browser_module && eq(tag, browser_module)) tag = "reference-page";
         if (eq(tag,"outlet") && router) {
             Position start=position();
@@ -1131,7 +1134,7 @@ static void view(int parent, int level, char *visible) {
                 p=route.param ? format("%s=top(%s).params.%s)",route.param,router,route.param) :
                   eq(route.name,"notfound") && !route.build ? format("url=top(%s).url)",router) : ")";
                 component(parent,level,format("(%s&&equal(nav_top(%s)->name,\"%s\"))",
-                                              visible,active_stack,route.name),route.component);
+                                              visible,active_stack,route.name),route.component,&route);
             }
             restore(start);
             next();
@@ -1180,7 +1183,7 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (isupper((unsigned char)*tag) && take("(")) {
-            component(parent, level, visible, tag);
+            component(parent, level, visible, tag,NULL);
             continue;
         }
         if (count == MAX_NODES) fail("too many nodes");
