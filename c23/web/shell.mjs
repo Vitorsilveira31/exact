@@ -97,7 +97,7 @@ if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*
 if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
 if (indices.some(i=>tag(i)==='fieldset')) {
   css+='fieldset,legend{border:0;margin:0;padding:0;min-inline-size:0}';
-  css+=':is(fieldset,legend)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
+  css+=':is(fieldset,legend)>button:not([data-exact-layout=b]){display:flex;justify-content:center;box-sizing:border-box;appearance:auto}';
 }
 if (indices.some(i=>tag(i)==='header')) css+='header>button:not([data-exact-layout=b]){display:flex}';
 if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
