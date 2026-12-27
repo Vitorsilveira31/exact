@@ -97,6 +97,11 @@ try {
     assert.equal(await get('inert-box').evaluate(e=>e.inert),true);
     assert.equal(await get('heading').evaluate(e=>e.localName),'h2');
     assert.equal(await get('level-only').evaluate(e=>e.localName),'div');
+    assert.equal(await get('guide').evaluate(el=>el.localName),'a');
+    assert.equal(await get('guide').getAttribute('href'),'https://example.com/');
+    assert.equal(await get('guide').evaluate(el=>el.tabIndex),0);
+    assert.equal(await get('destinations').getAttribute('role'),'list');
+    assert.equal(await get('destinations').getByRole('link').count(),3);
     await get('other').click();
     assert.equal(await get('live-count').textContent(),'Count 1');
     await get('name-it').click();

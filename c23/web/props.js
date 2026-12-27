@@ -22,7 +22,7 @@ export function describe(ex, read, i) {
   const parent = ex.ex_parent(i), svg = ex.ex_svg(i), heading = ex.ex_heading(i);
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
   const surface = tag==='remote-surface' || tag==='widget-surface';
-  const name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
+  let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
@@ -45,7 +45,7 @@ export function describe(ex, read, i) {
   put('id', read(ex.ex_dom_id(i)));
   put('data-testid', read(ex.ex_id(i)));
   if (surface) attrs['data-exact-surface']=tag.split('-')[0];
-  put('role', role);
+  put('role',role || (tag==='list' ? 'list' : ''));
   put('aria-label', read(ex.ex_label(i)));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));
   put('aria-controls', read(ex.ex_controls(i)));
@@ -101,6 +101,14 @@ export function describe(ex, read, i) {
   if (color && (kind!==3 || bare || token(color)!=='AccentColor')) style.color = token(color);
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key = read(ex.ex_style_key(i,j)), value = token(read(ex.ex_style_value(i,j)));
+    if (key==='href' && inline && !svg) {
+      // An inline run with an href is a link even when it also carries emphasis.
+      // Use the browser URL rules from web/src/sanitize.rs before activating it.
+      name='a';
+      if (/\p{Cc}|^ *[/\\]{2}/u.test(value) ||
+          (/^ *[^/?#\\:]*:/.test(value) && !/^ *(?:https?|mailto|tel):/i.test(value)))
+        throw Error('href needs http, https, mailto, tel or a relative browser URL');
+    }
     if (key==='href' && !value) continue;
     if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
