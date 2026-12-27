@@ -640,6 +640,8 @@ static Expr atom(void) {
             x = (Expr){s->types[j] | OPTIONAL, format("json_member(%s,\"%s\")", x.code, key)};
             continue;
         }
+        // Keyed visit filters bind against each live entry in the view.
+        if (x.type==STACK && !strncmp(p,".filter",7)) break;
         if (!take(".")) break;
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) fail("unwrap this optional value before reading a member");

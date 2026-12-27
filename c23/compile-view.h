@@ -638,6 +638,12 @@ static void view(int parent, int level, char *visible) {
             need("in");
             Expr sequence = atom();
             char *list = sequence.code;
+            char *predicates[EX_ROWS];
+            bool filtered=sequence.type==STACK && take(".");
+            if (filtered) {
+                if (index) fail("filtered stack views require a key without an index");
+                visit_predicates(predicates,list);
+            }
             need("key");
             need("=");
             if(duo && (sequence.type==RANGE || sequence.type==NUMBERS) && digit(*list)) {
@@ -983,11 +989,11 @@ static void view(int parent, int level, char *visible) {
                 if (indent <= level) fail("expected a view after for");
                 Position first = position();
                 int saved = bound, previous_tab = tab_context;
-                if (!caltrain && !tabs && !index && screen_templates(parent, first.indent, item, list, visible))
+                if (!filtered && !caltrain && !tabs && !index && screen_templates(parent, first.indent, item, list, visible))
                     continue;
                 // A keyed navigation page projects only the current visit. A
                 // history list without a navigation key displays all visits.
-                bool page = !tabs && (duo || caltrain || strstr(p, "navigationKey=") != NULL);
+                bool page = !filtered && !tabs && (duo || caltrain || strstr(p, "navigationKey=") != NULL);
                 // A keyed page inside an unkeyed outlet paints the stack in
                 // order. Share one template across visits, including its rows.
                 if (web_target && page && parent>=0 && nodes[parent].nav_back &&
@@ -1025,7 +1031,9 @@ static void view(int parent, int level, char *visible) {
                             at = format("((%s)->count-1)", list);
                             if(!eq(list,active_stack)) show = format("(%s&&%s==%s)", visible, list, active_stack);
                         } else show = format("(%s&&%d<(%s)->count)", visible, j, list);
-                        bind(item, (Expr){ENTRY, format("(&(%s)->entries[%s])", list, at)}, false);
+                        if (filtered) show=format("(%s&&(%s))",show,predicates[j]);
+                        bind(item, (Expr){ENTRY, filtered ? format("nav_frame(%s,%s)",list,at) :
+                            format("(&(%s)->entries[%s])", list, at)}, false);
                     }
                     if (index) bind(index, (Expr){NUMBER, at}, false);
                     view(parent, first.indent, show);

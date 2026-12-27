@@ -295,6 +295,27 @@ static Expr route_member(Expr x) {
     fail("unknown route property '%s'", field);
 }
 
+// Do not copy a NavStack (and all its URL storage) to filter a
+// presentation. Give each possible visit its own predicate buffers.
+static void visit_predicates(char **conditions,char *stack) {
+    need("filter");need("(");
+    bool parens=take("(");
+    char *item=name();
+    char *index=parens && take(",") ? name() : NULL;
+    if (parens) need(")");
+    need("=>");
+    char *predicate=p;
+    int outer=bound;
+    for (int j=0;j<EX_ROWS;++j) {
+        p=predicate;
+        bind(item,(Expr){ENTRY,format("nav_frame(%s,%d)",stack,j)},false);
+        if (index) bind(index,(Expr){NUMBER,format("%d",j)},false);
+        conditions[j]=as(expression(0),BOOL);
+        bound=outer;
+    }
+    need(")");
+}
+
 static Expr stack_map(Expr x) {
     need("(");
     bool paren = take("(");

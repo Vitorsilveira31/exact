@@ -100,6 +100,32 @@ try {
     assert.equal(await get('unnamed').getAttribute('aria-label'),'Add');
     assert.equal(await get('live-count').getAttribute('aria-live'),'polite');
   });
+  await check('tabs',async(get,page)=>{
+    const location=()=>new URL(page.url()).pathname;
+    await get('home-title').waitFor();
+    await get('say').click();
+    assert.equal(await get('toast').textContent(),'Saved');
+    await get('toast').click();
+    await get('open-1').click();
+    assert.equal(location(),'/item/1');
+    const title=page.locator('[data-testid^=item-title-]:visible');
+    await title.waitFor();
+    const visit=await title.getAttribute('data-testid');
+    assert.equal(await title.innerText(),'Item 1');
+    await get('tab-saved').click();
+    await get('open-note').click();
+    assert.equal(location(),'/note');
+    await get('tab-home').click();
+    assert.equal(await title.getAttribute('data-testid'),visit);
+    await get('back-item').click();
+    await get('open-full').click();
+    assert.equal(await get('tabs').isVisible(),false);
+    await get('back-full').click();
+    await get('tab-saved').click();
+    await get('note-title').waitFor();
+    await get('back-note').click();
+    await get('saved-title').waitFor();
+  });
   await check('insets',async(get,page)=>{
     const meta=await page.locator('meta[name=viewport]').getAttribute('content');
     assert.match(meta,/viewport-fit=cover/);
