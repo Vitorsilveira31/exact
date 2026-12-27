@@ -1143,10 +1143,12 @@ int ex_input(int i, const char *s) {
     if (ex_kind(i)==EX_INPUT && !input_time_ok(i,s)) return 0;
     const char *tag = ex_tag(i);
     if (equal(tag, "select")) {
-        for (int j = i + 1; j < ex_count(); ++j)
-            if (ex_parent(j) == i && ex_visible(j) && !ex_disabled(j) &&
-                equal(ex_tag(j), "option") && equal(ex_option(j), s))
-                return event(i, s);
+        for (int j=i+1; j<ex_count(); ++j) {
+            if (!ex_visible(j) || ex_disabled(j) || !equal(ex_tag(j),"option") || !equal(ex_option(j),s)) continue;
+            int group=ex_parent(j);
+            if (group==i || (ex_parent(group)==i && equal(ex_tag(group),"optgroup")))
+                return event(i,s);
+        }
         return 0;
     }
     return (ex_kind(i) == EX_INPUT || equal(tag, "item-entry") || equal(tag, "guide-query") ||

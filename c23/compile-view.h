@@ -1184,8 +1184,9 @@ static void view(int parent, int level, char *visible) {
         Node *n = &nodes[index];
         n->parent = parent;
         n->visible = visible;
-        if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
-            fail("expected an option");
+        const char *container=parent>=0 && nodes[parent].tag ? nodes[parent].tag : "";
+        if ((eq(container,"select") || eq(container,"optgroup")) &&
+            !eq(tag,"option") && !eq(tag,"optgroup")) fail("expected an option");
         n->svg_child=parent>=0 && nodes[parent].svg && !eq(nodes[parent].tag,"foreignObject");
         if (n->svg_child || eq(tag,"svg")) {
             if (!svg_element(tag)) fail("unsupported SVG element '%s'",tag);
@@ -1255,12 +1256,20 @@ static void view(int parent, int level, char *visible) {
                 presentation = true;
                 n->visible = format("(%s&&model.dialog==%d)",visible,index+1);
             }
-        } else if (eq(tag, "option")) {
-            if (parent < 0 || !nodes[parent].tag || !eq(nodes[parent].tag, "select"))
-                fail("option outside select");
-            n->kind = EX_TEXT;
-            n->tag = tag;
-            n->text = as(atom(), STRING);
+        } else if (eq(tag,"optgroup")) {
+            if (!eq(container,"select")) fail("optgroup outside select");
+            n->kind=EX_COLUMN;
+            n->tag=tag;
+        } else if (eq(tag,"option")) {
+            if (!eq(container,"select") && !eq(container,"optgroup")) fail("option outside select");
+            n->kind=EX_TEXT;
+            n->tag=tag;
+            space();
+            char *save=p;
+            if (alpha(*p)) name();
+            bool attribute=save!=p && take("=");
+            p=save;
+            if (!attribute && !end()) n->text=as(atom(),STRING);
         } else if (eq(tag, "textarea")) {
             n->kind = EX_INPUT;
             n->tag = tag;
@@ -1303,8 +1312,6 @@ static void view(int parent, int level, char *visible) {
         } else
             fail("unsupported tag '%s'", tag);
         attrs(n);
-        if (n->tag && eq(n->tag, "option") && !n->option)
-            n->option = format("option_value(%s,%s)", buffer(), n->text);
         next();
         // An indented attribute line continues the opening tag. Leave actual
         // child lines for recursive view parsing.
@@ -1336,6 +1343,25 @@ static void view(int parent, int level, char *visible) {
             if (!continuation) break;
             attrs(n);
             next();
+        }
+        if (eq(tag,"optgroup") && !style_value(n,"label")) fail("missing option group label");
+        if (eq(tag,"option")) {
+            // The option's accessible name and implicit value use the same
+            // space between the title and its second line.
+            int child=indent;
+            for (int k=n->text!=NULL; k<2 && child>level && indent==child; ++k) {
+                need("text");
+                char *line=as(expression(0),STRING);
+                if (!end()) fail("expected plain option text");
+                if (k && web_target) {
+                    Node *menu=&nodes[eq(container,"optgroup") ? nodes[parent].parent : parent];
+                    if (!style_value(menu,"option-lines")) put_style(menu,"option-lines","\"true\"");
+                }
+                n->text=k ? concat(concat(n->text,web_target ? "\"\\t\\n\"" : "\" \""),line) : line;
+                next();
+            }
+            if (!n->text) fail("missing option text");
+            if (!n->option) n->option=format("option_value(%s,%s)",buffer(),n->text);
         }
         if(n->kind==EX_INPUT && indent>level && take("::placeholder")){
             int nested=block(indent);

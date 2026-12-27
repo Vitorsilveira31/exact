@@ -112,6 +112,22 @@ const chat = LOCAL_CHAT && (await import('./chat.js')).localChat(ex,read,write,r
 const conversation = CHAT_HISTORY && (await import('./documents.js')).conversation(ex,read,write,refresh,items);
 const player = PLAYER && (await import('./player.js')).player(ex,read,write,refresh,items);
 
+// The first, hidden option stands for a value with no matching row.
+// Keep it distinct from an authored option whose value is the empty string.
+function syncChoice({el,value}) {
+  let next=0;
+  if (value!==null || !el.matches(':disabled')) {
+    for (let i=1;i<el.options.length;++i) {
+      const option=el.options[i];
+      if (value===null ? !option.matches(':disabled') : option.value===value) {
+        next=i;
+        break;
+      }
+    }
+  }
+  if (el.selectedIndex!==next) el.selectedIndex=next;
+}
+
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox','0 0 24 24');
@@ -161,7 +177,26 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     else el.checked=!!ex.ex_checked(i);
   });
   const editable=kind===4 && tag!=='item-entry' && !(DUO && tag.startsWith('guide-'));
-  if (editable || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
+  if (SELECTS && name==='select') {
+    if (LINE_MENUS && LINE_MENUS.includes(i)) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.append(document.createElement('selectedcontent'));
+      el.append(button);
+    }
+    const blank=document.createElement('option');
+    blank.hidden=blank.disabled=true;
+    blank.dataset.controlBlank='';
+    blank.setAttribute('role','none');
+    el.append(blank);
+    el.addEventListener('change',()=>{
+      const choice=el.selectedOptions[0];
+      const ptr=choice && !choice.disabled && write(el.value);
+      if (ptr && ex.ex_input(i,ptr)) refresh();
+      else syncChoice(items[i]);
+    });
+  }
+  if (editable) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input', () => {
     if (FIELDBOOK) return book.input(i,el);
     const ptr = write(el.value,0,SHEET ? 65537 : LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
@@ -364,6 +399,14 @@ function refresh() {
       if (!ex.ex_visible(i) && el.isConnected) el.replaceWith(item.anchor);
       else if (ex.ex_visible(i) && !el.isConnected) item.anchor.replaceWith(el);
     }
+    if (SELECTS && (name==='option' || name==='optgroup')) {
+      // Hidden options still count toward the native selection index.
+      if (!ex.ex_visible(i) && el.parentNode) el.replaceWith(item.slot=document.createComment(''));
+      else if (ex.ex_visible(i) && item.slot) {
+        item.slot.replaceWith(el);
+        item.slot=null;
+      }
+    }
     if (!ex.ex_visible(i) && name !== 'dialog') {
       style.display = 'none';
       // An unbound list slot may carry the first item's generated identifier.
@@ -379,11 +422,22 @@ function refresh() {
     else if (FIELDBOOK && name==='textarea' && el.localName==='div') {
       const value=read(ex.ex_text(i));
       if (value!==item.value) book.preview(el,item.value=value);
-    } else if (name==='select' && !ex.ex_has_text(i)) {
-      item.value=null;
-    } else if (name === 'input' || name==='select' || name==='textarea') {
+    } else if (SELECTS && name==='select') {
+      item.value=ex.ex_has_text(i) ? read(ex.ex_text(i)) : null;
+    } else if (name === 'input' || name==='textarea') {
       const value = attrs.type==='range' ? attrs.value ?? read(ex.ex_text(i)) : read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
+    } else if (LINE_MENUS && name==='option' && text.includes('\t\n')) {
+      if (text!==old?.text) {
+        const split=text.indexOf('\t\n')+2;
+        const title=document.createElement('span'), detail=document.createElement('small');
+        title.textContent=text.slice(0,split);
+        detail.textContent=text.slice(split);
+        el.replaceChildren(title,detail);
+        // Changing option children alone does not refresh selectedcontent.
+        // Reselect the edited option once the rest of its group is ready.
+        if (el.selected && el.isConnected) el.closest('select').selectedIndex=0;
+      }
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
       if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
       else if (FILES && node.markup==='markdown') files.markdown(el,text);
@@ -407,14 +461,7 @@ function refresh() {
   // with an unchanged binding preserves the reader's manual scroll.
   if (scrolls) for (const [el,top,left] of scrolls) el.scrollTo({top,left});
   // Options acquire their values after the parent in document order.
-  for (const item of items) if (item?.el.localName==='select') {
-    const {el,value}=item;
-    if (value!==null) {
-      if (el.value!==value) el.value=value;
-    } else if (el.matches(':disabled')) el.selectedIndex=-1;
-    else if (el.selectedIndex<0 && !el.multiple)
-      el.selectedIndex=Array.from(el.options).findIndex(o=>!o.disabled && o.style.display!=='none');
-  }
+  if (SELECTS) for (const item of items) if (item?.el.localName==='select') syncChoice(item);
   if (DIALOGS) {
     const next = items[ex.ex_dialog()]?.el;
     if (dialog !== next) {

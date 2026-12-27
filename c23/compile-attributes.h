@@ -227,6 +227,7 @@ static int class_branch(void) {
     --depth;
     return index;
 }
+static char *style_value(const Node *n,const char *key);
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
@@ -371,6 +372,12 @@ static void attrs(Node *n) {
             n->custom[index]=format("act%td(%s);",a-actions,index==11?"":"data");
             n->mask|=EX_CHANGE<<index;
             presentation=true;
+            continue;
+        }
+        if (eq(k,"label") && n->tag && eq(n->tag,"optgroup")) {
+            need("=");
+            if (style_value(n,k)) fail("duplicate option group label");
+            put_style(n,k,as(atom(),STRING));
             continue;
         }
         if (eq(k,"bind")) {

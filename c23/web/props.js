@@ -29,7 +29,7 @@ export function describe(ex, read, i, roles) {
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
-      'fieldset','legend','label','select','option','dl','dt','dd'].includes(tag) ? tag :
+      'fieldset','legend','label','select','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
@@ -126,7 +126,9 @@ export function describe(ex, read, i, roles) {
         throw Error('href needs http, https, mailto, tel or a relative browser URL');
     }
     if (key==='href' && !value) continue;
-    if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
+    if (name==='select' && key==='option-lines') continue;
+    if (name==='optgroup' && key==='label') attrs.label=value;
+    else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }

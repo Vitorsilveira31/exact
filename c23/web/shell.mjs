@@ -89,7 +89,19 @@ const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_c
 const localized = !!ex.ex_language;
 const permission = Array.from({length:ex.ex_service_count()},(_,i)=>i)
   .filter(i=>read(ex.ex_service_name(i))==='geolocationPermission');
-const dynamic = !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const lineMenus=indices.filter(i=>tag(i)==='select' && Array.from({length:ex.ex_style_count(i)},
+  (_,j)=>read(ex.ex_style_key(i,j))).includes('option-lines'));
+// Match web/src/option_lines.rs. In browsers without customizable
+// selects the native picker still sees both lines as one option text.
+if (lineMenus.length) css+='@supports (appearance:base-select){'
+  +':where(select:has(>button)){background:Field;font:-webkit-small-control}'
+  +':where(select:has(>button):enabled){color:FieldText}'
+  +'select:has(>button),select:has(>button)::picker(select){appearance:base-select}'
+  +'select:has(>button)::picker(select){max-width:min(24em,100vw);background:Canvas;color:CanvasText}'
+  +'select:has(>button) option:not([hidden]){display:grid;grid-template-columns:auto 1fr;column-gap:.5em;align-content:center;padding-block:.35em}'
+  +'select:has(>button) option small{grid-column:2;white-space:normal;font-size:.85em;color:color-mix(in srgb,currentColor 65%,transparent)}'
+  +'selectedcontent small{display:none}}';
+const dynamic = lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -199,6 +211,7 @@ if (ex.ex_build_page) {
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
   const defs = {
+    SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     READ_BOXES: !!ex.ex_read_boxes,
     COLOR_ROLES: roles,
     EXIT_ROWS: movement.exit,

@@ -9,6 +9,7 @@ import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 import {wheel} from './wheel.mjs';
 import {fieldsets} from './fieldsets.mjs';
+import {selects} from './selects.mjs';
 import {checkWeb} from './contract-reference.mjs';
 
 const controls=process.argv.includes('--compare-controls');
@@ -43,6 +44,7 @@ const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
 
 try {
   await fieldsets(check);
+  await selects(check);
   await check('styles',async get=>{
     assert.equal(await css(get('card'),'padding'),'16px');
     assert.equal(await css(get('card'),'gap'),'10px');
