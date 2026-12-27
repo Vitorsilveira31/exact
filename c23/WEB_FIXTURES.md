@@ -1,19 +1,19 @@
 # Standalone Web fixtures
 
-Rust accepted **223 of 254** files. C23 emitted headers for **202 of those 223** and refused **21**.
+Rust accepted **223 of 254** files. C23 emitted headers for **203 of those 223** and refused **20**.
 
 Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
-| Pass | Yes | 202 |
-| Pass | No | 21 |
+| Pass | Yes | 203 |
+| Pass | No | 20 |
 | Fail | Yes | 0 |
 | Fail | No | 31 |
 
 Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact`. The tables show the first diagnostic from each compiler that refused the file.
 
-## Accepted by Rust only (21)
+## Accepted by Rust only (20)
 
 | Source | C23 diagnostic |
 | --- | --- |
@@ -36,7 +36,6 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [routes/split-live.contract](../web/tests/routes/split-live.contract) | <code>app.contract:3: unexpected syntax near split width=320 minWidth=600 render=buil</code> |
 | [routes/split-reader.contract](../web/tests/routes/split-reader.contract) | <code>app.contract:2: unexpected syntax near split Shortcuts width=260 minWidth=700 m</code> |
 | [routes/split-widths.contract](../web/tests/routes/split-widths.contract) | <code>app.contract:3: unexpected syntax near split Home width=200 minWidth=350 render</code> |
-| [routes/widgets.contract](../web/tests/routes/widgets.contract) | <code>app.contract:74: unknown shape 'value'</code> |
 | [workloads/inbox.contract](../web/tests/workloads/inbox.contract) | <code>app.contract:23: unsupported number list capacity</code> |
 
 ## Refused by both (31)
