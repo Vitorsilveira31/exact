@@ -2,6 +2,8 @@
 // Do not count successful code generation, empty HTML or a failed boot as ready.
 import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { binding } from '../web/props.js';
+import { checkWeb } from './contract-reference.mjs';
 
 const corpus=process.argv[2]==='--corpus';
 const root=corpus ? '../contract/corpus' : '../apps';
@@ -12,11 +14,21 @@ const apps = readdirSync(root, {recursive:true, withFileTypes:true})
   .sort();
 if (!apps.length) throw Error('No Contracts found under '+root);
 
-let ready=0, failed=0, refused=0;
+const reference=corpus && process.env.RUST_EXACT;
+let ready=0, failed=0, refused=0, accepted=0, missing=0, extra=0, expectedLimit=0;
 for (const app of apps) {
   const run = spawnSync('make', ['-s','web','APP='+app], {encoding:'utf8'});
   if (run.error) throw run.error;
   if (run.signal) throw Error('Build stopped by '+run.signal);
+  if (reference) {
+    const expected=checkWeb(reference,app);
+    if (expected) ++accepted;
+    if (expected!==(run.status===0)) {
+      console.log(expected?'MISSING':'C23 ONLY',app);
+      if (expected) ++missing;
+      else ++extra;
+    }
+  }
   if (run.status !== 0) {
     console.log('BUILD FAILED',app,run.stderr.trim().split('\n')[0]);
     ++failed;
@@ -27,6 +39,13 @@ for (const app of apps) {
     if (!html.includes('<body>') || !html.includes('</body>')) throw Error('Incomplete document');
     const {instance:{exports:ex}} = await WebAssembly.instantiate(readFileSync('build/app.wasm'));
     ex.ex_init();
+    if (corpus && app.endsWith('/derive-form/call-limit.contract')) {
+      if (ex.ex_ready() || !binding(ex).read(ex.ex_text(0)).includes('CallLimit'))
+        throw Error('Expected CallLimit on boot');
+      console.log('EXPECTED LIMIT',app);
+      ++expectedLimit;
+      continue;
+    }
     if (!ex.ex_ready() || ex.ex_count() <= 0) throw Error('No initial tree');
     console.log('READY',app);
     ++ready;
@@ -35,5 +54,6 @@ for (const app of apps) {
     ++refused;
   }
 }
-console.log(corpus?'Contract corpus':'Nested Web contracts',apps.length,'ready',ready,'build failures',failed,'boot failures',refused);
-if (!ready) process.exitCode=1;
+console.log(corpus?'Contract corpus':'Nested Web contracts',apps.length,'ready',ready,'build failures',failed,'boot failures',refused,'expected limits',expectedLimit);
+if (reference) console.log('Rust Web check accepted',accepted,'refused',apps.length-accepted,'missing in C23',missing,'C23 only',extra);
+if (!ready || missing || refused) process.exitCode=1;
