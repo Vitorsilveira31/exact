@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run from c23/ via make test-android. A fresh JVM loads each app's JNI.
+set -eu
+deps=${WIDGET_DEPS:-$PWD/build/widget-deps}
+if [[ ! -d "$deps" || $# == 0 ]]; then
+    echo 'Provide the offline Robolectric dependencies and apps described in android/tests/README.md' >&2
+    exit 2
+fi
+export PATH="$JAVA_HOME/bin:$PATH"
+read -r -a compiler <<< "${HOSTCC:-cc}"
+out=$PWD/build/widgets
+mkdir -p "$out"
+ZXING=${ZXING:-../apps/stocktake/modules/labels/android/core-3.5.3.jar}
+javac --release 11 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$deps/*" \
+    -proc:none -d "$out" -h "$out" android/*.java android/tests/*.java
+
+run_widget_test() {
+    source="../apps/$1/app.contract"
+    suite=Widgets
+    if test "$1" = persist; then
+        source=tests/persist/app.contract
+        suite=SettingsFixture
+    fi
+    dir="$out/$1"
+    graphics=LEGACY
+    extra=
+    if test "$1" = stocktake; then
+        echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING" | shasum -a 256 -c - || return 1
+        javac --release 11 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$ZXING:$out" \
+            -proc:none -d "$out" android/stock/*.java || return 1
+        graphics=NATIVE
+        extra=:$ZXING
+    fi
+    case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
+    mkdir -p "$dir" || return 1
+    if test "$1" = sheet; then
+        "${BUN:-bun}" sheet.mjs "$dir/sheet.js" || return 1
+        (cd "$dir" && "${BUN:-bun}" -e '
+            import "./sheet.js";
+            const {calculate,sortRows,stock}=globalThis.exactSheet;
+            const text="2\t3\n1\t1";
+            const cell={row:0,column:0,text:"=B1+3",fill:"",height:1,width:1};
+            const order=sortRows(["2","1"]);
+            const sorted={...cell,height:2,text:order.ascending,fill:"sort"};
+            const table=edits=>calculate(text,edits,false,[],0);
+            if (!calculate(stock,[],false,[],0).rows.length) throw Error("Missing Stock.tsv");
+            await Bun.write("replies.json",JSON.stringify({input:{text,csv:false},
+                order,initial:table([]),sorted:table([sorted]),edited:table([cell])}));
+        ') || return 1
+    fi
+    build/contract --target android "$source" > "$dir/app.h" || return 1
+    "${compiler[@]}" -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
+        -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" || return 1
+    cases=false
+    if test "$1" = koma; then cases="false true"; fi
+    for button in $cases; do
+        java -cp "$out:$deps/*$extra" -Dcontract="$1" -Djava.library.path="$dir" \
+            -Dkoma.button="$button" -Drobolectric.graphicsMode="$graphics" \
+            -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
+            org.junit.runner.JUnitCore "dev.exact.c23.$suite" || return 1
+    done
+}
+errors=0
+for name in "$@"; do
+    if [[ ! $name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "Invalid example name: $name" >&2
+        exit 2
+    fi
+    echo "$name"
+    run_widget_test "$name" || errors=1
+done
+exit "$errors"

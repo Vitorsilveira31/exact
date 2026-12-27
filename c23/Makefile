@@ -146,7 +146,10 @@ android: generate
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
+test-android: build/contract
+	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist $(APPS)
+
 test-compiler: build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/asserts.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/imports.py build/contract

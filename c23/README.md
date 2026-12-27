@@ -101,8 +101,9 @@ CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
   WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-See [Android widget tests](android/tests/README.md) for Robolectric with the C
-library loaded through JNI. Tests use controlled responses for sample
+After [setting up Robolectric](android/tests/README.md), run
+`make -C c23 test-android` to test all 39 apps with C23 through JNI.
+Tests use controlled responses for sample
 addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
