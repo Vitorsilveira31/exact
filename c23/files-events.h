@@ -59,7 +59,7 @@ int ex_files_reply(int slot,int token,const char *data,int length) {
 #endif
 }
 int ex_mouse_press(int node,int modifiers) {
-#ifdef EX_FILES
+#if defined(EX_FILES) || defined(EX_SHEET)
     shortcut_event=(DeviceEvent){.shiftKey=modifiers&1,.ctrlKey=modifiers&2,
                                  .altKey=modifiers&4,.metaKey=modifiers&8};
     int ok=ex_press(node);

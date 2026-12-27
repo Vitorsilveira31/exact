@@ -344,6 +344,32 @@ static jbyteArray utf8(JNIEnv *env, const char *s) {
     return bytes;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_sheet(JNIEnv *, jclass) {
+#ifdef EX_SHEET
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_sheetToken(JNIEnv *, jclass, jint slot) {
+    return ex_sheet_token(slot);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_sheetArgs(JNIEnv *env, jclass, jint slot) {
+    return utf8(env,ex_sheet_args(slot));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_sheetReply(JNIEnv *env, jclass, jint slot, jint token, jbyteArray bytes) {
+    jsize n=bytes ? (*env)->GetArrayLength(env,bytes) : 0;
+    if (n<=0 || n>4194304) return ex_sheet_reply(slot,token,NULL,0);
+    jbyte *data=(*env)->GetByteArrayElements(env,bytes,NULL);
+    if (!data) return 0;
+    int result=ex_sheet_reply(slot,token,(const char *)data,n);
+    (*env)->ReleaseByteArrayElements(env,bytes,data,JNI_ABORT);
+    return result;
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_files(JNIEnv *, jclass) {
 #ifdef EX_FILES
     return JNI_TRUE;
@@ -880,7 +906,9 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, 
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_input(JNIEnv *env, jclass, jint i, jbyteArray bytes) {
     // The Contract-specific length limit is enforced by ex_input.
-#if defined(EX_FIELDBOOK)
+#if defined(EX_SHEET)
+    char value[65537];
+#elif defined(EX_FIELDBOOK)
     char value[16385];
 #elif defined(EX_LOCAL_CHAT)
     char value[4096 * 3 + 1]; // At most 4096 UTF-16 units in the draft.

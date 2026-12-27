@@ -1,5 +1,6 @@
 export function save({text,suggestedName}) {
   const type=suggestedName.endsWith('.json') ? 'application/json' :
+    suggestedName.endsWith('.tsv') ? 'text/tab-separated-values;charset=utf-8' :
     suggestedName.endsWith('.m3u8') ? 'audio/x-mpegurl;charset=utf-8' : 'text/markdown;charset=utf-8';
   const url=URL.createObjectURL(new Blob([text],{type}));
   const link=document.createElement('a');

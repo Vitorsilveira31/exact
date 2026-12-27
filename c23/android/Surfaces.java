@@ -543,6 +543,7 @@ final class Surfaces {
                 if (main.chat != null && main.chat.effect(kind, args)) continue;
                 if (main.playlist != null && main.playlist.effect(kind,args)) continue;
                 if (main.files != null && main.files.effect(kind,args)) continue;
+                if (main.sheet != null && main.sheet.effect(kind,args)) continue;
                 if (main.documentSave != null && main.documentSave.effect(kind,args)) continue;
                 switch (kind) {
                     case "scrollIntoView":

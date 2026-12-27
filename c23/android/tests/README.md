@@ -82,6 +82,21 @@ run_widget_test() {
     fi
     case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files) graphics=NATIVE ;; esac
     mkdir -p "$dir"
+    if test "$1" = sheet; then
+        "${BUN:-bun}" sheet.mjs "$dir/sheet.js" || return 1
+        (cd "$dir" && "${BUN:-bun}" -e '
+            import "./sheet.js";
+            const {calculate,sortRows,stock}=globalThis.exactSheet;
+            const text="2\t3\n1\t1";
+            const cell={row:0,column:0,text:"=B1+3",fill:"",height:1,width:1};
+            const order=sortRows(["2","1"]);
+            const sorted={...cell,height:2,text:order.ascending,fill:"sort"};
+            const table=edits=>calculate(text,edits,false,[],0);
+            if (!calculate(stock,[],false,[],0).rows.length) throw Error("Missing Stock.tsv");
+            await Bun.write("replies.json",JSON.stringify({input:{text,csv:false},
+                order,initial:table([]),sorted:table([sorted]),edited:table([cell])}));
+        ') || return 1
+    fi
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
         -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" &&
@@ -99,7 +114,7 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
-            local-chat chat player sdui-demo fieldbook files; do
+            local-chat chat player sdui-demo fieldbook files sheet; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -135,6 +150,12 @@ Files receives synthetic cursors, UTF-8 text and a generated PNG from an
 in-memory document provider. The test covers cancellation, retry, folders,
 multi-selection, clipboard, text search, Markdown, images and pagination.
 The real Android storage picker and provider permissions need a device.
+Sheet needs Bun for its local test data. The suite compiles and runs the
+original TypeScript using Stock.tsv and a synthetic two-row table, then
+replays the table's replies in place of Robolectric's inactive WebView.
+The test covers Shift selection, sorting, formula editing, keyboard
+submission, undo, redo, copying, TSV export and discard confirmation.
+The Android System WebView integration still needs a device.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

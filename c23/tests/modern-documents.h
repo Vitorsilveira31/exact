@@ -302,3 +302,55 @@ static void files(void) {
     file_reply(0,data);
     CHECK(text("Page 8")>=0 && strstr(ex_text(find("detail")),"file-0900"));
 }
+
+static void sheet_reply(int slot,const char *json) {
+    int token=ex_sheet_token(slot);
+    CHECK(token>0 && ex_sheet_reply(slot,token,json,(int)strlen(json)));
+    CHECK(!ex_sheet_reply(slot,token,json,(int)strlen(json)));
+}
+static void sheet(void) {
+    const char *reply="{\"start\":0,\"firstFormula\":2,\"forward\":[],\"columns\":[\"A\"],"
+        "\"rows\":[{\"index\":0,\"cells\":[{\"address\":\"A1\",\"source\":\"9\",\"result\":\"\","
+        "\"issue\":false,\"numeric\":true,\"sourceBytes\":2,\"valueBytes\":2}]},"
+        "{\"index\":1,\"cells\":[{\"address\":\"A2\",\"source\":\"5\",\"result\":\"\","
+        "\"issue\":false,\"numeric\":true,\"sourceBytes\":4,\"valueBytes\":4}]}],"
+        "\"limits\":[],\"formulas\":0,\"errors\":[],\"error\":\"\",\"tsv\":\"9\\n5\"}";
+    CHECK(EQ(ex_sheet_args(0),"[]") && !ex_sheet_token(1) && !ex_sheet_token(-1));
+    sheet_reply(0,"{\"text\":\"9\\n5\",\"csv\":false}");
+    CHECK(strstr(ex_sheet_args(1),"[],false,[],0]"));
+    sheet_reply(1,reply);
+    CHECK(EQ(ex_text(find("address")),"A1"));
+    int list=find("grid");
+    CHECK(ex_list_count(list)==2 && ex_list_bind(list,1));
+    CHECK(EQ(ex_text(find("value-A2")),"5"));
+    CHECK(ex_mouse_press(find("A2"),1));
+    CHECK(text("Sum 14 · Avg 7 · 2 numbers")>=0);
+    press("sort");
+    CHECK(EQ(ex_sheet_args(2),"[[\"9\",\"5\"]]"));
+    sheet_reply(2,"{\"ascending\":\"10\",\"descending\":\"\"}");
+    CHECK(ex_disabled(find("descending")));
+    press("cancel-sort");
+    CHECK(ex_shortcut(0,"Escape",0));
+    CHECK(ex_input(find("draft"),"=1+2"));
+    press("commit");
+    CHECK(strstr(ex_sheet_args(1),"\"text\":\"=1+2\"") && ex_disabled(find("undo")));
+    sheet_reply(1,"{}");
+    CHECK(find("failed")>=0);
+    press("retry");
+    sheet_reply(1,reply);
+    press("undo");
+    CHECK(strstr(ex_sheet_args(1),"[],false,[],0]"));
+    sheet_reply(1,reply);
+    press("redo");
+    CHECK(strstr(ex_sheet_args(1),"\"text\":\"=1+2\""));
+    sheet_reply(1,reply);
+    CHECK(ex_event(0,131072,"") && ex_prevented());
+    press("keep");
+    CHECK(ex_input(find("find"),"a1:a2"));
+    press("go-to");
+    CHECK(EQ(ex_text(find("range")),"A1:A2"));
+    press("export");
+    while(*ex_effect_kind() && !EQ(ex_effect_kind(),"saveFile"))ex_effect_pop();
+    CHECK(EQ(ex_effect_kind(),"saveFile") && strstr(ex_effect_args(),"Table.tsv"));
+    ex_effect_pop();
+}

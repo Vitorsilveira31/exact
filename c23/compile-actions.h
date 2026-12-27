@@ -2,6 +2,7 @@
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
+    small_state[states]=sheet_app && (eq(id,"revisions") || eq(id,"origin"));
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     if(typed && take("?")) t|=OPTIONAL;
@@ -36,6 +37,13 @@ static void state_decl(void) {
     if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
         e=(Expr){NUMBERS,"((Numbers){0})"};
     if (typed) as(e, t);
+    if (e.type>=RECORD && e.type<ARRAY) {
+        char *key=format("s%d",states);
+        field[states]=format("const Json *%s;",key);
+        init[states++]=format("model.%s=%s;",key,e.code);
+        bind(id,(Expr){e.type,format("model.%s",key)},true);
+        next();return;
+    }
     if (e.type > LIST && e.type!=NUMBERS) fail("unsupported state type");
     char *key = format("s%d", states);
     field[states] = format("%s %s%s;",
@@ -131,7 +139,9 @@ static void body(int parent) {
             emit(set_mode());
         } else if (take("refresh")) {
             char *which=name();
-            if (fieldbook && eq(which,"library")) emit(";");
+            if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
+                emit(format("sheet_refresh(%d);",eq(which,"sheet")));
+            else if (fieldbook && eq(which,"library")) emit(";");
             else if (chat_history && (eq(which,"input") || eq(which,"thread")))
                 emit("emit_effect(&pending.effects,\"openDocument\",&(Json){.kind=J_OBJECT});");
             else if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");

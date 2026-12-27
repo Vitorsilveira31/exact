@@ -137,13 +137,27 @@ static Expr call(char *id) {
     for (int i = 0; i < f->count; ++i) {
         if (i) need(",");
         args[i] = expression(0);
-        if (i==0 && files_app && eq(id,"sourceAt") && args[i].type==WORDS) {
+        if (i==0 && ((sheet_app && eq(id,"textAt")) || (files_app && eq(id,"sourceAt"))) && args[i].type==WORDS) {
             need(",");char *n=as(expression(0),NUMBER);need(")");
             return (Expr){STRING,format("row_word(&(%s)->indices,%s)",args[i].code,n)};
         }
         as(args[i], f->types[i]);
     }
     need(")");
+    // Lower the multi-row reductions and indexed cell lookup to bounded
+    // loops. Expanding readCell at each use grows exponentially in a grid.
+    if (sheet_app) {
+        if(eq(id,"readCell"))
+            return (Expr){f->result,format("sheet_cell(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
+        if(eq(id,"displayed"))
+            return (Expr){STRING,format("sheet_display(%s)",args[0].code)};
+        if(eq(id,"selectionSummary"))
+            return (Expr){STRING,format("sheet_summary(%s,%s,%s,%s)",buffer(),args[0].code,args[1].code,args[2].code)};
+        if(eq(id,"matchingCells"))
+            return (Expr){NUMBERS,format("sheet_find(%s,%s,%s,%s)",args[0].code,args[1].code,args[2].code,args[3].code)};
+        if(eq(id,"jump"))
+            return (Expr){NUMBER,format("sheet_jump(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
+    }
     // Expand a pure function with only its parameters in scope.
     char *saved_p = p;
     int saved_line = line, saved_scope = scope;

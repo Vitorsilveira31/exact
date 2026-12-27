@@ -1,7 +1,9 @@
 // Each concat expression owns its links. The records may borrow fields
 // until the end of the current action or render.
 typedef struct {
-#ifdef EX_FILES
+#ifdef EX_SHEET
+    Json root, rows[4096];
+#elif defined(EX_FILES)
     Json root, rows[256];
 #else
     Json root, rows[JSON_VALUES];
@@ -58,7 +60,9 @@ typedef struct {
 // copied into the pending model, independently of the current action.
 typedef struct {
     int count;
-#ifdef EX_FILES
+#ifdef EX_SHEET
+    double items[6144];
+#elif defined(EX_FILES)
     double items[12289];
 #elif defined(EX_CHAT_HISTORY)
     double items[4096];

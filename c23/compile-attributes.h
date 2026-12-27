@@ -393,7 +393,7 @@ static void attrs(Node *n) {
                 n->styles[j].key=k;n->styles[j].value="\"grid\"";
             } else {
                 need("\"flex\"");
-                if ((fieldbook || files_app) && n->kind==EX_BUTTON) {
+                if ((fieldbook || files_app || sheet_app) && n->kind==EX_BUTTON) {
                     if(n->style_count==64)fail("too many styles");
                     int j=n->style_count++;
                     n->styles[j].key=k;n->styles[j].value="\"flex\"";

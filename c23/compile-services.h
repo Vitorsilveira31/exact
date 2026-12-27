@@ -213,8 +213,50 @@ static void init_services(void) {
 }
 static char *row_maps[256];
 static bool row_matches[256];
+static bool row_numbers[256], mapped_list[256], list_join[256];
 static bool row_sort[256], row_text[256], row_sums[256], row_indices[256];
 static int row_map_count;
+// A map, every or some over an immutable sequence can use a helper
+// per expression. Nested maps finish their own traversal before the
+// surrounding callback consumes the value.
+static bool predicate_words[256], predicate_rows[256], predicate_every[256];
+static Expr sequence_op(Expr input,bool mapping,bool every) {
+    need("(");
+    bool pair=take("(");
+    char *element=name(), *index=pair && take(",")?name():NULL;
+    if (pair)need(")");
+    need("=>");
+    int saved=bound;
+    bool rows=input.type&ARRAY;
+    bool words=input.type==WORDS;
+    bind(element,(Expr){rows?input.type&~ARRAY:STRING,rows?"row":words?"xs->word[idx]":"xs->item[idx]"},false);
+    if (index)bind(index,(Expr){NUMBER,"idx"},false);
+    Expr body=expression(0);
+    bound=saved;need(")");
+    if (row_map_count==256)fail("too many sequence operations");
+    int n=row_map_count++;
+    row_maps[n]=body.code;
+    if(!mapping) {
+        as(body,BOOL);
+        predicate_rows[n]=rows;
+        predicate_words[n]=words;
+        predicate_every[n]=every;
+        return (Expr){BOOL,format("predicate%d(%s)",n,input.code)};
+    }
+    if (body.type==BOOL) {
+        row_numbers[n]=true;
+        mapped_list[n]=!rows;
+        return (Expr){NUMBERS,format("flags%d(%s)",n,input.code)};
+    }
+    as(body,STRING);
+    mapped_list[n]=true;
+    if (take(".")) {
+        need("join");need("(");char *sep=as(expression(0),STRING);need(")");
+        list_join[n]=true;
+        return (Expr){STRING,format("map_labels%d(%s,%s,%s)",n,buffer(),input.code,sep)};
+    }
+    return (Expr){LIST,format("map_labels%d(%s,%s)",n,list_buffer(),input.code)};
+}
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
     if (row_map_count == 256) fail("too many string maps");
@@ -268,6 +310,33 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
+        if(predicate_rows[i] || predicate_words[i]) {
+            printf("static int predicate%d(const %s *xs){",i,predicate_rows[i]?"Json":"Words");
+            if (predicate_words[i])printf("for(int idx=0;idx<xs->count;++idx){");
+            else printf("int idx=0;for(const Json *row=xs?xs->first:NULL;row;row=row->next,++idx){(void)idx;");
+            printf("if((!!(%s))!=%d)return %d;}return %d;}\n",row_maps[i],predicate_every[i],
+                !predicate_every[i],predicate_every[i]);
+            continue;
+        }
+        if(row_numbers[i]) {
+            printf("static Numbers flags%d(const %s *xs){Numbers flags={0};",i,mapped_list[i]?"List":"Json");
+            if(mapped_list[i])printf("for(int idx=0;idx<xs->count;++idx){");
+            else printf("for(const Json *row=xs?xs->first:NULL;row;row=row->next){");
+            printf("if(flags.count==(int)(sizeof flags.items/sizeof flags.items[0])){overflow=1;break;}"
+                   "flags.items[flags.count++]=!!(%s);}return flags;}\n",row_maps[i]);
+            continue;
+        }
+        if(mapped_list[i]) {
+            if(list_join[i])
+                printf("static const char *map_labels%d(char *out,const List *xs,const char *sep){int n=0;"
+                    "for(int idx=0;idx<xs->count;++idx){if(idx)n=append_text(out,CAP,n,sep);"
+                    "n=append_text(out,CAP,n,%s);}out[n]=0;return out;}\n",i,row_maps[i]);
+            else
+                printf("static const List *map_labels%d(List *out,const List *xs){out->count=xs->count;"
+                    "for(int idx=0;idx<xs->count;++idx){int n=append_text(out->item[idx],sizeof out->item[idx],0,%s);"
+                    "out->item[idx][n]=0;}return out;}\n",i,row_maps[i]);
+            continue;
+        }
         if (row_sort[i]) {
             printf("static const Json *sort_page%d(const Json *list){static FilePage page;"
                    "int n=0;for(const Json *row=list?list->first:NULL;row;row=row->next)"
@@ -301,8 +370,9 @@ static void emit_maps(void) {
             continue;
         }
         printf("static const char *map_join%d(const Json *list,const char *sep){static char "
-               "out[JSON_BYTES*2];\n",
-               i);
+               "out[" , i);
+        printf("%s];\n",sheet_app?"2*CAP":"JSON_BYTES*2");
+
         puts("int n=0; for(const Json *row=list?list->first:NULL;row;row=row->next){"
              "if(row!=list->first)n=append_text(out,sizeof out,n,sep);");
         printf("n=append_text(out,sizeof out,n,%s);if(overflow)break;}out[n]=0;return out;}\n",

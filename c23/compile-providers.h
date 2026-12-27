@@ -76,7 +76,40 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"folder")) {
+    if (eq(id,"tableText")) {
+        sheet_app=true;
+        result=provider_result();
+        provider_reads[i]="sheet_source(0,1,\"[]\")";
+        pending_reads[i]="sheet_pending(0)";
+        failed_reads[i]="sheet_failed(0)";
+    } else if (sheet_app && (eq(id,"calculate") || eq(id,"sortRows"))) {
+        bool sort=eq(id,"sortRows");
+        char *args;
+        if (!sort) {
+            char *text=as(expression(0),STRING);need(",");
+            Expr edits=expression(0);need(",");
+            char *csv=as(expression(0),BOOL);need(",");
+            Expr boundary=expression(0);need(",");
+            char *replay=as(expression(0),NUMBER);
+            if (!(edits.type&ARRAY) || !(boundary.type&ARRAY))fail("expected edit and row lists");
+            args=format("sheet_calculation(%s,%s,%s,%s,%s)",text,edits.code,csv,boundary.code,replay);
+        } else {
+            need("tableRows");need(".");need("slice");need("(");
+            char *begin=as(expression(0),NUMBER);need(",");char *end=as(expression(0),NUMBER);
+            need(")");need(".");need("map");need("(");char *key=name();need("=>");
+            need("readCell");need("(");Expr rows=expression(0);
+            need(",");need(key);need(".");need("index");need(",");
+            char *col=as(expression(0),NUMBER);need(")");need(".");need("source");need(")");
+            args=format("sheet_order(%s,%s,%s,%s)",rows.code,begin,end,col);
+        }
+        need(")");need("when");char *active=as(expression(0),BOOL);
+        need("as");need("shape");result=record_type();
+        need("else");need("empty");need("(");need(")");
+        int slot=sort?2:1;
+        provider_reads[i]=format("sheet_source(%d,%s,(%s)?%s:NULL)",slot,active,active,args);
+        pending_reads[i]=format("sheet_pending(%d)",slot);
+        failed_reads[i]=format("sheet_failed(%d)",slot);
+    } else if (eq(id,"folder")) {
         files_app=true;
         char *a=as(expression(0),STRING);need(",");
         char *page=as(expression(0),NUMBER);need(",");

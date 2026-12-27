@@ -516,6 +516,7 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if (sheet_app && eq(s->name,"Cell"))rows=26;
                 if (files_app && eq(s->name,"Entry"))rows=4;
                 if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
@@ -524,7 +525,7 @@ static void view(int parent, int level, char *visible) {
                 if (modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
-                if (rows>EX_ECHO_ROWS || grid) {
+                if ((rows>EX_ECHO_ROWS && !sheet_app) || grid) {
                     if (in_repeat) fail("nested large record lists are unsupported");
                     int start=count, initial_buffers=buffers, initial_lists=lists;
                     in_repeat=true;
@@ -613,7 +614,7 @@ static void view(int parent, int level, char *visible) {
             int saved_line = line, saved = bound;
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
-            int repetitions=EX_ROWS;
+            int repetitions=sheet_app?26:EX_ROWS;
             for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
             if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
             for (int i = 0; i < repetitions; ++i) {
@@ -861,7 +862,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
+            if (sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

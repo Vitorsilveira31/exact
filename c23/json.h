@@ -1,6 +1,8 @@
 // Bounded JSON documents. Responses live outside the action snapshot.
 // Strings are unescaped in place, and children are linked in input order.
-#ifdef EX_FILES
+#ifdef EX_SHEET
+enum { JSON_BYTES=4194305, JSON_VALUES=100000, JSON_DEPTH=32 };
+#elif defined(EX_FILES) || defined(EX_SHEET_HOST)
 enum { JSON_BYTES=1048577, JSON_VALUES=12288, JSON_DEPTH=32 };
 #elif defined(EX_FIELDBOOK)
 enum { JSON_BYTES=1048577, JSON_VALUES=6208, JSON_DEPTH=32 };
@@ -20,10 +22,14 @@ struct Json {
     Json *first, *next;
 };
 typedef struct {
-    char bytes[JSON_BYTES], *p;
-    int used;
+    char bytes[JSON_BYTES];
     Json values[JSON_VALUES];
 } Document;
+typedef struct {
+    char *p;
+    Json *values;
+    int used, limit;
+} JsonReader;
 
 static bool utf8_valid(const char *s, int n) {
     for (int i = 0; i < n; ++i) {
@@ -41,10 +47,10 @@ static bool utf8_valid(const char *s, int n) {
     }
     return true;
 }
-static void json_space(Document *d) {
+static void json_space(JsonReader *d) {
     while (*d->p == ' ' || *d->p == '\n' || *d->p == '\t' || *d->p == '\r') ++d->p;
 }
-static int json_code(Document *d) {
+static int json_code(JsonReader *d) {
     int value = 0;
     for (int i = 0; i < 4; ++i) {
         int digit = nav_hex(*d->p);
@@ -54,7 +60,7 @@ static int json_code(Document *d) {
     }
     return value;
 }
-static char *json_string(Document *d) {
+static char *json_string(JsonReader *d) {
     if (*d->p != '"') return NULL;
     char *start = ++d->p, *out = start;
     while (*d->p != '"') {
@@ -96,7 +102,7 @@ static char *json_string(Document *d) {
     return start;
 }
 static bool json_digit(char c) { return c >= '0' && c <= '9'; }
-static bool json_number(Document *d, double *result) {
+static bool json_number(JsonReader *d, double *result) {
     char *p = d->p;
     bool negative = *p == '-';
     if (negative) ++p;
@@ -130,8 +136,8 @@ static bool json_number(Document *d, double *result) {
     d->p = p;
     return true;
 }
-static Json *json_value(Document *d, int depth) {
-    if (depth > JSON_DEPTH || d->used == JSON_VALUES) return NULL;
+static Json *json_value(JsonReader *d, int depth) {
+    if (depth > JSON_DEPTH || d->used == d->limit) return NULL;
     json_space(d);
     Json *v = &d->values[d->used++];
     *v = (Json){0};
@@ -179,16 +185,19 @@ static Json *json_value(Document *d, int depth) {
     }
     return v;
 }
-static const Json *json_read(Document *d, const char *bytes, int length) {
-    if (!bytes || length < 1 || length >= JSON_BYTES || !utf8_valid(bytes, length)) return NULL;
-    for (int j = 0; j < length; ++j) d->bytes[j] = bytes[j];
-    d->bytes[length] = 0;
-    d->p = d->bytes;
-    d->used = 0;
-    Json *root = json_value(d, 0);
+static const Json *json_read_into(char *dst, int capacity, Json *values, int limit,
+                                  const char *bytes, int length) {
+    if (!bytes || length < 1 || length >= capacity || !utf8_valid(bytes, length)) return NULL;
+    if (dst != bytes) for (int j=0;j<length;++j) dst[j]=bytes[j];
+    dst[length]=0;
+    JsonReader reader={.p=dst,.values=values,.limit=limit};
+    Json *root=json_value(&reader,0);
     if (!root) return NULL;
-    json_space(d);
-    return *d->p ? NULL : root;
+    json_space(&reader);
+    return *reader.p ? NULL : root;
+}
+static const Json *json_read(Document *d, const char *bytes, int length) {
+    return json_read_into(d->bytes,JSON_BYTES,d->values,JSON_VALUES,bytes,length);
 }
 static const Json *json_member(const Json *obj, const char *field) {
     if (obj && obj->kind == J_OBJECT)
@@ -217,9 +226,9 @@ static const Json *json_member(const Json *obj, const char *field) {
     out->count=json_count(list);
     return out;
 #else
-    const char *items[EX_ROWS + 1] = {0};
+    const char *items[sizeof out->item/sizeof out->item[0] + 1] = {0};
     int count = 0;
-    for (const Json *v = list ? list->first : NULL; v && count < EX_ROWS; v = v->next)
+    for (const Json *v = list ? list->first : NULL; v && count < (int)(sizeof out->item/sizeof out->item[0]); v = v->next)
         items[count++] = json_text(v);
     return literal_list(out, items);
 #endif

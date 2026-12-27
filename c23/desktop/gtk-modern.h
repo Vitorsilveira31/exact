@@ -94,7 +94,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
         chat_markdown(label, ex_text(i), attrs);
 #else
         document_code(label, ex_text(i), attrs);
@@ -913,6 +913,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_SHEET_HOST
+    if (ex_visible(i)) sheet_update(w, i);
+#endif
 #ifdef EX_FILES_HOST
     if (ex_visible(i)) files_update(w, i);
 #endif

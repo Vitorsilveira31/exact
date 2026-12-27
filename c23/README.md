@@ -165,3 +165,15 @@ entries, 128 per page, within a 1 MiB metadata reply. Text search and
 preview cover UTF-8 .md and .txt files up to 12 KiB. Name comparisons
 fold ASCII and common Latin letters. Available still image codecs vary
 by platform. These hosts do not offer write access to the directory.
+
+## Sheet
+
+The host runs the original calculate and sortRows exports from
+apps/sheet/app.ts. The compiler generates the interface, controls,
+selection and revision history in C23. Use Bun on the build path for
+all three platforms. Linux requires javascriptcoregtk-4.1. Android uses
+a local, network-disabled WebView. Test doubles cover Android callbacks
+without a device. The engine accepts CSV or TSV input up to 64 KiB, 26
+columns, 4,096 rows and 6,144 cells. Use Stock.tsv for the bundled demo.
+The C adapter caps a calculation reply at 4 MiB. The set of inputs whose
+numeric summaries fit the C formatter is smaller than in TypeScript.

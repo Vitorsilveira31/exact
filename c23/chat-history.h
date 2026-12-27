@@ -36,7 +36,7 @@ static Numbers sort_numbers(Numbers values) {
     return values;
 }
 #endif
-#if defined(EX_FILES) || defined(EX_CHAT_HISTORY)
+#if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_CHAT_HISTORY)
 [[maybe_unused]] static const Json *word_at(Json *dst,const Words *w,int i) {
     if (i<0) i+=w->count;
     if (i<0 || i>=w->count) return NULL;
@@ -50,7 +50,7 @@ static const Json *list_at(Json *dst,const List *l,int i) {
     *dst=(Json){.kind=J_STRING,.text=l->item[i]};
     return dst;
 }
-static const Words *words_from_list(Words *w,const List *l) {
+[[maybe_unused]] static const Words *words_from_list(Words *w,const List *l) {
     w->count=l->count;
     for (int i=0;i<l->count;++i) w->word[i]=l->item[i];
     return words_done(w);

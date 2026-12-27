@@ -11,6 +11,10 @@ static void conversation_select(GtkButton *button, gpointer data) {
     g_object_set_data(G_OBJECT(button), "file-modifiers", NULL);
     bool changed = !strcmp(ex_dom_id(press.list), "entries") ?
                    ex_mouse_press(press.action, modifiers) : ex_press(press.action);
+#elif defined(EX_SHEET_HOST)
+    int modifiers = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "cell-modifiers"));
+    g_object_set_data(G_OBJECT(button), "cell-modifiers", NULL);
+    bool changed = ex_mouse_press(press.action, modifiers);
 #else
     bool changed = ex_press(press.action);
 #endif
@@ -43,6 +47,10 @@ static GtkWidget *conversation_record(int list, int row) {
 #ifdef EX_FILES_HOST
             files_record(w, list, row, i);
 #endif
+#ifdef EX_SHEET_HOST
+            g_signal_connect(w, "button-press-event", G_CALLBACK(sheet_button), NULL);
+            gtk_widget_set_can_focus(w, FALSE);
+#endif
             if (*ex_label(i)) atk_object_set_name(gtk_widget_get_accessible(w), ex_label(i));
 #ifdef EX_FIELDBOOK_HOST
             if (ex_rich_button(i)) {
@@ -63,6 +71,14 @@ static GtkWidget *conversation_record(int list, int row) {
             if (*property(i, "padding-bottom"))
                 gtk_widget_set_margin_bottom(w, pixels(property(i, "padding-bottom")));
         }
+#ifdef EX_SHEET_HOST
+        if (kind == EX_ROW) g_signal_connect_after(w, "size-allocate", G_CALLBACK(sheet_allocate), NULL);
+        if (kind == EX_TEXT) {
+            gtk_widget_set_margin_start(w, pixels(property(ex_parent(i), "padding-left")));
+            gtk_widget_set_margin_end(w, pixels(property(ex_parent(i), "padding-right")));
+            gtk_widget_set_vexpand(w, TRUE);
+        }
+#endif
         items[i - root] = w;
         style_record(w, i);
         if (kind == EX_TEXT) {
@@ -73,6 +89,10 @@ static GtkWidget *conversation_record(int list, int row) {
             gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
             gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
             modern_label(w, i);
+#ifdef EX_SHEET_HOST
+            gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+            gtk_label_set_xalign(GTK_LABEL(w), !strcmp(property(i, "text-align"), "right") ? 1 : 0);
+#endif
 #ifdef EX_FIELDBOOK_HOST
             int limit = pixels(property(i, "line-clamp"));
             if (limit > 0) {

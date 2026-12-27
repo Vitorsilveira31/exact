@@ -13,7 +13,8 @@ const items = [];
 ex.ex_init();
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && sources(ex, read, refresh);
+const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -77,7 +78,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   });
   if (kind===4 || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
     if (FIELDBOOK) return book.input(i,el);
-    const ptr = write(el.value,0,LOCAL_CHAT ? 65536 : 1024);
+    const ptr = write(el.value,0,SHEET ? 65537 : LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
   if (kind===4) el.addEventListener('keydown',e=>{
@@ -101,7 +102,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
     METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
-  const list = end && (PLAYER ? player.attach(i,el) : attachList(ex, i, el, read, write, refresh,files));
+  const list = end && (PLAYER ? player.attach(i,el) : attachList(ex, i, el, read, write, refresh,files||workbook));
   const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
@@ -208,7 +209,8 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES) updateRequests();
+  if (updateRequests) updateRequests();
+  if (SHEET) workbook.update();
   if (FILES) files.update();
   if (FIELDBOOK) book.update();
   if (LOCAL_CHAT) chat.update();

@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_SHEET_HOST
+#include "gtk-sheet-test.h"
+#endif
 #ifdef EX_FILES_HOST
 #include "gtk-files-test.h"
 #endif
@@ -602,6 +605,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_FILES_HOST
     else if (!strcmp(fixture, "files")) check_files();
+#endif
+#ifdef EX_SHEET_HOST
+    else if (!strcmp(fixture, "sheet")) check_sheet();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

@@ -89,9 +89,10 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 }
 
 [[maybe_unused]] static const Json *parse_numeric(const char *s) {
-    static Document doc;
+    static char bytes[CAP];
+    static Json value;
     int n=0;
-    while (s[n] && n<CAP) ++n;
-    const Json *v=json_read(&doc,s,n);
+    while (n<CAP && s[n]) ++n;
+    const Json *v=json_read_into(bytes,CAP,&value,1,s,n);
     return v && v->kind==J_NUMBER ? v : NULL;
 }

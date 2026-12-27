@@ -12,6 +12,7 @@ static void generate(void) {
             printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
         }
     }
+    if (sheet_app) puts("#define EX_SHEET 1");
     if (files_app) puts("#define EX_FILES 1");
     if (player) puts("#define EX_PLAYER 1");
     if (remote_section) puts("#define EX_SDUI 1");
@@ -60,7 +61,8 @@ static void generate(void) {
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     if (array_sites) printf("static ArrayJoin joins[%d];\n",array_sites);
     for(int i=0; i<states; ++i)
-        if(!strncmp(field[i],"const Json *",12)) printf("static Document s%d_storage[2];\n",i);
+        if(!strncmp(field[i],"const Json *",12))
+            printf("static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
     puts("static struct Model { unsigned char reserved;");
     if (terminal_surface) puts("unsigned newest;");
     if (mutation_count) printf("Result replies[%d];\n",mutation_count);

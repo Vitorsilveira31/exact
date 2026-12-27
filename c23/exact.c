@@ -6,7 +6,9 @@
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
-#if defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
+#if defined(EX_SHEET)
+enum { CAP = 65537 };
+#elif defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
 enum { CAP = 65536 };
 #elif defined(EX_FIELDBOOK)
 enum { CAP = 16385 };
@@ -207,12 +209,14 @@ static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byt
 // change an item that was already added.
 typedef struct {
     int count;
-#ifdef EX_FILES
+#ifdef EX_SHEET
+    char item[26][1040];
+#elif defined(EX_FILES)
     char item[128][256];
 #else
     char item[EX_ROWS][256];
 #endif
-#if defined(EX_CHAT_HISTORY) || defined(EX_FILES)
+#if defined(EX_SHEET) || defined(EX_CHAT_HISTORY) || defined(EX_FILES)
     const void *source;
 #endif
 } List;
@@ -344,6 +348,7 @@ static const char *meter_level(char *dst,double value) {
 #include "sdui.h"
 #include "fieldbook.h"
 #include "files.h"
+#include "sheet.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -468,6 +473,9 @@ void ex_init(void) {
 #endif
 #ifdef EX_FILES
     files_init();
+#endif
+#ifdef EX_SHEET
+    sheet_init();
 #endif
 #ifdef EX_PLAYER
     player_queue=NULL;
@@ -652,7 +660,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#if defined(EX_FILES) || defined(EX_FIELDBOOK) || defined(EX_PLAYER) || defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+#if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_FIELDBOOK) || defined(EX_PLAYER) || defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }
@@ -669,6 +677,9 @@ int ex_timer_token(int j) {
 #endif
 }
 static int commit(void) {
+#ifdef EX_SHEET
+    sheet_revision=sheet_revision==2147483647?1:sheet_revision+1;
+#endif
 #ifdef EX_FILES
     files_revision=files_revision==2147483647?1:files_revision+1;
 #endif
@@ -849,3 +860,4 @@ int ex_message(int i, const char *s) {
 #include "chat-events.h"
 #include "fieldbook-events.h"
 #include "files-events.h"
+#include "sheet-events.h"

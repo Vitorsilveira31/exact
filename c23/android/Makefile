@@ -3,6 +3,7 @@
 ABI ?= arm64-v8a
 SDK_PLATFORM ?= android-35
 BUILD_TOOLS ?= 35.0.0
+BUN ?= bun
 tools := $(ANDROID_HOME)/build-tools/$(BUILD_TOOLS)
 platform := $(ANDROID_HOME)/platforms/$(SDK_PLATFORM)/android.jar
 host := $(shell uname -s | tr A-Z a-z)-x86_64
@@ -22,6 +23,13 @@ lib := $(out)/lib/$(ABI)/libexact.so
 # leaving scanner classes or ZXing in the next app's APK.
 java := $(out)/java
 classpath := $(platform)
+ifneq ($(shell grep -s '^.define EX_SHEET ' ../build/app.h),)
+worksheet := $(out)/sheet-assets/sheet.js
+assets := -A $(out)/sheet-assets
+$(worksheet): ../sheet.mjs ../../apps/sheet/app.ts ../../apps/sheet/Stock.tsv
+	mkdir -p $(@D)
+	"$(BUN)" ../sheet.mjs "$@"
+endif
 ifneq ($(shell grep -s '^.define EX_STOCK ' ../build/app.h),)
 java := $(out)/java-stock
 ZXING ?= ../../apps/stocktake/modules/labels/android/core-3.5.3.jar
@@ -45,7 +53,7 @@ $(java)/dev_exact_c23_Native.h: $(sources) Makefile
 $(java)/classes.dex: $(java)/dev_exact_c23_Native.h
 	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(java) $(java)/classes/dev/exact/c23/*.class $(extra)
 
-$(lib): bridge.c ../files.h ../files-events.h ../fieldbook.h ../fieldbook-events.h ../sdui.h ../sdui-data.h ../playlist.h ../chat-history.h ../chat-events.h ../local-chat.h ../terminal.h ../report.h ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
+$(lib): bridge.c ../sheet.h ../sheet-events.h ../files.h ../files-events.h ../fieldbook.h ../fieldbook-events.h ../sdui.h ../sdui-data.h ../playlist.h ../chat-history.h ../chat-events.h ../local-chat.h ../terminal.h ../report.h ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra -Oz -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(java) bridge.c ../exact.c -o $@ -lm
@@ -61,6 +69,9 @@ $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET|EX_SENTRY|EX_VIEWER) ' ../build/app.h; then \
 		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
 	else cp $< $@; fi
+	@if grep -q '^#define EX_SHEET ' ../build/app.h; then \
+		sed -i '/<\/activity>/i\            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <data android:scheme="content" android:mimeType="text/csv" />\n                <data android:scheme="content" android:mimeType="text/tab-separated-values" />\n            </intent-filter>' $@; \
+	fi
 	@if grep -Eq '^#define (EX_STOCK|EX_FRAME) ' ../build/app.h; then \
 		sed -i '/<application /i\    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />' $@; \
 	fi
@@ -78,9 +89,9 @@ $(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
 		sed -i '/<application /i\    <uses-permission android:name="android.permission.READ_CONTACTS" />\n    <uses-permission android:name="android.permission.READ_CALENDAR" />\n    <uses-permission android:name="android.permission.WRITE_CALENDAR" />' $@; \
 	fi
 
-$(out)/$(ABI)/exact.apk: $(lib) $(java)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml
+$(out)/$(ABI)/exact.apk: $(lib) $(java)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml $(worksheet)
 	mkdir -p $(@D)
-	"$(tools)/aapt2" link -I "$(platform)" --manifest $(out)/AndroidManifest.xml -o $(@D)/base.apk
+	"$(tools)/aapt2" link -I "$(platform)" --manifest $(out)/AndroidManifest.xml $(assets) -o $(@D)/base.apk
 	cp $(java)/classes.dex $(out)/classes.dex
 	cd $(out) && zip -q -0 $(ABI)/base.apk classes.dex lib/$(ABI)/libexact.so
 	"$(tools)/zipalign" -f -P 16 4 $(@D)/base.apk $(@D)/aligned.apk

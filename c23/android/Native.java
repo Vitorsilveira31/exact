@@ -12,6 +12,9 @@ final class Native {
     static final int MAX_RESPONSE = 65535;
 
     private static native void init();
+    static void freshSheet() {
+        if (sheet() && sheetToken(0)==0) init();
+    }
     static native boolean modern();
     static native boolean localChat();
     static native boolean chatHistory();
@@ -19,6 +22,10 @@ final class Native {
     static native boolean sdui();
     static native boolean fieldbook();
     static native boolean files();
+    static native boolean sheet();
+    static native int sheetToken(int slot);
+    static native byte[] sheetArgs(int slot);
+    static native int sheetReply(int slot,int token,byte[] response);
     static native int filesToken(int slot);
     static native byte[] filesArgs(int slot);
     static native int filesReply(int slot,int token,byte[] response);

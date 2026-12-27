@@ -1,4 +1,4 @@
-#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST)) && !defined(_GNU_SOURCE)
+#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_STOCK_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
@@ -553,7 +553,7 @@ static void refresh(void) {
 #ifdef EX_LIVE_LIST_HOST
     update_store();
 #endif
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
     chat_effects();
 #endif
 #ifdef EX_SURFACES_HOST
@@ -1225,6 +1225,9 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_SHEET_HOST
+    sheet.open = argc == 2 && !strcmp(argv[1], "--open");
+#endif
 #ifdef EX_FIELDBOOK_HOST
     if (!book_open()) return 1;
 #endif

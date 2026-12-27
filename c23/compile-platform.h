@@ -57,6 +57,18 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (sheet_app && take("setRangeText")) {
+        effects_used=true;
+        need("(");
+        char *entries="";
+        const char *keys[]={"id","text","start","end","selectionMode"};
+        for(int k=0;k<5;++k) {
+            if(k)need(",");
+            entries=format("%s%s",entries,field_init(keys[k],k==2 || k==3 ? NUMBER:STRING));
+        }
+        need(")");
+        return format("emit_effect(&pending.effects,\"setRangeText\",%s);",object_call(entries,5));
+    }
     if (take("openWindow")) {
         effects_used=true;
         need("(");as(expression(0),STRING);need(",");need("reuse");need("=");need("false");need(")");

@@ -33,6 +33,7 @@ const history = flags.includes('#define EX_CHAT_HISTORY 1');
 const player = flags.includes('#define EX_PLAYER 1');
 const book = flags.includes('#define EX_FIELDBOOK 1');
 const files = flags.includes('#define EX_FILES 1');
+const sheet = flags.includes('#define EX_SHEET 1');
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
 const artifact = sdui && sdui.artifactHash(ex);
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
@@ -108,6 +109,7 @@ if (files) css += '[popover=auto]{box-sizing:border-box;padding:5px;border-radiu
   +'[popover=auto]:not(:popover-open){display:none!important}'
   +'[popover=auto]>button{text-align:start;padding:6px}'
   +'[data-testid=drag-text]{display:flex;text-decoration:none}';
+if (sheet) css += 'textarea{resize:none;box-sizing:border-box}body{min-width:636px}';
 if (book) {
   const {minWidth,minHeight}=app.host.linux.window;
   css += 'body{min-width:'+minWidth+'px;min-height:'+minHeight+'px}textarea{font:inherit;box-sizing:border-box;resize:none}'
@@ -130,6 +132,7 @@ if (dynamic) {
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
     SDUI:!!sdui, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: wasm.toString('base64'),
+    SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
@@ -138,7 +141,7 @@ if (dynamic) {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history || player || sdui || book || files) {
+  if (history || player || sdui || book || files || sheet) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
     const frame=sdui ? `'sha256-${artifact}'` : '';

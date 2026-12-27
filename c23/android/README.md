@@ -192,6 +192,18 @@ up to 12 KiB. Photo preview accepts up to 8 MiB and 40 megapixels, samples
 large images for display and uses the device's available decoders. Virtual
 and partial documents are skipped. A long press opens the entry menu.
 
+For Sheet, install Bun or set `BUN` to its executable path. Only this APK
+packages `assets/sheet.js`, compiled from the original `apps/sheet/app.ts`
+and `Stock.tsv`. A private Android System WebView runs its calculation and
+sort functions with network, file and content access disabled. C manages
+the grid, selection, edits and undo history.
+
+Launch the app icon to start with Stock.tsv. To open a local table, close
+the current sheet and use Android's Open with action on a CSV or TSV
+document. The sender must grant temporary read access to a content URI
+with MIME type `text/csv` or `text/tab-separated-values`. The input limit
+is 64 KiB of UTF-8. Save a copy opens the system destination picker.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

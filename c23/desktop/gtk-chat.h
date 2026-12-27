@@ -211,6 +211,10 @@ static void chat_setup(GtkWindow *window) {
 #include "gtk-files.h"
 #endif
 
+#ifdef EX_SHEET_HOST
+#include "gtk-sheet.h"
+#endif
+
 static void chat_effects(void) {
     static bool started;
     GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(widgets[0]));
@@ -223,6 +227,9 @@ static void chat_effects(void) {
     char *target = g_strdup(ex_take_focus_id());
 #elif defined(EX_FILES_HOST)
     files_schedule();
+    char *target = g_strdup(ex_take_focus_id());
+#elif defined(EX_SHEET_HOST)
+    sheet_schedule();
     char *target = g_strdup(ex_take_focus_id());
 #else
     int target = ex_take_focus_target();
@@ -240,8 +247,12 @@ static void chat_effects(void) {
         if (object && !strcmp(kind, "saveFile"))
             chat_save(window, json_text(json_member(object, "suggestedName")), text);
         else if (object && !strcmp(kind, "copyText")) chat_copy(text);
-#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
         else if (object && !strcmp(kind, "scrollIntoView")) conversation_scroll(object);
+#endif
+#ifdef EX_SHEET_HOST
+        else if (object && !strcmp(kind, "setRangeText")) sheet_set_draft(object);
+        else if (!strcmp(kind, "close")) sheet_quit();
 #endif
 #ifdef EX_PLAYER_HOST
         else if (!strcmp(kind, "openPlaylist"))
@@ -270,6 +281,9 @@ static void chat_effects(void) {
     g_free(target);
 #elif defined(EX_FILES_HOST)
     files_request_focus(target);
+    g_free(target);
+#elif defined(EX_SHEET_HOST)
+    sheet_focus(target);
     g_free(target);
 #endif
 }

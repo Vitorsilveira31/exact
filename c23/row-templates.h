@@ -107,6 +107,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_SHEET
+    if(window_at(i))return sheet_revision;
+#endif
 #ifdef EX_FILES
     if(window_at(i))return files_revision;
 #endif

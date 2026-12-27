@@ -247,7 +247,8 @@ final class Playlist {
         if (event.getAction()!=KeyEvent.ACTION_DOWN) return false;
         int code=event.getKeyCode();
         if (files && main.getCurrentFocus() instanceof android.widget.EditText
-                && code!=KeyEvent.KEYCODE_ESCAPE && !event.isCtrlPressed()) return false;
+                && code!=KeyEvent.KEYCODE_ESCAPE && code!=KeyEvent.KEYCODE_F3 && code!=KeyEvent.KEYCODE_F5
+                && !event.isCtrlPressed()) return false;
         String key;
         switch (code) {
             case KeyEvent.KEYCODE_MOVE_HOME: key="Home"; break;
@@ -257,6 +258,8 @@ final class Playlist {
             case KeyEvent.KEYCODE_DPAD_UP: key="ArrowUp"; break;
             case KeyEvent.KEYCODE_DPAD_DOWN: key="ArrowDown"; break;
             case KeyEvent.KEYCODE_ESCAPE: key="Escape"; break;
+            case KeyEvent.KEYCODE_F3: key="F3"; break;
+            case KeyEvent.KEYCODE_F5: key="F5"; break;
             case KeyEvent.KEYCODE_SPACE: key=files?" ":"Space"; break;
             case KeyEvent.KEYCODE_PAGE_UP: key="PageUp"; break;
             case KeyEvent.KEYCODE_PAGE_DOWN: key="PageDown"; break;

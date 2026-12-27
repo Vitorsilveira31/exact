@@ -40,12 +40,13 @@ static const Json *chat_transcript(const Json *pairs, int markdown) {
     return &record;
 }
 int ex_chat_feed(int i,int token,const char *data,int length,int final) {
-    static int active, used;
+    static int active, used, last_length;
     static char bytes[JSON_BYTES];
     static Document record;
     if (token<=0 || token!=ex_request_token(i) || i!=CHAT_SLOT || !CHAT_STREAMED ||
         !CHAT_RECEIVING || length<0 || length>=JSON_BYTES || (!data && length)) return 0;
     if (active!=token) {
+        last_length=0;
         used=0;
         active=token;
         pending=model;
@@ -64,6 +65,7 @@ int ex_chat_feed(int i,int token,const char *data,int length,int final) {
             if (!v || !json_shape(v,sources[i].shape)) goto invalid;
             pending=model;
             chat_append(v);
+            last_length=used;
             used=0;
             if (!commit()) goto invalid;
             if (ex_request_token(i)!=token) return 1;
@@ -75,7 +77,7 @@ int ex_chat_feed(int i,int token,const char *data,int length,int final) {
     if (!CHAT_FINISHED) goto invalid;
     // Successful delivery ends pending(response). The visible streamed
     // text is the Contract's accumulated partial, including the final chunk.
-    return ex_respond(i,token,bytes,(int)(record.p-record.bytes));
+    return ex_respond(i,token,bytes,last_length);
 invalid:
     used=0;
     return ex_respond_status(i,token,0,NULL,0);

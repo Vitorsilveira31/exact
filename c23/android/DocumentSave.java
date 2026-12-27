@@ -21,9 +21,10 @@ final class DocumentSave {
     boolean effect(String kind, JSONObject args) throws JSONException {
         if (!kind.equals("saveFile")) return false;
         String name = args.getString("suggestedName");
-        if (saving != null || !name.matches("[A-Za-z0-9 ]+[.](md|json|m3u8)")) return true;
+        if (saving != null || !name.matches("[A-Za-z0-9 ]+[.](md|json|m3u8|tsv)")) return true;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(name.endsWith(".md") ? "text/markdown" : name.endsWith(".m3u8")
+                .setType(name.endsWith(".tsv") ? "text/tab-separated-values"
+                        : name.endsWith(".md") ? "text/markdown" : name.endsWith(".m3u8")
                         ? "application/vnd.apple.mpegurl" : "application/json")
                 .putExtra(Intent.EXTRA_TITLE, name);
         saving = args.getString("text");

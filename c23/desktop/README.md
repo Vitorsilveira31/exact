@@ -70,6 +70,7 @@ The checks cover the following interactions.
 | `sdui-demo` | Feed updates, scratchpad preservation, mortgage chart, quiz, formula, diagram and artifact preview |
 | `fieldbook` | Note creation, editing, local recovery, search, 96-note pagination, Markdown preview, timer and conflicting writes |
 | `files` | Private folder selection, paging, multi-selection, context menu, Markdown, text search and picture previews |
+| `sheet` | Stock table, CSV parsing, aligned columns, range selection, editable formulas, sorting, copy, export and close confirmation |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -330,3 +331,19 @@ Shift or Control to extend a selection and right-click for file actions.
 A drag on Drag text transfers plain text. The tests substitute the chooser
 and clipboard and read only a generated temporary tree, including a link
 that must remain unavailable.
+
+## Sheet
+
+Install Bun at build time and the GTK JavaScriptCore development package
+(`libjavascriptcoregtk-4.1-dev` on Debian). The build bundles the original
+`app.ts` calculation and sort functions with `Stock.tsv`. The C23 GTK
+host passes values to those functions as data through JavaScriptCore.
+It runs no separate browser or service.
+
+Sheet opens the bundled stock table by default. Run
+`c23/build/exact-linux --open` to choose a local UTF-8 CSV or TSV of
+up to 64 KiB instead. Cancel returns to the bundled table. Shift-click
+extends a range. F2 loads a cell into the draft, and Control+Enter
+applies the draft. Control+Shift+S opens a save dialog for a TSV copy.
+The tests run both original functions, import a temporary CSV, and
+intercept clipboard, export and window-close requests.

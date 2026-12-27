@@ -1,6 +1,8 @@
 // Lists built with split and concat are immutable during rendering. Preserve
 // slices into the source buffers instead of making 512 copies of each word.
-#if defined(EX_FILES) || defined(EX_CHAT_HISTORY)
+#ifdef EX_SHEET
+enum { WORD_LIMIT=65537 };
+#elif defined(EX_FILES) || defined(EX_CHAT_HISTORY)
 enum { WORD_LIMIT = 16385 };
 #else
 enum { WORD_LIMIT = 512 };
@@ -80,7 +82,9 @@ typedef struct {
     int start, count;
     struct {
         const char *kind;
-#if defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
+#ifdef EX_SHEET
+        const char *args;
+#elif defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
         char args[2*CAP+512];
 #else
         char args[4096];
@@ -94,7 +98,14 @@ typedef struct {
     }
     int i = (q->start + q->count++) % 8;
     q->items[i].kind = kind;
+#ifdef EX_SHEET
+    // The producer only appends into free slots. Keep the 64 KiB escaped
+    // export buffers out of every copy of the application state.
+    static char slots[8][6*CAP+512];
+    q->items[i].args=encoded(slots[i],sizeof slots[i],args);
+#else
     encoded(q->items[i].args, sizeof q->items[i].args, args);
+#endif
 }
 
 [[maybe_unused]] static double range_value(const char *s) {

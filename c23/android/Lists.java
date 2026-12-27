@@ -38,7 +38,7 @@ final class Lists extends FrameLayout {
     private final boolean conversation = Native.chatHistory();
     private final boolean queue = Native.playlist();
     private final boolean notes = Native.fieldbook();
-    private final boolean browse = Native.files();
+    private final boolean browse = Native.files() || Native.sheet();
     private int queueVersion=-1, focusedNode=-1, focusedRow=-1;
     private View focused;
     private String queuedFocus="";
@@ -310,7 +310,7 @@ final class Lists extends FrameLayout {
                 deactivate();
                 if (fired!=0) ((Main)getContext()).refreshRows();
             });
-            String panel=forma.prop(i,"contextPopover");
+            String panel=Native.files() ? forma.prop(i,"contextPopover") : "";
             if (!panel.isEmpty()) {
                 view.setOnLongClickListener(v -> {
                     if (Native.listBind(node,row)==0) return false;

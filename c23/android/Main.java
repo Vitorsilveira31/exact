@@ -83,6 +83,8 @@ public final class Main extends Activity {
     private boolean sdui;
     private Fieldbook book;
     FileBrowser files;
+    Sheet sheet;
+    Sheet.Engine calculator;
     Playlist.Resolver tracks = Playlist::read;
     DocumentSave documentSave;
     private boolean[] metadata;
@@ -102,6 +104,7 @@ public final class Main extends Activity {
 
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
+        if (saved == null && Native.sheet()) Native.freshSheet();
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean dark = Native.dark(0, mode == Configuration.UI_MODE_NIGHT_YES ? 1 : 0) != 0;
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
@@ -113,7 +116,7 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null
+                if ((forms != null || chat != null || playlist != null || sdui || book != null || files != null || sheet != null
                         || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
@@ -174,7 +177,8 @@ public final class Main extends Activity {
         sdui = Native.sdui();
         if (Native.fieldbook()) book = new Fieldbook(this,forma);
         if (Native.files()) files = new FileBrowser(this,views,forma,surfaces);
-        if (chat != null || playlist != null) documentSave = new DocumentSave(this);
+        if (Native.sheet()) sheet = new Sheet(this,views,forma,calculator);
+        if (chat != null || playlist != null || sheet != null) documentSave = new DocumentSave(this);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
@@ -270,6 +274,7 @@ public final class Main extends Activity {
             if (chat != null) chat.prepare(i, view);
             if (playlist != null) playlist.prepare(i,view);
             if (files != null) files.prepare(i,view);
+            if (sheet != null) sheet.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -354,7 +359,7 @@ public final class Main extends Activity {
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
                 if (book != null && !row && grow > 0) height = 0;
-                if (files != null && !row && grow > 0) height = 0;
+                if ((files != null || sheet != null) && !row && grow > 0) height = 0;
                 if (book != null && "hr".equals(decode(Native.tag(i)))) height = dp(1);
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
@@ -385,6 +390,10 @@ public final class Main extends Activity {
     }
 
     private void up() {
+        if (sheet != null) {
+            sheet.closeRequest();
+            return;
+        }
         if (chat != null) {
             chat.closeRequest();
             return;
@@ -397,6 +406,7 @@ public final class Main extends Activity {
         if (playlist != null && playlist.shortcut(event)) return true;
         if (book != null && book.shortcut(event)) return true;
         if (files != null && Playlist.shortcut(this,views,forma,event,true)) return true;
+        if (sheet != null && sheet.shortcut(event)) return true;
         if (chat != null && chat.shortcut(event)) return true;
         return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
     }
@@ -418,7 +428,7 @@ public final class Main extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (chat != null || Native.canBack() != 0) up();
+        if (chat != null || sheet != null || Native.canBack() != 0) up();
         else super.onBackPressed();
     }
 
@@ -492,6 +502,11 @@ public final class Main extends Activity {
         return playlist == null ? null : playlist.retain();
     }
 
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (sheet != null) sheet.incoming(intent);
+    }
+
     @Override public void onDestroy() {
         if (chat != null) chat.destroy();
         if (koma != null) koma.destroy();
@@ -505,6 +520,7 @@ public final class Main extends Activity {
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (playlist != null) playlist.destroy();
         if (files != null) files.destroy();
+        if (sheet != null) sheet.destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
@@ -644,7 +660,8 @@ public final class Main extends Activity {
             View panel = Sdui.mount(this,i);
             if (panel != null) return panel;
         }
-        if ((chat != null || playlist != null || files != null) && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
+        if ((chat != null || playlist != null || files != null || sheet != null && Native.parent(i)==0)
+                && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
         if (playlist != null && "audio".equals(decode(Native.tag(i)))) return new Player(this,i,media,this::refresh);
         if (fixture != null) {
             View element = fixture.create(i);
@@ -708,7 +725,8 @@ public final class Main extends Activity {
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
-                Material.Field field = material.new Field(book != null || files != null || "none".equals(forma.prop(i, "appearance")));
+                Material.Field field = material.new Field(book != null || files != null || sheet != null
+                        || "none".equals(forma.prop(i, "appearance")));
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -836,7 +854,7 @@ public final class Main extends Activity {
     private void refresh() {
         refreshing = true;
         boolean canBack = Native.canBack() != 0;
-        syncBack(canBack || chat != null);
+        syncBack(canBack || chat != null || sheet != null);
         boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
         boolean[] hasChild = new boolean[views.length];
         String title = null;
@@ -947,7 +965,7 @@ public final class Main extends Activity {
         if (book != null) book.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
-        int target = playlist == null && files == null ? Native.takeFocusTarget() : -1;
+        int target = playlist == null && files == null && sheet == null ? Native.takeFocusTarget() : -1;
         if (target >= 0) {
             views[target].setFocusableInTouchMode(true);
             views[target].requestFocus();
@@ -976,7 +994,8 @@ public final class Main extends Activity {
         if (terminal != null) terminal.sync();
         surfaces.sync();
         if (files != null) files.sync();
-        if (playlist != null || files != null) Playlist.focus(views);
+        if (sheet != null) sheet.sync();
+        if (playlist != null || files != null || sheet != null) Playlist.focus(views);
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();
         if (messages != null) messages.sync();

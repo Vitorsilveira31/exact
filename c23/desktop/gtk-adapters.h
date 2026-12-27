@@ -25,7 +25,7 @@
 #include "gtk-terminal.h"
 #endif
 
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST)
 #include "gtk-chat.h"
 #endif
 
@@ -69,6 +69,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_SHEET_HOST
+    sheet_close();
+#endif
 #ifdef EX_FILES_HOST
     files_close();
 #endif
@@ -102,6 +105,9 @@ static void module_close(void) {
 }
 
 static const char *module_title(void) {
+#ifdef EX_SHEET_HOST
+    return "Sheet";
+#endif
 #ifdef EX_FIELDBOOK_HOST
     return "Fieldbook";
 #endif

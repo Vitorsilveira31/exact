@@ -17,7 +17,7 @@ int ex_open_document(const char *data,int length) {
 #endif
 }
 int ex_shortcut(int i,const char *key,int modifiers) {
-#if defined(EX_FILES) || defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
+#if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
     shortcut_event=(DeviceEvent){.shiftKey=modifiers&1,.ctrlKey=modifiers&2,
                                  .altKey=modifiers&4,.metaKey=modifiers&8,.repeat=modifiers&16};
     int result=ex_event(i,65536,key);

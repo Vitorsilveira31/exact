@@ -123,7 +123,7 @@ static const char *types[] = {"double", "int", "const char *", "const List *",
 static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[t]; }
 static Type record_type(void);
 static int number_limit;
-static bool terminal_surface, entry_shape;
+static bool terminal_surface, entry_shape, sheet_app;
 static Type type(void) {
     if (take("option")) {
         need("<");
@@ -155,7 +155,10 @@ static Type type(void) {
         }
         return STRING;
     }
-    if (take("bool")) return BOOL;
+    if (take("bool")) {
+        if (take("[")) { need("]");return NUMBERS; }
+        return BOOL;
+    }
     if (take("PointerEvent")) return POINTER;
     if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
@@ -493,6 +496,9 @@ static Expr atom(void) {
             char *sep=as(expression(0),STRING);
             need(")");
             x=(Expr){WORDS,format("split_words(%s,%s,%s)",word_buffer(),x.code,sep)};
+        } else if (sheet_app && x.type==STRING && take("toUpperCase")) {
+            need("(");need(")");
+            x.code=format("sheet_upper(%s,%s)",buffer(),x.code);
         } else if (x.type==STRING && take("toLowerCase")) {
             need("(");need(")");
             x.code=format("lower_text(%s,%s)",buffer(),x.code);
@@ -533,6 +539,12 @@ static Expr atom(void) {
                 need("length");
                 x=(Expr){NUMBER,format("(%s).count",x.code)};
             }
+        } else if (sheet_app && (x.type==WORDS || (x.type&ARRAY)) && take("every")) {
+            x=sequence_op(x,false,true);
+        } else if (sheet_app && (x.type==WORDS || (x.type&ARRAY)) && take("some")) {
+            x=sequence_op(x,false,false);
+        } else if (sheet_app && x.type==LIST && take("map")) {
+            x=sequence_op(x,true,false);
         } else if (x.type==WORDS) {
             x=word_method(x);
         } else if ((x.type & ARRAY) && take("every")) {
@@ -552,7 +564,8 @@ static Expr atom(void) {
             row_maps[n]=test;
             x=(Expr){BOOL,format("map_contains%d(%s,1)",n,x.code)};
         } else if ((x.type & ARRAY) && take("map")) {
-            x=map_join(x);
+            if(sheet_app && strstr(p,"=> filledAt("))x=sequence_op(x,true,false);
+            else x=map_join(x);
         } else if (x.type==STRING && take("indexOf")) {
             need("("); char *term=as(expression(0),STRING); need(")");
             x=(Expr){NUMBER,format("text_index(%s,%s)",x.code,term)};
@@ -598,7 +611,10 @@ static Expr atom(void) {
             x.code=format("join_rows(&joins[%d],%s,%s)",array_sites++,x.code,rhs);
         } else if ((x.type & ARRAY) && take("find")) {
             x=filter_records(x);
-            need("?.");
+            if (!take("?.")) {
+                x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_item(%s,0)",x.code)};
+                continue;
+            }
             char *key=name();
             Shape *s=&shapes[(x.type&~ARRAY)-RECORD];
             int j=0;
@@ -777,9 +793,11 @@ static void emit(char *s) {
     if (statements == MAX_LINES) fail("too many statements");
     statement[statements++] = s;
 }
+static bool small_state[MAX_LINES];
 static char *assign(char *lhs, Expr rhs) {
-    if (rhs.type & (ARRAY|OPTIONAL))
-        return format("%s=save_rows(%s_storage,%s,%s);",lhs,lhs+strlen("pending."),lhs,rhs.code);
+    if (rhs.type >= RECORD)
+        return format("%s=%s(%s_storage,%s,%s);",lhs,small_state[atoi(lhs+strlen("pending.s"))]?"sheet_save":"save_rows",
+                      lhs+strlen("pending."),lhs,rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
     return rhs.type == STRING ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
@@ -818,7 +836,7 @@ static char *handler(int event) {
             need(")");
         }
     }
-    if (files_app && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
+    if ((files_app || sheet_app) && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
@@ -988,7 +1006,9 @@ static void parse(void) {
     }
     index_components();
     need("component");
-    tour_used=eq(name(),"TypeTour");
+    char *component_name=name();
+    sheet_app=eq(component_name,"SheetApp");
+    tour_used=eq(component_name,"TypeTour");
     space();
     modern=*p==':';
     int level = block(0);
@@ -999,7 +1019,7 @@ static void parse(void) {
         }
         if (take("resource")) {
             int old_providers=provider_count, old_resources=resource_count;
-            if (!modern || fieldbook || files_app) for (int j=0;j<declared;++j) resolve(decls[j].id);
+            if (!modern || fieldbook || files_app || sheet_app) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
             if (provider_count>old_providers) after_derive[old_providers]=derives;
             else if (resource_count>old_resources) resources[resource_count-1].after = derives;
