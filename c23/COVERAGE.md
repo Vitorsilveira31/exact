@@ -10,7 +10,8 @@ of these directly from its original Contract. The port still accepts a
 subset of Exact 3. A successful build does not establish that a new
 app's imports, providers or UI work on its target platform. See
 [nested Web entry points](#nested-web-entry-points) and
-[language checks](#language-checks) for the broader tests.
+[language checks](#language-checks) for the broader tests. The
+[standalone Web survey](#standalone-web-sources) lists compiler gaps.
 
 **Visual comparisons with Rust.** Chromium matched all 138 pairs across
 22 apps, including the original 84. The [native comparisons](#native-comparisons)
@@ -324,6 +325,48 @@ The next checks exercise behavior beyond the decision to publish.
   has no inline test. It uses the same identifier for a renderer,
   local state and row and match bindings. The headless host observes
   the arguments without drawing a custom surface.
+
+## Standalone Web sources
+
+In the local Web survey, Rust accepted **223 of 254** original sources.
+C23 generated a header for **143 of those 223**. Of the other 31 files,
+six generated a C23 header and 25 failed both checks. The three checkbox
+cases now have [browser tests](tests/contract-views.mjs) for typed input,
+keyboard activation, the disabled state and actions that reject an edit.
+
+Each file runs alone as `app.contract`, with the same minimal `app.json`
+for both compilers. Sibling imports, application assets and custom providers
+are absent. Some files are fragments or deliberate refusal cases. A passing
+check says nothing about a Wasm build, startup, rendering or behavior.
+
+| Examples among the 80 files accepted only by Rust | First gap in C23 |
+| --- | --- |
+| [Display density](../web/tests/fixtures/viewport/pixel-ratio.contract) | `devicePixelRatio` on the viewport |
+| [Grouped choices](../web/tests/fixtures/select-groups.contract) | Option groups in a select control |
+| [Wheel gestures](../web/tests/fixtures/wheel.contract) | Typed `WheelEvent` |
+| [Search visits](../web/tests/fixtures/visit-inputs/search/app.contract) | Typed query arguments |
+| [Mounted dialog](../web/tests/commit-windows/dialog-mounted/app.contract) | Dialog binding to optional text |
+| [Navigation history](../web/tests/routes/history.contract) | Range exceeds the current view capacity |
+
+**The six C23-only headers also need review.** In particular, the
+[visit resource](../web/tests/routes/visit-resource.contract) uses a password
+field to construct a request address. Rust reports `web.credential-in-address`.
+C23 accepted it during header generation. Keep credentials out of request
+URLs. This survey makes no network request from the generated app.
+
+The other five cases cover [focus without a target](../web/tests/fixtures/active/active.contract),
+[visit ownership](../web/tests/fixtures/covered-gates.contract),
+[duplicate dialog targets](../web/tests/fixtures/dialog-conditional-copy.contract),
+[mode configuration](../web/tests/fixtures/mode-viewport/app.contract)
+and [reading a state after writing it](../web/tests/fixtures/repeated-write-snapshot.contract).
+
+Run from the repository root with Bun and a prebuilt original CLI.
+The command prints a Markdown table of every discrepancy with links
+relative to this directory and the first diagnostic for each refusal.
+
+~~~sh
+make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact
+~~~
 
 ## Build times and output sizes
 

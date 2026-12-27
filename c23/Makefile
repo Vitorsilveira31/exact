@@ -246,7 +246,10 @@ test: test-compiler
 		"$$dir/check" "$$name"; \
 	done
 
-.PHONY: audit-web audit-contract-web compare-contract-web
+.PHONY: audit-web audit-contract-web compare-contract-web survey-web
+survey-web: build/contract
+	$(BUN) tests/audit-web.mjs --fixtures
+
 compare-contract-web:
 	$(BUN) tests/audit-web.mjs --corpus --pixels
 

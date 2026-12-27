@@ -6,16 +6,28 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 
-export function checkWeb(executable,app,publish=false) {
+export function checkWeb(executable,app,publish=false,compiler=null) {
   const dir=mkdtempSync(join(tmpdir(),'exact-contract-'));
   try {
     const appInfo={id:'dev.exact.fixture',name:'Fixture'};
     writeFileSync(join(dir,'app.json'),JSON.stringify({app:appInfo}));
     copyFileSync(app,join(dir,'app.contract'));
-    if (app.endsWith('/use/app.contract')) copyFileSync(join(dirname(app),'row.contract'),join(dir,'row.contract'));
+    if (!compiler && app.endsWith('/use/app.contract')) copyFileSync(join(dirname(app),'row.contract'),join(dir,'row.contract'));
     const cli=executable.includes('/') ? resolve(executable) : executable;
     const result=spawnSync(cli,['check','web','app.contract'],{cwd:dir,encoding:'utf8'});
     if (result.error) throw result.error;
+    if (compiler) {
+      const code=(result.stderr+result.stdout).match(/error\[([\w.-]+)\]/)?.[1];
+      if (result.status!==0 && !(result.status===1 && code))
+        throw Error(app+' unexpected Rust result: '+(result.stderr+result.stdout).slice(0,320));
+      const header=spawnSync(resolve(compiler),['--target','web','app.contract'],
+        {cwd:dir,encoding:'utf8',stdio:['ignore','ignore','pipe']});
+      if (header.error) throw header.error;
+      const first=header.stderr.trim().split('\n')[0];
+      if (header.status!==0 && !(header.status===1 && /\.contract:\d+: /.test(first)))
+        throw Error(app+' unexpected C23 result: '+first);
+      return {rust:result.status===0 ? null : code,c:header.status===0 ? null : first};
+    }
     if (result.status===0) {
       if (!publish) return {accepted:true};
       const output=join(dir,'public');
