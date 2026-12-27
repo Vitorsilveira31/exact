@@ -27,6 +27,26 @@ int main(int argc, char **argv) {
         expect("n","100"); expect("s","ü"); expect("flag","true"); expect("maybe","-");
         if (!ex_input(find("q"),"b")) return 1;
         expect("n","5"); expect("s"," padded "); expect("flag","true"); expect("maybe"," padded ");
+    } else if (!strcmp(argv[1],"each")) {
+        // After add, drop and twice, receive("b","callback") occurs twice.
+        expect("phases","ü,Hello,a,b,ü"); expect("count","4 2");
+        if (!ex_press(find("add"))) return 1;
+        expect("phases","ü,Hello,a,b,ü,a,b"); expect("count","5 2");
+    } else if (!strcmp(argv[1],"resource-in-rows")) {
+        // posts() returns three rows. Only the third author's flag is true.
+        expect("verified","1/3"); expect("likes","2+-5+246.912");
+        expect("author-0","x y"); expect("tags-0","ab#a,b#日本#ü");
+        expect("author-1","ü"); expect("tags-1","\"q\"#日本#b#ab");
+        expect("author-2"," padded "); expect("tags-2","Hello#-");
+        if (find("check-0")>=0 || find("check-1")>=0) return 1;
+        expect("check-2","✓");
+    } else if (!strcmp(argv[1],"record-args")) {
+        // search({"x",4},some(1)) then limits 5 and 6, same cursor.
+        expect("ids"," padded ");
+        if (!ex_press(find("more"))) return 1;
+        expect("ids","");
+        if (!ex_press(find("more"))) return 1;
+        expect("ids","a,-,a,b");
     } else if (!strcmp(argv[1],"resource-chain")) {
         // page("") -> {"a",13}, page("a/") -> {"\"q\"",11}.
         expect("cursor","a/"); expect("total","24");

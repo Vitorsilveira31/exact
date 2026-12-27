@@ -295,6 +295,7 @@ static void generate(void) {
         for (int j=0; j<resource_count; ++j)
             if (resources[j].after==i) puts(resources[j].prepare);
         while(next_provider<provider_count && after_derive[next_provider]==i) {
+            if (oracle_setup[next_provider]) puts(oracle_setup[next_provider]);
             printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
             ++next_provider;
         }

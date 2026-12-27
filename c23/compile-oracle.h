@@ -65,7 +65,73 @@ static char *oracle_args(void) {
     }
     return format("(const Json[]){%s{0}}",args);
 }
+// The iterator follows the source arguments. Locate it before parsing those
+// expressions so references such as read(row.url) resolve to the inner row.
+static char *oracle_iteration(void) {
+    char *start=p;
+    int depth=1;
+    char quote=0;
+    while (*p && depth) {
+        char c=*p++;
+        if (quote) {
+            if (c=='\\' && *p) ++p;
+            else if (c==quote) quote=0;
+        } else if (c=='"' || c=='`') quote=c;
+        else if (c=='(') ++depth;
+        else if (c==')') --depth;
+    }
+    if (!depth && take("for")) return start;
+    p=start;
+    return NULL;
+}
+
+static char *oracle_setup[MAX_PROVIDERS];
+static Type oracle_each(int i,char *source,char *start) {
+    char *item=name();
+    need("in");
+    Expr sequence=expression(0);
+    bool words=sequence.type==LIST, numbers=sequence.type==NUMBERS || sequence.type==BOOLS;
+    if (!words && !numbers && (!(sequence.type&ARRAY) || sequence.type&OPTIONAL))
+        fail("expected a list for resource iteration");
+    Type element=words ? STRING : sequence.type==BOOLS ? BOOL : numbers ? NUMBER : sequence.type&~ARRAY;
+    Expr value={element,words ? "xs->item[row]" : numbers ? "xs.items[row]" : "json_item(xs,row)"};
+    int before=bound, outer=scope;
+    scope=bound;
+    bind(item,value,false);
+    scope=outer;
+    Expr key=value;
+    if (take("key")) {need("=");key=expression(0);}
+    char *key_code=key.type==NUMBER ? format("decimal(keys[row],slot_number(%s));",key.code) :
+                   key.type==BOOL ? format("copy_text(keys[row],(%s)?\"true\":\"false\");",key.code) :
+                                    format("copy_text(keys[row],%s);",as(key,STRING));
+    char *after=p;
+    p=start;
+    char *args=oracle_args();
+    bound=before;
+    p=after;
+    need("as");need("shape");
+    Type t=type();
+    if (t!=STRING && t!=NUMBER && t!=BOOL && !(t>=RECORD && t<ARRAY))
+        fail("expected a scalar or record member");
+    int base=oracle_slot(provider_names[i]);
+    for (int j=0;j<EX_ROWS;++j) oracle_slot(NULL);
+    char *count=words ? "xs->count" : numbers ? "xs.count" : "json_count(xs)";
+    oracle_setup[i]=format(
+        "{static OracleFamily held; %s xs=%s; int n=%s;"
+        "if(n<0 || n>EX_ROWS){overflow=1;n=0;}"
+        "char keys[EX_ROWS][CAP];uint64_t hashes[EX_ROWS];"
+        "for(int row=0;row<n;++row){%s"
+        "int first=0;while(first<row && !equal(keys[first],keys[row])) ++first;"
+        "hashes[row]=first<row?hashes[first]:oracle_key(\"%s\",%s);}"
+        "oracle_family(%d,&held,n,keys,hashes,%s);}",
+        ctype_name(sequence.type),sequence.code,count,key_code,source,args,base,oracle_type(t));
+    provider_reads[i]=format("oracle[%d].values",base);
+    pending_reads[i]=failed_reads[i]="0";
+    return t==STRING ? LIST : t==NUMBER ? NUMBERS : t==BOOL ? BOOLS : t|ARRAY;
+}
 static Type oracle_decl(int i, char *source) {
+    char *start=oracle_iteration();
+    if (start) return oracle_each(i,source,start);
     char *args=oracle_args();
     char *gate=take("when") ? as(expression(0),BOOL) : "1";
     need("as");need("shape");

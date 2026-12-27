@@ -167,3 +167,47 @@ static const Json *oracle_answer(int slot, uint64_t key, const OracleType *type)
     Json *v=oracle_generate(o,type,NULL,0);
     return v && v->kind!=J_NULL ? v : NULL;
 }
+
+// Retain each distinct key in its own source slot. Match survivors before
+// assigning new slots so prepending or reordering cannot evict a live answer.
+typedef struct {char keys[EX_ROWS][CAP];} OracleFamily;
+[[maybe_unused]] static void oracle_family(int base,OracleFamily *held,int n,char keys[][CAP],
+                                           const uint64_t *hashes,const OracleType *type) {
+    if (n<0 || n>EX_ROWS) {overflow=1;return;}
+    Oracle *family=&oracle[base], *slots=family+1;
+    if (family->dirty) for (int j=0;j<EX_ROWS;++j) slots[j].dirty=true;
+    bool used[EX_ROWS]={0};
+    int order[EX_ROWS];
+    for (int i=0;i<n;++i) {
+        order[i]=-1;
+        for (int j=0;j<EX_ROWS;++j) if (slots[j].current && equal(held->keys[j],keys[i])) {
+            order[i]=j;
+            used[j]=true;
+            break;
+        }
+    }
+    Json *list=family->values;
+    *list=(Json){.kind=J_ARRAY,.count=n,.first=n?list+1:NULL};
+    family->current=true;
+    for (int i=0;i<n;++i) {
+        int j=order[i];
+        if (j<0) {
+            for (int k=0;k<i;++k) if (equal(keys[k],keys[i])) {j=order[k];break;}
+            if (j<0) {
+                j=0;
+                while (j<EX_ROWS && used[j]) ++j;
+                if (j==EX_ROWS) {overflow=1;return;}
+                used[j]=true;
+                slots[j].current=false;
+                copy_text(held->keys[j],keys[i]);
+            }
+            order[i]=j;
+        }
+        const Json *item=oracle_answer(base+1+j,hashes[i],type);
+        if (!item) {family->current=false;overflow=1;return;}
+        list[i+1]=*item;
+        list[i+1].next=i+1<n ? list+i+2 : NULL;
+    }
+    family->dirty=false;
+    for (int j=0;j<EX_ROWS;++j) if (!used[j]) slots[j].current=false;
+}

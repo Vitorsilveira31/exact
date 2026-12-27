@@ -415,7 +415,7 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result,"live",BOOL);
         provider_field(result,"failed",STRING);
         provider_reads[i]=format("feed_record(&model.feeds[%d],%s,%s)",stream_count++,mode,track);
-    } else if (eq(id,"cards") || eq(id,"posts")) {
+    } else if ((eq(id,"cards") || eq(id,"posts")) && (!test_oracle || p[strspn(p," \t")]!=')')) {
         if(i>=32) fail("too many providers before card sequence");
         bool posts=eq(id,"posts");
         char *n=as(expression(0),NUMBER);
@@ -486,7 +486,9 @@ static void provider_decl(char *binding, char *id) {
         result=oracle_decl(i,id);
     else
         fail("unsupported data provider '%s'", id);
-    bind(binding, project(result, format("provider%d", i)), false);
+    Expr reading=project(result,format("provider%d",i));
+    if (result==BOOLS) reading.code=format("number_array(%s)",reading.code);
+    bind(binding,reading,false);
     next();
 }
 static void emit_providers(void) {

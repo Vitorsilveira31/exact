@@ -90,7 +90,8 @@ ORACLE = {
     "options": "first-match",
     "properties": "land",
     "records": "observation-paths",
-    "resources": "gate gate-status-count-first gate-status-more-first module module-unanswered nonfinite-args pending-failed",
+    "resources": ("current each gate gate-status-count-first gate-status-more-first module module-unanswered "
+                  "nonfinite-args pending-failed resource-in-rows"),
     "routes": "refused-continuation",
     "rows": "each-basic keyed-reorder row-slot-write-nonfinite row-state",
     "shell": "boot-answer refused-answer",
@@ -155,9 +156,9 @@ def check_group(group, directory, compiler, cc, rust=None):
 def check_source_values(directory, compiler, cc):
     # Keep these source values separate from authored expectations.
     # Cases already in ORACLE count only once.
-    extra = ("resources/primitive", "edge/resource-chain", "edge/resource-arg-signed-zero",
+    extra = ("resources/primitive", "resources/record-args", "edge/resource-chain", "edge/resource-arg-signed-zero",
              "mutations/send-in-branch", "rows/bool-keys", "rows/input-in-rows")
-    cases = (*extra, "mutations/queue-two-sends", "rows/keyed-reorder")
+    cases = (*extra, "mutations/queue-two-sends", "rows/keyed-reorder", "resources/each", "resources/resource-in-rows")
     for name in cases:
         fixture = CORPUS / f"{name}.contract"
         header = run([compiler, "--test-oracle", fixture], directory, fixture)
