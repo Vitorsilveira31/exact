@@ -41,19 +41,21 @@ def stable_frame(window, expected, output):
     raise RuntimeError(f"Window {window} did not settle at {expected or 'its opening size'}")
 
 
-def capture(binary, variant, scheme, size, output, scale=1):
+def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False):
     with TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, XDG_RUNTIME_DIR=home,
                    XDG_DATA_HOME=home, XDG_CACHE_HOME=home, GSETTINGS_BACKEND="memory",
                    GDK_BACKEND="x11", GDK_SCALE=str(scale), GDK_DPI_SCALE="1", GSK_RENDERER="cairo",
                    GTK_A11Y="none", NO_AT_BRIDGE="1", EXACT_WAYLAND="gtk")
         env.pop("GTK_THEME", None)
+        # The same preference stops GTK's built-in spinners on both hosts.
+        motion = "gtk-enable-animations=false\n" if reduced_motion else ""
         # Exact reads the GTK setting when deciding which palette to paint.
         for version in ("3.0", "4.0"):
             config = Path(home) / f"gtk-{version}"
             config.mkdir()
             (config / "settings.ini").write_text(
-                "[Settings]\ngtk-theme-name=Adwaita\n"
+                f"[Settings]\ngtk-theme-name=Adwaita\n{motion}"
                 f"gtk-application-prefer-dark-theme={str(scheme == 'dark').lower()}\n"
             )
         with subprocess.Popen([binary], cwd=home, env=env) as app:
@@ -96,6 +98,8 @@ def main():
     parser.add_argument("c23", type=Path, help="trusted C23 executable for the same app")
     parser.add_argument("--out", type=Path, help="create this directory to retain full PNG captures")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
+    parser.add_argument("--reduced-motion", action="store_true",
+                        help="disable GTK animations in both programs before comparing every pixel")
     parser.add_argument("--in-xvfb", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.in_xvfb:
@@ -111,8 +115,8 @@ def main():
     passed = True
     for scheme, size in [("light", (390, 810)), ("dark", (1024, 810))]:
         pixels = tuple(value * args.scale for value in size)
-        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale)
-        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale)
+        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale, args.reduced_motion)
+        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale, args.reduced_motion)
         for index, state in enumerate(("opening", "resized")):
             passed &= compare(f"{scheme} {state}", rust[index], c23[index])
     return 0 if passed else 1

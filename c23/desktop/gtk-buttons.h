@@ -29,9 +29,12 @@ static bool native_appearance(int i) {
     int width = ex_width(i), height = ex_height(i);
     if ((width || height) && (ex_rich_button(i) || *ex_icon(i) ||
         (width && width < 64) || (height && height < 34))) return false;
-    if (ex_explicit_style(i) || *ex_role(i) || (*ex_icon(i) && *ex_text(i)) || ex_list_rows(ex_parent(i)) ||
+    // The native presenter uses ordinary button faces for fixed-size
+    // selection controls. Retain their GTK roles and keyboard behavior.
+    bool choice = width && height && (!strcmp(ex_role(i), "tab") || !strcmp(ex_role(i), "radio"));
+    if (ex_explicit_style(i) || (*ex_role(i) && !choice) || (*ex_icon(i) && *ex_text(i)) || ex_list_rows(ex_parent(i)) ||
         ex_padding(i) || ex_padding_x(i) || ex_padding_top(i) ||
-        ex_font_size(i) || ex_pressed(i) >= 0 ||
+        ex_font_size(i) || (ex_pressed(i) >= 0 && !(width && height)) ||
         (*ex_color(i) && !ex_inherited_dial(i, ex_color(i), system_dark))) return false;
     for (int n = 0; n < ex_style_count(i); ++n) {
         const char *key = ex_style_key(i, n);
@@ -40,6 +43,21 @@ static bool native_appearance(int i) {
         return false;
     }
     return true;
+}
+
+static void configure_selection_row(GtkWidget *w, int i) {
+    if (strcmp(ex_role(i), "tablist") && strcmp(ex_role(i), "radiogroup")) return;
+    bool any = false;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_parent(j) != i) continue;
+        if (ex_kind(j) != EX_BUTTON || !native_appearance(j)) return;
+        any = true;
+    }
+    if (any) {
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        gtk_style_context_remove_class(style, "segments");
+        gtk_style_context_remove_class(style, "tab-bar");
+    }
 }
 
 // GTK 4 resolves themed images after layout. Reserve their intrinsic
@@ -147,15 +165,96 @@ static void paint_and_clear(cairo_t *dest, cairo_t *cr) {
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 }
 
+// GTK 4 sizes the symbolic icon to the available square. GTK 3's
+// GtkSpinner hardcodes 16 px even when a scalable theme icon exists.
+static gboolean native_spinner_face(GtkWidget *w, cairo_t *cr, gpointer data) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int size = MIN(width, height), scale = gtk_widget_get_scale_factor(w);
+    if (size <= 16 || size > 512 / scale) return FALSE;
+    GtkIconTheme *theme = gtk_icon_theme_get_for_screen(gtk_widget_get_screen(w));
+    GtkIconInfo *icon = gtk_icon_theme_lookup_icon_for_scale(theme, "process-working-symbolic",
+                                                            size, scale, GTK_ICON_LOOKUP_FORCE_SIZE);
+    if (!icon) return FALSE;
+    const char *file = gtk_icon_info_get_filename(icon);
+    GdkPixbuf *pix = file && g_str_has_suffix(file, ".svg")
+        ? gtk_icon_info_load_icon(icon, NULL) : NULL;
+    g_object_unref(icon);
+    if (!pix) return FALSE;
+    cairo_surface_t *surface = paint_layer(size, size, scale);
+    if (!surface) {
+        g_object_unref(pix);
+        return FALSE;
+    }
+    // Tint the alpha mask once, then let GTK apply the theme's rotation.
+    cairo_surface_t *mask = gdk_cairo_surface_create_from_pixbuf(pix, scale, NULL);
+    g_object_unref(pix);
+    cairo_t *ctx = cairo_create(surface);
+    if (ex_dark(GPOINTER_TO_INT(data), system_dark)) cairo_set_source_rgb(ctx, 1, 1, 1);
+    else cairo_set_source_rgb(ctx, 46./255., 52./255., 54./255.);
+    cairo_mask_surface(ctx, mask, 0, 0);
+    cairo_surface_destroy(mask);
+    cairo_destroy(ctx);
+    gtk_render_icon_surface(gtk_widget_get_style_context(w), cr, surface, (width - size) * .5, (height - size) * .5);
+    cairo_surface_destroy(surface);
+    return TRUE;
+}
+
+// GTK 4 aligns a horizontal track to the top of the assigned frame.
+// Keep the GTK widget for fraction, accessibility and animation.
+static gboolean native_progress_face(GtkWidget *w, cairo_t *dest, gpointer data) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int scale = gtk_widget_get_scale_factor(w);
+    int track = MIN(4, height);
+    cairo_surface_t *layer = paint_layer(width, track, scale);
+    if (!layer) return FALSE;
+    cairo_t *cr = cairo_create(layer);
+    layer_background(cr, dest);
+    bool dark = ex_dark(GPOINTER_TO_INT(data), system_dark);
+    double value = gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(w));
+    // Adwaita paints the background and the 1 px border separately.
+    // Both use the same color but each covers the antialiased edge.
+    if (dark) cairo_set_source_rgb(cr, 40./255., 40./255., 40./255.);
+    else cairo_set_source_rgb(cr, 225./255., 222./255., 219./255.);
+    native_outline(cr, width, track, 3);
+    cairo_fill_preserve(cr);
+    cairo_fill(cr);
+    if (value > 0.) {
+        int fill = MIN(width, 2 + (int)((width - 2) * value));
+        if (gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL) {
+            cairo_translate(cr, width, 0);
+            cairo_scale(cr, -1, 1);
+        }
+        if (dark) cairo_set_source_rgb(cr, 21./255., 83./255., 158./255.);
+        else cairo_set_source_rgb(cr, 53./255., 132./255., 228./255.);
+        // The outer and inner radii (5 and 1.5 px) shrink together.
+        double r = MIN(track * .5, fill * .5), end = fill == width ? r : r * (1.5 / 5.);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, fill - end, end, end, -G_PI_2, 0);
+        cairo_arc(cr, fill - end, track - end, end, 0, G_PI_2);
+        cairo_arc(cr, r, track - r, r, G_PI_2, G_PI);
+        cairo_arc(cr, r, r, r, G_PI, 3 * G_PI_2);
+        cairo_close_path(cr);
+        cairo_fill_preserve(cr);
+        cairo_fill(cr);
+    }
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_paint(dest);
+    cairo_destroy(cr);
+    cairo_surface_destroy(layer);
+    return TRUE;
+}
+
 // GTK 4 paints the button shadow only outside the rounded face. GTK 3
 // antialiases the same contour twice when styling both layers with CSS.
 static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     int width = gtk_widget_get_allocated_width(w);
     int height = gtk_widget_get_allocated_height(w);
     int scale = gtk_widget_get_scale_factor(w);
-    // GTK 3 expands the draw clip for the shadow. On a partial redraw,
-    // skip a sibling if the damaged area misses the control itself.
-    GdkRectangle damage, face = {0, 0, width, height};
+    // A selection change can invalidate just the row below a toggle.
+    // Preserve its shadow there. Ordinary buttons only repaint when the
+    // damage reaches the face, including during a deferred icon load.
+    int extent = height + (GTK_IS_TOGGLE_BUTTON(w) ? 1 : 0);
+    GdkRectangle damage, face = {0, 0, width, extent};
     if (!gdk_cairo_get_clip_rectangle(dest, &damage) || !gdk_rectangle_intersect(&face, &damage, NULL))
         return FALSE;
     // Rasterize each layer once at device scale, independently of the display
@@ -164,7 +263,12 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_t *cr = layer ? cairo_create(layer) : dest;
     cairo_save(cr);
     native_outline(cr, width, height, 5.);
-    cairo_rectangle(cr, 0, 0, width, height + 1);
+    // The GTK 4 presenter clips children of named groups to their frame.
+    int parent = ex_parent(GPOINTER_TO_INT(data)), bottom;
+    bool clipped = *ex_dom_id(parent) && widgets[parent] &&
+        gtk_widget_translate_coordinates(w, widgets[parent], 0, height, NULL, &bottom) &&
+        bottom >= gtk_widget_get_allocated_height(widgets[parent]);
+    cairo_rectangle(cr, 0, 0, width, clipped ? height : height + 1);
     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
     cairo_clip(cr);
     cairo_translate(cr, 0, 1);
@@ -179,8 +283,14 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
         cairo_set_source_rgba(cr, 1, 1, 1, 31./255.);
     } else {
         cairo_pattern_t *fill = cairo_pattern_create_linear(0, height, 0, 0);
-        cairo_pattern_add_color_stop_rgb(fill, 2. / height, 246./255., 245./255., 244./255.);
-        cairo_pattern_add_color_stop_rgb(fill, 1, 251./255., 250./255., 250./255.);
+        if (gtk_style_context_has_class(gtk_widget_get_style_context(w), "suggested-action")) {
+            // GTK 4 Adwaita's suggested-action gradient.
+            cairo_pattern_add_color_stop_rgb(fill, 2. / height, 44./255., 127./255., 227./255.);
+            cairo_pattern_add_color_stop_rgb(fill, 1, 53./255., 132./255., 228./255.);
+        } else {
+            cairo_pattern_add_color_stop_rgb(fill, 2. / height, 246./255., 245./255., 244./255.);
+            cairo_pattern_add_color_stop_rgb(fill, 1, 251./255., 250./255., 250./255.);
+        }
         cairo_set_source(cr, fill);
         cairo_pattern_destroy(fill);
     }
@@ -219,6 +329,11 @@ static void update_button(GtkWidget *w, int i, const char *text) {
         g_object_set_data(G_OBJECT(caption), "content-font", GINT_TO_POINTER(1));
     }
     GtkStyleContext *button = gtk_widget_get_style_context(w);
+    if (GTK_IS_TOGGLE_BUTTON(w) && gtk_style_context_has_class(button, "native")) {
+        if (ex_selected(i) || ex_checked(i) || ex_pressed(i) == 1)
+            gtk_style_context_add_class(button, "suggested-action");
+        else gtk_style_context_remove_class(button, "suggested-action");
+    }
     if (GTK_IS_LABEL(caption) && (gtk_style_context_has_class(button, "native") ||
         gtk_style_context_has_class(button, "content")) &&
         gtk_label_get_ellipsize(GTK_LABEL(caption)) != PANGO_ELLIPSIZE_END) {

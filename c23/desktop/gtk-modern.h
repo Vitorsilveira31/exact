@@ -324,7 +324,8 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_widget_get_size_request(w, &previous, &height);
         if (previous != used) gtk_widget_set_size_request(w, used, height);
     }
-    if (body_minimum(i) || document) gtk_label_set_yalign(label, .5);
+    if (body_minimum(i) || document || (ex_height(i) && !ex_font_size(i) && !ex_heading(i) &&
+        !*ex_font(i) && !*property(i, "line-height"))) gtk_label_set_yalign(label, .5);
     if (document && !g_object_get_data(G_OBJECT(w), "document-paint")) {
         g_signal_connect(w, "size-allocate", G_CALLBACK(measure_document), GINT_TO_POINTER(i));
         g_object_set_data_full(G_OBJECT(w), "document-paint", g_new0(DocumentPaint, 1), free_document_paint);
@@ -1232,7 +1233,11 @@ static GtkWidget *modern_widget(int i) {
         g_signal_connect(w, "activate-link", G_CALLBACK(local_link), GINT_TO_POINTER(i));
         return w;
     }
-    if (!strcmp(tag, "progress") && *property(i, "value")) return gtk_progress_bar_new();
+    if (!strcmp(tag, "progress") && *property(i, "value")) {
+        GtkWidget *w = gtk_progress_bar_new();
+        if (ex_height(i)) g_signal_connect(w, "draw", G_CALLBACK(native_progress_face), GINT_TO_POINTER(i));
+        return w;
+    }
     return NULL;
 }
 
@@ -1256,6 +1261,9 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     configure_document(w, i);
+    configure_selection_row(w, i);
+    if (GTK_IS_SPINNER(w) && ex_height(i))
+        g_signal_connect(w, "draw", G_CALLBACK(native_spinner_face), GINT_TO_POINTER(i));
 #ifdef EX_CHAT_HISTORY_HOST
     if (ex_kind(i) == EX_ROW && !strcmp(property(i + 1, "width"), "35%"))
         g_signal_connect_after(w, "size-allocate", G_CALLBACK(conversation_layout), GINT_TO_POINTER(i));

@@ -196,25 +196,53 @@ static void check_apple_vectors(void) {
     CHECK(find(window, "row-icon-7"));
 }
 
+static void tab_button(const char *name, bool selected) {
+    GtkWidget *w = named_button(name);
+    if (!w) return;
+    GtkStyleContext *style = gtk_widget_get_style_context(w);
+    CHECK(gtk_style_context_has_class(style, "native"));
+    CHECK(gtk_style_context_has_class(style, "suggested-action") == selected);
+    CHECK(gtk_widget_get_allocated_height(w) == 44);
+}
+
 static void check_product_tabs(void) {
     GtkWidget *body = find(window, "panel");
     CHECK(body && named_widget(body, "A waxed canvas tote."));
+    tab_button("Details", true);
+    tab_button("Reviews", false);
     key(named_button("Details"), GDK_KEY_Right, 0);
+    tab_button("Details", false);
+    tab_button("Reviews", true);
     CHECK(named_widget(body, "4.8 from 210 reviews."));
     click_name("Stock");
     CHECK(named_widget(body, "12 in stock."));
     click_name("Reviews");
     CHECK(named_widget(body, "4.8 from 210 reviews."));
+    tab_button("All", true);
     click_name("Open");
+    tab_button("All", false);
+    tab_button("Open", true);
     CHECK(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(named_button("Open"))));
+    tab_button("Sort by price", false);
     click_name("Sort by price");
+    tab_button("Sort by price", true);
     CHECK(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(named_button("Sort by price"))));
     click_name("Reload");
     GtkWidget *row = gtk_widget_get_parent(body);
+    GtkWidget *spinner = child_at(child_at(row, 2), 0);
+    gboolean active = FALSE;
+    CHECK(GTK_IS_SPINNER(spinner));
+    g_object_get(spinner, "active", &active, NULL);
+    CHECK(active);
     GtkWidget *progress = child_at(child_at(row, 2), 1);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(pixel(progress, 10, 1) != pixel(progress, 200, 1));
     CHECK(GTK_IS_PROGRESS_BAR(progress) && gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(progress)) == .4);
     click_name("Upload more");
     CHECK(GTK_IS_PROGRESS_BAR(progress) && gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(progress)) == .8);
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(pixel(progress, 252, 1) == pixel(progress, 10, 1));
+    CHECK(pixel(progress, 253, 1) != pixel(progress, 10, 1));
     click_name("Hide promo");
     GtkWidget *promo = named_widget(window,"Free shipping this week");
     CHECK(atk_object_get_role(gtk_widget_get_accessible(promo)) == ATK_ROLE_REDUNDANT_OBJECT);

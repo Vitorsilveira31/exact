@@ -119,6 +119,25 @@ dark mode. It fails on any size or pixel difference. Use `--scale 2`
 to double the pixel dimensions while keeping the logical sizes. Omit
 `--out` on the last command to skip saving the eight PNGs.
 
+For an animated control such as the spinner in `product-tabs`, pass
+`--reduced-motion` to disable GTK animations in both processes. This
+compares the resting frame, including the indicator itself. Without a
+scalable `process-working-symbolic` icon, GTK 3 uses its smaller built-in
+spinner. To compare both hosts with the same Adwaita art, expose the
+installed GTK 4 icon to both processes through a temporary XDG data
+directory. Use the `out` directory from the example above and replace
+`hello` with `product-tabs` in both build commands.
+
+```sh
+icons="$out/theme/icons/Adwaita/scalable/status"
+mkdir -p "$icons"
+gresource extract "$(pkg-config --variable=libdir gtk4)/libgtk-4.so.1" \
+  /org/gtk/libgtk/icons/scalable/status/process-working-symbolic.svg \
+  > "$icons/process-working-symbolic.svg"
+XDG_DATA_DIRS="$out/theme:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+  python3 c23/desktop/compare-linux.py "$out"/app-*/app c23/build/exact-linux --reduced-motion
+```
+
 ## Stocktake
 
 On Debian, install `libqrencode4` and the library providing
