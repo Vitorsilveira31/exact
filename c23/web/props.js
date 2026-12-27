@@ -39,12 +39,13 @@ export function describe(ex, read, i, roles) {
   let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
-    ['main','dialog','header','section','progress','strong','em','canvas',
+    ['main','dialog','header','section','hr','progress','strong','em','canvas',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
       'fieldset','legend','label','select','datalist','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
+  if (tag==='hr') attrs['data-exact-layout']='r';
   if (tag==='dl') attrs['data-exact-layout']='d';
   let stops, viewport, markup, atoms, transfer, scrollTop, scrollLeft;
   const put = (key, value) => { if (value) attrs[key] = value; };
@@ -271,6 +272,7 @@ export function describe(ex, read, i, roles) {
     }
     else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
+  if (markup==='markdown') style.position ||= 'relative';
   const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
   if (typeof LINK_ATOMS!=='undefined' && LINK_ATOMS && atoms) node.atoms=atoms;
   return node;

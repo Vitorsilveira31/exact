@@ -29,23 +29,5 @@ export function content(ex,read,title,items) {
     } else if (location!==undefined) window.scrollTo(0,0);
     location=next;
   }
-  // The article uses fenced code blocks. Project each line as a monospace
-  // span and preserve the line breaks without interpreting any embedded HTML.
-  function markdown(el,text) {
-    const lines=text.split('\n');
-    if (lines[0]!=='```' || lines.at(-1)!=='```') {
-      el.textContent=text;
-      return;
-    }
-    el.style.position='relative';
-    el.replaceChildren();
-    for (let i=1;i<lines.length-1;i++) {
-      if (i>1) el.append(document.createElement('br'));
-      const line=document.createElement('span');
-      line.style.fontFamily='ui-monospace,monospace';
-      line.textContent=lines[i];
-      el.append(line);
-    }
-  }
-  return { update, markdown };
+  return { update };
 }

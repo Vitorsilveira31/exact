@@ -77,22 +77,26 @@ function safeLink(href) {
   } catch { return false; }
 }
 
+// The publisher and the live DOM use the same names, attributes and
+// escaped text. Only the small set of tags below can enter this tree.
+function child(parent,name,style={},text='') {
+  const node={name,attrs:{},style:{...style},text,children:[]};
+  parent.children.push(node);
+  return node;
+}
 function piece(parent,text,style,href) {
-  const span=document.createElement(href?'a':'span');
+  const span=child(parent,href?'a':'span',style,text);
   if (href) {
-    span.setAttribute('href',href);
+    span.attrs.href=href;
     if (/^https?:/i.test(href)) {
-      span.target='_blank';
-      span.rel='external noopener';
+      span.attrs.target='_blank';
+      span.attrs.rel='external noopener';
     }
   }
-  span.textContent=text;
-  Object.assign(span.style,style);
-  parent.append(span);
   return span;
 }
-
-const mono={fontSize:'0.92em',fontFamily:'ui-monospace,monospace'};
+const codeFont={'font-family':'ui-monospace,monospace'};
+const mono={'font-size':'0.92em',...codeFont};
 function inline(parent,line,offset,kinds,press,style={},level=0) {
   let start=0;
   const flush=end=>{
@@ -112,13 +116,13 @@ function inline(parent,line,offset,kinds,press,style={},level=0) {
         const url=!atom && !image && safeLink(href) ? href.trim() : '';
         const text=unescapeText(label.replace(/(\*\*|__|~~|[*_`])(.+?)\1/g,'$2')).trim();
         const span=piece(parent,text,style,url);
-        if (atom || url) span.style.removeProperty('opacity');
+        if (atom || url) delete span.style.opacity;
         if (atom) {
-          span.dataset.exactAtom=atom.name;
+          span.attrs['data-exact-atom']=atom.name;
           if (press && atom.role!=='none') {
-            span.setAttribute('role',atom.role);
-            span.tabIndex=0;
-            span.dataset.exactAtomPress=JSON.stringify([
+            span.attrs.role=atom.role;
+            span.attrs.tabindex=0;
+            span.attrs['data-exact-atom-press']=JSON.stringify([
               atom.name,line.slice(i,end),href,offset+i,offset+end
             ]);
           }
@@ -138,7 +142,7 @@ function inline(parent,line,offset,kinds,press,style={},level=0) {
         const content=line.slice(i+size,stop);
         if (c==='`') piece(parent,content,{...style,...mono});
         else {
-          const emphasis=c==='~' ? {textDecoration:'line-through'} : size===2 ? {fontWeight:'700'} : {fontStyle:'italic'};
+          const emphasis=c==='~' ? {'text-decoration':'line-through'} : size===2 ? {'font-weight':'700'} : {'font-style':'italic'};
           inline(parent,content,offset+i+size,kinds,press,{...style,...emphasis},level+1);
         }
         start=i=stop+size;
@@ -150,60 +154,75 @@ function inline(parent,line,offset,kinds,press,style={},level=0) {
   flush(line.length);
 }
 
-export function atomMarkdown(el,source,table,press) {
-  const kinds=new Map(JSON.parse(table).map(row=>[row.link,row]));
-  const out=document.createDocumentFragment();
+export function markdownNodes(source,table,press) {
+  const kinds=new Map((table ? JSON.parse(table) : []).map(row=>[row.link,row]));
+  const out={children:[]};
   let offset=0,list,quote,fence;
-  for (const raw of source.split('\n')) {
+  const lines=source.split('\n');
+  for (const [index,raw] of lines.entries()) {
     let line=raw.replace(/\r$/,'');
     const at=offset;
     offset+=raw.length+1;
-    if (/^\s*(```|~~~)/.test(line)) {
+    const next=lines[index+1];
+    const delimiter=/^\s*(```|~~~)/;
+    if (delimiter.test(line)) {
+      list=quote=null;
+      if (fence && next!==undefined) child(child(out,'span'),'br');
       fence=!fence;
       continue;
     }
-    const heading=!fence && /^(#{1,6})[ \t]+/.exec(line);
-    const bullet=!fence && /^\s*([-*+]|\d+\.)[ \t]+/.exec(line);
-    const quotation=!fence && /^> ?/.exec(line);
+    if (fence) {
+      piece(out,line,codeFont);
+      if (next!==undefined && !delimiter.test(next)) child(out,'br');
+      continue;
+    }
+    const heading=/^(#{1,6})[ \t]+/.exec(line);
+    const bullet=/^\s*([-*+]|\d+\.)[ \t]+/.exec(line);
+    const quotation=/^> ?/.exec(line);
     let parent=out, style={};
     if (!bullet) list=null;
     if (!quotation) quote=null;
     if (heading) {
       const size=heading[1].length;
-      parent=document.createElement('h'+size);
-      Object.assign(parent.style,{margin:'0',font:'inherit'});
-      style={fontSize:[0,1.6,1.4,1.2,1.1,1,1][size]+'em',fontWeight:'700'};
-      out.append(parent);
+      parent=child(out,'h'+size,{margin:'0',font:'inherit'});
+      style={'font-size':[0,1.6,1.4,1.2,1.1,1,1][size]+'em','font-weight':'700'};
       line=line.slice(heading[0].length);
     } else if (bullet) {
       const ordered=bullet[1].endsWith('.');
       const tag=ordered?'ol':'ul';
-      if (list?.localName!==tag) {
-        list=document.createElement(tag);
-        list.dataset.exactLayout='m';
-        Object.assign(list.style,{margin:'0',padding:'0 0 0 40px'});
-        if (ordered) list.start=parseInt(bullet[1],10);
-        else list.style.listStyle="'• '";
-        out.append(list);
+      if (list?.name!==tag) {
+        list=child(out,tag,{margin:'0',padding:'0 0 0 40px'});
+        list.attrs['data-exact-layout']='m';
+        if (!ordered) list.style['list-style']="'• '";
       }
-      parent=document.createElement('li');
-      list.append(parent);
+      parent=child(list,'li');
+      if (ordered) parent.attrs.value=parseInt(bullet[1],10);
       line=line.slice(bullet[0].length);
     } else if (quotation) {
-      if (!quote) {
-        quote=document.createElement('blockquote');
-        quote.style.margin='0';
-        out.append(quote);
-      } else quote.append(document.createElement('br'));
+      if (!quote) quote=child(out,'blockquote',{margin:'0'});
+      else child(quote,'br');
       parent=quote;
       style={opacity:'0.62'};
-      piece(parent,'▎ ',style).setAttribute('aria-hidden','true');
+      piece(parent,'▎ ',style).attrs['aria-hidden']='true';
       line=line.slice(quotation[0].length);
     }
-    if (fence) piece(parent,line,mono);
-    else inline(parent,line,at+raw.replace(/\r$/,'').length-line.length,kinds,press,style);
-    if (parent===out && offset<=source.length)
-      piece(parent,'',line ? {} : {fontSize:'0.5em'}).append(document.createElement('br'));
+    inline(parent,line,at+raw.replace(/\r$/,'').length-line.length,kinds,press,style);
+    if (next!==undefined && (parent===out || (quotation && !next.startsWith('>'))))
+      child(child(parent,'span',line ? {} : {'font-size':'0.5em'}),'br');
   }
-  el.replaceChildren(out);
+  return out.children;
+}
+
+export function atomMarkdown(el,source,table,press) {
+  function render({name,attrs,text,style,children}) {
+    const element=document.createElement(name);
+    for (const [key,value] of Object.entries(attrs)) element.setAttribute(key,value);
+    for (const [key,value] of Object.entries(style)) element.style.setProperty(key,value);
+    if (text) element.textContent=text;
+    for (const node of children) element.append(render(node));
+    return element;
+  }
+  const fragment=document.createDocumentFragment();
+  for (const node of markdownNodes(source,table,press)) fragment.append(render(node));
+  el.replaceChildren(fragment);
 }

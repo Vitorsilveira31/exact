@@ -1,3 +1,4 @@
+import { ground } from './ground.js';
 import { atomMarkdown } from './atoms.js';
 import { controlEvents } from './control-events.js';
 import { binding, clickNode, describe } from './props.js';
@@ -463,6 +464,11 @@ function refresh(link=false) {
     if ((DUO || STACK_FRAMES) && item.old?.style.display==='none' && !ex.ex_visible(i)) continue;
     const node = describe(ex, read, i, roles);
     const { name, style, attrs, text } = node;
+    if (LIVE_GROUND && i===0) {
+      const color=ground(node);
+      document.body.style.backgroundColor=color;
+      document.body.style.colorScheme=color && (style['color-scheme'] || '');
+    }
     if (WINDOW_UNLOAD && (ex.ex_event_mask(i)&131072)) {
       // An inactive editor must not keep the page ineligible for the back/forward cache.
       if (ex.ex_visible(i) && !item.leave) {
@@ -574,7 +580,7 @@ function refresh(link=false) {
       else if (FILES && node.markup==='markdown') files.markdown(el,text);
       else if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
       else if (DUO && node.markup==='markdown') duo.markdown(el,text);
-      else if (METADATA && node.markup==='markdown') content.markdown(el,text);
+      else if (MARKUP && node.markup==='markdown') atomMarkdown(el,text);
       else el.textContent = text;
     }
     if (node.scrollTop!==old?.scrollTop || node.scrollLeft!==old?.scrollLeft)

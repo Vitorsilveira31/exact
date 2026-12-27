@@ -217,6 +217,13 @@ static void generate(void) {
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (web_target && style_value(&nodes[0],"background-color")) {
+        for (int j=0;j<nodes[0].style_count;++j) {
+            if (nodes[0].styles[j].value[0]=='"') continue;
+            puts("#define EX_LIVE_GROUND 1");
+            break;
+        }
+    }
     if (declared_splits) emit_split_panes();
     if (split_width) {
         if (!nodes[split_index].nav_key || !nodes[split_index].layer)

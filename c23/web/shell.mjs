@@ -4,6 +4,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import {bootWeb,offsetSource} from './boot.mjs';
+import {markdownNodes} from './atoms.js';
+import {ground} from './ground.js';
 import { binding, describe } from './props.js';
 import { headReader, metadataTags } from './head.js';
 import { browserRoles, usesRolePair } from './roles.mjs';
@@ -113,8 +115,10 @@ const keyboardScript=widgetKeys(indices,i=>read(ex.ex_role(i)),i=>describe(ex,re
 const linkAtoms=gestureStyles.has('atoms');
 if (linkAtoms) {
   css+='[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}'
-    +'[data-exact-atom-press]{cursor:pointer}'
-    +'@layer{[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}}';
+    +'[data-exact-atom-press]{cursor:pointer}';
+}
+if (gestureStyles.has('markup')) {
+  css+='@layer{[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}}';
 }
 const dynamic = linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
@@ -145,6 +149,7 @@ if (splitPanes) {
 }
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
+if (indices.some(i=>tag(i)==='hr')) css+='@layer{[data-exact-layout=r]{width:100%}}html{color-scheme:light dark}';
 if (indices.some(i=>tag(i)==='dl')) css+='@layer{[data-exact-layout=d]{margin-block:1em}}';
 if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
 if (fieldset) {
@@ -276,6 +281,16 @@ if (duo || segments) {
 if (chat || history || player || grouped || sheets || usesRolePair(ex,read,indices,roles) || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
+const liveGround=dynamic && flags.includes('#define EX_LIVE_GROUND 1');
+if (!liveGround && ex.ex_count()) {
+  const root=describe(ex,read,0,roles);
+  const paint=ground(root);
+  if (paint) {
+    const scheme=root.style['color-scheme'];
+    const prefix=['light','dark','light dark','dark light'].includes(scheme) ? 'color-scheme:'+scheme+';' : '';
+    css+='body{'+prefix+'background-color:'+paint+'}';
+  }
+}
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 if (indices.some(i=>tag(i)==='textarea')) css+='@layer{textarea{font-family:inherit;white-space:pre-wrap;overflow-wrap:break-word}}';
 if (sdui) css += sdui.demoCss;
@@ -341,7 +356,7 @@ if (ex.ex_build_page) {
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
-    COLOR_ROLES: roles, CONTRAST: !!ex.ex_viewport_contrast,
+    COLOR_ROLES: roles, LIVE_GROUND: liveGround, MARKUP: gestureStyles.has('markup'), CONTRAST: !!ex.ex_viewport_contrast,
     BOUND_DIALOGS: !!ex.ex_dialog_bound,
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
@@ -411,7 +426,7 @@ if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
     if (!ex.ex_visible(i) || tag(i)==='head') continue;
     const parent = ex.ex_parent(i);
     const node = describe(ex, read, i, roles);
-    const part = { ...node, children: [] };
+    const part = node.markup==='markdown' ? {...node,text:'',children:markdownNodes(node.text)} : { ...node, children: [] };
     if (parent >= 0) parts[parent].children.push(part);
     parts[i] = part;
   }
@@ -420,7 +435,7 @@ if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
     if (css) attrs.style = css;
     const attributes = Object.entries(attrs).map(([k,v]) => ' '+k+'="'+escape(v)+'"').join('');
     const open = '<' + name + attributes + '>';
-    if (name === 'input') return open;
+    if (name === 'input' || name === 'hr' || name === 'br') return open;
     return open + escape(text) + children.map(render).join('') + '</' + name + '>';
   }
   if (dynamic) {
