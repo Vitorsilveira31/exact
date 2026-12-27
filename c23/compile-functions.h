@@ -327,6 +327,10 @@ static Expr call(char *id) {
             if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
         fail("missing Frame");
     }
+    if (eq(id,"encodeRouteSegment")) {
+        char *s=as(expression(0),STRING);need(")");
+        return (Expr){STRING,format("nav_encode_segment(%s,%s)",buffer(),s)};
+    }
     if (eq(id, "encodeURIComponent")) {
         char *s=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("encode_uri_component(%s,%s)",buffer(),s)};
@@ -413,18 +417,17 @@ static Expr call(char *id) {
     }
     if(router && eq(id,"params")){
         need(router);need(",");char *route=as(expression(0),STRING);need(")");
-        need(".");need("join");need("(");need("\"\"");need(")");
-        return (Expr){STRING,format("nav_param(%s,nav_top(%s),%s,1)",buffer(),active_stack,route)};
+        return (Expr){LIST,format("nav_params(%s,%s,%s)",list_buffer(),active_stack,route)};
     }
     if(router && eq(id,"path")) {
-        char *route=as(expression(0),STRING);
-        char *arg="NULL";
-        if(take(",")){
+        char *route=as(expression(0),STRING), *args="";
+        while(take(",")){
             Expr v=expression(0);
-            arg=duo && v.type==NUMBER?format("decimal(%s,%s)",buffer(),v.code):as(v,STRING);
+            char *arg=v.type==NUMBER?format("decimal(%s,%s)",buffer(),v.code):as(v,STRING);
+            args=format("%s%s,",args,arg);
         }
         need(")");
-        return (Expr){STRING,format("nav_path(%s,route_table,%s,%s)",buffer(),route,arg)};
+        return (Expr){STRING,format("nav_path(%s,route_table,%s,(const char*[]){%sNULL})",buffer(),route,args)};
     }
     if (eq(id,"performanceNow")) {
         need(")");

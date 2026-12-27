@@ -397,6 +397,7 @@ static int offset(double index, int n) {
     append_list(dst, src, offset(start, src->count), offset(end, src->count));
     return dst;
 }
+static int append_text(char *out, int capacity, int n, const char *text);
 #include "navigation.h"
 #include "sources.h"
 #include "providers.h"

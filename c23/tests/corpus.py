@@ -41,7 +41,7 @@ SHARED = {
     "persist": "records",
     "properties": "settle",
     "records": "build-copy equality nested-equality option-fields",
-    "routes": "tabs",
+    "routes": "fragment tabs verbs",
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators uppercase",
@@ -61,14 +61,14 @@ INLINE = {
     "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",
     "edge": ("argument-nonfinite date-invalid disabled-button input-attrs radio-own-value "
-             "row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
+             "row-key-clock row-key-signed-zero row-keys-before-init row-refusal-keeps-siblings "
              "select-option-whitespace select-unknown-option tap-child-of-button time-bounds "
              "timer-fire-limit timer-refused-midway"),
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
     "persist": "settings",
     "properties": "value-refusals",
-    "routes": "binding-trap",
+    "routes": "binding-trap params",
     "timers": ("after-refused change-before-press change-refused frame reconnect refused-fire-keeps-time "
                "remove-before-press rename-before-press timer-and-tap wait-frame wait-frame-every "
                "wait-idle wait-idle-order wait-same-time wait-scrollend wait-split-seeks wait-update"),
@@ -88,6 +88,7 @@ ORACLE = {
     "options": "first-match",
     "properties": "land",
     "resources": "gate gate-status-count-first gate-status-more-first pending-failed",
+    "routes": "refused-continuation",
     "rows": "each-basic keyed-reorder row-slot-write-nonfinite row-state",
     "shell": "boot-answer refused-answer",
     "text": "join-single",

@@ -67,6 +67,14 @@ static int nav_encode(char *buf, int at, unsigned char c) {
     return out;
 }
 
+static const char *nav_encode_segment(char *out, const char *s) {
+    if (!*s || equal(s,".") || equal(s,"..")) {
+        overflow=1;
+        return "";
+    }
+    return encode_uri_component(out,s);
+}
+
 static void nav_arrive(Visit *entry, const char *fragment) {
     copy_text(entry->fragment, fragment);
     if (*fragment) {
@@ -273,6 +281,24 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     return 1;
 }
 
+// A replacement keeps the visit when the route and decoded path
+// parameters are unchanged. A component can keep its local state then.
+static bool nav_same_entity(const Visit *a,const Visit *b) {
+    if (!equal(a->name,b->name)) return false;
+    const char *p=a->pattern,*left=a->url,*right=b->url;
+    while (*p=='/') {
+        int n=nav_segment(++p),x=nav_segment(++left),y=nav_segment(++right);
+        if (*p==':') {
+            char l[CAP],r[CAP];
+            if (!equal(nav_decode(l,left,x,false),nav_decode(r,right,y,false))) return false;
+        }
+        p+=n;
+        left+=x;
+        right+=y;
+    }
+    return true;
+}
+
 [[maybe_unused]] static int nav_apply(RouteTable table, Navigation *nav, NavStack *tabs, int op,
                                       const char *arg) {
     NavStack *s = &tabs[nav->selected];
@@ -300,7 +326,8 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     if (op == NAV_OPEN) return nav_open(table, nav, tabs, index, &page);
     Visit *top = nav_last(s);
     if (op == NAV_REPLACE || equal(top->url, page.url)) {
-        page.id = top->id;
+        if (s->count==1 && !equal(page.name,top->name)) return 0;
+        page.id = nav_same_entity(top,&page) ? top->id : nav_id(nav);
         *top = page;
         return 1;
     }
@@ -350,25 +377,37 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
         if(stack->entries[j].id==id)return &stack->entries[j-1];
     return NULL;
 }
-[[maybe_unused]] static const char *nav_path(char *out,RouteTable table,const char *name,const char *param){
-    for(int i=0;i<table.count;++i)if(equal(table.routes[i].name,name)){
+[[maybe_unused]] static const List *nav_params(List *out,const NavStack *s,const char *key) {
+    out->count=0;
+    for (int i=0;i<s->count;++i) {
+        char value[CAP];
+        const char *text=nav_param(value,&s->entries[i],key,true);
+        if (!*text) continue;
+        append_text(out->item[out->count++],sizeof out->item[0],0,text);
+    }
+    return out;
+}
+
+[[maybe_unused]] static const char *nav_path(char *out,RouteTable table,const char *name,
+                                              const char *const *params) {
+    for (int i=0;i<table.count;++i) if (equal(table.routes[i].name,name)) {
         int n=0;
         const char *p=table.routes[i].pattern;
-        while(*p) {
-            if(*p!=':'){n=nav_write(out,n,*p++);continue;}
-            if(!param){overflow=1;return "";}
-            while(*p && *p!='/')++p;
-            while(*param){
-                unsigned char c=*param++;
-                bool plain=(c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||
-                           c=='-'||c=='_'||c=='.'||c=='~';
-                n=plain?nav_write(out,n,c):nav_encode(out,n,c);
-            }
-            param=NULL;
+        if (!*p) break;
+        while (*p) {
+            if (*p!=':') { n=nav_write(out,n,*p++);continue; }
+            if (!*params) { overflow=1;return ""; }
+            while (*p && *p!='/') ++p;
+            char encoded[CAP];
+            const char *s=nav_encode_segment(encoded,*params++);
+            while (*s && !overflow) n=nav_write(out,n,*s++);
         }
-        out[n]=0;return out;
+        if (*params) break;
+        out[n]=0;
+        return out;
     }
-    overflow=1;return "";
+    overflow=1;
+    return "";
 }
 
 [[maybe_unused]] static bool nav_has_id(const NavStack *stack, double id) {
