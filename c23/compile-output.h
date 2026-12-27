@@ -28,6 +28,7 @@ static void generate(void) {
     if (language_count && (dates_used || number_formats)) puts("#define EX_LANGUAGE_FORMATS 1");
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
+    if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
@@ -217,7 +218,7 @@ static void generate(void) {
     }
     for (int i = 0; i < derives; ++i) {
         Expr e = derived_values[i];
-        printf("static %s %s;\n", ctype_name(e.type), e.code);
+        printf("static %s %s;\n", location_derive[i] ? "NavText" : ctype_name(e.type), e.code);
     }
     for (int i = 0; i < numeric_count; ++i) puts(numeric_helpers[i]);
     emit_maps();
@@ -453,6 +454,8 @@ static void generate(void) {
         } else if (n.tag && eq(n.tag,"image") && !n.asset) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_image_assets(i);
+        } else if (n.text && n.kind==EX_TEXT && !n.tag && location_span(n.text)) {
+            printf("{NavText v=%s;nodes[%d].text=v.bytes;nodes[%d].text_size=v.size;}\n",location_span(n.text),i,i);
         } else if (n.text && n.kind == EX_TEXT && lazy_ranges) {
             puts("rendering_text=true;refused_text=false;");
             printf("nodes[%d].text=%s;\n", i, n.text);

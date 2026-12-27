@@ -176,26 +176,58 @@ static int nav_hex(unsigned char c) {
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
-static const char *nav_decode(char *dest, const char *s, int n, bool form) {
-    int at = 0;
-    dest[0] = 0;
-    for (int i = 0; i < n; ++i) {
-        unsigned char c = s[i];
-        if (form && c == '+')
-            c = ' ';
-        else if (c == '%' && i + 2 < n && nav_hex(s[i + 1]) >= 0 && nav_hex(s[i + 2]) >= 0) {
-            c = (unsigned char)(nav_hex(s[i + 1]) * 16 + nav_hex(s[i + 2]));
-            i += 2;
-        }
-        if (!c) {
-            overflow = 1;
-            return "";
-        }
-        at = nav_write(dest, at, c);
+// Decoded path captures and query values are UTF-8 byte spans. Keep the
+// length through direct text projections, including zeroes in either part.
+typedef struct { const char *bytes; int size; bool zero; } NavText;
+static const char *nav_string(NavText text) {
+    if (text.zero) {
+        overflow=1;
+        return "";
     }
-    return dest;
+    return text.bytes;
 }
-static const char *nav_param(char *dst, const Visit *e, const char *name, bool decode) {
+static NavText nav_decode(char *dest, const char *s, int n, bool form) {
+    int at=0, size=0;
+    bool zero=false;
+    unsigned char raw[CAP];
+    dest[0]=0;
+    if (n<0 || n>=CAP) { overflow=1; return (NavText){.bytes=""}; }
+    for (int i=0;i<n;++i) {
+        unsigned char c=s[i];
+        if (form && c=='+') c=' ';
+        else if (c=='%' && i+2<n && nav_hex(s[i+1])>=0 && nav_hex(s[i+2])>=0) {
+            c=(unsigned char)(nav_hex(s[i+1])*16+nav_hex(s[i+2]));
+            i+=2;
+        }
+        raw[size++]=c;
+    }
+    // Match UTF-8 lossy decoding. A malformed prefix is replaced once,
+    // then its first invalid continuation is decoded as a new character.
+    for (int i=0;i<size && !overflow;) {
+        int start=i;
+        unsigned c=raw[i++];
+        if (c<128) {
+            if (!c) zero=true;
+            at=nav_write(dest,at,c);
+            continue;
+        }
+        int need=c<194 || c>=245 ? -1 : c<224 ? 1 : c<240 ? 2 : 3;
+        int lo=c==224 ? 160 : c==240 ? 144 : 128;
+        int hi=c==237 ? 159 : c==244 ? 143 : 191;
+        while (need>0 && i<size && raw[i]>=lo && raw[i]<=hi) {
+            ++i; --need;
+            lo=128; hi=191;
+        }
+        if (!need) while (start<i) at=nav_write(dest,at,raw[start++]);
+        else {
+            at=nav_write(dest,at,0xef);
+            at=nav_write(dest,at,0xbf);
+            at=nav_write(dest,at,0xbd);
+        }
+    }
+    return (NavText){dest,at,zero};
+}
+static NavText nav_parameter(char *dst, const Visit *e, const char *name, bool decode) {
     const char *p = e->pattern, *s = e->url;
     int len = 0;
     while (name[len])
@@ -209,12 +241,15 @@ static const char *nav_param(char *dst, const Visit *e, const char *name, bool d
             for (int i = 0; i < b; ++i)
                 dst[i] = s[i];
             dst[b] = 0;
-            return dst;
+            return (NavText){.bytes=dst,.size=b};
         }
         p += a;
         s += b;
     }
-    return "";
+    return (NavText){.bytes=""};
+}
+static const char *nav_param(char *dst, const Visit *e, const char *name, bool decode) {
+    return nav_string(nav_parameter(dst,e,name,decode));
 }
 static void nav_ancestor(Visit *out, const Route *r, const Visit *leaf) {
     int at = 0;
@@ -306,7 +341,8 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
         int n=nav_segment(++p),x=nav_segment(++left),y=nav_segment(++right);
         if (*p==':') {
             char l[CAP],r[CAP];
-            if (!equal(nav_decode(l,left,x,false),nav_decode(r,right,y,false))) return false;
+            NavText a=nav_decode(l,left,x,false), b=nav_decode(r,right,y,false);
+            if (!nav_equals(a.bytes,a.size,b.bytes,b.size)) return false;
         }
         p+=n;
         left+=x;
@@ -432,18 +468,25 @@ static bool nav_same_entity(const Visit *a,const Visit *b) {
     return false;
 }
 
-[[maybe_unused]] static const char *nav_search(char *out, const Visit *entry, const char *key) {
+[[maybe_unused]] static NavText nav_query(char *out, const Visit *entry, const char *key) {
+    int length=0;
+    while (key[length]) ++length;
     const char *s=entry->url;
     while (*s && *s!='?') ++s;
     while (*s) {
         const char *start=++s;
         while (*s && *s!='&' && *s!='=') ++s;
         char name[CAP]={0};
-        nav_decode(name,start,(int)(s-start),true);
+        if (s==start && *s!='=') continue;
+        NavText decoded=nav_decode(name,start,(int)(s-start),true);
         if (*s=='=') ++s;
         start=s;
         while (*s && *s!='&') ++s;
-        if (equal(name,key)) return nav_decode(out,start,(int)(s-start),true);
+        if (nav_equals(decoded.bytes,decoded.size,key,length))
+            return nav_decode(out,start,(int)(s-start),true);
     }
-    return "";
+    return (NavText){.bytes=""};
+}
+[[maybe_unused]] static const char *nav_search(char *out, const Visit *entry, const char *key) {
+    return nav_string(nav_query(out,entry,key));
 }

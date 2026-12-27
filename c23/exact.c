@@ -16,6 +16,11 @@ enum { CAP = 16385 };
  enum { CAP = 16384 };
 #elif defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 enum { CAP = 4096 };
+#elif defined(EX_WIDE_ROUTES)
+// A route can use a large literal in both its path and its query.
+// Preserve the external input bound while allowing the internal join.
+#define EX_WIDE_URL 1
+enum { CAP = 2048 };
 #else
 enum { CAP = 1024 };
 #endif
@@ -45,7 +50,7 @@ typedef struct {
     const char *font, *color;
     const Style *styles;
     const char *row_key;
-    int release_mask;
+    int release_mask, text_size;
     int style_count, layer, asset_size, svg, pressable, mask, inset;
     const unsigned char *asset;
     const char *controls, *nav_key, *nav_back;
@@ -79,6 +84,12 @@ static void test_land(void);
 static void test_settle(void);
 static void test_press(int);
 static void test_input(int, const char *);
+[[maybe_unused]] static bool test_text_is(int i,const char *expected,int size) {
+    if (!ex_visible(i) || ex_text_length(i)!=size) return false;
+    const char *found=ex_text(i);
+    for (int j=0;j<size;++j) if (found[j]!=expected[j]) return false;
+    return true;
+}
 #endif
 [[maybe_unused]] static double number(double n) {
     if (!(n <= 2147483647.0 && n >= -2147483648.0)) {
@@ -750,6 +761,13 @@ int ex_heading(int i) { return valid(i) ? nodes[i].heading : 0; }
 int ex_disabled(int i) { return !valid(i) || nodes[i].disabled; }
 int ex_checked(int i) { return valid(i) && nodes[i].checked; }
 const char *ex_text(int i) { return valid(i) && nodes[i].text ? nodes[i].text : ""; }
+int ex_text_length(int i) {
+    if (valid(i) && nodes[i].text_size) return nodes[i].text_size;
+    const char *s=ex_text(i);
+    int length=0;
+    while (s[length]) ++length;
+    return length;
+}
 const char *ex_label(int i) { return valid(i) && nodes[i].label ? nodes[i].label : ""; }
 const char *ex_placeholder(int i) {
     return valid(i) && nodes[i].placeholder ? nodes[i].placeholder : "";
@@ -1034,6 +1052,15 @@ static int dispatch_event(int i, const char *value, bool check_disabled) {
 static int event(int i, const char *value) {
     return dispatch_event(i, value, true);
 }
+static bool input_text_ok(const char *s) {
+#ifdef EX_WIDE_URL
+    const int limit=1024;
+#else
+    const int limit=CAP;
+#endif
+    if (s) for (int j=0;j<limit;++j) if (!s[j]) return true;
+    return false;
+}
 #ifdef EX_ROUTES
 static const NavStack *selected_stack(void) { return &model.tabs[model.nav.selected]; }
 int ex_can_back(void) { return !overflow && (ex_dialog() >= 0 || selected_stack()->count > 1); }
@@ -1056,6 +1083,9 @@ const char *ex_location(void) {
 }
 int ex_go(const char *path) {
     if (overflow || !path || !*path) return 0;
+#ifdef EX_WIDE_URL
+    if (!input_text_ok(path)) return 0;
+#endif
 #ifdef EX_SHOP
     static char target[CAP];
     if(search(path,"/products/",1))path=join(target,"/product/",path+10);
@@ -1081,11 +1111,6 @@ int ex_press(int i) {
     if (*property(i, "commandfor")) return dialog_command(i);
 #endif
     return event(i, ex_radio(i) ? ex_option(i) : "");
-}
-static bool input_text_ok(const char *s) {
-    if (s) for (int j = 0; j < CAP; ++j)
-        if (!s[j]) return true;
-    return false;
 }
 static int text_event(int i, const char *s) {
     return input_text_ok(s) && event(i, s);

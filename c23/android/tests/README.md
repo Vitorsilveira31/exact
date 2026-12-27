@@ -15,6 +15,11 @@ for lib in "$deps"/*.aar; do
 done
 ```
 
+With the dependencies in place, `make test-jni-text` builds a Linux JNI
+library for the original route location values contract and runs it under
+Robolectric. The test checks embedded zero bytes and long UTF-8 values
+at the Java boundary. Override `WIDGET_DEPS` for a shared dependency cache.
+
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
 

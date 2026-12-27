@@ -125,6 +125,19 @@ build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/window
 macos ios ios-device: generate
 	$(MAKE) -C apple $@
 
+# Exercise UTF-8 transport through the Android JNI implementation without
+# requiring a device. See android/tests/README.md for the offline dependencies.
+WIDGET_DEPS ?= $(CURDIR)/build/widget-deps
+.PHONY: test-jni-text
+test-jni-text: build/contract
+	mkdir -p build/jni-text
+	build/contract --target android ../semantics/corpus/routes/location-values.contract > build/jni-text/app.h
+	"$(JAVA_HOME)/bin/javac" --release 11 -proc:none -encoding UTF-8 -cp "$(ANDROID_HOME)/platforms/android-35/android.jar:$(WIDGET_DEPS)/*" -d build/jni-text -h build/jni-text android/Native.java android/tests/LocationText.java
+	$(HOSTCC) $(CFLAGS) -fPIC -shared -I. -Ibuild/jni-text -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/linux" \
+		exact.c android/bridge.c -lm -o build/jni-text/libexact.so
+	"$(JAVA_HOME)/bin/java" -cp "build/jni-text:$(WIDGET_DEPS)/*" -Djava.library.path=build/jni-text \
+		-Drobolectric.offline=true -Drobolectric.dependency.dir="$(WIDGET_DEPS)" org.junit.runner.JUnitCore dev.exact.c23.LocationText
+
 android: generate
 	$(MAKE) -C android
 
@@ -215,6 +228,7 @@ test-web:
 	$(BUN) tests/long-list.mjs
 	$(BUN) tests/commands.mjs
 	$(BUN) tests/timed-commands.mjs
+	$(BUN) tests/location-values.mjs
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
 	$(BUN) tests/controls.mjs

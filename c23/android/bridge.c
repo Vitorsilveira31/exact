@@ -801,7 +801,11 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_activityRestore(JNIEnv *env, jc
         return utf8(env, ex_##name(i));                                                        \
     }
 
-STRING_METHOD(text)
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_text(JNIEnv *env, jclass, jint i) {
+    int length=ex_text_length(i);
+    if (!length) return (*env)->NewByteArray(env,0);
+    return copy_data(env,length,(const unsigned char *)ex_text(i));
+}
 STRING_METHOD(label)
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_labelId(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_label_id(i));

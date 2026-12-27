@@ -1,3 +1,21 @@
+// Keep the public language type string. Only a direct text binding may use
+// decoded bytes with embedded zeroes. Other consumers require a C string.
+typedef struct { char *text, *span; } LocationValue;
+static LocationValue locations[MAX_LINES];
+static int location_count;
+static bool location_derive[MAX_LINES];
+static char *location_string(char *span) {
+    if (location_count==MAX_LINES) fail("too many location values");
+    char *text=format("nav_string(%s)",span);
+    locations[location_count++]=(LocationValue){text,span};
+    return text;
+}
+static char *location_span(char *text) {
+    for (int i=0;i<location_count;++i)
+        if (locations[i].text==text) return locations[i].span;
+    return NULL;
+}
+
 // Contract router declarations and expressions. Names are validated identifiers.
 // URL literals use the same escaping as other Contract strings.
 typedef struct {
@@ -267,7 +285,8 @@ static Expr route_member(Expr x) {
     if (x.type == ENTRY) {
         if (eq(field, "params")) {
             need(".");
-            return (Expr){STRING, format("nav_param(%s,%s,\"%s\",1)", buffer(), x.code, name())};
+            char *span=format("nav_parameter(%s,%s,\"%s\",1)",buffer(),x.code,name());
+            return (Expr){STRING,location_string(span)};
         }
         if (eq(field, "id")) return (Expr){NUMBER, format("(%s)->id", x.code)};
         if (eq(field, "name") || eq(field, "tab") || eq(field, "url"))

@@ -2,8 +2,9 @@
 // live DOM. The C model owns the tree, bindings, navigation and event state.
 export function binding(ex) {
   const memory = new Uint8Array(ex.memory.buffer);
-  const decoder = new TextDecoder();
-  const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
+  const decoder = new TextDecoder('utf-8',{ignoreBOM:true});
+  const read = (ptr,size) => decoder.decode(memory.subarray(ptr,
+    size===undefined ? memory.indexOf(0,ptr) : ptr+size));
   const encoder = new TextEncoder();
   function write(value, offset=0, limit=1024) {
     const bytes = encoder.encode(value);
@@ -28,7 +29,7 @@ export function describe(ex, read, i) {
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
       'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
-  const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
+  const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
   let stops, viewport, markup, transfer;
   const put = (key, value) => { if (value) attrs[key] = value; };

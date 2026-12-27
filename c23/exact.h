@@ -330,6 +330,9 @@ EX_API(ex_heading) int ex_heading(int i); // 0 for ordinary text
 EX_API(ex_visible) int ex_visible(int i); // includes ancestor visibility
 EX_API(ex_disabled) int ex_disabled(int i);
 EX_API(ex_checked) int ex_checked(int i);
+// Count bytes rather than looking for a terminator. A decoded route value
+// can contain U+0000 followed by more text.
+EX_API(ex_text_length) int ex_text_length(int i);
 EX_API(ex_text) const char *ex_text(int i);   // text, button title, or current input value
 EX_API(ex_label) const char *ex_label(int i); // accessibility name
 EX_API(ex_placeholder) const char *ex_placeholder(int i);

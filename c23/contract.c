@@ -297,7 +297,7 @@ static char *buffer(void) {
     return format("buf[%d]", buffers++);
 }
 
-static int unicode_escape(unsigned char out[4]) {
+static int unicode_escape(unsigned char out[4],bool allow_zero) {
     bool braces = *p == '{';
     if (braces) ++p;
     unsigned u = 0;
@@ -307,7 +307,7 @@ static int unicode_escape(unsigned char out[4]) {
         ++p;
         ++digits;
     }
-    if (!digits || (braces ? *p != '}' : digits != 4) || !u || u > 0x10ffff ||
+    if (!digits || (braces ? *p != '}' : digits != 4) || (!u && !allow_zero) || u > 0x10ffff ||
         (u >= 0xd800 && u <= 0xdfff))
         fail("invalid or unsupported Unicode escape");
     if (braces) ++p;
@@ -325,7 +325,8 @@ static int unicode_escape(unsigned char out[4]) {
 }
 
 // Never emit user identifiers or unescaped bytes as C tokens.
-static char *literal(char delimiter) {
+static bool large_literal;
+static char *read_literal(char delimiter,bool allow_zero) {
     char str[4 * CAP + 2];
     int n = 0, bytes = 0;
     str[n++] = '"';
@@ -336,7 +337,7 @@ static char *literal(char delimiter) {
             c = *p++;
             if (c == 'u') {
                 unsigned char seq[4];
-                int len = unicode_escape(seq);
+                int len = unicode_escape(seq,allow_zero);
                 if ((bytes += len) >= CAP) fail("string too long");
                 for (int j = 0; j < len; ++j)
                     n += sprintf(str + n, "\\%03o", (unsigned)seq[j]);
@@ -355,8 +356,10 @@ static char *literal(char delimiter) {
     if (!*p) fail("unfinished string");
     str[n++] = '"';
     str[n] = 0;
+    if (!allow_zero && bytes>=CAP/2) large_literal=true;
     return format("%s", str);
 }
+static char *literal(char delimiter) { return read_literal(delimiter,false); }
 static char *string(void) {
     need("\"");
     char *q = literal('"');
@@ -1161,7 +1164,10 @@ static void test_cases(void) {
                     need("text");
                     char *i = format("find(%s)", string());
                     need("==");
-                    check = format("(ex_visible(%s)&&equal(ex_text(%s),%s))", i, i, string());
+                    need("\"");
+                    char *text=read_literal('"',true);
+                    ++p;
+                    check=format("test_text_is(%s,%s,sizeof(%s)-1)",i,text,text);
                 }
                 step = format("if (!(%s)) { fprintf(stderr,\"failed at line %d\\n\"); ++errors; }",
                               check, line);
@@ -1214,7 +1220,10 @@ static Binding *resolve(char *id) {
         if (!end()) fail("unexpected syntax near %.40s", p);
         char *key = format("d%d", derives);
         derived_values[derives] = (Expr){e.type, key};
-        derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, e.code);
+        char *span=location_span(e.code);
+        location_derive[derives]=span!=NULL;
+        derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, span?span:e.code);
+        if (span) key=location_string(key);
         bind_derive(d->id, (Expr){e.type, key}, root_look_reads[i]);
         resolved[i]=bindings[bound-1];
         p = saved_p;
