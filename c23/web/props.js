@@ -126,6 +126,10 @@ export function describe(ex, read, i, roles) {
         throw Error('href needs http, https, mailto, tel or a relative browser URL');
     }
     if (key==='href' && !value) continue;
+    if (svg && key==='background-color') {
+      style[key]=value;
+      continue;
+    }
     if (name==='select' && key==='option-lines') continue;
     if (name==='optgroup' && key==='label') attrs.label=value;
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',

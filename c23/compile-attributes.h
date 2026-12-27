@@ -140,7 +140,7 @@ static bool style_attr(Node *n, char *key) {
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
-    if (!length_value && !geometry && !names[k]) return false;
+    if (!length_value && !geometry && !names[k] && !(web_target && eq(key,"rotate"))) return false;
     if (eq(key,"-exact-return-presses")) default_button=true;
     if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||

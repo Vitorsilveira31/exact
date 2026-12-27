@@ -125,6 +125,8 @@ static bool svg_attribute(const char *key) {
                                   "in2",
                                   "result",
                                   "color-interpolation-filters",
+                                  "filterUnits",
+                                  "primitiveUnits",
                                   "mode",
                                   "order",
                                   "kernelMatrix",

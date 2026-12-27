@@ -221,6 +221,28 @@ try {
     assert.equal(await get('label').textContent(),'big 30');
   });
   await check('segments',viewportSegments);
+  await check('root-styles',async get=>{
+    const style=(key,prop)=>get(key).evaluate((el,p)=>getComputedStyle(el)[p],prop);
+    const colors=['rgb(255, 0, 0)','rgb(0, 0, 255)','rgb(0, 128, 0)'];
+    for (let i=0;i<3;i++) {
+      if (i) await get('next').click();
+      assert.equal(await style('choice','color'),colors[i]);
+      assert.equal(await css(get('choice'),'width'),i?'40px':'20px');
+      assert.equal(await style('row-red','color'),colors[0]);
+      assert.equal(await style('row-blue','color'),colors[1]);
+      assert.equal(await style('effects','rotate'),['none','y 30deg','0deg'][i]);
+      assert.equal(await style('effects','filter'),i===1?'contrast(1.5) blur(2px)':'none');
+    }
+  },'web/tests');
+  await check('svg-filters',async (_,page)=>{
+    const filter=page.locator('svg filter');
+    assert.equal(await filter.getAttribute('filterUnits'),'userSpaceOnUse');
+    assert.equal(await filter.getAttribute('color-interpolation-filters'),'sRGB');
+    assert.deepEqual(await filter.locator('feMergeNode').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('in'))),
+      ['SourceGraphic','dark','light']);
+    assert.equal(await page.locator('svg path').getAttribute('filter'),'url(#raised)');
+    assert.equal(await page.locator('svg').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(128, 128, 128)');
+  },'web/tests');
   await check('fixtures/viewport/pixel-ratio',async (get,page)=>{
     const session=await page.context().newCDPSession(page);
     try {
