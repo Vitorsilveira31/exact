@@ -12,6 +12,8 @@ final class Native {
 
     private static native void init();
     static native int count();
+    static native int canBack();
+    static native int back();
     static native int kind(int node);
     static native int parent(int node);
     static native int start(int node);
@@ -32,6 +34,8 @@ final class Native {
     static native int visible(int node);
     static native int disabled(int node);
     static native int checked(int node);
+    static native int selected(int node);
+    static native int absolute(int node);
     static native int radio(int node);
     static native int pressed(int node);
     static native byte[] role(int node);

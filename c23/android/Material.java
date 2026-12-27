@@ -4,6 +4,7 @@ import android.R.color;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
@@ -19,7 +20,10 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.RadioButton;
+import android.widget.TextView;
 
 // The relevant Material rows from kernel/tables/schema.json. The original
 // reader maps the same roles in Palette.kt and Legacy.kt.
@@ -55,6 +59,11 @@ final class Material {
 
     private int dp(int n) {
         return Math.round(context.getResources().getDisplayMetrics().density * n);
+    }
+
+    private int sp(int n) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, n,
+                context.getResources().getDisplayMetrics()));
     }
 
     private static int fade(int argb, float fraction) {
@@ -165,6 +174,163 @@ final class Material {
             super.onInitializeAccessibilityNodeInfo(info);
             info.setCheckable(pressed >= 0);
             info.setChecked(pressed == 1);
+        }
+    }
+
+    // Paths from the Material column of kernel/tables/schema.json, with the
+    // original 960-unit viewport. Only the Up glyph mirrors in an RTL layout.
+    private static void contour(Path path, int... xy) {
+        path.moveTo(xy[0], xy[1]);
+        for (int i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]);
+        path.close();
+    }
+
+    private static Path navigationGlyph(String source) {
+        Path path = new Path();
+        path.setFillType(Path.FillType.EVEN_ODD);
+        switch (source) {
+            case "symbol:back":
+                contour(path, 313,-440, 537,-216, 480,-160, 160,-480, 480,-800, 537,-744,
+                        313,-520, 800,-520, 800,-440);
+                break;
+            case "symbol:home":
+                contour(path, 240,-200, 360,-200, 360,-440, 600,-440, 600,-200, 720,-200,
+                        720,-560, 480,-740, 240,-560);
+                contour(path, 160,-120, 160,-600, 480,-840, 800,-600, 800,-120, 520,-120,
+                        520,-360, 440,-360, 440,-120);
+                break;
+            case "symbol:star":
+                contour(path, 354,-287, 480,-363, 606,-286, 573,-430, 684,-526, 538,-539,
+                        480,-675, 422,-540, 276,-527, 387,-430);
+                contour(path, 233,-120, 298,-401, 80,-590, 368,-615, 480,-880, 592,-615,
+                        880,-590, 662,-401, 727,-120, 480,-269);
+                break;
+            case "symbol:settings":
+                contour(path, 370,-80, 354,-208, 330,-220, 307,-235, 188,-185, 78,-375,
+                        181,-453, 180,-480, 181,-507, 78,-585, 188,-775, 307,-725, 330,-740,
+                        354,-752, 370,-880, 590,-880, 606,-752, 630,-740, 653,-725, 772,-775,
+                        882,-585, 779,-507, 780,-480, 778,-453, 881,-375, 771,-185, 653,-235,
+                        630,-220, 606,-208, 590,-80);
+                contour(path, 440,-160, 519,-160, 533,-266, 591,-290, 639,-327, 738,-286,
+                        777,-354, 691,-419, 698,-449, 700,-480, 698,-512, 691,-541, 777,-606,
+                        738,-674, 639,-632, 591,-671, 533,-694, 520,-800, 441,-800, 427,-694,
+                        370,-671, 321,-633, 222,-674, 183,-606, 269,-542, 262,-512, 260,-480,
+                        262,-449, 269,-419, 183,-354, 222,-286, 321,-328, 370,-290, 427,-266);
+                path.addCircle(482, -480, 140, Path.Direction.CW);
+                break;
+        }
+        path.offset(0, 960);
+        return path;
+    }
+
+    // host/painted/src/presenter/bars/look.rs, small top app bar. The
+    // navigation action is a real button with a 48 dp accessibility target.
+    final class TopBar extends LinearLayout {
+        private final ImageButton up;
+
+        TopBar(Runnable back) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(Math.max(dp(64), sp(28)));
+            setBackgroundColor(surface);
+            up = new ImageButton(context);
+            var glyph = new ShapeDrawable(new PathShape(navigationGlyph("symbol:back"), 960, 960));
+            glyph.setIntrinsicWidth(dp(24));
+            glyph.setIntrinsicHeight(dp(24));
+            glyph.setTint(ink);
+            up.setImageDrawable(glyph);
+            up.setPadding(0, 0, 0, 0);
+            up.setContentDescription("Back");
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(ink);
+            up.setBackground(new RippleDrawable(ColorStateList.valueOf(fade(ink, .1f)), null, mask));
+            up.setOnClickListener(v -> back.run());
+            addView(up, dp(48), dp(48));
+        }
+
+        void update(boolean canBack) {
+            up.setVisibility(canBack ? VISIBLE : GONE);
+            setPaddingRelative(dp(canBack ? 4 : 12), 0, dp(4), 0);
+        }
+
+        @Override public void onRtlPropertiesChanged(int direction) {
+            super.onRtlPropertiesChanged(direction);
+            if (up != null) up.setScaleX(direction == LAYOUT_DIRECTION_RTL ? -1 : 1);
+        }
+
+        void title(TextView text) {
+            text.setTypeface(Typeface.DEFAULT);
+            text.setTextSize(22);
+            text.setIncludeFontPadding(false);
+            text.setSingleLine();
+            text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.setPaddingRelative(dp(4), 0, dp(4), 0);
+        }
+    }
+
+    final class NavigationBar extends LinearLayout {
+        NavigationBar() {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setMinimumHeight(Math.max(dp(80), dp(40) + sp(16)));
+            setBackgroundColor(role(color.system_surface_container_light, color.system_surface_container_dark,
+                    0xfff3edf7, 0xff211f26));
+        }
+    }
+
+    final class Tab extends Button {
+        private final Path symbol;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Tab(String icon) {
+            super(context);
+            symbol = navigationGlyph(icon);
+            Matrix scale = new Matrix();
+            scale.setScale(dp(24) / 960f, dp(24) / 960f);
+            symbol.transform(scale);
+            setStateListAnimator(null);
+            setBackgroundTintList(null);
+            setBackground(new RippleDrawable(ColorStateList.valueOf(fade(variant, .1f)), null, null));
+            setMinWidth(0);
+            setMinimumWidth(0);
+            setMinHeight(0);
+            setMinimumHeight(0);
+            setGravity(Gravity.CENTER);
+            setAllCaps(false);
+            setSingleLine();
+            setEllipsize(android.text.TextUtils.TruncateAt.END);
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            setIncludeFontPadding(false);
+            setTextSize(12);
+            setLetterSpacing(.5f / 12);
+            setPadding(0, symbol.isEmpty() ? 0 : dp(32), 0, 0);
+            int selectedText = role(color.system_secondary_light, color.system_secondary_dark,
+                    0xff625b71, 0xffccc2dc);
+            setTextColor(new ColorStateList(new int[][] {
+                    {-android.R.attr.state_enabled}, {android.R.attr.state_selected}, {}},
+                    new int[] {fade(variant, .38f), selectedText, variant}));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float x = getWidth() / 2f;
+            float y = symbol.isEmpty() ? getHeight() / 2f : (getHeight() - sp(16)) / 2f - dp(4);
+            if (isSelected()) {
+                fill.setColor(secondary);
+                float half = symbol.isEmpty() ? getPaint().measureText(getText().toString()) / 2 + dp(12) : dp(28);
+                canvas.drawRoundRect(x - half, y - dp(16), x + half, y + dp(16), dp(16), dp(16), fill);
+            }
+            fill.setColor(!isEnabled() ? fade(variant, .38f) : isSelected() ? onSecondary : variant);
+            canvas.save();
+            canvas.translate(x - dp(24) / 2f, y - dp(24) / 2f);
+            canvas.drawPath(symbol, fill);
+            canvas.restore();
+            super.onDraw(canvas);
+        }
+
+        @Override public CharSequence getAccessibilityClassName() {
+            return "android.app.ActionBar$Tab";
         }
     }
 

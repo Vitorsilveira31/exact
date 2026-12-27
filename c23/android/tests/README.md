@@ -16,8 +16,9 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 29 Contracts come directly from this checkout, including the 21 Material
-specimens that do not require routes.
+All 32 Contracts come directly from this checkout, including the 24 Material
+specimens. The navigation tests change tabs, open the detail screen and
+exercise both the app bar's Up button and the Activity's Back handler.
 
 ```sh
 make build/contract
@@ -46,7 +47,8 @@ run_widget_test() {
 }
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
-            material-specimens checkbox-checked checkbox-unchecked \
+            material-specimens navigation-bar top-app-bar top-app-bar-up \
+            checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \
             filled-button filled-button-disabled tonal-button tonal-button-disabled \
             outlined-button text-button \

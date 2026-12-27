@@ -5,7 +5,8 @@ run the C23 actions through JNI on the UI thread. One process owns one document.
 An `input` handler runs on each edit. A `change` handler runs on the editor
 action or loss of focus. Rotating the device recreates the views and keeps
 the committed C state. Process death resets it. Rows and columns use
-LinearLayout inside a vertical ScrollView.
+LinearLayout inside a vertical ScrollView. FrameLayout holds overlaid
+route panels. The C runtime selects the visible panel and current visit.
 The default app comes from the original `apps/hello/app.contract`.
 
 On Linux or macOS, install a JDK (17 or 21), Make, zip, a host C23 compiler,
@@ -44,9 +45,9 @@ This is a development package only.
 The [Rust host](../../host/android/README.md) records a paint stream for
 the Kotlin reader and shapes its own text. The C23 host uses Android
 widgets. It uses the original Material geometry for radio and checkbox marks,
-segmented buttons, the add icon, filled text fields and button defaults,
-plus Android 14's system palette
-roles when available. Earlier versions use Exact's baseline palette.
+segmented buttons, filled text fields, button defaults and bars, plus
+Android 14's system palette roles when available. Earlier versions use
+Exact's baseline palette.
 Android measures text, places the cursor and animates presses. Font metrics,
 touch areas, focus transitions and wrapping can differ. A button and its
 text share a single view and a single testId.
@@ -55,6 +56,15 @@ The Material app's launcher shows its original instructions. The C23 host
 builds each specimen directly. For example, use
 `make -C c23 android APP=../apps/material-specimens/specimens/checkbox-checked.contract`.
 It does not load another plan through `x_plan`.
+
+Build `top-app-bar-up.contract` from the same folder and press Open.
+The title changes from Library to Detail. Tap the Up arrow or use system
+Back to return to Library. The system Back callback is active only while
+a route can be popped. In `navigation-bar.contract`, tap Home, Starred
+or Settings to switch panels. The 64 dp top app bar and 80 dp navigation
+bar use [the original presenter metrics](../../host/painted/src/presenter/bars/look.rs).
+The C23 adapter does not implement transition animations or predictive
+Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
 IDs and the Material specimens. These checks do not establish pixel parity.

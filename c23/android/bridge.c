@@ -14,6 +14,14 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_count(JNIEnv *, jclass) {
     return ex_count();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_canBack(JNIEnv *, jclass) {
+    return ex_can_back();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_back(JNIEnv *, jclass) {
+    return ex_back();
+}
+
 #define INT_AS(name, fn)                                                               \
     JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_##name(JNIEnv *, jclass, jint i) { \
         return ex_##fn(i);                                                            \
@@ -37,6 +45,8 @@ INT_METHOD(heading)
 INT_METHOD(visible)
 INT_METHOD(disabled)
 INT_METHOD(checked)
+INT_METHOD(selected)
+INT_METHOD(absolute)
 INT_METHOD(radio)
 INT_METHOD(pressed)
 INT_METHOD(press)

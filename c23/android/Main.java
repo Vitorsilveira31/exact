@@ -17,6 +17,7 @@ import android.view.WindowInsetsController;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -34,6 +35,7 @@ public final class Main extends Activity {
     private View[] views;
     private Material material;
     private boolean refreshing;
+    private Runnable unregisterBack;
 
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
@@ -55,10 +57,25 @@ public final class Main extends Activity {
         });
 
         views = new View[Native.count()];
+        // Stack absolutely positioned pages on top of the parent's regular
+        // row or column. A hidden panel takes no space in the active page.
+        boolean[] stacked = new boolean[views.length];
+        LinearLayout[] flow = new LinearLayout[views.length];
+        for (int i = 1; i < views.length; i++)
+            if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
         for (int i = 0; i < views.length; i++) {
             int parent = Native.parent(i);
             if (parent >= 0 && views[parent] instanceof Spinner) continue;
-            View view = views[i] = create(i);
+            View view = create(i);
+            if (view instanceof LinearLayout) {
+                flow[i] = (LinearLayout) view;
+                if (stacked[i]) {
+                    FrameLayout layer = new FrameLayout(this);
+                    layer.addView(view, MATCH_PARENT, MATCH_PARENT);
+                    view = layer;
+                }
+            }
+            views[i] = view;
             int pad = dp(Native.padding(i));
             int top = dp(Native.paddingTop(i));
             if (pad > 0 || top > 0) view.setPadding(pad, top, pad, pad);
@@ -71,17 +88,21 @@ public final class Main extends Activity {
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
                 page.addView(view, width, height);
+            } else if (Native.absolute(i) != 0) {
+                ((FrameLayout) views[parent]).addView(view, MATCH_PARENT, MATCH_PARENT);
             } else {
-                boolean row = Native.kind(parent) == Native.ROW;
+                LinearLayout container = flow[parent];
+                boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
                 int w = row || Native.start(parent) != 0 ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (row && Native.start(parent) == 0 && height == WRAP_CONTENT) height = MATCH_PARENT;
-                LinearLayout container = (LinearLayout) views[parent];
                 if (container instanceof RadioGroup) {
                     container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1));
+                } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
+                    container.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
                 } else {
                     container.addView(view, new LinearLayout.LayoutParams(w, height, grow));
                 }
@@ -98,6 +119,36 @@ public final class Main extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void up() {
+        if (Native.back() != 0) refresh();
+    }
+
+    // Leave Android's normal task-level Back behavior in place at the root.
+    private void syncBack(boolean canBack) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (canBack && unregisterBack == null) {
+            var dispatcher = getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = this::up;
+            dispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            unregisterBack = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        } else if (!canBack && unregisterBack != null) {
+            unregisterBack.run();
+            unregisterBack = null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (Native.canBack() != 0) up();
+        else super.onBackPressed();
+    }
+
+    @Override public void onDestroy() {
+        syncBack(false);
+        super.onDestroy();
+    }
+
     private void commit(int i, Material.Field field) {
         if (refreshing || !field.edited) return;
         field.edited = false;
@@ -111,6 +162,8 @@ public final class Main extends Activity {
             case Native.COLUMN:
             case Native.ROW:
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
+                if ("header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
+                if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));
                 LinearLayout box = segments ? new RadioGroup(this) : new LinearLayout(this);
                 if (segments) box.setMeasureWithLargestChildEnabled(true);
@@ -147,7 +200,9 @@ public final class Main extends Activity {
             case Native.BUTTON:
             case Native.TOGGLE:
                 if (Native.kind(i) == Native.BUTTON) {
-                    text = "radio".equals(decode(Native.role(i))) ? material.new Segment()
+                    String role = decode(Native.role(i));
+                    text = "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
+                            : "radio".equals(role) ? material.new Segment()
                             : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
                                     decode(Native.text(i)).isEmpty(), Native.pressed(i));
                 } else if (Native.radio(i) != 0) text = material.new Radio();
@@ -164,8 +219,13 @@ public final class Main extends Activity {
                 int level = Native.heading(i);
                 if (level > 0) {
                     text.setAccessibilityHeading(true);
-                    text.setTypeface(Typeface.DEFAULT_BOLD);
-                    text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
+                    int parent = Native.parent(i);
+                    if (parent >= 0 && views[parent] instanceof Material.TopBar)
+                        ((Material.TopBar) views[parent]).title(text);
+                    else {
+                        text.setTypeface(Typeface.DEFAULT_BOLD);
+                        text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
+                    }
                 }
                 break;
             default:
@@ -191,6 +251,8 @@ public final class Main extends Activity {
 
     private void refresh() {
         refreshing = true;
+        boolean canBack = Native.canBack() != 0;
+        syncBack(canBack);
         boolean[] hasChild = new boolean[views.length];
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
@@ -203,9 +265,10 @@ public final class Main extends Activity {
             view.setTag(id.isEmpty() ? null : id);
             if (!shown) continue;
             int parent = Native.parent(i);
-            if (parent >= 0) {
+            if (parent >= 0 && Native.absolute(i) == 0) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
+                if (hasChild[parent] && view instanceof Material.Tab && gap == 0) gap = dp(8);
                 hasChild[parent] = true;
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
                 boolean row = Native.kind(parent) == Native.ROW;
@@ -219,6 +282,8 @@ public final class Main extends Activity {
             view.setEnabled(Native.disabled(i) == 0);
             String label = decode(Native.label(i));
             view.setContentDescription(label.isEmpty() ? null : label);
+            if (view instanceof Material.TopBar) ((Material.TopBar) view).update(canBack);
+            if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof TextView) {
                 TextView text = (TextView) view;

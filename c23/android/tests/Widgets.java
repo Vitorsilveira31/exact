@@ -59,6 +59,13 @@ public final class Widgets {
                     TextView intro = (TextView) ((ViewGroup) root).getChildAt(0);
                     assertEquals("Launch with x_plan naming a specimen's plan.", intro.getText());
                     break;
+                case "navigation-bar":
+                    navigation(root);
+                    break;
+                case "top-app-bar":
+                case "top-app-bar-up":
+                    topBar(activity.get(), root, contract.endsWith("-up"));
+                    break;
                 case "checkbox-checked":
                 case "checkbox-unchecked":
                     CheckBox mark = root.findViewWithTag("specimen");
@@ -116,6 +123,92 @@ public final class Widgets {
         assertEquals("hi: 1 (2)", message.getText());
         add.performClick();
         assertEquals("hi!: 7 (14)", message.getText());
+    }
+
+    // Match the logical viewport of host/android/reference/specimens.json.
+    private static int dp(View root, int points) {
+        return Math.round(points * root.getResources().getDisplayMetrics().density);
+    }
+
+    private static void layout(View root) {
+        int width = dp(root, 443), height = dp(root, 986);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, height);
+    }
+
+    private static void navigation(View root) {
+        Material.NavigationBar bar = root.findViewWithTag("specimen");
+        assertEquals(3, bar.getChildCount());
+        String[] panels = {"home", "starred", "settings"};
+        String[] names = {"Home", "Starred", "Settings"};
+        for (int selected : new int[] {0, 2, 1, 0}) {
+            if (selected != 0 || bar.getChildAt(1).isSelected()) bar.getChildAt(selected).performClick();
+            layout(root);
+            assertEquals(root.getHeight(), bar.getBottom());
+            assertEquals(dp(root, 80), bar.getHeight());
+            for (int i = 0; i < names.length; i++) {
+                Material.Tab tab = (Material.Tab) bar.getChildAt(i);
+                assertEquals(names[i], tab.getText().toString());
+                assertEquals(selected == i, tab.isSelected());
+                assertEquals(selected == i, tab.createAccessibilityNodeInfo().isSelected());
+                if (i > 0) assertEquals(dp(root, 8), tab.getLeft() - bar.getChildAt(i - 1).getRight());
+                View page = root.findViewWithTag("panel-" + panels[i]);
+                if (selected == i) {
+                    assertNotNull(page);
+                    assertEquals(root.getWidth(), page.getWidth());
+                    assertEquals(bar.getTop(), page.getHeight());
+                } else assertNull(page);
+            }
+        }
+    }
+
+    private static Material.TopBar visibleBar(View view) {
+        if (view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof Material.TopBar) return (Material.TopBar) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Material.TopBar bar = visibleBar(group.getChildAt(i));
+                if (bar != null) return bar;
+            }
+        }
+        return null;
+    }
+
+    private static void topBar(Main activity, View root, boolean pushed) {
+        layout(root);
+        Material.TopBar library = visibleBar(root);
+        assertNotNull(library);
+        assertEquals(dp(root, 64), library.getHeight());
+        assertEquals(root.getWidth(), library.getWidth());
+        assertEquals(View.GONE, library.getChildAt(0).getVisibility());
+        TextView title = (TextView) library.getChildAt(1);
+        assertTrue(title.isAccessibilityHeading());
+        assertEquals("Library", title.getText());
+        assertEquals(dp(root, 16), title.getLeft() + title.getPaddingLeft());
+        assertEquals(0, Native.canBack());
+        if (!pushed) return;
+        for (boolean viaButton : new boolean[] {true, false}) {
+            root.findViewWithTag("push").performClick();
+            layout(root);
+            assertNull(root.findViewWithTag("push"));
+            Material.TopBar detail = visibleBar(root);
+            assertEquals(dp(root, 64), detail.getHeight());
+            TextView heading = (TextView) detail.getChildAt(1);
+            assertEquals("Detail", heading.getText());
+            assertEquals(dp(root, 56), heading.getLeft() + heading.getPaddingLeft());
+            View up = detail.getChildAt(0);
+            assertEquals(View.VISIBLE, up.getVisibility());
+            assertEquals(dp(root, 48), up.getWidth());
+            assertEquals("Back", up.getContentDescription());
+            assertEquals(1, Native.canBack());
+            if (viaButton) up.performClick();
+            else activity.onBackPressed();
+            assertEquals(0, Native.canBack());
+            assertSame(library, visibleBar(root));
+            assertFalse(activity.isFinishing());
+        }
     }
 
     private static void input(View root) {
