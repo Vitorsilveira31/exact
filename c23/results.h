@@ -5,6 +5,9 @@ typedef struct {
     const Json *external;
     Region region;
     char id[128], message[CAP];
+#ifdef EX_GRAPHQL
+    char reason[CAP];
+#endif
 #if defined(EX_REMOTE_MUTATIONS) || defined(EX_SOURCE_PROBLEMS)
     const char *failure_code;
 #endif
@@ -26,6 +29,9 @@ typedef struct {
     const char *code = "error";
 #if defined(EX_REMOTE_MUTATIONS) || defined(EX_SOURCE_PROBLEMS)
     if (r->failure_code) code = r->failure_code;
+#endif
+#ifdef EX_GRAPHQL
+    if (*r->reason) r->cells[1].text=code=r->reason;
 #endif
     r->cells[2]=(Json){.kind=J_STRING,.key="code",.text=code};
     r->record=provider_object(r->cells,3);

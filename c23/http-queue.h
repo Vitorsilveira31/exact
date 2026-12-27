@@ -1,13 +1,39 @@
 #if defined(EX_SOURCE_PROBLEMS) || defined(EX_REMOTE_MUTATIONS)
+#ifdef EX_GRAPHQL
+static const char *problem_text(const Json *object,const char *field) {
+    const Json *value=json_member(object,field);
+    return value && value->kind==J_STRING ? json_text(value) : "";
+}
+#endif
 static void http_problem(Result *out, int i, int status, const char *bytes, int length) {
     out->failed = 1;
     out->failure_code = "error";
+#ifdef EX_GRAPHQL
+    out->reason[0]=0;
+#endif
     if (status <= 0) {
         out->failure_code = "offline";
         copy_text(out->message, "Network error");
         return;
     }
     int n = append_text(out->message, CAP, 0, request_names[i]);
+#ifdef EX_GRAPHQL
+    if (sources[i].graphql && bytes) {
+        const Json *root=json_read(source_document(&resources[i]),bytes,length);
+        const Json *first=json_item(json_member(root,"errors"),0);
+        if (status<200 || status>=300) {
+            copy_text(out->reason,problem_text(root,"reason"));
+        } else if (first) {
+            const char *message=problem_text(first,"message");
+            const Json *extensions=json_member(first,"extensions");
+            const char *code=problem_text(extensions,"code");
+            copy_text(out->reason,*code ? code : problem_text(extensions,"errorCode"));
+            n=append_text(out->message,CAP,n,": ");
+            append_text(out->message,CAP,n,*message ? message : "the GraphQL operation failed");
+            return;
+        }
+    }
+#endif
     if (status < 200 || status >= 300) {
         char digits[32];
         n = append_text(out->message, CAP, n, ": HTTP ");

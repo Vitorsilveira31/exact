@@ -17,6 +17,7 @@ typedef struct {
     bool in_address[MAX_ARGS];
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound, payload;
+    char *graphql;
     char *headers[8], *values[8], *normalized[8];
     int header_count;
     int count;
@@ -42,6 +43,7 @@ static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
 static bool numeric_response;
+static bool graphql_used;
 static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
 static Type input_event_type,composition_event_type,toggle_event_type;
 static bool read_frame, read_measure;
@@ -325,6 +327,10 @@ static void source_decl(void) {
         } else if (!pointer && take("pointer")) {
             s->pointer=string();
             pointer=true;
+        } else if (web_target && !s->post && !s->json && take("graphql")) {
+            if (strchr(url,'{')) fail("GraphQL expects a fixed URL");
+            s->graphql=string();
+            graphql_used=s->post=s->json=s->payload=true;
         } else if (!s->post && take("method")) {
             if (take("\"PATCH\"")) s->patch=true;
             else need("\"POST\"");
@@ -369,7 +375,10 @@ static char *request_fields(SourceDecl *s) {
         if (k) need(",");
         fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
     }
-    return object_call(fields,s->count);
+    char *params=object_call(fields,s->count);
+    if (!s->graphql) return params;
+    return object_call(format("{.key=\"query\",.kind=J_STRING,.text=%s},nested_object(\"variables\",%s),",
+                              s->graphql,params),2);
 }
 static Expr look_expression(int *out, bool full);
 static int address_reads;
@@ -605,7 +614,8 @@ static void emit_sources(void) {
         Type base=s->result & ~(ARRAY|OPTIONAL);
         char *kind=base==STRING ? "J_STRING" : base==NUMBER || base==NUMBERS ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
         char *shape=base>=RECORD ? format("shape%d",base-RECORD) : "NULL";
-        printf("{%s,%s,%d,%s,%d},\n",s->pointer,shape,base==NUMBERS || (s->result&ARRAY),kind,!!(s->result&OPTIONAL));
+        printf("{%s,%s,%d,%s,%d,%d},\n",s->pointer,shape,base==NUMBERS || (s->result&ARRAY),
+               kind,!!(s->result&OPTIONAL),s->graphql!=NULL);
     }
     puts("};");
     for (int i=0;i<resource_count;++i) if (resources[i].family) {

@@ -27,7 +27,7 @@ typedef struct {
     const Schema *shape;
     bool array;
     int kind;
-    bool optional;
+    bool optional,graphql;
 } Source;
 typedef struct {
     const char *name, *value;
@@ -205,6 +205,9 @@ static Document *source_document(Resource *r) {
 }
 [[maybe_unused]] static const Json *source_read(Resource *r, Source source, const char *bytes, int len) {
     const Json *v = json_read(source_document(r), bytes, len);
+    // A GraphQL response may have both partial data and a failed
+    // operation. Inspect the envelope before following the data pointer.
+    if (source.graphql && json_item(json_member(v,"errors"),0)) return NULL;
     const char *p = source.pointer;
     while (v && *p == '/') {
         char key[CAP] = {0};
