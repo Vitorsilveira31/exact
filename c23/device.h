@@ -31,13 +31,21 @@ EX_API(ex_media) int ex_media(int width, int height, int reduced, int pointer, i
     return prepare_viewport(width,height,reduced,pointer,transparency) && commit();
 }
 #endif
-#if defined(EX_VIEWPORT_SEGMENTS) || defined(EX_VIEWPORT_POSTURE)
+#if defined(EX_VIEWPORT_SEGMENTS) || defined(EX_VIEWPORT_POSTURE) || defined(EX_VIEWPORT_DENSITY)
 // Commit the size and its segment counts together, never a partial fold.
 EX_API(ex_segments) int ex_segments(int width,int height,int reduced,int pointer,int transparency,
-                                    int folded,double horizontal,double vertical) {
+                                    int folded,double horizontal,double vertical,double density) {
+#ifdef EX_VIEWPORT_DENSITY
+    if (!(density>0 && density<=__DBL_MAX__)) return 0;
+#else
+    (void)density;
+#endif
     if ((folded!=0 && folded!=1) || !segment_count_valid(horizontal) || !segment_count_valid(vertical) ||
         !prepare_viewport(width,height,reduced,pointer,transparency)) return 0;
-    pending.segments=(ViewportSegments){(uint32_t)horizontal,(uint32_t)vertical,!!folded};
+    pending.segments=(ViewportSegments){.horizontal=(uint32_t)horizontal,.vertical=(uint32_t)vertical,.folded=!!folded};
+#ifdef EX_VIEWPORT_DENSITY
+    pending.segments.density=density;
+#endif
     return commit();
 }
 #endif

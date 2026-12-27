@@ -216,6 +216,23 @@ try {
     assert.equal(await get('label').textContent(),'big 30');
   });
   await check('segments',viewportSegments);
+  await check('fixtures/viewport/pixel-ratio',async (get,page)=>{
+    const session=await page.context().newCDPSession(page);
+    try {
+      for (const deviceScaleFactor of [1.5,2.25,1.75]) {
+        await session.send('Emulation.setDeviceMetricsOverride',{width:700,height:420,deviceScaleFactor,mobile:false});
+        await session.send('Emulation.setEmulatedMedia',{features:[{name:'resolution',value:deviceScaleFactor+'dppx'}]});
+        await page.waitForFunction(n=>document.querySelector('[data-testid=ratio]').textContent===String(n),deviceScaleFactor);
+        assert.equal(await get('optional').textContent(),String(deviceScaleFactor));
+        assert.equal(await get('width').textContent(),'700');
+      }
+      await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide')));
+      await session.send('Emulation.setDeviceMetricsOverride',{width:800,height:420,deviceScaleFactor:3,mobile:false});
+      await page.waitForFunction(()=>window.innerWidth===800);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      assert.equal(await get('ratio').textContent(),'1.75');
+    } finally { await session.detach(); }
+  },'web/tests');
   springChecks();
   await check('spring',spring);
   await check('transition',async get=>{

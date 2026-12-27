@@ -124,9 +124,11 @@ static Expr project(Type t, char *code) {
     if (t == BOOL) code = format("(json_num(%s)!=0)", code);
     return (Expr){t, code};
 }
+static bool reads_density;
 static Expr record_member(Expr obj) {
     if (obj.type < RECORD || obj.type >= ARRAY) fail("expected a known record type");
     char *key = name();
+    if (eq(key,"devicePixelRatio")) reads_density=true;
     if(duo && eq(key,"arrangementAvailable"))return (Expr){BOOL,"0"};
     Shape *s = &shapes[obj.type - RECORD];
     if (eq(key,"id") && !strncmp(obj.code,"json_item(d",11)) {

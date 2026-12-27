@@ -11,7 +11,7 @@ static char *storm_counter;
 static int provider_count;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
-static bool viewport_segments, viewport_posture;
+static bool viewport_segments, viewport_posture, viewport_density;
 static bool device_binding(char *name) {
     Binding *b=lookup(name);
     if (!b) return false;
@@ -368,6 +368,10 @@ static void provider_decl(char *binding, char *id) {
             if (eq(key,"prefersReducedTransparency") && t==BOOL) { transparency_used=true; continue; }
             if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
             if (eq(key,"pointer") && t==STRING) continue;
+            if (web_target && eq(key,"devicePixelRatio") && (t==NUMBER || t==(NUMBER|OPTIONAL))) {
+                topology=viewport_density=true;
+                continue;
+            }
             if (web_target && eq(key,"devicePosture") && t==STRING) {
                 topology=viewport_posture=true;
                 continue;

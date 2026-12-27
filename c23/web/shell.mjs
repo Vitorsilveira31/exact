@@ -147,6 +147,8 @@ if (sheets) {
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
 const segments=flags.includes('#define EX_VIEWPORT_SEGMENTS 1');
 const posture=flags.includes('#define EX_VIEWPORT_POSTURE 1');
+const density=flags.includes('#define EX_WATCH_DENSITY 1');
+if (density) resize += '\n'+readFileSync('../web/src/viewport-resolution.js','utf8');
 if (posture) resize += '\n'+readFileSync('../web/src/viewport-posture.js','utf8');
 if (duo || segments) {
   resize += '\n'+readFileSync('../web/src/viewport-segments.js','utf8');
@@ -201,7 +203,7 @@ if (ex.ex_build_page) {
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
-    WATCH_SEGMENTS: segments, WATCH_POSTURE: posture,
+    WATCH_SEGMENTS: segments, WATCH_POSTURE: posture, WATCH_DENSITY: density,
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),
