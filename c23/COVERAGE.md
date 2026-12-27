@@ -6,7 +6,11 @@ Vector Swarm front game surfaces and are outside this port. Nested test
 fixtures are separate from these 39 apps.
 
 **39 of 39** apps compile and construct a tree. The C tests exercise each
-of these directly from its original Contract.
+of these directly from its original Contract. The port still accepts a
+subset of Exact 3. A successful build does not establish that a new
+app's imports, providers or UI work on its target platform. See
+[nested Web entry points](#nested-web-entry-points) and
+[language checks](#language-checks) for the broader tests.
 
 | App | Checks |
 | --- | --- |
@@ -56,35 +60,79 @@ the upstream CSS assets for alerts and modal routes. The meter draws
 the same solid rectangles directly without loading a GPU shader. Device
 permissions, online services and physical hardware need separate testing.
 
+## Nested Web entry points
+
+The [audit](tests/audit-web.mjs) found 63 additional `app.contract`
+files below the top level. These include small internal fixtures and
+separate entry points. With `WASM_OPT=-O0`, **37 built and initialized**
+and **26 failed to build**. The audit builds each HTML document,
+instantiates its Wasm module, calls `ex_init`, and checks `ex_ready`
+and the initial node count. It supplies no network responses. It cannot
+confirm that every view, operation or external dependency works. This
+count is separate from the 39 examples and the Rust image comparisons.
+
+~~~sh
+make -C c23 audit-web WASM_OPT=-O0
+~~~
+
+The audit prints every path and the first build diagnostic for failures.
+It reports partial coverage and exits successfully if at least one
+entry point initializes. The following paths under `apps/` failed.
+The groups describe the first failure encountered for each entry point.
+
+| First failure | Entry point directories |
+| --- | --- |
+| Unknown handler or document source | `apple-navigation/sheet-editor`, `notes/fixtures/local`, `notes/release` |
+| Source declaration, resource type or module | `web-fixture/data`, `web-fixture/package-call`, `web-fixture/reach`, `web-fixture/refusals`, `web-fixture/requests`, `web-fixture/src3-items`, `web-fixture/static-blog`, `web-fixture/turn-shop/back-members` |
+| Record lists and mapped collections | `web-fixture/delivery-turn`, `web-fixture/expr`, `web-fixture/turn`, `web-fixture/turn-journey`, `web-fixture/turn-shop`, `web-fixture/turn-startup/64`, `web-fixture/turn-startup/8` |
+| View keys, route arguments and localization | `web-fixture/delivery-mount`, `web-fixture/list-window`, `web-fixture/routed-items`, `web-fixture/texts` |
+| Events, layout and roles | `web-fixture/events`, `web-fixture/long-list`, `web-fixture/products`, `web-fixture/turn-startup/slots` |
+
+[Browser checks](tests/controls.mjs) exercise four nested fixtures
+separately. They cover validation and resubmission in `form`, image
+sources in `nodes` and `wprops` and round-trip navigation in `pages`.
+These use intercepted requests and check DOM results. The same script
+also checks radio controls from the language corpus.
+
 ## Language checks
 
-The [corpus selection](tests/corpus.py) runs 386 original tests with
-1,083 assertions in 162 programs from `semantics/corpus`.
+Of 294 programs with inline tests under `semantics/corpus`, 257 have
+at least one inline assertion. The [corpus selection](tests/corpus.py)
+runs **523 original tests with 1,357 assertions in 203 of those 257
+programs**. Sidecar tests and scripts without assertions are excluded
+from that denominator.
 
 | Execution | Programs | Tests | Assertions |
 | --- | ---: | ---: | ---: |
-| Same checks in C23 and the Rust CLI | 93 | 280 | 776 |
-| C23 inline runner only | 40 | 67 | 196 |
-| C23 with generated test data | 29 | 39 | 111 |
+| Same checks in C23 and the Rust CLI | 112 | 377 | 976 |
+| C23 inline runner only | 48 | 89 | 223 |
+| C23 with generated test data | 43 | 57 | 158 |
 
 The Rust CLI stops at a refused initialization or event, and its text
 queries omit SVG tspan content. Some timers require host scheduling
 that the CLI does not provide. The second group includes these cases.
+For example the C23 date and time inputs follow the authored HTML
+expectations for seconds and the space separator in `datetime-local`.
+The Rust CLI refuses some of those inputs. Passing these cases in C23
+does not show identical dispatch behavior in both runners.
 
 The third group uses `--test-oracle` and `EX_TEST`. It follows the
 upstream differential runner's seeded generator for resource reads,
 mutations, continuations and queues. The seed includes the original
 fixture path and test name. Ordinary app builds still require a provider.
-The [source value checks](tests/oracle.c) also check 25 visible values
-from the Rust generator in five programs. Four of those have no original
-assertions and are outside the table. These checks do not run the full
-Rust and Lean differential suite.
+The [source value checks](tests/oracle.c) also check 40 visible values
+across eight programs, including duplicate row keys and forwarded input.
+Six of those programs have no original assertions and are outside the
+table. These checks do not run the full Rust and Lean differential suite.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
 ordering, expressions, UTF-16 strings, binary64 arithmetic, decimal
 formatting, list construction, structural record and option equality,
-component state, persistence and view updates. The text checks cover
+component state, persistence and view updates. Formatting covers fixed
+numeric UTC offsets and US English dates, times and number styles. Named
+time zones and arbitrary locales are outside this coverage. The generic
+stable sort handles up to 64 elements. The text checks cover
 UTF-16 positions and substitutions, plus Unicode 17 default lowercase
 mapping including final sigma. The [mapping generator](lowercase-data.mjs)
 is only needed to update the checked-in tables. Materialized
@@ -277,10 +325,16 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | tier2-text | 4/4 |
 
 In total 26 of 36 pairs matched. Apple Appearance and Apple Navigation
-differed in all four windows. Forma Starter matched at both resized widths. The opening windows
+differed in all four windows. Forma Starter matched at both resized
+widths. The opening windows
 differed in 32 light pixels and 31 dark pixels along the shadow above
 the icon. Product Tabs has an animated progress indicator and did
 not settle for the static-window test.
+
+The Tier2 Text row covers the initial and resized windows. After selecting
+the 190, 270 and 330 pt widths at 390 × 810 in light mode, 13, 15 and
+12 pixels differed. Resizing the Rust window away and back after the
+270 pt selection changed those same 15 pixels and gave a full match.
 
 All four additional Apple Text comparisons with `--scale 2` also matched.
 These runs are separate from the default scale table.
