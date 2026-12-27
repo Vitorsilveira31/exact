@@ -885,6 +885,7 @@ static Expr atom(void) {
     --depth;
     return x;
 }
+static bool test_asserts, in_assert;
 static Expr parse_expression(int prec, const char *slot, bool *patch);
 static Expr expression(int prec) {
     return parse_expression(prec, NULL, NULL);
@@ -927,6 +928,7 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         // Vendor properties can follow an expression on the same line.
         // Treat the leading dash as subtraction only outside a property.
         space();
+        if (in_assert && !strncmp(p,"===",3)) break;
         if (!strncmp(p,"-exact-",7) && p[7+strspn(p+7,"abcdefghijklmnopqrstuvwxyz-")]=='=') break;
         while (ops[i].token && !(ops[i].rank > prec && !end() && take(ops[i].token)))
             ++i;
@@ -1241,7 +1243,7 @@ static void parse(void) {
             while(indent>0)skip_line();
         }
         else if (take("fn")) function();
-        else if (caltrain && take("assert"))skip_line();
+        else if (take("assert")) pure_assertion();
         else break;
     }
     data_bindings=bound;
@@ -1383,14 +1385,15 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-arguments.h"
 int main(int argc, char **argv) {
     if (argc == 3 && eq(argv[1], "--test-oracle")) test_oracle=true;
+    else if (argc == 3 && eq(argv[1], "--test-asserts")) test_asserts=true;
     else if (argc == 3 && eq(argv[1], "--web")) target = "web";
     else if (argc == 4 && eq(argv[1], "--target")) {
         const char *hosts[] = {"web", "linux", "android", "windows", "ios", "macos", NULL};
         for (int i = 0; hosts[i]; ++i)
             if (eq(argv[2], hosts[i])) target = hosts[i];
     }
-    if (argc != 2 && !target && !test_oracle) {
-        fputs("usage: contract [--test-oracle | --web | --target HOST] app.contract > app.h\n", stderr);
+    if (argc != 2 && !target && !test_oracle && !test_asserts) {
+        fputs("usage: contract [--test-oracle | --test-asserts | --web | --target HOST] app.contract > app.h\n", stderr);
         return 2;
     }
     web_target = target && eq(target, "web");
@@ -1413,6 +1416,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    if (test_asserts) puts("#ifndef EX_TEST\n#error --test-asserts requires EX_TEST\n#endif");
     if (test_oracle) {
         for (int i=0;i<oracle_forwards;++i)
             if (oracle_index(oracle_forward[i])<0) fail("unknown resource '%s'",oracle_forward[i]);

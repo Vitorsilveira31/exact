@@ -91,6 +91,36 @@ static char *test_sound_check(void) {
 // Compile inline corpus steps only into the headless test binary.
 static char *tests[MAX_LINES];
 static int steps, cases;
+// Assertions in a file or its local dependencies are compiled only in
+// the separate test invocation. They cannot add buffers to a shipped app.
+static void pure_assertion(void) {
+    if (!test_asserts) {
+        skip_line();
+        return;
+    }
+    if (steps==MAX_LINES) fail("too many assertions");
+    in_assert=true;
+    Expr lhs=expression(0);
+    char *ok;
+    if (take("===")) {
+        Expr rhs=expression(0);
+        lhs=typed_empty(lhs,rhs.type);
+        rhs=typed_empty(rhs,lhs.type);
+        char *a=lhs.code, *b=as(rhs,lhs.type);
+        if (string_type(lhs.type)) ok=format("equal(%s,%s)",a,b);
+        else if (lhs.type==NUMBERS || lhs.type==BOOLS) ok=format("numbers_equal(%s,%s)",a,b);
+        else if (lhs.type==LIST) ok=format("strings_equal(%s,%s)",a,b);
+        else if (lhs.type>=RECORD) ok=format("json_equal(%s,%s)",a,b);
+        else if (lhs.type==BOOL || lhs.type==NUMBER) ok=format("((%s)==(%s))",a,b);
+        else fail("expected comparable values");
+    } else ok=as(lhs,BOOL);
+    in_assert=false;
+    if (!end()) fail("expected a pure assertion");
+    ++cases;
+    tests[steps++]=format("overflow=0; if (!(%s) || overflow) { fprintf(stderr,"
+        "\"%%s:%d: assertion failed\\n\",%s); ++errors; }",ok,line,data_string(path,(int)strlen(path)));
+    next();
+}
 static void test_cases(void) {
     while (indent == 0 && take("test")) {
         char *title=string();

@@ -74,8 +74,21 @@ make -C c23 examples
 
 The test target checks the compiler and exercises the original apps.
 Run `make -C c23 test-compiler` for the smaller suite covering imports,
-variants, persistence and HTTP queues. The corpus target runs selected upstream
-programs and their own assertions. Supply `RUST_EXACT=/path/to/exact` to
+variants, persistence, HTTP queues and pure assertions from Shop and Caltrain.
+To run pure, single-line assertions for another app with the test compiler,
+use the following commands inside `c23/` after building `build/contract`.
+
+~~~sh
+mkdir -p build/check
+build/contract --test-asserts ../apps/caltrain/app.contract > build/check/app.h
+clang -std=c23 -DEX_TEST -Ibuild/check exact.c headless.c -lm -o build/check/run
+build/check/run
+~~~
+
+Normal builds omit those assertions. Component assertion scenarios
+require the upstream tools.
+
+The corpus target runs the original inline tests under `semantics/corpus`. Supply `RUST_EXACT=/path/to/exact` to
 run the shared cases in both engines. The command reports cases that
 run only in the C23 inline test runner separately.
 

@@ -35,7 +35,7 @@ static void load_module(const char *file) {
         if (take("shape")) shape_decl(false);
         else if (take("type")) shape_decl(true);
         else if (take("enum")) variant_decl();
-        else if (take("assert")) skip_line();
+        else if (take("assert")) pure_assertion();
         else if (take("style")) style_decl();
         else if (take("fn")) function();
         else if (take("source")) source_decl();

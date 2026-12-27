@@ -147,6 +147,7 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
 test-compiler: build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/asserts.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/imports.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/variants.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/disabled_look.py build/contract
