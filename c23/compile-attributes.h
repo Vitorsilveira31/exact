@@ -512,24 +512,13 @@ static void attrs(Node *n) {
             if (length()) fail("only inset=0 is supported");
             n->inset = true;
         } else if (eq(k, "display")) {
-            if(duo && *p=='(') {
-                char *display=as(atom(),STRING);
-                n->visible=format("(%s&&!equal(%s,\"none\"))",n->visible,display);
-                put_style(n,k,display);
-            } else if(shop_app && take("\"block\"")) {
-                if(n->style_count==64)fail("too many styles");
-                int j=n->style_count++;n->styles[j].key=k;n->styles[j].value="\"block\"";
-            } else if(take("\"grid\"")) {
-                if(n->style_count==64) fail("too many styles");
-                int j=n->style_count++;
-                n->styles[j].key=k;n->styles[j].value="\"grid\"";
-            } else {
-                need("\"flex\"");
-                if (shop_app || ((fieldbook || files_app || sheet_app) && n->kind==EX_BUTTON)) {
-                    if(n->style_count==64)fail("too many styles");
-                    int j=n->style_count++;
-                    n->styles[j].key=k;n->styles[j].value="\"flex\"";
-                }
+            if (take("\"block\"")) put_style(n, k, "\"block\"");
+            else if (take("\"grid\"")) put_style(n, k, "\"grid\"");
+            else if (take("\"flex\"")) put_style(n, k, "\"flex\"");
+            else {
+                char *display = as(atom(), STRING);
+                n->visible = format("(%s&&!equal(%s,\"none\"))", n->visible, display);
+                put_style(n, k, display);
             }
         }
         else if (eq(k, "font-size"))

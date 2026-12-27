@@ -55,6 +55,15 @@ function attachGesture(el, spec, send) {
     const a = active, p = frame(points);
     const dx = p.x - a.last.x, dy = p.y - a.last.y;
     if (!(dx || dy || p.span !== a.last.span)) return;
+    if (photo && !a.started && !p.span) {
+      // A single finger can still tap. The first sample outside the
+      // four-pixel slop becomes the anchor for the photo pan.
+      if (distance(p,a.last) < 4) return;
+      a.started = true;
+      a.last = p;
+      return;
+    }
+    if (p.span) a.started = true;
     if (hold && !a.held) {
       if (distance(p,a.last)>10) clearTimeout(timer);
       return;
@@ -105,7 +114,14 @@ function attachGesture(el, spec, send) {
     Object.assign(el.style,a.original);
     if (!cancelled && a.moved) {
       const [vx,vy,vs] = a.samples.map(s=>dragVelocity(s,e.timeStamp));
-      if (swipe && Math.abs(a.x)>=knee) send(a.x<0?1:2);
+      if (swipe) {
+        const direction = a.x < 0 ? 1 : 2;
+        const allowed = !spec.startsWith(direction === 1 ? 'swipe(right' : 'swipe(left');
+        const commit = allowed && Math.abs(a.x) >= knee;
+        const distance = commit ? number(spec,'commit',0) : 0;
+        el.style.translate = Math.sign(a.x)*distance+'px';
+        if (commit) send(direction);
+      }
       if (photo) send(3,a.x,a.y,a.scale,vx,vy,vs);
       if (hold && a.held) send(6,0,0,1,vx,vy);
       if (height || sheet) send(height?7:8,0,near(stops,a.y+vy*0.15),1,0,vy);
@@ -192,6 +208,7 @@ function attachReorder(lists, drop) {
 
 export function gestures(ex,read,write,refresh) {
   const lists = new Map();
+  const swipes = new Map();
   attachReorder(lists,(to,key,before,from)=>{
     // All three NUL-terminated arguments share one C scratch buffer.
     const a = write(key,0,340), b = write(before,340,680), c = write(from,680);
@@ -206,11 +223,19 @@ export function gestures(ex,read,write,refresh) {
         el.setAttribute('role','list');
       }
       const spec = attrs['data-exact-gesture'];
+      if (spec?.startsWith('swipe(')) swipes.set(i,read(ex.ex_row_key(i)));
       if (spec && mask) attachGesture(el,spec,(kind,x=0,y=0,scale=1,vx=0,vy=0,vs=0)=>{
         if ((mask & (1<<kind)) && ex.ex_gesture(i,kind,x,y,scale,vx,vy,vs)) refresh();
       });
     },
     row(el,i) {
+      if (swipes.has(i)) {
+        const key = read(ex.ex_row_key(i));
+        if (key !== swipes.get(i)) {
+          el.style.removeProperty('translate');
+          swipes.set(i,key);
+        }
+      }
       if (!lists.has(el.parentElement)) return;
       el.setAttribute('role','listitem');
       el.dataset.rowKey = read(ex.ex_row_key(i));

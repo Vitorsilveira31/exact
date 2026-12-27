@@ -16,8 +16,12 @@ export async function tryGestures(page,id,capture) {
     await mouse.up();
   }
   async function drop(name,target,ratio) {
-    await mouse.move(...await center(name));
+    await id(name).hover();
+    const [x,y] = await center(name);
+    await mouse.move(x,y);
     await mouse.down();
+    // Start along the list axis before crossing to another column.
+    await mouse.move(x,y-12,{steps:2});
     await mouse.move(...await center(target,ratio),{steps:9});
     await mouse.up();
   }
@@ -25,15 +29,28 @@ export async function tryGestures(page,id,capture) {
   assert.equal(await word('swipe-subtitle'),'Swipes: 0 (none)');
   await drag('swipe-card',120,0);
   assert.equal(await word('swipe-subtitle'),'Swipes: 1 (right)');
+  const swipeOffset = () => id('swipe-card').evaluate(el=>parseFloat(el.style.translate));
+  assert.equal(await swipeOffset(),110);
+  // The first return swipe only closes the card. A second one crosses
+  // the left threshold from rest and commits the opposite direction.
+  await drag('swipe-card',-120,0);
+  assert.equal(await swipeOffset(),0);
+  assert.equal(await word('swipe-subtitle'),'Swipes: 1 (right)');
   await drag('swipe-card',-120,0);
   assert.equal(await word('swipe-subtitle'),'Swipes: 2 (left)');
+  assert.equal(await swipeOffset(),-110);
+  await drag('swipe-card',120,0);
+  assert.equal(await swipeOffset(),0);
   await drag('swipe-row-Row B',120,0);
   await drag('swipe-row-Row B',-120,0);
   assert.equal(await id('swipe-row-Row B').count(),0);
+  const rowX = item => id('swipe-row-Row '+item).evaluate(el=>el.getBoundingClientRect().x);
+  assert.equal(await rowX('A'),await rowX('C'));
   await drag('photo-card',75,0);
   assert.equal(await word('photo-subtitle'),'Photo commits: 1');
   const translate = () => id('photo-card').evaluate(n=>parseFloat(n.style.translate));
-  assert.equal(await translate(),75);
+  // The first of eight equal increments crosses the slop and starts the pan.
+  assert.equal(await translate(),75*7/8);
   await id('photo-card').dblclick();
   assert.equal(await translate(),0);
   // Independent IDs exercise pinch and cancellation even without a touchscreen.
@@ -52,12 +69,19 @@ export async function tryGestures(page,id,capture) {
   assert.equal(await word('hold-subtitle'),'Holds: 1 · Drops: 1');
   await drag('height-drawer',0,-65);
   assert.equal(await word('drawer-subtitle'),'Drawer: 124px');
+  // Click outside the card to clear any native drag selection.
+  await mouse.click(8,4);
   await capture();
   await id('toggle-drawer').click();
   assert.equal(await word('drawer-subtitle'),'Drawer: 64px');
   await drag('detent-sheet',0,-190,0.1);
   assert.equal(await word('detent-subtitle'),'Detent: -220px');
-  await drag('sheet-scroll',0,-60);
+  if (process.env.EXACT_REFERENCE) {
+    // The reference delegates upward scrolling to the browser.
+    await mouse.move(...await center('sheet-scroll'));
+    await mouse.wheel(0,60);
+    await page.waitForFunction(()=>document.querySelector('[data-testid="sheet-scroll"]')?.scrollTop>0);
+  } else await drag('sheet-scroll',0,-60);
   assert(await id('sheet-scroll').evaluate(el=>el.scrollTop>0));
   await drag('sheet-scroll',0,230);
   assert.equal(await word('detent-subtitle'),'Detent: 0px');
