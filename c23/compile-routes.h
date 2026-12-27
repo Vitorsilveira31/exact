@@ -388,7 +388,7 @@ static Expr route_member(Expr x) {
             return (Expr){STRING,location_string(span)};
         }
         if (eq(field, "id")) return (Expr){NUMBER, format("(%s)->id", x.code)};
-        if (eq(field, "name") || eq(field, "tab") || eq(field, "url"))
+        if (eq(field, "name") || eq(field, "tab") || eq(field, "url") || eq(field,"fragment"))
             return (Expr){STRING, format("(%s)->%s", x.code, field)};
     }
     fail("unknown route property '%s'", field);

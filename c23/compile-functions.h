@@ -430,7 +430,7 @@ static Expr call(char *id) {
     }
     if (eq(id,"encodeRouteSegment")) {
         char *s=as(expression(0),STRING);need(")");
-        return (Expr){STRING,format("nav_encode_segment(%s,%s)",buffer(),s)};
+        return (Expr){STRING,format("%s(%s,%s)",web_target?"web_encode_segment":"nav_encode_segment",buffer(),s)};
     }
     if (eq(id,"escapeHtml")) {
         char *value=as(expression(0),STRING);

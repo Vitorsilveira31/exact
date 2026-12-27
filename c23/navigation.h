@@ -92,6 +92,14 @@ static const char *nav_encode_segment(char *out, const char *s) {
     return encode_uri_component(out,s);
 }
 
+// The Web encodeRouteSegment builtin refuses path separators. Keep
+// implicit route parameters on their own encoding path.
+[[maybe_unused]] static const char *web_encode_segment(char *out, const char *s) {
+    for (const char *at=s; *at; ++at)
+        if (*at=='/' || *at=='\\') return nav_encode_segment(out,"");
+    return nav_encode_segment(out,s);
+}
+
 static void nav_arrive(Visit *entry, const char *fragment) {
     copy_text(entry->fragment, fragment);
     if (*fragment) {
