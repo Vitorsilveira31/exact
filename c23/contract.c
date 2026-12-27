@@ -650,6 +650,10 @@ static Expr atom(void) {
                 x=(Expr){NUMBER,format("range_count(%s)",x.code)};
                 continue;
             }
+            if (component_derive && take("filter")) {
+                x=project_items(x,true);
+                continue;
+            }
             if (take("map")) {
                 x = map_numbers(x);
                 continue;

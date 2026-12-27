@@ -56,16 +56,26 @@ static bool rendering_text, refused_text;
     else overflow = 1;
     return 0;
 }
+#ifdef EX_DERIVE_BUDGET
+// The display binding owns one budget. Re-reading the same derive costs
+// its calls again even when the callback captures a previously read value.
+static int derive_calls;
+static bool call_limit;
+[[maybe_unused]] static void load_derive(void) {
+    if (rendering_text && ++derive_calls > 65536) {
+        call_limit=true;
+        overflow=1;
+    }
+}
 // Repeated reads can be unsequenced operands of a single C expression.
 // A helper call sequences each write to this projection's input.
 [[maybe_unused]] static int range_input(int *extent, int n, Numbers *out) {
+    load_derive();
     *extent=n;
-    if (out) out->count=n;
+    if (out) out->count=0;
     return n;
 }
-[[maybe_unused]] static void load_derive(int *calls) {
-    if (++*calls > 65536) overflow = 1;
-}
+#endif
 [[maybe_unused]] static int range_size(double n) {
     if (rendering_text && !(n >= 0 && n <= 65536 && (int)n == n)) {
         refused_text = true;

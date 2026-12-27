@@ -7,7 +7,7 @@ typedef struct NumericMap {
     Binding *captures[32];
     char *params, *args, *item, *first_capture, *direct_lookup;
 } NumericMap;
-static bool selection_index, component_derive;
+static bool selection_index, component_derive, derive_budget;
 static Expr component_argument(Expr value, Type t) {
     if (t==NUMBERS && value.type==RANGE) {
         lazy_ranges=true;
@@ -39,8 +39,8 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
     // Charge the read inside the callback, including short-circuiting and
     // conditional expressions. Capture by value alone would charge it once.
     if (map->track_loads && look_bindings[binding-bindings].name==binding->name) {
-        code=format("(load_derive(&calls),%s)",code);
-        map->loads=true;
+        code=format("(load_derive(),%s)",code);
+        map->loads=derive_budget=lazy_ranges=true;
     }
     if (!i) map->first_capture=code;
     return (Expr){binding->value.type,code};
@@ -77,7 +77,7 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
         "int n=%s;record_begin(&storage);%s%s"
         "for(int i=0;i<n && !overflow;++i%s){record_push(&storage,%s);}"
         "return overflow?NULL:&storage.root;}",
-        id,param,map->params,size,map->loads?"int calls=1;":"",records?"const Json *row=xs?xs->first:NULL;":"",
+        id,param,map->params,size,map->loads?"load_derive();":"",records?"const Json *row=xs?xs->first:NULL;":"",
         records?",row=row->next":"",value.code));
     // Empty inputs must not force captured expressions.
     if (map->count) {
@@ -108,19 +108,23 @@ static char *numeric_length(Expr x) {
         if (range_maps[i].materialized==x.code) return range_maps[i].length;
     return format("(%s).count",x.code);
 }
-static Expr range_projection(Expr source, Expr value, NumericMap *map) {
+static Expr range_projection(Expr source, Expr value, NumericMap *map, bool filter) {
     int k=numeric_count;
+    derive_budget=lazy_ranges=true;
+    char *guard=filter ? format("if(!(%s))continue;",as(value,BOOL)) : "";
+    char *item=filter ? "((double)i)" : value.code;
     add_numeric_helper(format(
         "[[maybe_unused]] static Numbers output%d;"
         "[[maybe_unused]] static int extent%d;"
-        "[[maybe_unused]] static int project%d(Numbers *out,int n%s){%s"
-        "for(int i=0;i<n && !overflow;++i){double item=%s;if(out)out->items[i]=item;}"
-        "return n;}",
-        k,k,k,map->params,map->loads?"int calls=1;":"",value.code));
+        "[[maybe_unused]] static int project%d(Numbers *out,int n%s){int kept=0;"
+        "for(int i=0;i<n && !overflow;++i){%sdouble item=%s;"
+        "if(out){if(kept>=EX_NUMBER_CAP){overflow=1;break;}out->items[kept]=item;}++kept;}"
+        "if(out){out->count=kept;}return kept;}",
+        k,k,k,map->params,guard,item));
     // Evaluate the input once. An empty range must not force captures.
     range_maps[k].length=format("(range_input(&extent%d,range_count(%s),NULL)?project%d(NULL,extent%d%s):0)",
                                  k,source.code,k,k,map->args);
-    char *list=format("((void)(range_input(&extent%d,range_size(%s),&output%d)&&"
+    char *list=format("((void)(range_input(&extent%d,range_count(%s),&output%d)&&"
                       "project%d(&output%d,extent%d%s)),output%d)",k,source.code,k,k,k,k,map->args,k);
     range_maps[k].materialized=list;
     return (Expr){NUMBERS,list};
@@ -148,7 +152,7 @@ static Expr map_numbers(Expr source) {
     if (((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
     char *input = range ? "double count" : "Numbers xs";
     if (value.type == NUMBER) {
-        if (map.track_loads) return range_projection(source,value,&map);
+        if (map.track_loads) return range_projection(source,value,&map,false);
         char *init = range ? "Numbers xs = number_range(count);" : "";
         add_numeric_helper(format(
             "static Numbers project%d(%s%s){%s"
@@ -177,7 +181,7 @@ static Expr map_numbers(Expr source) {
         "int n=%s,at=0;%sfor(int i=0;i<n && !overflow;++i){"
         "if(i) for(const char *s=sep;*s;++s) at=nav_write(out,at,*s);"
         "for(const char *s=%s;*s;++s) at=nav_write(out,at,*s);}"
-        "out[at]=0;return out;}", k, input, map.params, count, map.loads?"int calls=1;":"", body));
+        "out[at]=0;return out;}", k, input, map.params, count, map.loads?"load_derive();":"", body));
     return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map.args)};
 }
 
@@ -226,9 +230,10 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     char *item=name(), *index=pair && take(",") ? name() : NULL;
     if (pair) need(")");
     need("=>");
-    NumericMap map={.outer=numeric_map,.first=bound,.params="",.args=""};
+    bool range=source.type==RANGE;
+    NumericMap map={.outer=numeric_map,.first=bound,.params="",.args="",.track_loads=range};
     numeric_map=&map;
-    Expr input={element,records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
+    Expr input={element,range ? "((double)i)" : records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
     if (matrix) input=project(element,"row");
     map.item=input.code;
     bind_iteration(item,input,index,"((double)i)");
@@ -241,6 +246,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
         if (!desc) need("\"asc\"");
     }
     need(")");
+    if (range) return range_projection(source,value,&map,true);
     // Only the exact predicate selected.includes(item) can reuse a
     // selection index. Looking up an index or a computed key still scans.
     if (filter && source.type==NUMBERS && map.count==1 && map.direct_lookup==value.code) {

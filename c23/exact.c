@@ -628,6 +628,9 @@ static void sample_deliver(void) {
 void ex_init(void) {
     booting = true;
     boot_refused = false;
+#ifdef EX_DERIVE_BUDGET
+    call_limit = false;
+#endif
 #ifdef EX_TERMINAL
     for (int i=0; i<MAX_PANES; ++i) panes[i].name[0]=0;
 #endif
@@ -687,6 +690,9 @@ void ex_init(void) {
                           .kind = EX_TEXT,
                           .visible = 1,
                           .text = "Exact: invalid arithmetic or oversized text at startup"};
+#ifdef EX_DERIVE_BUDGET
+        if (call_limit) nodes[0].text = "Exact: CallLimit (more than 65536 derive calls in one binding)";
+#endif
     }
 }
 int ex_ready(void) { return !overflow; }

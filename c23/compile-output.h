@@ -50,6 +50,7 @@ static void generate(void) {
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     if (number_limit>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_limit);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
+    if (derive_budget) puts("#define EX_DERIVE_BUDGET 1");
     if (record_maps) puts("#define EX_RECORD_MAPS 1");
     if (ordered_projection) {
         puts("#define EX_SORTED_ROWS 1024");
@@ -488,6 +489,7 @@ static void generate(void) {
         } else if (n.text && n.kind==EX_TEXT && !n.tag && location_span(n.text)) {
             printf("{NavText v=%s;nodes[%d].text=v.bytes;nodes[%d].text_size=v.size;}\n",location_span(n.text),i,i);
         } else if (n.text && n.kind == EX_TEXT && lazy_ranges) {
+            if (derive_budget) puts("derive_calls=0;");
             puts("rendering_text=true;refused_text=false;");
             printf("nodes[%d].text=%s;\n", i, n.text);
             printf("rendering_text=false;if(refused_text)nodes[%d].text=NULL;\n", i);

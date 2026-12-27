@@ -26,9 +26,12 @@ def main(compiler):
             result = run([program], text=True, capture_output=True)
             if expected is None:
                 assert result.returncode == 1 and not result.stdout, result
+                assert "CallLimit" in result.stderr, result
             else:
                 assert result.returncode == 0, result
-                assert result.stdout.strip() == f"text [last] {expected}", result
+                texts = [line.strip() for line in result.stdout.splitlines() if line.lstrip().startswith("text [")]
+                labels = expected if isinstance(expected, dict) else {"last": expected}
+                assert texts == [f"text [{key}] {value}" for key, value in labels.items()], result
 
         # Loading the mapped derive costs one call. Only callbacks which
         # read the captured derive spend further calls.
@@ -38,8 +41,27 @@ def main(compiler):
         check(contract.replace("1 + next", "x + 1"), 65536)
         check(contract.replace("1 + next", "x < 65535 ? next : 0"), 65536)
         check(contract.replace("1 + next", "next + next").replace("65536", "32768"), None)
-        check(contract.replace("65536", "5").replace("values.length", "values.length + values.length"), 10)
+        # engine/core-plan/src/state/shared_tests.rs. Two reads in one
+        # display binding consume the same evaluation budget.
+        twice = contract.replace("values.length", "values.length + values.length")
+        check(twice.replace("65536", "32768"), None)
+        check(twice.replace("65536", "32767"), 65534)
+        separate = contract.replace("65536", "65535").replace(
+            "    text", '    column:\n      text `${values.length}` testId="first"\n      text')
+        check(separate, {"first": 65535, "last": 65535})
+        filtered = contract.replace("xs.map(x => 1 + next)", "xs.filter(x => x < 3)")
+        check(filtered.replace("values.length", 'values.join(",")'), "0,1,2")
         check(contract.replace("65536", "3").replace("values.length", 'values.join(",")'), "3,3,3")
+        check("""component App:
+  state n = 1
+  state xs = range(40000)
+  view:
+    Child(xs=xs, lo=n + 1, hi=n + 2)
+component Child(xs: number[], lo: number, hi: number):
+  derive count = xs.filter(x => x >= lo && x <= hi).length
+  view:
+    text `${count + lo + hi}` testId="last"
+""", 7)
         check("""component App:
   state n = 40000
   view:
