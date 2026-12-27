@@ -51,7 +51,10 @@ static void set_box(ElementBox *b,int node,double x,double y,double w,double h) 
     b->fields[5]=(Json){.key="unavailable",.kind=J_BOOL,.number=node<0};
     b->record=provider_object(b->fields,6);
 }
-EX_API(ex_read_boxes) int ex_read_boxes(void) {
+static int box_row(int i);
+static int box_source;
+EX_API(ex_read_boxes) int ex_read_boxes(int source) {
+    box_source=box_row(source);
     box_count=0;
     return EX_BOX_READS;
 }
@@ -62,10 +65,20 @@ EX_API(ex_box) void ex_box(int i,double x,double y,double w,double h,double natu
     if (EX_BOX_READS&2) set_box(b+(EX_BOX_READS==3),i,x,y,natural_w,natural_h);
 }
 static const Json *element_geometry(const char *id,bool measure) {
-    for (int i=1;i<=box_count;++i) {
-        ElementBox *b=boxes[i]+(EX_BOX_READS==3 && measure);
-        if (equal(id,ex_dom_id(b->node))) return &b->record;
+    // Match the action's keyed row before enclosing rows. A global
+    // fallback is valid only when the identifier identifies one element.
+    for (int row=box_source;;row=box_row(ex_parent(row))) {
+        const Json *match=NULL;
+        for (int i=1;i<=box_count;++i) {
+            ElementBox *b=boxes[i]+(EX_BOX_READS==3 && measure);
+            if (!equal(id,ex_dom_id(b->node)) || (row>=0 && box_row(b->node)!=row)) continue;
+            if (match) goto unavailable;
+            match=&b->record;
+        }
+        if (match) return match;
+        if (row<0) break;
     }
+unavailable:
     set_box(boxes[0],-1,0,0,0,0);
     return &boxes[0]->record;
 }

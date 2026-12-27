@@ -364,6 +364,17 @@ static void attrs(Node *n) {
             n->styles[n->style_count++].value=as(expression(0),STRING);
             need(")");continue;
         }
+        if (web_target && eq(k,"resize")) {
+            need("=");
+            space();
+            if (*p=='"') put_style(n,k,string());
+            else {
+                if (n->resized) fail("duplicate resize listener");
+                n->resized=handler(RESIZE_INPUT);
+                n->mask|=EX_RESIZE;
+            }
+            continue;
+        }
         if (web_target && eq(k,"wheel")) {
             need("=");
             if (n->custom[21]) fail("duplicate wheel listener");

@@ -54,7 +54,7 @@ typedef struct {
     char *custom[22], *pointer[4], *limit_check;
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
-    char *loaded;
+    char *loaded, *resized;
     bool frame_source, frame_sandbox;
     char *row_key, *release, *drop;
     Type row_key_type;

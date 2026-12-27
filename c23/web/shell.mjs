@@ -157,12 +157,15 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
+const resizeEvents=!!ex.ex_resize;
+if (pointerEvents || resizeEvents) resize+='\nconst r=document.body;\n';
+if (resizeEvents) resize+=readFileSync('../web/src/resize.js','utf8');
 if (pointerEvents) {
   const payload=readFileSync('../web/src/pointer-payload.js','utf8')
     .replace('/*pointer.owner*/','pointerOwner??')
     .replace(/\/\*character\{\*\/.*?\/\*\}character\*\//g,'');
   // The original press tracker listens for the root's retirement.
-  resize+='\nconst r=document.body;\n'+readFileSync('../web/src/pointer.js','utf8')+'\n'+payload;
+  resize+=readFileSync('../web/src/pointer.js','utf8')+'\n'+payload;
 }
 const wheelEvents=flags.includes('#define EX_WHEEL_EVENTS 1');
 if (wheelEvents) resize += '\n'+readFileSync('../web/src/wheel.js','utf8');
@@ -220,7 +223,7 @@ if (ex.ex_build_page) {
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
   const defs = {
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
-    READ_BOXES: !!ex.ex_read_boxes,
+    READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
     COLOR_ROLES: roles,
     BOUND_DIALOGS: !!ex.ex_dialog_bound,
     EXIT_ROWS: movement.exit,

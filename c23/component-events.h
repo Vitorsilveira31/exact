@@ -9,6 +9,16 @@ int ex_prevented(void) { return prevented_event; }
 static int stopped_event;
 EX_API(ex_stopped) int ex_stopped(void) { return stopped_event; }
 #endif
+#ifdef EX_RESIZE_EVENTS
+// Border boxes are fractional CSS pixels. Keep both dimensions as numbers
+// across the Wasm boundary and apply one action per observed sample.
+EX_API(ex_resize) int ex_resize(int i,double width,double height) {
+    if (!ex_visible(i) || !(ex_event_mask(i)&EX_RESIZE)) return 0;
+    if (!(width>=0 && width<=1e8 && height>=0 && height<=1e8)) return 0;
+    pending=model;
+    return resize_event(i,width,height) && commit();
+}
+#endif
 #ifdef EX_COMPONENT_EVENTS
 #if defined(EX_POINTER_FIELDS) || defined(EX_WHEEL_FIELDS)
 static const Json *read_event(const EventField *fields,int count,Json *values,const char *data,int len) {

@@ -42,8 +42,18 @@ static void emit_event_fields(const char *name, Type type) {
     puts("};");
 }
 static void emit_component_events(void) {
-    bool any=map_import || pointer_events;
-    for(int j=0;j<count;++j) if(nodes[j].mask>=EX_CONTEXTMENU) any=true;
+    bool any=map_import || pointer_events,resize=false;
+    for (int i=0;i<count;++i) {
+        if ((nodes[i].mask & ~EX_RESIZE)>=EX_CONTEXTMENU) any=true;
+        if (!nodes[i].resized) continue;
+        if (!resize) {
+            puts("#define EX_RESIZE_EVENTS 1");
+            puts("static int resize_event(int i,double width,double height){switch(i){");
+            resize=true;
+        }
+        printf("case %d: %s return 1;\n",i,nodes[i].resized);
+    }
+    if (resize) puts("default:return 0;}}");
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");

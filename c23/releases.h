@@ -18,6 +18,12 @@ int ex_gesture(int i,int kind,double x,double y,double scale,double vx,double vy
 #endif
 }
 
+#ifdef EX_BOX_COUNT
+static int box_row(int i) {
+    for (;valid(i);i=ex_parent(i)) if (nodes[i].row_key) return i;
+    return -1;
+}
+#endif
 const char *ex_row_key(int i) {
     if (!ex_visible(i)) return "";
     for (; valid(i);i=ex_parent(i)) if (nodes[i].row_key) return nodes[i].row_key;

@@ -95,6 +95,7 @@ EX_API(ex_timer_fire) int ex_timer_fire(int j);
 EX_API(ex_svg) int ex_svg(int i);
 EX_API(ex_pressable) int ex_pressable(int i);
 enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256, EX_REACHSTART=512, EX_REACHEND=1024, EX_SWIPE=2048, EX_IMAGE_LOAD=16384, EX_IMAGE_ERROR=32768, EX_HOVER=4096 };
+enum { EX_RESIZE=1<<28 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
 // Whether the most recent component event prevented its default action.

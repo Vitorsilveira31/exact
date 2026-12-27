@@ -32,9 +32,11 @@ if (WATCH_VIEWPORT) {
   window.addEventListener('resize',changed);
   for (const query of [reduced,coarse,none]) query.addEventListener('change',changed);
 }
+let sampleBoxes;
 if (READ_BOXES) {
-  const sampleBoxes=()=>{
-    const mask=ex.ex_read_boxes();
+  sampleBoxes=({target})=>{
+    const source=items.findLastIndex(item=>item?.el.contains(target));
+    const mask=ex.ex_read_boxes(source);
     for (const [index,item] of items.entries()) {
       const el=item?.el;
       if (!el?.id || !el.getClientRects().length) continue;
@@ -151,6 +153,7 @@ function icon(name) {
 }
 
 function mount(i, previous) {
+  if (RESIZE_EVENTS && items[i]?.observed) retireResize(items[i].observed);
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i));
   if (METADATA && tag==='head') return i+1;
   const { name, attrs, stops } = describe(ex, read, i, roles);
@@ -426,6 +429,17 @@ function refresh(link=false) {
       attrs['aria-disabled']='true';
     }
     const { el, glyph, old } = item;
+    if (RESIZE_EVENTS && (ex.ex_event_mask(i)&(1<<28))) {
+      const target=ex.ex_visible(i) ? el : null;
+      if (item.observed!==target) {
+        if (item.observed) retireResize(item.observed);
+        item.observed=target;
+        if (target) observeElement(target,({width,height})=>{
+          if (READ_BOXES) sampleBoxes({target});
+          if (ex.ex_resize(i,width,height)) refresh();
+        });
+      }
+    }
     if (POINTER_EVENTS && (ex.ex_event_mask(i)&15)) {
       if (!ex.ex_visible(i) && el.parentNode) {
         retirePointer(el);
