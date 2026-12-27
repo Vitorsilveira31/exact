@@ -30,22 +30,26 @@ static bool map_property(Node *n, char *key) {
         n->styles[i].value = format("decimal(%s,%s)", buffer(), as(x, NUMBER));
     return true;
 }
+static void emit_event_fields(const char *name, Type type) {
+    printf("#define EX_%s_EVENTS 1\n",name);
+    if (!type) return;
+    const Shape *shape=&shapes[type-RECORD];
+    printf("#define EX_%s_FIELDS %d\n",name,shape->count);
+    printf("static const EventField %s_fields[]={\n",name);
+    for (int i=0;i<shape->count;++i)
+        printf("{\"%s\",%s},\n",shape->fields[i],shape->types[i]==NUMBER ? "J_NUMBER" :
+               shape->types[i]==STRING ? "J_STRING" : "J_BOOL");
+    puts("};");
+}
 static void emit_component_events(void) {
-    bool any=map_import;
+    bool any=map_import || pointer_events;
     for(int j=0;j<count;++j) if(nodes[j].mask>=EX_CONTEXTMENU) any=true;
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
-    if (wheel_events) puts("#define EX_WHEEL_EVENTS 1");
-    if (wheel_events && wheel_event_type) {
-        const Shape *wheel=&shapes[wheel_event_type-RECORD];
-        printf("#define EX_WHEEL_FIELDS %d\n",wheel->count);
-        puts("static const struct {const char *key;int kind;} wheel_fields[]={");
-        for (int i=0;i<wheel->count;++i)
-            printf("{\"%s\",%s},\n",wheel->fields[i],wheel->types[i]==NUMBER ? "J_NUMBER" :
-                   wheel->types[i]==STRING ? "J_STRING" : "J_BOOL");
-        puts("};");
-    }
+    if (wheel_events || pointer_events) puts("typedef struct {const char *key;int kind;} EventField;");
+    if (wheel_events) emit_event_fields("WHEEL",wheel_event_type);
+    if (pointer_events) emit_event_fields("POINTER",pointer_event_type);
     for (int i = 0; i < count; ++i)
         if (nodes[i].tag && eq(nodes[i].tag, "exact-map"))
             printf("[[maybe_unused]] static char map_props%d[16384];\n", i);
@@ -56,5 +60,9 @@ static void emit_component_events(void) {
             if (nodes[i].custom[j])
                 printf("if(i==%d && kind==%d){%s return 1;}\n", i, EX_CHANGE<<j,
                        nodes[i].custom[j]);
+    if (pointer_events) for (int i=0; i<count; ++i)
+        for (int j=0; j<4; ++j)
+            if (nodes[i].pointer[j])
+                printf("if(i==%d && kind==%d){%s return 1;}\n",i,1<<j,nodes[i].pointer[j]);
     puts("return 0;}");
 }

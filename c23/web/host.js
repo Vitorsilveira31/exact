@@ -211,6 +211,21 @@ function mount(i, previous) {
       refresh();
     }
   });
+  if (POINTER_EVENTS) {
+    const dispatch=(mask,event)=>{
+      const ptr=write(JSON.stringify(pointerPayload(event)));
+      if (!ptr || !ex.ex_event(i,mask,ptr)) return;
+      if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
+      if (ex.ex_prevented()) event.preventDefault();
+      refresh();
+    };
+    const types=['pointerdown','pointermove','pointerup','pointercancel'];
+    for (let bit=0;bit<types.length;++bit)
+      if (ex.ex_event_mask(i)&(1<<bit))
+        attachPointer(el,types[bit],event=>dispatch(1<<bit,event));
+    if (ex.ex_event_mask(i)&256)
+      el.addEventListener('contextmenu',event=>dispatch(256,event));
+  }
   if (WHEEL_EVENTS && (ex.ex_event_mask(i)&(1<<27))) {
     el.addEventListener('wheel',event=>{
       const ptr=write(JSON.stringify(wheelPayload(event)));
@@ -255,7 +270,7 @@ function mount(i, previous) {
       });
     },{passive:true});
   }
-  if (!FILES && !SHEET && (ex.ex_event_mask(i)&256)) {
+  if (!POINTER_EVENTS && !FILES && !SHEET && (ex.ex_event_mask(i)&256)) {
     el.addEventListener('contextmenu',event=>{
       event.preventDefault();
       event.stopPropagation();
@@ -406,6 +421,15 @@ function refresh(link=false) {
       attrs['aria-disabled']='true';
     }
     const { el, glyph, old } = item;
+    if (POINTER_EVENTS && (ex.ex_event_mask(i)&15)) {
+      if (!ex.ex_visible(i) && el.parentNode) {
+        retirePointer(el);
+        el.replaceWith(item.pointerSlot=document.createComment(''));
+      } else if (ex.ex_visible(i) && item.pointerSlot) {
+        item.pointerSlot.replaceWith(el);
+        item.pointerSlot=null;
+      }
+    }
     if (FOCUS_EVENTS && item.focusAnchor && ex.ex_visible(i)) {
       item.focusAnchor.replaceWith(el);
       item.focusAnchor=null;

@@ -10,6 +10,20 @@ static int stopped_event;
 EX_API(ex_stopped) int ex_stopped(void) { return stopped_event; }
 #endif
 #ifdef EX_COMPONENT_EVENTS
+#if defined(EX_POINTER_FIELDS) || defined(EX_WHEEL_FIELDS)
+static const Json *read_event(const EventField *fields,int count,Json *values,const char *data,int len) {
+    static char bytes[CAP];
+    const Json *record=json_read_into(bytes,CAP,values,count+1,data,len);
+    if (!record || record->kind!=J_ARRAY || record->count!=count) return NULL;
+    int j=0;
+    for (Json *f=record->first;f;f=f->next,++j) {
+        if (f->kind!=fields[j].kind) return NULL;
+        f->key=fields[j].key;
+    }
+    values[0].kind=J_OBJECT;
+    return values;
+}
+#endif
 int ex_event(int i, int kind, const char *data) {
     prevented_event = 0;
 #ifdef EX_STOP_EVENTS
@@ -24,16 +38,16 @@ int ex_event(int i, int kind, const char *data) {
     const Json *record = NULL;
 #ifdef EX_WHEEL_FIELDS
     if (kind==(EX_CHANGE<<21)) {
-        static char bytes[CAP];
         static Json values[EX_WHEEL_FIELDS+1];
-        record=json_read_into(bytes,CAP,values,EX_WHEEL_FIELDS+1,data,len);
-        if (!record || record->kind!=J_ARRAY || record->count!=EX_WHEEL_FIELDS) return 0;
-        int j=0;
-        for (Json *f=record->first;f;f=f->next,++j) {
-            if (f->kind!=wheel_fields[j].kind) return 0;
-            f->key=wheel_fields[j].key;
-        }
-        values[0].kind=J_OBJECT;
+        record=read_event(WHEEL_fields,EX_WHEEL_FIELDS,values,data,len);
+        if (!record) return 0;
+    }
+#endif
+#ifdef EX_POINTER_FIELDS
+    if (kind==EX_DOWN || kind==EX_MOVE || kind==EX_UP || kind==EX_CANCEL || kind==EX_CONTEXTMENU) {
+        static Json values[EX_POINTER_FIELDS+1];
+        record=read_event(POINTER_fields,EX_POINTER_FIELDS,values,data,len);
+        if (!record) return 0;
     }
 #endif
 #ifdef EX_FOCUS_EVENTS

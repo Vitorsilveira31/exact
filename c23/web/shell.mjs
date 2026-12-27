@@ -155,6 +155,14 @@ if (sheets) {
   resize = source.match(/function routeResize\([\s\S]*?\n\}/)?.[0];
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
+const pointerEvents=flags.includes('#define EX_POINTER_EVENTS 1');
+if (pointerEvents) {
+  const payload=readFileSync('../web/src/pointer-payload.js','utf8')
+    .replace('/*pointer.owner*/','pointerOwner??')
+    .replace(/\/\*character\{\*\/.*?\/\*\}character\*\//g,'');
+  // The original press tracker listens for the root's retirement.
+  resize+='\nconst r=document.body;\n'+readFileSync('../web/src/pointer.js','utf8')+'\n'+payload;
+}
 const wheelEvents=flags.includes('#define EX_WHEEL_EVENTS 1');
 if (wheelEvents) resize += '\n'+readFileSync('../web/src/wheel.js','utf8');
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
@@ -222,6 +230,7 @@ if (ex.ex_build_page) {
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
+    POINTER_EVENTS: pointerEvents,
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),

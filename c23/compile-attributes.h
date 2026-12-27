@@ -583,7 +583,10 @@ static void attrs(Node *n) {
         if(eq(k,"contextmenu")){
             need("=");
             if(n->custom[2]) fail("duplicate contextmenu listener");
-            n->custom[2]=handler(PRESS);
+            if (web_target && pointer_event_type) {
+                n->custom[2]=handler(POINTER_INPUT);
+                pointer_events=presentation=true;
+            } else n->custom[2]=handler(PRESS);
             n->mask|=EX_CONTEXTMENU;
             continue;
         }

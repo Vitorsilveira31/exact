@@ -237,7 +237,7 @@ static Type type(void) {
         return BOOL;
     }
     if (shop_app && take("ScrollEvent"))return POINTER;
-    if (take("PointerEvent")) return POINTER;
+    if (!web_target && take("PointerEvent")) return POINTER;
     if (take("MouseEvent") || take("KeyboardEvent")) return KEYBOARD;
     Type t = record_type();
     if (take("[")) {
@@ -1120,7 +1120,7 @@ static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-actions.h"
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, HOVER_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -1140,12 +1140,13 @@ static char *action_invocation(int event, bool direct) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
-    if (event==FOCUS_INPUT || event==WHEEL_INPUT) {
+    if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT) {
         // A listener may accept a final event record after authored arguments.
         if (n<a->count) {
-            Type type=event==FOCUS_INPUT ? focus_event_type : wheel_event_type;
+            Type type=event==FOCUS_INPUT ? focus_event_type :
+                      event==POINTER_INPUT ? pointer_event_type : wheel_event_type;
             if (!type || a->types[n]!=type)
-                fail("expected %s in '%s'",event==FOCUS_INPUT?"FocusEvent":"WheelEvent",id);
+                fail("expected %s in '%s'",event==FOCUS_INPUT?"FocusEvent":event==POINTER_INPUT?"PointerEvent":"WheelEvent",id);
             args=format("%s%scamera",args,n?",":"");
             if (event==FOCUS_INPUT) focus_events=true;
             ++n;

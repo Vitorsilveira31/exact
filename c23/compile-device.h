@@ -29,6 +29,14 @@ static bool pointer_attr(Node *n, const char *key) {
     if (!bit) return false;
     if (n->mask & bit) fail("duplicate event '%s'", key);
     need("=");
+    if (web_target && bit!=EX_KEY) {
+        int j=0;
+        while ((1<<j)!=bit) ++j;
+        n->pointer[j]=handler(POINTER_INPUT);
+        n->mask|=bit;
+        pointer_events=presentation=true;
+        return true;
+    }
     char *id = name();
     Action *a = find_action(id);
     bool keyboard = bit == EX_KEY;

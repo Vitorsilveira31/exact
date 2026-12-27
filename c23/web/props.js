@@ -65,7 +65,7 @@ export function describe(ex, read, i, roles) {
     style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
     style['font-weight'] = heading<=2 ? '700' : '600';
   }
-  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)));
+  let bare = kind===3 && (ex.ex_rich_button(i) || !!read(ex.ex_icon(i)) || !!(ex.ex_event_mask(i)&15));
   if (kind===3) {
     attrs.type = 'button';
     for (let j=0; j<ex.ex_style_count(i); ++j) {
@@ -207,7 +207,7 @@ export function describe(ex, read, i, roles) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
     if (block) style.display=sized ? 'block' : 'flex';
-    else if (!sized && !parentTag && ex.ex_kind(parent)===1) style.display='flex';
+    else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
 }

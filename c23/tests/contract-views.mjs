@@ -7,6 +7,7 @@ import {chromium} from 'playwright-core';
 import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
 import {viewportSegments} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
+import {pointerRows} from './pointer-rows.mjs';
 import {wheel} from './wheel.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
@@ -46,6 +47,7 @@ async function check(name, run, dir='contract/corpus') {
 const css=(el,key)=>el.evaluate((e,k)=>e.style.getPropertyValue(k),key);
 
 try {
+  await pointerRows(check);
   await rangeViews(check);
   await fieldsets(check);
   await selects(check);
