@@ -420,6 +420,14 @@ static Expr call(char *id) {
             if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
         fail("missing Frame");
     }
+    if (web_target && (eq(id,"frame") || eq(id,"measure"))) {
+        char *target=as(expression(0),STRING);
+        need(")");
+        bool measure=eq(id,"measure");
+        if (measure) read_measure=true;
+        else read_frame=true;
+        return (Expr){geometry_shape(),format("element_geometry(%s,%d)",target,measure)};
+    }
     if (eq(id,"encodeRouteSegment")) {
         char *s=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("nav_encode_segment(%s,%s)",buffer(),s)};

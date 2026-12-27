@@ -182,6 +182,7 @@ if (ex.ex_build_page) {
   process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
 } else if (dynamic) {
   const defs = {
+    READ_BOXES: !!ex.ex_read_boxes,
     EXIT_ROWS: movement.exit,
     PAGE_ONLINE: !!ex.ex_page_online,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,

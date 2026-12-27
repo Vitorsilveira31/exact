@@ -28,6 +28,31 @@ if (WATCH_VIEWPORT) {
   window.addEventListener('resize',changed);
   for (const query of [reduced,coarse,none]) query.addEventListener('change',changed);
 }
+if (READ_BOXES) {
+  const sampleBoxes=()=>{
+    const mask=ex.ex_read_boxes();
+    for (const [index,item] of items.entries()) {
+      const el=item?.el;
+      if (!el?.id || !el.getClientRects().length) continue;
+      const {x,y,width,height}=el.getBoundingClientRect();
+      let w=0,h=0;
+      if (mask&2) {
+        const style=el.style,old=style.height,priority=style.getPropertyPriority('height');
+        try {
+          style.setProperty('height','auto','important');
+          w=el.offsetWidth;
+          h=el.offsetHeight;
+        } finally {
+          if (old) style.setProperty('height',old,priority);
+          else style.removeProperty('height');
+        }
+      }
+      ex.ex_box(index,x,y,width,height,w,h);
+    }
+  };
+  for (const event of ['click','input','change','keydown','focus','blur','pointerenter','pointerleave'])
+    document.addEventListener(event,sampleBoxes,true);
+}
 if (PAGE_ONLINE) {
   ex.ex_page_online(+navigator.onLine);
   const update=()=>{ if (ex.ex_page_online(+navigator.onLine)) refresh(); };

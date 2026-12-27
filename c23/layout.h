@@ -35,6 +35,41 @@ typedef struct {
 #endif
     return &record;
 }
+#ifdef EX_BOX_COUNT
+// Snapshot action geometry before dispatch. A missing element has a
+// distinct all-zero Geometry. Records stay alive through the entire action.
+typedef struct { int node; Json record, fields[6]; } ElementBox;
+static ElementBox boxes[EX_BOX_COUNT][EX_BOX_READS==3 ? 2 : 1];
+static int box_count;
+static void set_box(ElementBox *b,int node,double x,double y,double w,double h) {
+    b->node=node;
+    b->fields[0]=(Json){.key="x",.kind=J_NUMBER,.number=x};
+    b->fields[1]=(Json){.key="y",.kind=J_NUMBER,.number=y};
+    b->fields[2]=(Json){.key="width",.kind=J_NUMBER,.number=w};
+    b->fields[3]=(Json){.key="height",.kind=J_NUMBER,.number=h};
+    b->fields[4]=(Json){.key="provisional",.kind=J_BOOL};
+    b->fields[5]=(Json){.key="unavailable",.kind=J_BOOL,.number=node<0};
+    b->record=provider_object(b->fields,6);
+}
+EX_API(ex_read_boxes) int ex_read_boxes(void) {
+    box_count=0;
+    return EX_BOX_READS;
+}
+EX_API(ex_box) void ex_box(int i,double x,double y,double w,double h,double natural_w,double natural_h) {
+    if (!ex_visible(i) || !*ex_dom_id(i) || box_count>=EX_BOX_COUNT-1) return;
+    ElementBox *b=boxes[++box_count];
+    if (EX_BOX_READS&1) set_box(b,i,x,y,w,h);
+    if (EX_BOX_READS&2) set_box(b+(EX_BOX_READS==3),i,x,y,natural_w,natural_h);
+}
+static const Json *element_geometry(const char *id,bool measure) {
+    for (int i=1;i<=box_count;++i) {
+        ElementBox *b=boxes[i]+(EX_BOX_READS==3 && measure);
+        if (equal(id,ex_dom_id(b->node))) return &b->record;
+    }
+    set_box(boxes[0],-1,0,0,0,0);
+    return &boxes[0]->record;
+}
+#endif
 [[maybe_unused]] static double quotient(double a, double b) {
     if (b != 0) return a / b;
     if (a == 0 || a != a) return (Binary64){.bits = 0x7ff8000000000000ull}.value;

@@ -113,6 +113,12 @@ static void generate(void) {
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
     bool generic_host=uses_generic_host();
     if (scroll_rows && generic_host) puts("#define EX_SCROLL_KEYS 1");
+    if (read_frame || read_measure) {
+        int targets=0;
+        for (int i=0;i<count;++i) if (nodes[i].dom_id) ++targets;
+        printf("#define EX_BOX_COUNT %d\n#define EX_BOX_READS %d\n", targets+1,
+               (int)read_frame+2*(int)read_measure);
+    }
     if (transparency_used) puts("#define EX_TRANSPARENCY 1");
     puts("#ifndef EX_CONFIG");
     emit_languages();

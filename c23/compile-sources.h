@@ -40,7 +40,18 @@ static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
-static Type focus_event_type;
+static Type geometry_type, focus_event_type;
+static bool read_frame, read_measure;
+static Type geometry_shape(void) {
+    if (!geometry_type) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="Geometry",.count=6,
+            .fields={"x","y","width","height","provisional","unavailable"},
+            .types={NUMBER,NUMBER,NUMBER,NUMBER,BOOL,BOOL}};
+        geometry_type=(Type)(RECORD+shape_count++);
+    }
+    return geometry_type;
+}
 static bool focus_events;
 
 static Type record_type(void) {
@@ -48,6 +59,7 @@ static Type record_type(void) {
     for (int i = 0; i < shape_count; ++i)
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    if (web_target && eq(ref.name,"Geometry")) return geometry_shape();
     if (web_target && eq(ref.name,"FocusEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");
         shapes[shape_count]=(Shape){.name="FocusEvent",.count=3,
