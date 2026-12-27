@@ -45,8 +45,42 @@ int ex_dismiss(void) {
     }
     return commit();
 }
+#ifdef EX_BOUND_DIALOGS
+EX_API(ex_dialog_bound) int ex_dialog_bound(int i) { return bound_slot(&model,i)!=NULL; }
+EX_API(ex_dialog_key) const char *ex_dialog_key(int i) {
+    const Json **slot=bound_slot(&model,i);
+    return slot && *slot && ex_visible(i) ? json_text(*slot) : NULL;
+}
+// A close action reads the opening value from model. Clear only the draft,
+// so an explicit assignment in that action can open the next item.
+EX_API(ex_dialog_event) int ex_dialog_event(int i,int cancel) {
+    if (!ex_dialog_key(i)) return 0;
+    pending=model;
+    pending.prevented=0;
+    if (!cancel) *bound_slot(&pending,i)=NULL;
+    dialog_listener(i,cancel);
+    if (!commit()) return 0;
+    return model.prevented ? 2 : 1;
+}
+// Positive commands close directly. Negative commands first request cancel.
+EX_API(ex_bound_command) int ex_bound_command(int i) {
+    const char *cmd=property(i,"command");
+    int request=equal(cmd,"request-close");
+    if (!request && !equal(cmd,"close")) return 0;
+    int target=dialog_target(property(i,"commandfor"));
+    if (!target || !ex_dialog_bound(target-1)) return 0;
+    return request ? -target : target;
+}
+#endif
 static int dialog_command(int i) {
     if (!ex_visible(i) || ex_disabled(i) || !active_node(i)) return 0;
+#ifdef EX_BOUND_DIALOGS
+    if (ex_bound_command(i)) {
+        if (!ex_pressable(i)) return 1;
+        pending=model;
+        return dispatch(i,"") && commit();
+    }
+#endif
     const char *key = property(i, "commandfor");
     const char *cmd = property(i, "command");
     if (equal(cmd,"request-close") && ex_dialog()>=0 && equal(key,ex_dom_id(ex_dialog())))

@@ -154,6 +154,9 @@ static void generate(void) {
     emit_cldr();
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
+    bool bound_dialogs=false;
+    for (int i=0;i<count;++i) if (nodes[i].dialog_binding) bound_dialogs=true;
+    if (bound_dialogs) puts("#define EX_BOUND_DIALOGS 1");
     // Dedicated document and media hosts have their own focus consumers.
     // Preserve the order of controls alongside the other host commands.
     bool linked=blur_used || (presentation_commands && (effects_used || presentation_commands>1) && generic_host);
@@ -327,6 +330,12 @@ static void generate(void) {
                 printf("case %d:if(cancel){%s}else{%s}break;\n",i,nodes[i].on_cancel ? nodes[i].on_cancel : "",
                        nodes[i].on_close ? nodes[i].on_close : "");
         puts("}}");
+    }
+    if (bound_dialogs) {
+        puts("static const Json **bound_slot(struct Model *m,int i) { switch(i){");
+        for (int i=0;i<count;++i) if (nodes[i].dialog_binding)
+            printf("case %d:return &m->%s;\n",i,nodes[i].dialog_binding+6);
+        puts("default:return NULL;}}");
     }
     emit_store_bindings();
     emit_media_events();
@@ -555,7 +564,9 @@ static void generate(void) {
     for (int i=0; i<count; ++i) {
         Node *n = &nodes[i];
         for (int j=0; j<n->style_count; ++j) {
-            if (!eq(n->styles[j].key,"aria-labelledby")) continue;
+            // For a bound dialog the browser already resolves the ID. A
+            // synthesized aria-label would print the prompt twice.
+            if (n->dialog_binding || !eq(n->styles[j].key,"aria-labelledby")) continue;
             printf("if(nodes[%d].visible){static char label[CAP];"
                    "resolve_label(nodes,%d,%d,label,nodes[%d].styles[%d].value);}" "\n",i,count,i,i,j);
             break;

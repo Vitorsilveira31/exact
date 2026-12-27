@@ -107,5 +107,15 @@ export function motionPlan(ex,read,indices) {
   }
   const exit=styles.has('-exact-exit-animation');
   const transitions=styles.has('transition') || styles.has('-exact-layout-transition');
-  return {css,exit,transitions,before:exit?exits():'',after:styles.has('-exact-layout-transition')?'\n'+layouts():''};
+  let before=exit?exits():'';
+  if (ex.ex_dialog_bound) {
+    before+='function exactBoundClose(n,run){\n'+template('dialog-close',[])+'\n}\n';
+    css+='dialog[data-exact-bound]>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
+    if (exit) {
+      before+=template('closing-exit',['dialog']).replace('/*root*/null','document.body')+'\n';
+      for (const i of indices) if (ex.ex_dialog_bound(i))
+        css+='@media(prefers-reduced-motion:no-preference){dialog[data-exact-bound="'+i+'"][data-exact-closing=play]{animation:var(--exact-dialog-exit-'+i+')!important}}';
+    }
+  }
+  return {css,exit,transitions,before,after:styles.has('-exact-layout-transition')?'\n'+layouts():''};
 }

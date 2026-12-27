@@ -1,4 +1,5 @@
 import { binding, describe } from './props.js';
+import { bindDialog } from './bound-dialog.js';
 import { segmentedViewport } from './segments.js';
 import { deliverCommands, focusTarget } from './commands.js';
 import { sources } from './requests.js';
@@ -95,6 +96,7 @@ async function checkPermission(i) {
 }
 const updateTimers = TIMERS && timers(ex, refresh, sampleClock);
 let dialog;
+const boundDialogs=BOUND_DIALOGS && new Map();
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
 const rail = CALTRAIN && (await import('./train.js')).railway(ex,write,refresh);
 const duo = DUO && (await import('./duo.js')).duo(ex,read,write,refresh,items);
@@ -170,6 +172,8 @@ for (let i = 0; i < ex.ex_count(); ++i) {
       e.preventDefault();
     }
     e.stopPropagation();
+    const command=BOUND_DIALOGS && ex.ex_bound_command(i);
+    if (command) return boundDialogs.get(Math.abs(command)-1)?.press(i,command<0);
     if (ex.ex_press(i)) refresh();
   });
   if (kind===5) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input',()=>{
@@ -266,7 +270,9 @@ for (let i = 0; i < ex.ex_count(); ++i) {
       if (ex.ex_event(i,4096,write(String(event === 'pointerenter')))) refresh();
     });
   }
-  if (DIALOGS && name === 'dialog') el.addEventListener('cancel', e => {
+  if (BOUND_DIALOGS && name==='dialog' && ex.ex_dialog_bound(i))
+    boundDialogs.set(i,bindDialog(el,ex,i,read,refresh));
+  else if (DIALOGS && name === 'dialog') el.addEventListener('cancel', e => {
     e.preventDefault();
     if (ex.ex_dialog() === i && ex.ex_dismiss()) refresh();
   });
@@ -470,6 +476,7 @@ function refresh() {
       dialog?.showModal();
     }
   }
+  if (BOUND_DIALOGS) for (const binding of boundDialogs.values()) binding.update();
   if (ROUTED) routes.update();
   if (PERSIST) saveSettings();
   if (METADATA) content.update();

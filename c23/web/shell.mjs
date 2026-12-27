@@ -214,6 +214,7 @@ if (ex.ex_build_page) {
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     READ_BOXES: !!ex.ex_read_boxes,
     COLOR_ROLES: roles,
+    BOUND_DIALOGS: !!ex.ex_dialog_bound,
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,

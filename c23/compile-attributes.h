@@ -385,7 +385,11 @@ static void attrs(Node *n) {
             Binding *state=lookup(name());
             if (!state || !state->writable || n->call) fail("expected a writable binding");
             Expr value=state->value;
-            if (n->tag && eq(n->tag,"range")) {
+            if (web_target && n->tag && eq(n->tag,"dialog")) {
+                if (n->dialog_binding || value.type!=(STRING|OPTIONAL) || strncmp(value.code,"model.",6))
+                    fail("expected an optional string state for dialog binding");
+                n->dialog_binding=value.code;
+            } else if (n->tag && eq(n->tag,"range")) {
                 n->text=format("decimal(%s,%s)",buffer(),as(value,NUMBER));
                 n->event=INPUT;
                 n->call=format("pending.%s=range_value(value);",value.code+6);

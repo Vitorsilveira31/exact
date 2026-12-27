@@ -52,7 +52,7 @@ typedef struct {
     int mask;
     char *custom[22],*limit_check;
     int row_limit;
-    char *on_close,*on_cancel,*focused,*blurred,*change;
+    char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded;
     bool frame_source, frame_sandbox;
     char *row_key, *release, *drop;
@@ -1392,6 +1392,8 @@ static void view(int parent, int level, char *visible) {
                 break;
             }
         }
+        // A bound dialog remains mounted while the browser delivers close.
+        if (n->dialog_binding) n->visible=visible;
         check_attrs(n);
         if (n->delete_call && delete_row(n)) {
             swipe=index;
