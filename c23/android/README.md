@@ -216,6 +216,15 @@ Sans and Exciting Lilt font faces. The display screen uses a decimal
 slider, and the device date and time pickers commit changes to C.
 The Activity applies the system insets once around the route stack.
 
+`APP=../apps/shared-elements/app.contract` uses the six embedded JPEGs in a wrapping grid
+and virtual list of 200 rows. A matching sharedElement starts a damped
+spring at the previous view's on-screen rectangle, including when reversing
+or seeking to an unmounted row. The same muted decoder and counter move
+between a card and detail until removal. Leaving a tab parks its player.
+Page transitions use Android view transforms and an outgoing snapshot.
+Fullscreen Zoom uses an Android page transition. Image cropping and text
+scaling during the spring can differ from the Apple compositor.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

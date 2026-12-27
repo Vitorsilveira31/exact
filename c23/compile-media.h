@@ -32,10 +32,11 @@ static int asset_decl(int kind) {
     fclose(input);
     bool gif = size >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6));
     bool webp = size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
+    bool jpeg=size>=4 && data[0]==0xff && data[1]==0xd8 && data[2]==0xff;
     bool png = size >= 8 && !memcmp(data,"\211PNG\r\n\032\n",8);
     bool sfnt = size >= 12 && (!memcmp(data,"\000\001\000\000",4) || !memcmp(data,"OTTO",4));
     bool mp4 = size>=12 && !memcmp(data+4,"ftyp",4);
-    if(kind==2 ? !mp4 : kind==1 ? !sfnt : (!gif && !webp && !png)) fail("unexpected asset format");
+    if(kind==2 ? !mp4 : kind==1 ? !sfnt : (!gif && !webp && !png && !jpeg)) fail("unexpected asset format");
     if (gif || webp || png) has_images = true;
     assets[asset_count++] = (AssetDecl){key, media_size, (int)size};
     media_size += (int)size;
@@ -53,6 +54,14 @@ static void attach_video_assets(int i) {
         if(!strstr(a->key,".mp4")) continue;
         printf("if(equal(nodes[%d].text,\"%s\")) {nodes[%d].asset=image%d;"
                "nodes[%d].asset_size=sizeof image%d;}\n",i,a->key,i,j+1,i,j+1);
+    }
+}
+static void attach_image_assets(int i) {
+    for(int j=0;j<asset_count;++j) {
+        AssetDecl *a=&assets[j];
+        if(!strstr(a->key,".jpg"))continue;
+        printf("if(equal(nodes[%d].text,\"%s\")){nodes[%d].asset=image%d;nodes[%d].asset_size=sizeof image%d;}\n",
+            i,a->key,i,j+1,i,j+1);
     }
 }
 static int face_count;
@@ -86,6 +95,12 @@ static void emit_faces(void) {
     puts("};");
 }
 static void emit_assets(void) {
+    if(album_used) {
+        const char *names[]={"north-shore","ochre-dunes","alpine-water","winter-ridge","glasshouse","last-light"};
+        char *saved=p;
+        for(int j=0;j<6;++j) {p=format("\"assets/%s.jpg\"",names[j]);asset_decl(0);}
+        p=saved;
+    }
     if (!asset_count) return;
     if (has_images) puts("#define EX_IMAGES 1");
     printf("#define EX_ASSETS %d\n", asset_count);

@@ -43,7 +43,11 @@ static char *platform_action(void) {
         const char *keys[]={"id","key","block","behavior"};
         char *fields="";
         for(int j=0;j<4;++j){
-            if(j)need(",");
+            if(j==3 && !take(",")) {
+                fields=format("%s{.key=\"behavior\",.kind=J_STRING,.text=\"auto\"},",fields);
+                break;
+            }
+            if(j && j!=3)need(",");
             if(j>=2){need(keys[j]);need("=");}
             fields=format("%s%s",fields,field_init(keys[j],STRING));
         }

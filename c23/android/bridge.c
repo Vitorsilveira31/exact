@@ -584,6 +584,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_domId(JNIEnv *env, jclass
     return utf8(env, ex_dom_id(i));
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_navKey(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_nav_key(i));
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_button_style(i));
 }

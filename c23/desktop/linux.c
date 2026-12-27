@@ -388,6 +388,9 @@ static GtkWidget *layout_widget(int i, GtkWidget *w);
 #elif defined(EX_LIST_HOST)
 #include "gtk-lists.h"
 #endif
+#ifdef EX_SHARED_HOST
+#include "gtk-shared.h"
+#endif
 
 // The contacts and calendar packages have no Linux implementation. Their
 // Linux restrictions override availability and access, retaining the
@@ -462,6 +465,9 @@ static void refresh(void) {
                 if (ex_visible(i)) gtk_spinner_start(GTK_SPINNER(w));
                 else gtk_spinner_stop(GTK_SPINNER(w));
             }
+#ifdef EX_SHARED_HOST
+            if (!strcmp(ex_tag(i), "image")) shared_picture(w, i);
+#endif
             if (!strcmp(ex_tag(i), "header")) {
                 GtkStyleContext *context = gtk_widget_get_style_context(w);
                 if (*ex_nav_key(ex_parent(i)))
@@ -536,6 +542,9 @@ static void refresh(void) {
     update_player();
 #endif
     update_layers();
+#ifdef EX_SHARED_HOST
+    update_shared();
+#endif
     rendering = FALSE;
 #ifdef EX_LIVE_LIST_HOST
     update_store();
@@ -851,6 +860,12 @@ static GtkWidget *make_widget(int i) {
             break;
         }
 #endif
+#ifdef EX_SHARED_HOST
+        if (!strcmp(ex_tag(i), "image")) {
+            w = shared_image();
+            break;
+        }
+#endif
 #ifdef EX_VIDEO_HOST
         if (!strcmp(ex_tag(i), "video")) {
             w = video_widget(i);
@@ -1063,7 +1078,12 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #ifdef EX_HISTORY_HOST
         !ex_list_end(i) && !ex_list_end(i + 1) &&
 #endif
+#ifdef EX_SHARED_HOST
+        (strcmp(property(i, "overflow-x"), "scroll") == 0 ||
+         !strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
+#else
         (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
+#endif
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
         bool horizontal = !strcmp(property(i, "overflow-x"), "scroll");
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
@@ -1118,6 +1138,9 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_vexpand(w, TRUE);
         gtk_widget_set_valign(w, GTK_ALIGN_FILL);
     }
+#ifdef EX_SHARED_HOST
+    shared_layout(w, i);
+#endif
 #ifdef EX_TYPE_TOUR_HOST
     tour_layout(w, i);
 #endif
@@ -1255,7 +1278,11 @@ int main(int argc, char **argv) {
             mount_grid(widgets[parent], item, i);
 #endif
         else if (GTK_IS_FLOW_BOX(widgets[parent])) {
+#ifdef EX_SHARED_HOST
+            gtk_widget_set_halign(item, GTK_ALIGN_FILL);
+#else
             gtk_widget_set_halign(item, GTK_ALIGN_START);
+#endif
             gtk_flow_box_insert(GTK_FLOW_BOX(widgets[parent]), item, -1);
             gtk_widget_set_can_focus(gtk_widget_get_parent(item), FALSE);
         } else {
@@ -1267,9 +1294,14 @@ int main(int argc, char **argv) {
             pack_tour(GTK_BOX(box), item, i, parent);
             continue;
 #endif
+#ifdef EX_SHARED_HOST
+            if (!strcmp(property(parent, "justify-content"), "center"))
+                gtk_box_pack_start(GTK_BOX(box), item, FALSE, TRUE, 0);
+            else
+#endif
             if (!strcmp(property(parent, "justify-content"), "center") && !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
-#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST)
+#if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST)
             else if (!strcmp(property(parent, "justify-content"), "space-between") && i == parent + 1)
                 gtk_box_pack_start(GTK_BOX(box), item, TRUE, TRUE, 0);
 #endif
@@ -1295,6 +1327,9 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
+#ifdef EX_SHARED_HOST
+    stop_shared();
+#endif
 #ifdef EX_TYPE_TOUR_HOST
     stop_tour();
 #endif

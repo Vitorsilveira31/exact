@@ -4,7 +4,7 @@ static bool geo_import, geo_used, listen_used, focus_used;
 enum { MAX_PROVIDERS=160 };
 static char *provider_reads[MAX_PROVIDERS];
 static char *pending_reads[MAX_PROVIDERS],*provider_names[MAX_PROVIDERS];
-static bool storm_used;
+static bool storm_used,album_used;
 static char *storm_counter;
 static int provider_count;
 static Type geo_type;
@@ -46,7 +46,25 @@ static void provider_decl(char *binding, char *id) {
     provider_names[i]=binding;
     Type result;
     need("(");
-    if(eq(id,"loadWindow")) {
+    if(eq(id,"photos") || (album_used && (eq(id,"rows") || eq(id,"cards") || eq(id,"tasks")))) {
+        int kind=eq(id,"photos")?0:eq(id,"rows")?1:eq(id,"cards")?2:3;
+        result=provider_result();
+        need("[");need("]");
+        album_used=true;
+        Shape *s=&shapes[result-RECORD];
+        if(kind<2){
+            provider_shape(result,"Photo",5);
+            provider_field(result,"asset",STRING);
+            s->rows=12;
+        }else if(kind==2){
+            provider_shape(result,"Card",4);s->rows=3;
+        }else{
+            provider_shape(result,"Task",3);s->rows=5;
+        }
+        provider_field(result,"id",STRING);
+        result|=ARRAY;
+        provider_reads[i]=format("&selections[%d]",kind);
+    }else if(eq(id,"loadWindow")) {
         result=window_provider(i);
     } else if(live_list && eq(id,"events")) {
         result=feed_provider(i);

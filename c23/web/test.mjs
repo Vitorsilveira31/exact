@@ -5,6 +5,7 @@ import { resolve, sep } from 'node:path';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { largeLiveList, messagesStress } from './test-transcript.mjs';
+import { sharedElements } from './test-shared.mjs';
 
 const reference = process.env.EXACT_REFERENCE;
 const samples = [
@@ -39,6 +40,7 @@ const samples = [
   ['messages-stress', 'apps/messages-stress/app.contract'],
   ['large-live-list', 'apps/large-live-list/app.contract'],
   ['typetour', 'apps/typetour/app.contract'],
+  ['shared-elements', 'apps/shared-elements/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -230,6 +232,7 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
     }));
   }
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
+  if (sample === 'shared-elements') await page.emulateMedia({ reducedMotion: 'reduce' });
   if (sample === 'unsaid') {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript(() => {
@@ -260,7 +263,7 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
   const id = name => page.getByTestId(name);
   const frames = [];
   async function capture() {
-    await page.mouse.move(width - 1, 710);
+    await page.mouse.move(width - 1, sample === 'shared-elements' ? 0 : 710);
     // Disabling animations restarts even the explicitly paused ring. Let
     // the toolbar finish its hover transition without changing its phase.
     const frozen = sample === 'sparkline';
@@ -1108,6 +1111,8 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
       await messagesStress(page, id, capture, variant);
     } else if (sample === 'large-live-list') {
       await largeLiveList(page, id, capture, socket);
+    } else if (sample === 'shared-elements') {
+      await sharedElements(page, id, capture, variant);
     } else if (sample === 'typetour') {
       const visit = async (key, path) => {
         await id(key).waitFor();
@@ -1255,7 +1260,7 @@ try {
       const comparable = !['module-fixture', 'variable-type', 'textflow', 'completion-storm'].includes(sample);
       // Rust providers outside the plan require prebuilt reference pages
       // with the original coin series and Update Lab probe answers.
-      const external = ['sparkline', 'update-lab', 'carousel', 'messages-stress'].includes(sample);
+      const external = ['sparkline', 'update-lab', 'carousel', 'messages-stress', 'shared-elements'].includes(sample);
       if (!external && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.

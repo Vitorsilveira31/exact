@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **28 of 60 application entry
+C for the selected screen and its actions. **29 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -86,6 +86,11 @@ source files.
   of Exposure Sans and Exciting Lilt. The lock screen links directly to a
   thread. Settings include appearance, text scale, switches and date/time
   fields. The six message threads are local examples.
+* [Shared Elements](../apps/shared-elements/app.contract) covers photo
+  grids, a 200-row list, cards, tasks, navigation and two independent
+  video portals. Moving a portal preserves its player and local count.
+  Linux applies the destination immediately per the original example.
+  Android exercises player lifecycle with a test double.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -279,6 +284,9 @@ Socket tests use loopback or an in-memory transport.
 Type Tour exercises both settings screens, notification routing, the six
 conversations, submit and send. Web comparison includes 24 captures in
 two viewport and theme combinations.
+Shared Elements checks all eight tabs, list jumps, both directions of
+navigation and the lifetime of the two media portals. Web comparisons
+include 32 captures after the transitions settle.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

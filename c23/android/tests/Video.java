@@ -22,14 +22,14 @@ import static org.junit.Assert.*;
 // Exercise the actual Activity and Player with a deterministic decoder.
 // Never give any local media or URL to a device or framework data source.
 final class Video implements Player.Factory {
-    private Decoder decoder;
+    Decoder decoder;
 
     @Override public MediaPlayer create() {
         decoder = new Decoder();
         return decoder;
     }
 
-    private static final class Decoder extends MediaPlayer {
+    static final class Decoder extends MediaPlayer {
         MediaDataSource clip;
         String url;
         int position, seeks;

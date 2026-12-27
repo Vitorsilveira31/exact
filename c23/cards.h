@@ -41,6 +41,9 @@ typedef struct {
 #ifdef EX_LIVE_LIST
     if(w->period==-2){w->item=&live_page.rows[n];return;}
 #endif
+#ifdef EX_SHARED
+    if(w->period==-3){w->item=&album[n].item;return;}
+#endif
     if(equal(w->list->key,"indices")) {
         w->record=(Json){.kind=J_NUMBER,.number=n};
         w->item=&w->record;

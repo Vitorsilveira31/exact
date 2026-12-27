@@ -111,6 +111,12 @@ export function recordList(ex, create, update, item, i, measured, bindParent, sa
   }
   return {
     update: sync,
+    reveal(n, block) {
+      const size = horizontal ? el.clientWidth : el.clientHeight;
+      if (offset(n) < el[scroll] || block === 'start') el[scroll] = offset(n);
+      else if (offset(n + 1) > el[scroll] + size || block === 'end') el[scroll] = offset(n + 1) - size;
+      sync();
+    },
     dispose() {
       active = false;
       if (windowed) {

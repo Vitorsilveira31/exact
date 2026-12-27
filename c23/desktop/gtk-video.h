@@ -9,10 +9,14 @@ typedef struct {
     int node, width, height;
     int view_width, view_height, pending_width, pending_height;
     guint generation, dispatch, resize, error, inflight;
+#if defined(EX_SHARED_HOST) && defined(EX_GTK_TEST)
+    guint mounts;
+#endif
     bool paused, fullscreen, closing, failed, preview, remote, ended, hover;
     gint64 origin, due, frames;
     double duration, position, offset, requested;
     char *source, *path;
+    const char *reason;
     GSubprocess *child;
     GdkPixbuf *frame, *next;
     GtkWidget *window, *canvas;
@@ -20,123 +24,132 @@ typedef struct {
 } Player;
 
 static Player player;
-static void decode_from(double seconds);
-static void schedule_frame(void);
-static void read_frame(void);
+#ifdef EX_SHARED_HOST
+static GPtrArray *portal_players;
+#endif
+static void decode_from(Player *ctx, double seconds);
+static void schedule_frame(Player *ctx);
+static void read_frame(Player *ctx);
 
 static void mark_time(void) {
     ex_set_time((g_get_monotonic_time() - player.origin) / 1000.);
 }
 
-static void media_event(int event, double value, const char *error) {
-    if (player.closing) return;
+static void media_event(Player *ctx, int event, double value, const char *error) {
+    if (ctx->closing) return;
     mark_time();
-    if (ex_video_event(player.node, event, value, error)) refresh();
+    if (ex_video_event(ctx->node, event, value, error)) refresh();
 }
 
-static void cancel_decode(void) {
-    player.generation++;
-    if (player.dispatch) g_source_remove(player.dispatch);
-    player.dispatch = 0;
-    if (player.error) g_source_remove(player.error);
-    player.error = 0;
-    if (player.child) {
-        g_subprocess_force_exit(player.child);
-        g_clear_object(&player.child);
+static void cancel_decode(Player *ctx) {
+    ctx->generation++;
+    if (ctx->dispatch) g_source_remove(ctx->dispatch);
+    ctx->dispatch = 0;
+    if (ctx->error) g_source_remove(ctx->error);
+    ctx->error = 0;
+    if (ctx->child) {
+        g_subprocess_force_exit(ctx->child);
+        g_clear_object(&ctx->child);
     }
-    g_clear_object(&player.next);
+    g_clear_object(&ctx->next);
 }
 
 static gboolean report_failure(gpointer data) {
-    player.error = 0;
-    media_event(EX_MEDIA_ERROR, 0, data);
+    Player *ctx = data;
+    ctx->error = 0;
+    media_event(ctx, EX_MEDIA_ERROR, 0, ctx->reason);
     return G_SOURCE_REMOVE;
 }
 
-static void video_failure(const char *reason) {
-    cancel_decode();
-    player.failed = true;
-    player.error = g_idle_add(report_failure, (gpointer)reason);
+static void video_failure(Player *ctx, const char *reason) {
+    cancel_decode(ctx);
+    ctx->failed = true;
+    ctx->reason = reason;
+    ctx->error = g_idle_add(report_failure, ctx);
 }
 
 static gboolean show_frame(gpointer data) {
-    (void)data;
-    player.dispatch = 0;
-    if (!player.next || (player.paused && !player.preview)) return G_SOURCE_REMOVE;
-    g_clear_object(&player.frame);
-    player.frame = g_steal_pointer(&player.next);
-    player.position = player.offset + player.frames / (double)VIDEO_RATE;
-    player.frames++;
-    player.preview = false;
-    gtk_widget_queue_draw(player.canvas);
+    Player *ctx = data;
+    ctx->dispatch = 0;
+    if (!ctx->next || (ctx->paused && !ctx->preview)) return G_SOURCE_REMOVE;
+    g_clear_object(&ctx->frame);
+    ctx->frame = g_steal_pointer(&ctx->next);
+    ctx->position = ctx->offset + ctx->frames / (double)VIDEO_RATE;
+    ctx->frames++;
+    ctx->preview = false;
+    gtk_widget_queue_draw(ctx->canvas);
     gint64 now = g_get_monotonic_time();
-    player.due = MAX(player.due, now - 200000) + G_USEC_PER_SEC / VIDEO_RATE;
-    if (player.frames % 3 == 1) media_event(EX_TIMEUPDATE, player.position, NULL);
-    read_frame();
+    ctx->due = MAX(ctx->due, now - 200000) + G_USEC_PER_SEC / VIDEO_RATE;
+    if (ctx->frames % 3 == 1) media_event(ctx, EX_TIMEUPDATE, ctx->position, NULL);
+    read_frame(ctx);
     return G_SOURCE_REMOVE;
 }
 
-static void schedule_frame(void) {
-    if (player.dispatch || !player.next || (player.paused && !player.preview)) return;
+static void schedule_frame(Player *ctx) {
+    if (ctx->dispatch || !ctx->next || (ctx->paused && !ctx->preview)) return;
     gint64 now = g_get_monotonic_time();
-    if (!player.due) player.due = now;
-    guint delay = MAX(0, player.due - now) / 1000;
-    player.dispatch = g_timeout_add(delay, show_frame, NULL);
+    if (!ctx->due) ctx->due = now;
+    guint delay = MAX(0, ctx->due - now) / 1000;
+    ctx->dispatch = g_timeout_add(delay, show_frame, ctx);
 }
 
 typedef struct {
+    Player *owner;
     guint generation;
     GdkPixbuf *picture;
     gsize length;
 } PendingFrame;
 
 static void frame_ready(GObject *object, GAsyncResult *result, gpointer data) {
-    --player.inflight;
     PendingFrame *pending = data;
+    Player *ctx = pending->owner;
+    --ctx->inflight;
     gsize length = 0;
     bool ok = g_input_stream_read_all_finish(G_INPUT_STREAM(object), result, &length, NULL);
-    if (!player.closing && pending->generation == player.generation) {
+    if (!ctx->closing && pending->generation == ctx->generation) {
         if (ok && length == pending->length) {
-            player.next = g_steal_pointer(&pending->picture);
-            schedule_frame();
-        } else if (ok && !length && player.frames > 0) {
-            g_clear_object(&player.child);
-            player.ended = true;
-            media_event(EX_TIMEUPDATE, player.duration, NULL);
-            if (strcmp(property(player.node, "loop"), "true")) media_event(EX_PAUSE, 0, NULL);
-        } else video_failure("Video decoding failed.");
+            ctx->next = g_steal_pointer(&pending->picture);
+            schedule_frame(ctx);
+        } else if (ok && !length && ctx->frames > 0) {
+            g_clear_object(&ctx->child);
+            ctx->ended = true;
+            media_event(ctx, EX_TIMEUPDATE, ctx->duration, NULL);
+            if (strcmp(property(ctx->node, "loop"), "true")) media_event(ctx, EX_PAUSE, 0, NULL);
+            else if (ctx->ended && !ctx->paused && ctx->source) decode_from(ctx, 0);
+        } else video_failure(ctx, "Video decoding failed.");
     }
     g_clear_object(&pending->picture);
     g_free(pending);
 }
 
-static void read_frame(void) {
-    if (!player.child) return;
+static void read_frame(Player *ctx) {
+    if (!ctx->child) return;
     PendingFrame *pending = g_new0(PendingFrame, 1);
-    pending->generation = player.generation;
-    pending->picture = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, player.width, player.height);
-    pending->length = (gsize)player.width * player.height * 4;
-    ++player.inflight;
-    g_input_stream_read_all_async(g_subprocess_get_stdout_pipe(player.child),
+    pending->owner = ctx;
+    pending->generation = ctx->generation;
+    pending->picture = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, ctx->width, ctx->height);
+    pending->length = (gsize)ctx->width * ctx->height * 4;
+    ++ctx->inflight;
+    g_input_stream_read_all_async(g_subprocess_get_stdout_pipe(ctx->child),
                                   gdk_pixbuf_get_pixels(pending->picture), pending->length,
                                   G_PRIORITY_DEFAULT, NULL, frame_ready, pending);
 }
 
 // Pass arguments directly, with no shell. A local movie can access files
 // only. A remote choice can read HTTPS resources and no local files.
-static GSubprocess *decoder_process(bool probe, double seconds) {
+static GSubprocess *decoder_process(Player *ctx, bool probe, double seconds) {
     const char *args[48];
     int n = 0;
     args[n++] = probe ? "ffprobe" : "ffmpeg";
     args[n++] = "-v"; args[n++] = "error";
     args[n++] = "-protocol_whitelist";
-    args[n++] = player.remote ? "https,tls,tcp,crypto" : "file";
-    if (player.remote) {
+    args[n++] = ctx->remote ? "https,tls,tcp,crypto" : "file";
+    if (ctx->remote) {
         args[n++] = "-rw_timeout"; args[n++] = "10000000";
         args[n++] = "-tls_verify"; args[n++] = "1";
     }
     char filter[96], offset[G_ASCII_DTOSTR_BUF_SIZE];
-    const char *input = player.remote ? player.source : player.path;
+    const char *input = ctx->remote ? ctx->source : ctx->path;
     if (probe) {
         args[n++] = "-select_streams"; args[n++] = "v:0";
         args[n++] = "-show_entries"; args[n++] = "stream=width,height:format=duration";
@@ -145,7 +158,7 @@ static GSubprocess *decoder_process(bool probe, double seconds) {
     } else {
         g_ascii_formatd(offset, sizeof offset, "%.6f", seconds);
         g_snprintf(filter, sizeof filter, "fps=%d,scale=%d:%d:flags=bilinear",
-                   VIDEO_RATE, player.width, player.height);
+                   VIDEO_RATE, ctx->width, ctx->height);
         args[n++] = "-nostdin"; args[n++] = "-threads"; args[n++] = "1";
         if (seconds > 0) { args[n++] = "-ss"; args[n++] = offset; }
         args[n++] = "-i"; args[n++] = input;
@@ -160,31 +173,32 @@ static GSubprocess *decoder_process(bool probe, double seconds) {
     return g_subprocess_newv(args, flags, NULL);
 }
 
-static void decode_from(double seconds) {
-    cancel_decode();
-    player.offset = CLAMP(seconds, 0, MAX(0, player.duration - 1. / VIDEO_RATE));
-    player.child = decoder_process(false, player.offset);
-    if (!player.child) {
-        video_failure("Could not start ffmpeg.");
+static void decode_from(Player *ctx, double seconds) {
+    cancel_decode(ctx);
+    ctx->offset = CLAMP(seconds, 0, MAX(0, ctx->duration - 1. / VIDEO_RATE));
+    ctx->child = decoder_process(ctx, false, ctx->offset);
+    if (!ctx->child) {
+        video_failure(ctx, "Could not start ffmpeg.");
         return;
     }
-    player.due = 0;
-    player.frames = 0;
-    player.preview = true;
-    player.ended = false;
-    read_frame();
+    ctx->due = 0;
+    ctx->frames = 0;
+    ctx->preview = true;
+    ctx->ended = false;
+    read_frame(ctx);
 }
 
 static void probed(GObject *object, GAsyncResult *result, gpointer data) {
-    --player.inflight;
+    Player *ctx = g_object_get_data(object, "player");
+    --ctx->inflight;
     char *response = NULL;
     bool ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(object), result, &response, NULL, NULL);
-    if (player.closing || GPOINTER_TO_UINT(data) != player.generation) {
+    if (ctx->closing || GPOINTER_TO_UINT(data) != ctx->generation) {
         g_free(response);
         return;
     }
-    ok = ok && g_subprocess_get_successful(player.child);
-    g_clear_object(&player.child);
+    ok = ok && g_subprocess_get_successful(ctx->child);
+    g_clear_object(&ctx->child);
     double width = 0, height = 0, duration = 0;
     if (ok && response) {
         char **lines = g_strsplit(response, "\n", -1);
@@ -197,19 +211,23 @@ static void probed(GObject *object, GAsyncResult *result, gpointer data) {
     }
     g_free(response);
     if (width <= 0 || width > 8192 || height <= 0 || height > 8192 || duration <= 0 || duration > 86400) {
-        video_failure("Could not open this video.");
+        video_failure(ctx, "Could not open this video.");
         return;
     }
     double scale = MIN(1., 1080. / MAX(width, height));
-    player.width = MAX(1, (int)round(width * scale));
-    player.height = MAX(1, (int)round(height * scale));
-    player.duration = duration;
-    media_event(EX_DURATIONCHANGE, duration, NULL);
-    decode_from(player.requested);
+    ctx->width = MAX(1, (int)round(width * scale));
+    ctx->height = MAX(1, (int)round(height * scale));
+    ctx->duration = duration;
+#ifdef EX_SHARED_HOST
+    media_event(ctx, EX_LOADEDMETADATA, 0, NULL);
+#else
+    media_event(ctx, EX_DURATIONCHANGE, duration, NULL);
+#endif
+    decode_from(ctx, ctx->requested);
 }
 
-static bool materialize_video(int i) {
-    int fd = g_file_open_tmp("exact-video-XXXXXX", &player.path, NULL);
+static bool materialize_video(Player *ctx, int i) {
+    int fd = g_file_open_tmp("exact-video-XXXXXX", &ctx->path, NULL);
     if (fd < 0) return false;
     int size = ex_asset_size(i), written = 0;
     const unsigned char *bytes = ex_asset_data(i);
@@ -222,76 +240,80 @@ static bool materialize_video(int i) {
     return close(fd) == 0 && written == size;
 }
 
-static void discard_source(void) {
-    cancel_decode();
-    if (player.path) unlink(player.path);
-    g_clear_pointer(&player.path, g_free);
-    g_clear_pointer(&player.source, g_free);
-    g_clear_object(&player.frame);
+static void discard_source(Player *ctx) {
+    cancel_decode(ctx);
+    if (ctx->path) unlink(ctx->path);
+    g_clear_pointer(&ctx->path, g_free);
+    g_clear_pointer(&ctx->source, g_free);
+    g_clear_object(&ctx->frame);
 }
 
-static void open_video(int i) {
-    discard_source();
-    player.source = g_strdup(ex_text(i));
-    player.duration = player.position = 0;
-    player.failed = player.ended = false;
-    player.remote = !ex_asset_data(i);
-    gtk_widget_queue_draw(player.canvas);
-    if (!player.remote) {
-        if (!materialize_video(i)) {
-            video_failure("Could not open the bundled video.");
+static void open_video(Player *ctx, int i) {
+    discard_source(ctx);
+    ctx->source = g_strdup(ex_text(i));
+#if defined(EX_SHARED_HOST) && defined(EX_GTK_TEST)
+    ++ctx->mounts;
+#endif
+    ctx->duration = ctx->position = 0;
+    ctx->failed = ctx->ended = false;
+    ctx->remote = !ex_asset_data(i);
+    gtk_widget_queue_draw(ctx->canvas);
+    if (!ctx->remote) {
+        if (!materialize_video(ctx, i)) {
+            video_failure(ctx, "Could not open the bundled video.");
             return;
         }
     } else {
 #ifdef EX_GTK_TEST
         // Never contact either sample server from a fixture drive.
-        video_failure("Offline test.");
+        video_failure(ctx, "Offline test.");
         return;
 #else
         bool declared = false;
         for (int j = 0; j < ex_count(); ++j)
-            if (!strcmp(ex_tag(j), "option") && !strcmp(ex_option(j), player.source)) declared = true;
-        if (!declared || !g_str_has_prefix(player.source, "https://")) {
-            video_failure("Unknown video source.");
+            if (!strcmp(ex_tag(j), "option") && !strcmp(ex_option(j), ctx->source)) declared = true;
+        if (!declared || !g_str_has_prefix(ctx->source, "https://")) {
+            video_failure(ctx, "Unknown video source.");
             return;
         }
 #endif
     }
-    player.child = decoder_process(true, 0);
-    if (!player.child) {
-        video_failure("Could not start ffprobe.");
+    ctx->child = decoder_process(ctx, true, 0);
+    if (!ctx->child) {
+        video_failure(ctx, "Could not start ffprobe.");
         return;
     }
-    ++player.inflight;
-    g_subprocess_communicate_utf8_async(player.child, NULL, NULL, probed, GUINT_TO_POINTER(player.generation));
+    ++ctx->inflight;
+    g_object_set_data(G_OBJECT(ctx->child), "player", ctx);
+    g_subprocess_communicate_utf8_async(ctx->child, NULL, NULL, probed, GUINT_TO_POINTER(ctx->generation));
 }
 
 static gboolean draw_video(GtkWidget *w, cairo_t *cr, gpointer data) {
-    (void)data;
+    Player *ctx = data;
     double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
-    rounded(cr, width, height, player.fullscreen ? 0 : pixels(property(player.node, "border-radius")));
+    rounded(cr, width, height, ctx->fullscreen ? 0 : pixels(property(ctx->node, "border-radius")));
     cairo_clip(cr);
     cairo_set_source_rgb(cr, 0, 0, 0);
     cairo_paint(cr);
-    if (player.frame) {
+    if (ctx->frame) {
         cairo_save(cr);
-        double fw = gdk_pixbuf_get_width(player.frame), fh = gdk_pixbuf_get_height(player.frame);
-        bool cover = !strcmp(property(player.node, "object-fit"), "cover");
+        double fw = gdk_pixbuf_get_width(ctx->frame), fh = gdk_pixbuf_get_height(ctx->frame);
+        bool cover = !strcmp(property(ctx->node, "object-fit"), "cover");
         double scale = cover ? MAX(width / fw, height / fh) : MIN(width / fw, height / fh);
         cairo_translate(cr, (width - fw * scale) / 2, (height - fh * scale) / 2);
         cairo_scale(cr, scale, scale);
-        gdk_cairo_set_source_pixbuf(cr, player.frame, 0, 0);
+        gdk_cairo_set_source_pixbuf(cr, ctx->frame, 0, 0);
         cairo_rectangle(cr, 0, 0, fw, fh);
         cairo_fill(cr);
         cairo_restore(cr);
     }
-    if (player.hover && width > 100 && height > 50) {
+    if (ctx->hover && width > 100 && height > 50) {
         double mid = height - 20;
         cairo_set_source_rgba(cr, 0, 0, 0, .65);
         cairo_rectangle(cr, 0, height - 40, width, 40);
         cairo_fill(cr);
         cairo_set_source_rgb(cr, 1, 1, 1);
-        if (player.paused) {
+        if (ctx->paused) {
             cairo_move_to(cr, 15, mid - 8);
             cairo_line_to(cr, 27, mid);
             cairo_line_to(cr, 15, mid + 8);
@@ -306,9 +328,9 @@ static gboolean draw_video(GtkWidget *w, cairo_t *cr, gpointer data) {
         cairo_set_source_rgba(cr, 1, 1, 1, .45);
         cairo_rectangle(cr, 42, mid - 2, width - 84, 4);
         cairo_fill(cr);
-        if (player.duration > 0) {
+        if (ctx->duration > 0) {
             cairo_set_source_rgb(cr, 1, 1, 1);
-            cairo_rectangle(cr, 42, mid - 2, (width - 84) * player.position / player.duration, 4);
+            cairo_rectangle(cr, 42, mid - 2, (width - 84) * ctx->position / ctx->duration, 4);
             cairo_fill(cr);
         }
     }
@@ -344,7 +366,7 @@ static void set_fullscreen(bool full) {
 
 static void video_screen(bool full) {
     set_fullscreen(full);
-    media_event(EX_FULLSCREENCHANGE, full, NULL);
+    media_event(&player, EX_FULLSCREENCHANGE, full, NULL);
 }
 
 static gboolean video_press(GtkWidget *w, GdkEventButton *event, gpointer data) {
@@ -357,9 +379,9 @@ static gboolean video_press(GtkWidget *w, GdkEventButton *event, gpointer data) 
         video_screen(!player.fullscreen);
     else if (player.hover && event->y > height - 40 && event->x >= 42 && width > 100 &&
              !player.failed && player.duration > 0)
-        decode_from(player.duration * (event->x - 42) / (width - 84));
+        decode_from(&player, player.duration * (event->x - 42) / (width - 84));
     else {
-        media_event(player.paused ? EX_PLAY : EX_PAUSE, 0, NULL);
+        media_event(&player, player.paused ? EX_PLAY : EX_PAUSE, 0, NULL);
         gtk_widget_queue_draw(w);
     }
     return TRUE;
@@ -375,7 +397,7 @@ static gboolean video_key(GtkWidget *window, GdkEventKey *event, gpointer data) 
     if (gtk_window_get_focus(GTK_WINDOW(player.window)) != player.canvas) return FALSE;
     switch (event->keyval) {
     case GDK_KEY_space:
-        media_event(player.paused ? EX_PLAY : EX_PAUSE, 0, NULL);
+        media_event(&player, player.paused ? EX_PLAY : EX_PAUSE, 0, NULL);
         return TRUE;
     case GDK_KEY_f:
         video_screen(!player.fullscreen);
@@ -429,6 +451,9 @@ static void fill_progress(GtkWidget *w, GtkAllocation *size, gpointer data) {
 }
 
 static void video_layout(GtkWidget *w, int i) {
+#ifdef EX_SHARED_HOST
+    return;
+#endif
     if (!GTK_IS_BOX(w)) return;
     if (ex_parent(i) >= 0 && g_str_has_suffix(property(i, "width"), "%")) {
         GtkWidget *parent = widgets[ex_parent(i)];
@@ -467,6 +492,16 @@ static void video_layout(GtkWidget *w, int i) {
 }
 
 static GtkWidget *video_widget(int node) {
+#ifdef EX_SHARED_HOST
+    Player *portal = g_new0(Player, 1);
+    portal->node = node;
+    portal->canvas = gtk_drawing_area_new();
+    gtk_widget_set_vexpand(portal->canvas, TRUE);
+    atk_object_set_role(gtk_widget_get_accessible(portal->canvas), ATK_ROLE_ANIMATION);
+    g_signal_connect_after(portal->canvas, "draw", G_CALLBACK(draw_video), portal);
+    g_ptr_array_add(portal_players, portal);
+    return portal->canvas;
+#endif
     player.node = node;
     GtkWidget *canvas = gtk_drawing_area_new();
     player.canvas = canvas;
@@ -478,11 +513,24 @@ static GtkWidget *video_widget(int node) {
     g_signal_connect(canvas, "enter-notify-event", G_CALLBACK(video_hover), NULL);
     g_signal_connect(canvas, "leave-notify-event", G_CALLBACK(video_hover), NULL);
     g_signal_connect(canvas, "button-press-event", G_CALLBACK(video_press), NULL);
-    g_signal_connect_after(canvas, "draw", G_CALLBACK(draw_video), NULL);
+    g_signal_connect_after(canvas, "draw", G_CALLBACK(draw_video), &player);
     return canvas;
 }
 
 static void update_player(void) {
+#ifdef EX_SHARED_HOST
+    // A portal can move without a remount. Its decoder only goes away
+    // when the app removes the node, even if its target is offscreen.
+    for (guint j = 0; j < portal_players->len; ++j) {
+        Player *ctx = g_ptr_array_index(portal_players, j);
+        int node = ctx->node;
+        if (!ex_visible(node)) {
+            if (ctx->source) discard_source(ctx);
+        } else if (g_strcmp0(ctx->source, ex_text(node)))
+            open_video(ctx, node);
+    }
+    return;
+#endif
     int i = player.node;
     int focus = ex_take_focus_target();
     if (focus >= 0 && focus < ex_count() && widgets[focus]) gtk_widget_grab_focus(widgets[focus]);
@@ -494,22 +542,27 @@ static void update_player(void) {
     bool seek = player.requested != requested;
     player.requested = requested;
     if (g_strcmp0(ex_text(i), player.source)) {
-        open_video(i);
+        open_video(&player, i);
         return;
     }
     if (player.failed) return;
-    if (seek && player.duration > 0) decode_from(requested);
+    if (seek && player.duration > 0) decode_from(&player, requested);
     else if (player.ended && !paused && !strcmp(property(i, "loop"), "true"))
-        decode_from(0);
+        decode_from(&player, 0);
     else if (resume) {
         player.due = 0;
-        schedule_frame();
+        schedule_frame(&player);
     }
 }
 
 static void start_player(GtkWidget *window) {
     player.origin = g_get_monotonic_time();
     player.window = window;
+#ifdef EX_SHARED_HOST
+    portal_players = g_ptr_array_new_with_free_func(g_free);
+    gtk_window_set_default_size(GTK_WINDOW(window), 420, 780);
+    return;
+#endif
     gtk_window_set_default_size(GTK_WINDOW(window), 720, 820);
     gtk_window_get_default_size(GTK_WINDOW(window), &player.view_width, &player.view_height);
     ex_viewport(player.view_width, player.view_height, 0, EX_FINE);
@@ -519,8 +572,21 @@ static void start_player(GtkWidget *window) {
 
 static void stop_player(void) {
     player.closing = true;
+#ifdef EX_SHARED_HOST
+    for (guint i = 0; i < portal_players->len; ++i) {
+        Player *ctx = g_ptr_array_index(portal_players, i);
+        ctx->closing = true;
+        discard_source(ctx);
+    }
+    for (guint i = 0; i < portal_players->len; ++i) {
+        Player *ctx = g_ptr_array_index(portal_players, i);
+        while (ctx->inflight) g_main_context_iteration(NULL, TRUE);
+    }
+    g_ptr_array_unref(portal_players);
+    return;
+#endif
     if (player.resize) g_source_remove(player.resize);
-    discard_source();
+    discard_source(&player);
     g_clear_object(&player.full_css);
     while (player.inflight) g_main_context_iteration(NULL, TRUE);
 }

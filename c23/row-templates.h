@@ -48,6 +48,7 @@ int ex_list_offset(int i, int row) {
     RecordWindow *w = window_at(i);
     if (!w || row < 0 || row > json_count(w->list)) return -1;
     if (!row) return 0;
+    if (w->period == -3) return row*76;
     if (w->period == -2) return row*28;
     if (w->period < 0) return row*96; // Estimate until the host measures wrapped text.
     // The input widths repeat after five cards. Both classifications
@@ -112,6 +113,9 @@ int ex_list_version(int i) {
 const char *ex_list_key(int i,int row){
     static char key[24];
     if(row<0 || row>=ex_list_count(i)) return "";
+#ifdef EX_SHARED
+    return album[row].id;
+#endif
 #ifdef EX_LIVE_LIST
     return live_page.ids[row];
 #endif

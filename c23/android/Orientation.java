@@ -201,6 +201,7 @@ final class Orientation {
     // between items and lines, so a new line starts without a leading gap.
     static final class Wrap extends LinearLayout {
         private final int gap, rowGap;
+        int columns;
 
         Wrap(Context context, int gap) {
             this(context, gap, gap);
@@ -223,6 +224,9 @@ final class Orientation {
                     ViewGroup.LayoutParams lp = child.getLayoutParams();
                     int w = lp.width >= 0 ? MeasureSpec.makeMeasureSpec(lp.width, MeasureSpec.EXACTLY)
                             : MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
+                    if (columns > 0)
+                        w = MeasureSpec.makeMeasureSpec(Math.max(0, (limit + gap) / columns - gap),
+                                MeasureSpec.EXACTLY);
                     int h = lp.height >= 0 ? MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY)
                             : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
                     child.measure(w, h);

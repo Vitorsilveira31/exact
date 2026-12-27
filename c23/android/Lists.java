@@ -127,6 +127,16 @@ final class Lists extends FrameLayout {
 
     private int offset(int row) { return dp(Native.listOffset(node, row)); }
 
+    void scrollIntoView(String key) {
+        for (int row = 0; row < count; row++) {
+            if (!key.equals(decode(Native.listKey(node, row)))) continue;
+            int here = horizontal ? port.getScrollX() : port.getScrollY();
+            pending = Math.min(offset(row), Math.max(here, offset(row + 1) - span()));
+            requestLayout();
+            return;
+        }
+    }
+
     private int containing(int coordinate) {
         int first = 0, last = count;
         while (first < last) {
@@ -232,6 +242,8 @@ final class Lists extends FrameLayout {
         box.setOrientation(Native.kind(root) == Native.ROW ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         decorate(root, box);
         pressable(box, root, row);
+        String description = decode(Native.label(root));
+        if (!description.isEmpty()) box.setContentDescription(description);
         for (int i = root + 1; i < end; i++) {
             if (Native.parent(i) != root || Native.visible(i) == 0) continue;
             View child;
@@ -241,6 +253,10 @@ final class Lists extends FrameLayout {
                 child = list;
             } else if ("scroll".equals(decode(Native.tag(i)))) {
                 child = scroll(i, end, row);
+            } else if ("image".equals(decode(Native.tag(i))) && ((Main)getContext()).shared != null) {
+                Shared.Photo photo = ((Main)getContext()).shared.new Photo();
+                photo.update(i);
+                child = photo;
             } else {
                 TextView label = new TextView(getContext());
                 text(i, label);
@@ -248,7 +264,12 @@ final class Lists extends FrameLayout {
                 child = label;
             }
             decorate(i, child);
-            box.addView(child, MATCH_PARENT, Native.height(i) > 0 ? dp(Native.height(i)) : WRAP_CONTENT);
+            int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width,
+                    Native.height(i) > 0 ? dp(Native.height(i)) : WRAP_CONTENT);
+            if (box.getChildCount() > 0 && box.getOrientation() == LinearLayout.HORIZONTAL)
+                lp.setMarginStart(dp(Native.gap(root)));
+            box.addView(child, lp);
         }
         return box;
     }

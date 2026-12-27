@@ -21,6 +21,7 @@ export function video(ex, memory, read, write, refresh, el, i) {
     return send(handlers.indexOf(name) + 1, name === 'error' ? 0 : Number(value), name === 'error' ? value : '');
   };
   el.addEventListener('fullscreenchange', () => send(6, +(document.fullscreenElement === el)));
+  if (EXACT_SHARED) el.addEventListener('loadedmetadata', () => send(7));
   el.addEventListener('webkitbeginfullscreen', () => send(6, 1));
   el.addEventListener('webkitendfullscreen', () => send(6, 0));
   function fullscreen() {
@@ -46,5 +47,12 @@ export function video(ex, memory, read, write, refresh, el, i) {
     }
     globalThis.exact.installMedia(el, report);
   }
-  return { update, fullscreen };
+  function dispose() {
+    globalThis.exact.removeMedia(el);
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+    if (local) URL.revokeObjectURL(local);
+  }
+  return { update, fullscreen, dispose };
 }

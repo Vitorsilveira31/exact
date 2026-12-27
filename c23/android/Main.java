@@ -50,6 +50,7 @@ public final class Main extends Activity {
     private Motion motion;
     private VariableType type;
     private Tour tour;
+    Shared shared;
     Player.Factory media = android.media.MediaPlayer::new;
     Streams.Factory sockets = java.net.Socket::new;
     private Streams streams;
@@ -135,6 +136,8 @@ public final class Main extends Activity {
         for (int i = 1; i < views.length; i++) {
             if (Native.absolute(i) != 0) stacked[Native.parent(i)] = true;
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
+            if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
+                shared = new Shared(this, forma, views);
         }
         int templateEnd = 0;
         for (int i = 0; i < views.length; i++) {
@@ -148,10 +151,13 @@ public final class Main extends Activity {
             View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
+            if (view == null && shared != null) view = shared.create(i);
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
             if (view == null) view = create(i);
             if (tour != null) tour.prepare(i, view);
+            if (shared != null) shared.prepare(i, view);
+            if (view instanceof Shared.Tray) flow[i] = ((Shared.Tray)view).content;
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
@@ -180,6 +186,7 @@ public final class Main extends Activity {
             if (Native.height(i) > 0) height = dp(Native.height(i));
             // Dialogs and sheets attach to their own window when active.
             if (view instanceof Orientation.Panel || view instanceof Surfaces.Popover) continue;
+            if (shared != null && forma.has(i, "portal")) continue;
             if (parent < 0) {
                 int width = Native.width(i) > 0 ? dp(Native.width(i)) : MATCH_PARENT;
                 page.addView(view, width, height);
@@ -195,11 +202,12 @@ public final class Main extends Activity {
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
+                if (!row && "flex-start".equals(forma.prop(i, "align-self"))) w = WRAP_CONTENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
                 if ((view instanceof Charts.Rows || view instanceof Lists || view instanceof Player
                         || view instanceof MapView || view instanceof Orientation.Scroller
-                        || view instanceof History || stacked[i])
+                        || view instanceof History || view instanceof Shared.Photo || stacked[i])
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
@@ -319,6 +327,7 @@ public final class Main extends Activity {
         orientation.destroy();
         surfaces.dismiss();
         if (tour != null) tour.destroy();
+        if (shared != null) shared.destroy();
         motion.destroy();
         super.onDestroy();
     }
@@ -547,10 +556,11 @@ public final class Main extends Activity {
         syncBack(canBack);
         boolean showUp = canBack && Native.dialog() < 0 && Native.modal() < 0;
         boolean[] hasChild = new boolean[views.length];
+        if (shared != null) shared.begin();
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
             if (view == null) continue;
-            boolean shown = Native.visible(i) != 0;
+            boolean shown = Native.visible(i) != 0 && (shared == null || shared.shown(i));
             view.setVisibility(shown ? View.VISIBLE : View.GONE);
             // findViewWithTag also visits hidden views. Only expose live testIds.
             String id = shown ? decode(Native.id(i)) : "";
@@ -560,6 +570,7 @@ public final class Main extends Activity {
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
             if (!shown && view instanceof History) ((History) view).unmount();
+            if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -582,6 +593,7 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (shared != null) shared.update(i, view);
             if (view instanceof Svg.ClipBox) ((Svg.ClipBox) view).update(forma.prop(i, "clip-path"));
             if (view instanceof TextFlow) view.requestLayout();
             if (view instanceof Svg) ((Svg) view).update();
@@ -641,6 +653,7 @@ public final class Main extends Activity {
         if (activities != null) activities.sync();
         if (people != null) people.sync();
         surfaces.sync();
+        if (shared != null) shared.finish();
         if (messages != null) messages.sync();
     }
 
@@ -649,5 +662,6 @@ public final class Main extends Activity {
     void scrollIntoView(String id, String key, boolean end) {
         for (View view : views)
             if (view instanceof History && id.equals(view.getTag())) ((History)view).scrollIntoView(key, end);
+            else if (view instanceof Lists && id.equals(view.getTag())) ((Lists)view).scrollIntoView(key);
     }
 }

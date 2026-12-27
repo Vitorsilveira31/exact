@@ -16,7 +16,7 @@ typedef struct {
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
     char *custom[6],*limit_check;
-    char *gesture, *dimensions[6], *submit, *media[6];
+    char *gesture, *dimensions[6], *submit, *media[7];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -63,6 +63,7 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "max-width","max-height","scroll-start","reach-margin",
@@ -417,8 +418,20 @@ static void style_decl(void) {
     Node *d=&entry->defaults;
     int level=block(0);
     while (indent==level) {
-        char *key=name();
-        if (eq(key,"width") || eq(key,"height")) {
+        if(take("::")){
+            char *target=name();
+            if(!eq(target,"view-transition-new") && !eq(target,"view-transition-old"))fail("unknown style pseudo element");
+            block(level);need("animation");need("=");
+            if(d->style_count==64)fail("too many styles");
+            int j=d->style_count++;
+            d->styles[j].key=target;d->styles[j].value=string();
+            next();continue;
+        }
+        char *key=take("-")?format("-%s",name()):name();
+        if(eq(key,"padding-top") || eq(key,"font-size")){
+            need("=");int px=length();
+            if(eq(key,"padding-top"))d->top=px+1;else d->font_size=px;
+        } else if (eq(key,"width") || eq(key,"height")) {
             need("=");
             int pixels=length();
             if (eq(key,"width")) d->width=pixels;
@@ -433,6 +446,8 @@ static void apply_class(Node *n) {
     for (int j=0;j<class_count;++j)
         if (eq(classes[j].key,n->class_name)) base=&classes[j].defaults;
     if (!base) fail("unknown style class '%s'",n->class_name);
+    if(!n->top)n->top=base->top;
+    if(!n->font_size)n->font_size=base->font_size;
     if (!n->width && !n->full_width) n->width=base->width;
     if (!n->height && !n->full_height) n->height=base->height;
     for (int j=0;j<base->style_count;++j) {
@@ -706,13 +721,25 @@ static bool screen_templates(int parent, int level, char *item, char *list, char
     }
     restore(first);
     int saved = bound;
+    char *others="1";
     while (indent == level) {
+        if(take("else") && end()) {
+            char *last=format("nav_top(%s)",list);
+            bind(item,(Expr){ENTRY,last},false);
+            int index=count;
+            view(parent,block(level),format("(%s&&%s)",visible,others));
+            if(count==index || !nodes[index].nav_key)fail("missing fallback screen");
+            nodes[index].layer=format("(%s)->count",list);
+            bound=saved;
+            break;
+        }
         need("if");
         need(item);
         need(".");
         need("name");
         need("==");
         char *route = string();
+        others=format("(%s&&!equal(nav_top(%s)->name,%s))",others,list,route);
         char *entry = format("nav_recent(%s,%s)", list, route);
         bind(item, (Expr){ENTRY,entry},false);
         int index = count;
@@ -806,8 +833,11 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
-                if (s->period) {
-                    if (parent < 0 || (s->period>0 && (!nodes[parent].tag || !eq(nodes[parent].tag,"list"))) ||
+                int period=s->period;
+                if(album_used && eq(s->name,"Photo") && parent>=0 && nodes[parent].list_rows)
+                    period=-3;
+                if (period) {
+                    if (parent < 0 || (period>0 && (!nodes[parent].tag || !eq(nodes[parent].tag,"list"))) ||
                         parent+1!=count || templates[parent].sequence)
                         fail("expected a single list template");
                     int slot=template_count++;
@@ -821,9 +851,9 @@ static void view(int parent, int level, char *visible) {
                     in_repeat=was;
                     if(start==count) fail("empty template");
                     for(int j=start;j<count;++j)
-                        if ((s->period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent))
+                        if ((period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent))
                             fail("expected a single read-only row");
-                    templates[parent]=(Template){list,count,s->period,slot};
+                    templates[parent]=(Template){list,count,period,slot};
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
@@ -962,8 +992,9 @@ static void view(int parent, int level, char *visible) {
         } else if (eq(tag,"image")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
-            n->asset=asset_decl(false);
-            n->text=string();
+            space();
+            if(album_used && *p!='"')n->text=as(atom(),STRING);
+            else{n->asset=asset_decl(false);n->text=string();}
         } else if (eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
@@ -1023,7 +1054,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4)) {
+            if (!strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || (album_used && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

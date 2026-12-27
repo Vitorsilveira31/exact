@@ -90,7 +90,7 @@ static void module_import(void) {
 static char *filters[MAX_LINES];
 static int filter_count;
 static Expr filter_records(Expr x) {
-    if (filter_count == MAX_LINES || scope >= 0) fail("expected a root record filter");
+    if (filter_count == MAX_LINES || (scope >= 0 && !album_used)) fail("expected a root record filter");
     need("(");
     bool wrapped = take("(");
     char *key = name();

@@ -91,7 +91,7 @@ EX_API(ex_set_time) void ex_set_time(double ms);
 EX_API(ex_submit) int ex_submit(int i);
 EX_API(ex_take_fullscreen) int ex_take_fullscreen(void);
 EX_API(ex_take_focus_target) int ex_take_focus_target(void);
-enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE };
+enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE, EX_LOADEDMETADATA };
 EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char *text);
 // For lazy record lists the subtree [i+1,ex_list_end(i)) is a reusable
 // read-only row template. A host copies its attributes before binding

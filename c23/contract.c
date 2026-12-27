@@ -317,6 +317,11 @@ static Expr call(char *id) {
         need(")");
         return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
     }
+    if(router && eq(id,"params")){
+        need(router);need(",");char *route=as(expression(0),STRING);need(")");
+        need(".");need("join");need("(");need("\"\"");need(")");
+        return (Expr){STRING,format("nav_param(%s,nav_top(%s),%s,1)",buffer(),active_stack,route)};
+    }
     if(router && eq(id,"path")) {
         char *route=as(expression(0),STRING);
         char *arg=take(",")?as(expression(0),STRING):"NULL";
@@ -1061,6 +1066,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(history_site>=0) puts("#define EX_HISTORY 1");
     if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    if(album_used)puts("#define EX_SHARED 1");
     live_config();
     puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
@@ -1119,6 +1125,7 @@ static void generate(void) {
     emit_maps();
     emit_filters();
     puts("static void initial(void) {");
+    if(album_used)puts("album_init();");
     init_services();
     if (storm_used) puts("storm_init();");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
@@ -1247,6 +1254,9 @@ static void generate(void) {
         if (n.tag && eq(n.tag,"video")) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_video_assets(i);
+        } else if (n.tag && eq(n.tag,"image") && !n.asset) {
+            printf("nodes[%d].text=%s;\n",i,n.text);
+            attach_image_assets(i);
         } else if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
         if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
         if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);

@@ -39,7 +39,7 @@ static void style_record(GtkWidget *w, int i) {
     }
 }
 
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SHARED_HOST) || defined(EX_SURFACES_HOST)
 // A bound row belongs to a recycled template. Restore the row's index
 // immediately before delivering its action, then release the template.
 static void press_record(GtkButton *button, gpointer data) {
@@ -51,6 +51,9 @@ static void press_record(GtkButton *button, gpointer data) {
     if (changed) refresh();
 }
 
+#ifdef EX_SHARED_HOST
+static GtkWidget *shared_row(int i, int row);
+#else
 static GtkWidget *row_controls(int i, int row) {
     int root = i + 1;
     if (!ex_disabled(root)) {
@@ -86,14 +89,20 @@ static GtkWidget *row_controls(int i, int row) {
 }
 #endif
 
+#endif
+
 // The host copies every value it needs before binding a different row.
 // An inner list keeps the index of its owning post to rebind on scroll.
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SURFACES_HOST) || defined(EX_SHARED_HOST)
     if (ex_pressable(root)) {
+#ifdef EX_SHARED_HOST
+        GtkWidget *item = shared_row(i, row);
+#else
         GtkWidget *item = row_controls(i, row);
+#endif
         g_object_ref_sink(item);
         g_hash_table_insert(list->items, GINT_TO_POINTER(row), item);
         return item;
@@ -222,7 +231,9 @@ static void update_list(GtkWidget *w) {
             g_clear_pointer(&list->command, g_free);
             list->active = false;
             list->first = list->end = 0;
+#ifndef EX_SHARED_HOST
             list->offset = 0;
+#endif
         }
         return;
     }
@@ -231,7 +242,7 @@ static void update_list(GtkWidget *w) {
     if (g_strcmp0(command, list->command)) {
         g_free(list->command);
         list->command = g_strdup(command);
-        list->offset = number(command, 0);
+        list->offset = number(command, list->offset);
         position_items(list);
     }
 }

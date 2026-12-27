@@ -11,18 +11,18 @@ static bool media_attr(Node *n, const char *key) {
     }
     if (!n->tag || !eq(n->tag, "video")) return false;
     static const char *events[] = {"play",       "pause",          "error",
-                                   "timeupdate", "durationchange", "fullscreenchange"};
-    for (int j = 0; j < 6; ++j) {
+                                   "timeupdate", "durationchange", "fullscreenchange","loadedmetadata"};
+    for (int j = 0; j < 7; ++j) {
         if (!eq(key, events[j])) continue;
         if (n->media[j]) fail("duplicate media event");
         need("=");
         char *id = name();
         Action *a = find_action(id);
         Type t = j == 2 ? STRING : j == 5 ? BOOL : NUMBER;
-        if (!a || a->count != (j < 2 ? 0 : 1) || (j >= 2 && a->types[0] != t))
+        if (!a || a->count != ((j < 2 || j==6) ? 0 : 1) || (j >= 2 && j!=6 && a->types[0] != t))
             fail("wrong argument type for video event %s", key);
         n->media[j] = format("act%td(%s);", a - actions,
-                             j < 2    ? ""
+                             (j < 2 || j==6) ? ""
                              : j == 2 ? "text"
                              : j == 5 ? "!!value"
                                       : "value");
@@ -39,7 +39,7 @@ static void emit_media_events(void) {
         for (int i = 0; i < count; ++i) {
             if (!nodes[i].tag || !eq(nodes[i].tag, "video")) continue;
             printf("case %d:switch(kind){\n", i);
-            for (int j = 0; j < 6; ++j)
+            for (int j = 0; j < 7; ++j)
                 if (nodes[i].media[j]) printf("case %d:%s return 1;\n", j + 1, nodes[i].media[j]);
             puts("}break;");
         }

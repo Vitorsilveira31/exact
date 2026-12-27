@@ -13,7 +13,7 @@ static const char *property(int i, const char *key) {
 
 static bool parse_color(int i, const char *name, GdkRGBA *color) {
     bool dark = ex_dark(i, system_dark);
-#if defined(EX_SURFACES_HOST) || defined(EX_TYPE_TOUR_HOST)
+#if defined(EX_SURFACES_HOST) || defined(EX_TYPE_TOUR_HOST) || defined(EX_SHARED_HOST)
     if (!strcmp(name, "AccentColorText") || !strcmp(name, "AccentColor")) {
         int node = i;
         while (node >= 0 && (!*property(node, "accent-color") || !strcmp(property(node, "accent-color"), "AccentColor")))
@@ -168,6 +168,12 @@ static void apply_theme(GtkWidget *w, int i) {
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
     g_string_append(css, "* {");
     GdkRGBA color;
+#ifdef EX_SHARED_HOST
+    if (ex_kind(i) == EX_BUTTON) {
+        g_string_append(css, "border:none; min-width:0; min-height:0; padding:0; background:transparent;");
+        if (ex_font_size(i)) g_string_append_printf(css, "font-size:%dpx;", ex_font_size(i));
+    }
+#endif
     if (ex_kind(i) == EX_BUTTON && !ex_disabled(i) && !strcmp(ex_button_style(i), "filled") &&
         paint_color(i, "AccentColor", &color))
         add_accent(css, color);

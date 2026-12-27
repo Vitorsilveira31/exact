@@ -82,12 +82,13 @@ public final class Widgets {
         if (contract.equals("motion-gallery") || contract.equals("update-lab")
                 || contract.equals("variable-type") || contract.equals("video-player")
                 || contract.equals("stream-fixture") || contract.equals("textflow")
-                || contract.equals("completion-storm") || contract.equals("messages-stress")) {
+                || contract.equals("shared-elements") || contract.equals("completion-storm")
+                || contract.equals("messages-stress")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
         var activity = Robolectric.buildActivity(Main.class);
-        Video video = contract.equals("video-player") ? new Video() : null;
+        Video video = contract.equals("video-player") || contract.equals("shared-elements") ? new Video() : null;
         if (video != null) activity.get().media = video;
         StreamFixture stream = contract.equals("stream-fixture") ? new StreamFixture() : null;
         if (stream != null) activity.get().sockets = stream;
@@ -109,6 +110,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "shared-elements":
+                    SharedFixture.exercise(root, video);
+                    break;
                 case "typetour":
                     TourFixture.exercise(root);
                     break;

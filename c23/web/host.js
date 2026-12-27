@@ -12,6 +12,7 @@ const maps = EXACT_MAPS && await import('../../packages/maps/web/index.js');
 const overlay = EXACT_SURFACES && await import('./surfaces.js');
 const transcript = EXACT_TRANSCRIPT && await import('./transcript.js');
 const persistence = EXACT_LIVE && await import('./store.js');
+const transitions = EXACT_SHARED && await import('./shared.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
@@ -68,6 +69,19 @@ async function mount(ex) {
   const schedule = EXACT_TIMERS && timers(ex, refresh);
   const images = EXACT_IMAGES && new Map();
   const definitions = EXACT_SVG && new Map();
+  const shared = EXACT_SHARED && transitions.shared(ex, read, items);
+
+  function picture(el, i) {
+    const ptr = ex.ex_asset_data(i);
+    if (!ptr) return;
+    if (!images.has(ptr)) {
+      const type = memory[ptr] === 71 ? 'image/gif' : memory[ptr] === 82 ? 'image/webp'
+        : memory[ptr] === 255 ? 'image/jpeg' : 'image/png';
+      const bytes = memory.subarray(ptr, ptr + ex.ex_asset_size(i));
+      images.set(ptr, URL.createObjectURL(new Blob([bytes], { type })));
+    }
+    if (el.src !== images.get(ptr)) el.src = images.get(ptr);
+  }
 
   // Match the browser elements and their appearance markers in
   // host/web/src/element.rs. Keep controls mounted during text edits.
@@ -96,13 +110,7 @@ async function mount(ex) {
       el.dataset.exactBar = '';
     } else if (EXACT_IMAGES && tag === 'image') {
       el.decoding = 'async';
-      const ptr = ex.ex_asset_data(i);
-      if (!images.has(ptr)) {
-        const type = memory[ptr] === 71 ? 'image/gif' : memory[ptr] === 82 ? 'image/webp' : 'image/png';
-        const bytes = memory.subarray(ptr, ptr + ex.ex_asset_size(i));
-        images.set(ptr, URL.createObjectURL(new Blob([bytes], { type })));
-      }
-      el.src = images.get(ptr);
+      if (!EXACT_SHARED) picture(el, i);
     } else if (tag === 'box') {
       el.style.display = 'block';
     } else if (EXACT_VIDEO && tag === 'video') {
@@ -234,7 +242,7 @@ async function mount(ex) {
           el.style.textAlign = 'center';
         } else {
           el.style.display = 'flex';
-          el.style.textAlign = 'start';
+          el.style.textAlign = EXACT_SHARED && read(ex.ex_tag(i + 1)) === 'image' ? 'center' : 'start';
         }
         el.style.appearance = 'none';
         el.dataset.exactOn = 'press';
@@ -297,9 +305,10 @@ async function mount(ex) {
       if (kind !== input) el.addEventListener(kind === toggle ? 'change' : 'click', e => {
         if (EXACT_SCREENS && el.hasAttribute('command')) e.preventDefault();
         if (EXACT_VIDEO || EXACT_FLOW) ex.ex_set_time(performance.now());
-        if (EXACT_TRANSCRIPT) bind?.();
+        if (EXACT_TRANSCRIPT || EXACT_SHARED) bind?.();
         ex.ex_press(i);
-        refresh();
+        if (EXACT_SHARED) shared.transition(refresh);
+        else refresh();
       });
     }
     if (ex.ex_relative(i)) el.style.position = 'relative';
@@ -326,7 +335,7 @@ async function mount(ex) {
     if (ex.ex_margin_top(i)) el.style.marginTop = ex.ex_margin_top(i) + 'px';
     if (ex.ex_full_width(i)) {
       el.style.width = '100%';
-      if (!EXACT_TYPE_TOUR) el.style.boxSizing = 'border-box';
+      if (!EXACT_TYPE_TOUR && !EXACT_SHARED) el.style.boxSizing = 'border-box';
     }
     if (ex.ex_padding(i) || ex.ex_padding_x(i))
       el.style.padding = ex.ex_padding(i) + 'px ' + ex.ex_padding_x(i) + 'px';
@@ -357,8 +366,8 @@ async function mount(ex) {
     } else {
       el.style.display = visible ? item.display : 'none';
     }
-    if (EXACT_TABS && role === 'tab') {
-      el.setAttribute('aria-controls', read(ex.ex_controls(i)));
+    if ((EXACT_TABS || EXACT_SHARED) && role === 'tab') {
+      if (EXACT_TABS) el.setAttribute('aria-controls', read(ex.ex_controls(i)));
       el.setAttribute('aria-selected', String(!!ex.ex_selected(i)));
     }
     // Inactive branches and list wrappers do not count for :first-child
@@ -393,13 +402,19 @@ async function mount(ex) {
     else delete el.dataset.testid;
     const label = read(ex.ex_label(i));
     if (EXACT_IMAGES && el.localName === 'img') el.alt = label;
+    if (EXACT_SHARED && visible && el.localName === 'img') picture(el, i);
     if (label) el.setAttribute('aria-label', label);
     else el.removeAttribute('aria-label');
     if ('disabled' in el) el.disabled = !!ex.ex_disabled(i);
     if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
     if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
     const value = read(ex.ex_text(i));
-    if (EXACT_VIDEO && item.player) item.player.update();
+    if (EXACT_VIDEO && item.player && !item.retired) {
+      if (EXACT_SHARED && !visible) {
+        item.player.dispose();
+        item.retired = true;
+      } else item.player.update();
+    }
     if (EXACT_MAPS && el.localName === 'exact-map') {
       // Keep the original component alive so a selection or price change
       // preserves the user's pan, zoom and keyboard focus.
@@ -448,7 +463,13 @@ async function mount(ex) {
   if (EXACT_SURFACES) layers.prepare(items);
   function refresh(returning = false) {
     header = null;
+    if (EXACT_SHARED) shared.park();
     items.forEach((item, i) => {
+      if (EXACT_SHARED && item.retired && ex.ex_visible(i)) {
+        const anchor = item.anchor;
+        item = items[i] = create(i, items[ex.ex_parent(i)], anchor);
+        anchor.remove();
+      }
       update(item, i, items[ex.ex_parent(i)]);
       if (EXACT_RECORDS && ex.ex_list_end(i)) {
         if (ex.ex_visible(i)) {
@@ -466,6 +487,7 @@ async function mount(ex) {
     if (EXACT_ROUTED && EXACT_ICONS && app.querySelector('img[data-symbol-path]:not([src])')) icons();
     if (EXACT_SURFACES) layers.effects();
     if (EXACT_LIVE) session(items);
+    if (EXACT_SHARED) shared.settle();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_STREAMS) updateStreams();
@@ -594,7 +616,7 @@ function design(ex, read) {
     tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
   }
   function css(value, scope, definitions) {
-    if (EXACT_CONTROLS) {
+    if (EXACT_CONTROLS || EXACT_SHARED) {
       if (value === 'LinkText') return 'var(--exact-linktext, var(--exact-accent, AccentColor))';
       if (value === 'AccentColorText') return 'var(--exact-accent-text, AccentColorText)';
       if (value === 'AccentColor') return 'var(--exact-accent, AccentColor)';
@@ -641,6 +663,7 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
+      else if (EXACT_SHARED && transitions.property(item, key, value)) continue;
       else if (EXACT_TRANSCRIPT && key === 'scrollFollowEnd') item.follow = value === 'true';
       else if (EXACT_TRANSCRIPT && key === 'scroll-start') item.atEnd = value === 'end';
       else if (EXACT_TRANSCRIPT && key === 'retainFocus') {

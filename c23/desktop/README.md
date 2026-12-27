@@ -419,6 +419,29 @@ without starting a network request.
 )
 ```
 
+Shared Elements uses the original JPEG assets, a 200-row virtualized
+photo list and two independent, muted FFmpeg players. Each video keeps
+its decoder when the app moves the portal to a new destination. Like
+the original Linux sample, a shared element appears at its destination
+without a flight. The test covers all eight tabs, scrolling to unseen
+destinations, tasks, route history, playback continuity, counters and
+removal. It requires `ffmpeg` and `ffprobe` on PATH.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/shared-elements/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_SHARED_HOST -DEX_LIST_HOST -DEX_VIDEO_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0) -lm -o build/gtk/shared
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/shared shared-elements
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/shared shared-elements
+)
+```
+
 Large Live List saves a private, versioned snapshot under
 `$XDG_DATA_HOME/exact/large-live-list` (normally
 `~/.local/share/exact/large-live-list`). Fixture and socket modes use

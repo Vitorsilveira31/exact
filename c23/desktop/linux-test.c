@@ -1118,6 +1118,9 @@ static void check_lab(void) {
 #ifdef EX_VIDEO_HOST
 #include "gtk-video-test.h"
 #endif
+#ifdef EX_SHARED_HOST
+#include "gtk-shared-test.h"
+#endif
 #ifdef EX_TYPE_TOUR_HOST
 #include "gtk-tour-test.h"
 #endif
@@ -1137,6 +1140,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_TYPE_TOUR_HOST
     } else if (!strcmp(fixture, "typetour")) {
         check_tour();
+#endif
+#ifdef EX_SHARED_HOST
+    } else if (!strcmp(fixture, "shared-elements")) {
+        check_shared();
 #endif
     } else if (!strcmp(fixture, "orientation-fixture")) {
         check_orientation();

@@ -12,6 +12,7 @@ const wasm = readFileSync('build/web/app.wasm');
 const header = readFileSync('build/app.h', 'utf8');
 const live = /^#define EX_LIVE_LIST 1$/m.test(header);
 const tour = /^#define EX_TYPE_TOUR 1$/m.test(header);
+const shared = /^#define EX_SHARED 1$/m.test(header);
 const transcript = live || /^#define EX_HISTORY 1$/m.test(header);
 const { instance: { exports: ex } } = await WebAssembly.instantiate(wasm);
 ex.ex_init();
@@ -47,7 +48,7 @@ const read = ptr => decoder.decode(memory.subarray(ptr, memory.indexOf(0, ptr)))
 const names = new Set(nodes.map(i => read(ex.ex_icon(i))).filter(Boolean));
 const tags = new Set(nodes.map(i => read(ex.ex_tag(i))).filter(Boolean));
 const routed = !!read(ex.ex_location());
-const tabs = nodes.some(i => read(ex.ex_role(i)) === 'tablist');
+const tabs = nodes.some(i => read(ex.ex_role(i)) === 'tabpanel');
 const { symbols: roles, metrics, textStyles, textStyleBodies, colors } =
   JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
 const fonts = new Set(nodes.map(i => read(ex.ex_font(i))).filter(Boolean));
@@ -155,8 +156,9 @@ const bundle = await Bun.build({
     EXACT_SURFACES: JSON.stringify(surfaces),
     EXACT_CONTROLS: JSON.stringify(surfaces || tour),
     EXACT_TYPE_TOUR: JSON.stringify(tour),
+    EXACT_SHARED: JSON.stringify(shared),
     // A route's dynamic tokens may be absent while the route is unmounted.
-    EXACT_COLOR_DEFAULTS: surfaces || tour ? JSON.stringify(Object.fromEntries(
+    EXACT_COLOR_DEFAULTS: surfaces || tour || shared ? JSON.stringify(Object.fromEntries(
       colors.filter(row => wasm.includes('-exact-' + row[0])).map(row =>
         ['-exact-' + row[0], 'light-dark(' + row[6] + ',' + row[7] + ')']))) : 'null',
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
@@ -217,7 +219,7 @@ if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
 if (tour) elements += '<input min max step value data-exact-switch data-exact-field><button data-exact-on>';
 const used = tokens(elements);
-if (surfaces || tour) for (const [name] of colors) {
+if (surfaces || tour || shared) for (const [name] of colors) {
   const variable = '-exact-' + name;
   if (wasm.includes(variable)) used.add('v:-' + variable);
 }

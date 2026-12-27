@@ -24,6 +24,7 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
         TextureView.SurfaceTextureListener {
     interface Factory { MediaPlayer create(); }
     private static final int PLAY = 1, PAUSE = 2, ERROR = 3, TIME = 4, DURATION = 5, FULLSCREEN = 6;
+    private static final int LOADED_METADATA = 7;
     private final int node;
     private final Factory factory;
     private final Runnable refresh;
@@ -146,6 +147,7 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
             p.setVolume(volume, volume);
             if (seek > 0) p.seekTo(seek, MediaPlayer.SEEK_CLOSEST);
             event(DURATION, getDuration() / 1000.0, null);
+            event(LOADED_METADATA, getDuration() / 1000.0, null);
             playback();
         });
         next.setOnCompletionListener(p -> {
@@ -188,6 +190,13 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
             if (ready) player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
         }
         playback();
+    }
+
+    void hide(boolean removed) {
+        if (removed && player != null) {
+            close();
+            source = "";
+        } else playback();
     }
 
     void active(boolean resumed) {

@@ -169,6 +169,7 @@ final class Native {
     static native byte[] tokenValue(int node, int index, int dark);
     static native int dark(int node, int dark);
     static native byte[] domId(int node);
+    static native byte[] navKey(int node);
     static native byte[] text(int node);
     static native byte[] label(int node);
     static native byte[] labelId(int node);

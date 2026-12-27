@@ -256,6 +256,7 @@ typedef struct { const char *family; const unsigned char *data; int size,weight,
 #include "coins.h"
 #include "live-store.h"
 #include "live-socket.h"
+#include "shared.h"
 #include "cards.h"
 #include "feed.h"
 #include "geometry.h"
