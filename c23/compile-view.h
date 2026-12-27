@@ -491,6 +491,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     restore(after);
 }
 #include "compile-indices.h"
+#include "compile-splits.h"
 // A stack with one conditional template per route only needs one view
 // subtree for each route kind. Resolve it against its latest visit. Modal
 // presentation keeps the previous page visible behind the active sheets.
@@ -525,7 +526,10 @@ static bool screen_templates(int parent, int level, char *item, char *list, char
         char *entry = format("nav_recent(%s,%s)", list, route);
         bind(item, (Expr){ENTRY,entry},false);
         int index = count;
+        RouteDecl *outer=screen_route;
+        if (declared_splits) screen_route=named_route(route);
         view(parent, block(level), format("(%s&&equal(%s->name,%s))",visible,entry,route));
+        screen_route=outer;
         if (count == index || !nodes[index].nav_key) fail("expected a keyed route screen");
         for (int k = index+1; k<count; ++k)
             if (nodes[k].parent == parent) fail("expected a single route screen");
@@ -1132,20 +1136,7 @@ static void view(int parent, int level, char *visible) {
         if (web_target && eq(tag,"a")) tag="link";
         if (browser_module && eq(tag, browser_module)) tag = "reference-page";
         if (eq(tag,"outlet") && router) {
-            Position start=position();
-            for (int j=0; j<route_count; ++j) {
-                RouteDecl route=routes[j];
-                if (!route.component) continue;
-                restore(start);
-                p=route.param ? format("%s=top(%s).params.%s)",route.param,router,route.param) :
-                  eq(route.name,"notfound") && !route.build ? format("url=top(%s).url)",router) : ")";
-                ++outlet_depth;
-                component(parent,level,format("(%s&&equal(nav_top(%s)->name,\"%s\"))",
-                                              visible,active_stack,route.name),route.component,&route);
-                --outlet_depth;
-            }
-            restore(start);
-            next();
+            render_outlet(parent,level,visible);
             continue;
         }
         if (eq(tag,"head")) {

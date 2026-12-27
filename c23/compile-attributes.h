@@ -698,7 +698,15 @@ static void attrs(Node *n) {
             need("=");
             if (!router || split_width || n->parent!=0 || !nodes[0].nav_key)
                 fail("expected a single split pane in a keyed root");
-            split_width=integer();
+            space();
+            if (screen_route && screen_route->width) {
+                screen_route->pane_node=(int)(n-nodes);
+                if (digit(*p)) split_width=integer();
+                else {
+                    split_width=screen_route->width;
+                    put_style(n,"navigationSplit",as(atom(),STRING));
+                }
+            } else split_width=integer();
             if (split_width<=0) fail("expected a positive split width");
             split_index=(int)(n-nodes);
             continue;

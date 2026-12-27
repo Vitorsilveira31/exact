@@ -30,13 +30,16 @@ typedef struct {
     char *name, *pattern, *detents, *component;
     int parent, tab;
     bool build, never;
-    char *pattern_text, *param;
+    char *pattern_text, *param, *empty;
+    int width, min_width, min_pane, max_pane, pane_node, empty_node;
 } RouteDecl;
 static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
 static bool tabbed, fragment_read, stack_read, depth_read;
+static bool declared_splits, split_outlet;
+static RouteDecl *screen_route;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
 
@@ -65,7 +68,8 @@ static void route_queries(RouteDecl *route) {
 // Match the outlet's declared props, without inserting query defaults
 // into the visit URL or changing a direct searchParam read.
 static Expr outlet_argument(const RouteDecl *route,char *key) {
-    char *visit=format("nav_top(%s)",active_stack);
+    char *visit=route->width ? format("nav_recent(%s,\"%s\")",active_stack,route->name)
+                             : format("nav_top(%s)",active_stack);
     QueryDecl *query=route_query(route,key);
     if (query) {
         char *span=format("nav_query(%s,%s,\"%s\")",buffer(),visit,key);
@@ -128,6 +132,46 @@ static Expr route_path(void) {
         buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
 }
 
+static char *split_condition(const RouteDecl *r) {
+    return format("(model.split_folded||model.split_room>=%d)",r->min_width);
+}
+
+static void split_declaration(RouteDecl *r) {
+    declared_splits=true;
+    space();
+    if (isupper((unsigned char)*p)) r->component=name();
+    for (;;) {
+        int *field;
+        if (take("width")) field=&r->width;
+        else if (take("minWidth")) field=&r->min_width;
+        else if (take("minPane")) field=&r->min_pane;
+        else if (take("maxPane")) field=&r->max_pane;
+        else if (take("empty")) {
+            if (r->empty) fail("duplicate empty pane");
+            need("=");
+            r->empty=name();
+            continue;
+        } else break;
+        if (*field) fail("duplicate split dimension");
+        need("=");
+        *field=integer();
+        if (*field<=0) fail("expected a positive split dimension");
+    }
+    if (!r->width) r->width=320;
+    if (!r->min_width) r->min_width=600;
+    if (r->width>=r->min_width) fail("minWidth must exceed width");
+    if ((r->min_pane || r->max_pane) && (!r->min_pane || r->min_pane>=r->max_pane ||
+        r->width<r->min_pane || r->width>r->max_pane)) fail("invalid split pane bounds");
+    int parents=0;
+    for (int i=r->parent;i>=0;i=routes[i].parent) {
+        const RouteDecl *outer=&routes[i];
+        if (!outer->width) continue;
+        int minimum=outer->min_pane ? outer->min_pane : outer->width;
+        if (++parents>1 || r->min_width<outer->min_width ||
+            (r->min_pane && minimum>=r->min_width-r->min_pane)) fail("invalid nested split");
+    }
+}
+
 static void route_block(int level, int parent) {
     enter();
     while (indent == level) {
@@ -169,6 +213,7 @@ static void route_block(int level, int parent) {
             }
         }
         space();
+        if (web_target && !duo && take("split")) split_declaration(r);
         if(duo && (*p && *p!=':')) {
             if(take("fullscreen")) r->detents="\"large\"";
             else if(!r->detents)need("split");
@@ -196,6 +241,7 @@ static void route_block(int level, int parent) {
         }
         next();
         if (indent > level) route_block(indent, index);
+        if (r->width && route_count==index+1) fail("split route needs a child");
     }
     --depth;
 }

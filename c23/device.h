@@ -1,3 +1,15 @@
+#ifdef EX_DECLARED_SPLITS
+EX_API(ex_split_visit) int ex_split_visit(void) {
+    return nav_top(&model.tabs[model.nav.selected])->id;
+}
+EX_API(ex_split_view) int ex_split_view(int room,int folded) {
+    if (overflow || room<0 || (model.split_room==room && model.split_folded==!!folded)) return 0;
+    pending=model;
+    pending.split_room=room;
+    pending.split_folded=!!folded;
+    return commit();
+}
+#endif
 #ifdef EX_PAGE_ONLINE
 EX_API(ex_page_online) int ex_page_online(int online) {
     if (overflow) return 0;

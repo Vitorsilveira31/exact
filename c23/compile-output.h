@@ -205,6 +205,7 @@ static void generate(void) {
     if (number_formats) puts("#define EX_NUMBER_FORMAT 1");
     if (router && large_literal) puts("#define EX_WIDE_ROUTES 1");
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (declared_splits) emit_split_panes();
     if (split_width) {
         if (!nodes[split_index].nav_key || !nodes[split_index].layer)
             fail("expected a keyed split pane in a navigation stack");
@@ -364,6 +365,7 @@ static void generate(void) {
     if (fence_import && mutation_count) puts("#define EX_FENCE_REPLY 1");
     if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
+    if (declared_splits) puts("int split_room,split_folded;");
     if (viewport_used) puts("Viewport viewport;");
     if (viewport_gates) printf("ViewportGate gates[%d];\n",viewport_gates);
     if (viewport_segments || viewport_posture || viewport_density) puts("ViewportSegments segments;");
@@ -459,6 +461,7 @@ static void generate(void) {
     if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
     if (online_used) puts("model.online=true;");
+    if (declared_splits) puts("model.split_room=390;");
     if (viewport_used) puts("model.viewport=(Viewport){.width=390,.height=844};");
     if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)
@@ -766,6 +769,7 @@ static void generate(void) {
         printf("case -1: %s return 1;\n", back_call ? back_call :
                "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
         if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
+        else if (split_outlet) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
         else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
     }
     for (int i = 0; i < count; ++i) {

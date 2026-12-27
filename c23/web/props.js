@@ -138,6 +138,10 @@ export function describe(ex, read, i, roles) {
       value=ink(value);
     if ((tag==='dd' || tag==='dl') && key.startsWith('margin-') && (!value || value==='unset'))
       value='revert-layer';
+    if (key==='navigationSplit') {
+      attrs['data-exact-split']=value;
+      continue;
+    }
     if (key==='-exact-tint-color') {
       // Exact symbols follow the computed ink. Inheriting the tint must
       // leave an explicit text color intact (web/src/styles.rs).

@@ -113,7 +113,22 @@ const dynamic = !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wan
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
-if (split) {
+const splitPanes=JSON.parse(flags.match(/^#define EX_SPLIT_PANES (.+)$/m)?.[1] || 'null');
+if (splitPanes) {
+  const id=app.app?.id || app.id;
+  let signature=flags.match(/#define EX_PANE_SIGNATURE "([a-f0-9]+)"/)[1];
+  if (id) {
+    let hash=0xcbf29ce484222325n;
+    for (const byte of new TextEncoder().encode(id)) hash=BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n);
+    signature=hash.toString(16).padStart(16,'0');
+  }
+  for (const pane of splitPanes) if (pane.min) pane.key='exact:pane:'+signature+':'+pane.name;
+  css+='[data-route-column]{position:absolute!important;box-sizing:border-box!important;'
+    +'inset-block:0!important;inset-inline:var(--route-left) 0!important;'
+    +'min-inline-size:0!important;max-inline-size:none!important;inline-size:var(--route-width,auto)!important}'
+    +'[data-route-hidden]{visibility:hidden!important}[data-route-split-empty]>button{display:block}'
+    +'[data-route-grip]{position:absolute;inset-block:0;inline-size:8px;cursor:col-resize;touch-action:none;z-index:1}';
+} else if (split) {
   const width=Number(flags.match(/#define EX_SPLIT_WIDTH (\d+)/)[1]);
   css+='[data-route-list][data-route-top=false]{visibility:hidden}'
     +'@media(min-width:900px){[data-route-list][data-route-top=false],'
@@ -304,7 +319,7 @@ if (ex.ex_build_page) {
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
     STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
-    ROUTE_SPLIT: split, SAVED_ROUTES: !!ex.ex_history_id,
+    ROUTE_SPLIT: split, SPLIT_PANES: splitPanes, SAVED_ROUTES: !!ex.ex_history_id,
     QUERY_ROUTES: flags.includes('#define EX_QUERY_ROUTES 1'),
     ROUTE_FRAGMENT: flags.includes('#define EX_ROUTE_FRAGMENT 1'),
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),

@@ -1,3 +1,5 @@
+import {splitLayout} from './splits.js';
+
 // The browser owns Back. The C stack stays authoritative for the selected
 // route, tab visits and explicit back() actions in the contract.
 export function navigation(ex, items, read, write, refresh) {
@@ -133,14 +135,16 @@ export function navigation(ex, items, read, write, refresh) {
     if (shown && top && !replaced) splitFrame=requestAnimationFrame(reset);
     else reset();
   }
-  if (ROUTE_SPLIT) {
+  const layout=SPLIT_PANES && splitLayout(ex,items,read,refresh,SPLIT_PANES);
+  if (ROUTE_SPLIT && !layout) {
     addEventListener('wheel',()=>cancelAnimationFrame(splitFrame),{passive:true});
     addEventListener('resize',()=>splitView(visit));
   }
   function update(link) {
     if (STACK_FRAMES) updateFrames();
     const key = read(ex.ex_nav_key(0));
-    if (ROUTE_SPLIT) splitView(key);
+    if (layout) layout(key);
+    else if (ROUTE_SPLIT) splitView(key);
     if (!ROUTE_SPLIT && key && key !== visit && visit) {
       if (QUERY_ROUTES || SAVED_ROUTES) window.scrollTo({left:0,top:0,behavior:'instant'});
       for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});

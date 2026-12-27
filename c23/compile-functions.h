@@ -626,6 +626,13 @@ static Expr call(char *id) {
         p=saved;
     }
     if (eq(id, "current") || eq(id, "failed") || eq(id,"pending")) return resource_status(id);
+    if (router && eq(id,"splitCollapsed")) {
+        need(router); need(",");
+        RouteDecl *route=named_route(string());
+        need(")");
+        if (!route->width) fail("expected a split route");
+        return (Expr){BOOL,format("(!%s)",split_condition(route))};
+    }
     if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
         return route_call(id);
     if (eq(id, "min") || eq(id, "max")) {
