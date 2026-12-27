@@ -182,7 +182,12 @@ test: test-compiler
 		"$$dir/check" "$$name"; \
 	done
 
+.PHONY: audit-web
+audit-web:
+	$(BUN) tests/audit-web.mjs
+
 test-web:
+	$(BUN) tests/controls.mjs
 	$(BUN) tests/timers.mjs
 	$(MAKE) web APP=tests/persist/app.contract
 	$(BUN) tests/persist.mjs

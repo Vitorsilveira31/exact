@@ -646,7 +646,8 @@ static void attrs(Node *n) {
             n->aria_checked = as(atom(), BOOL);
         else if (eq(k, "aria-pressed")) {
             Expr x=atom();
-            n->pressed = x.type==STRING ? format("equal(%s,\"true\")",x.code) : as(x,BOOL);
+            n->pressed = x.type==STRING ? format("(equal(%s,\"mixed\")?2:equal(%s,\"true\"))",x.code,x.code)
+                                        : format("!!(%s)",as(x,BOOL));
         }
         else if (eq(k, "name"))
             n->name = string();

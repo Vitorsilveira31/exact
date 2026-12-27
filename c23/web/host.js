@@ -167,6 +167,9 @@ function updateImage(i, item, attrs) {
     if (source.length<=1048608 && /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(source))
       img.src=source;
     else queueMicrotask(img.onerror);
+  } else if (source.startsWith('/') && /^https?:$/.test(location.protocol) &&
+             URL.canParse(source,location.href) && new URL(source,location.href).origin===location.origin) {
+    img.src = source;
   } else if (/^https:\/\//i.test(source) || /^http:\/\/127\.0\.0\.1:1\//.test(source)) {
     img.src = source;
   } else queueMicrotask(img.onerror);
@@ -228,7 +231,7 @@ function refresh() {
     }
     for (const key in style) if (style[key] !== old?.style[key]) el.style.setProperty(key, style[key]);
     for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
-    if (name==='input' && attrs.type==='checkbox') el.checked=!!ex.ex_checked(i);
+    if (name==='input' && (attrs.type==='checkbox' || attrs.type==='radio')) el.checked=!!ex.ex_checked(i);
     else if (FIELDBOOK && name==='textarea' && el.localName==='div') {
       const value=read(ex.ex_text(i));
       if (value!==item.value) book.preview(el,item.value=value);

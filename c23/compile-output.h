@@ -389,7 +389,7 @@ static void generate(void) {
         if (n.label) printf("nodes[%d].label=%s;\n", i, n.label);
         if (n.placeholder) printf("nodes[%d].placeholder=%s;\n", i, n.placeholder);
         if (n.disabled) printf("nodes[%d].disabled=%s;\n", i, n.disabled);
-        if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
+        if (n.pressed) printf("nodes[%d].pressed=1+(%s);\n", i, n.pressed);
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
         Template t=templates[i];

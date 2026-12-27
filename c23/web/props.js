@@ -50,9 +50,10 @@ export function describe(ex, read, i) {
   put('aria-controls', read(ex.ex_controls(i)));
   if (role === 'radio') attrs['aria-checked'] = String(!!ex.ex_checked(i));
   if (role === 'tab') attrs['aria-selected'] = String(!!ex.ex_selected(i));
-  if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = String(!!ex.ex_pressed(i));
+  if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = ['false','true','mixed'][ex.ex_pressed(i)];
   if (ex.ex_disabled(i)) attrs.disabled = '';
   if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
+  if (ex.ex_radio(i)) put('name', read(ex.ex_name(i)));
   if (name==='option' || ex.ex_radio(i)) attrs.value = read(ex.ex_option(i));
   if (heading) {
     attrs['data-exact-layout'] = 'h';

@@ -985,7 +985,9 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
             n->tag=tag;
             space();
-            if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
+            if (web_target && (*p != '"' || !strncmp(p,"\"/",2))) {
+                n->text = as(atom(), STRING);
+            } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
             else if((album_used || canvas_used || chat_history || files_app || shop_app) && *p!='"')n->text=as(atom(),STRING);
@@ -1136,12 +1138,13 @@ static void view(int parent, int level, char *visible) {
             }
             if (take("testId")) {
                 need("=");
-                n->label_id = string();
+                n->label_id = as(atom(), STRING);
             }
             next();
-            if (indent==child && !strncmp(p,"if ",3)) {
+            if (indent == child || (web_target && n->label_id)) {
                 n->text=NULL;
-                // Conditional labels are child nodes. A plain button keeps
+                n->label_id=NULL;
+                // Keep separately identified and multi-node labels as child nodes. A plain button keeps
                 // browser chrome and centers all visible parts of its title.
                 n->rich=!web_target || n->icon || n->style_count || n->class_name || n->button_style;
                 if (!n->rich) {

@@ -57,7 +57,7 @@ INLINE = {
     "derives": "root-derive-nonfinite",
     "edge": ("argument-nonfinite date-invalid disabled-button input-attrs radio-own-value "
              "row-key-clock row-key-signed-zero row-refusal-keeps-siblings "
-             "select-option-whitespace select-unknown-option time-bounds "
+             "select-option-whitespace select-unknown-option tap-child-of-button time-bounds "
              "timer-fire-limit timer-refused-midway"),
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
