@@ -57,8 +57,10 @@ const photos = indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || 
 const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
   (_,j) => read(ex.ex_style_key(i,j)) === 'surface' && read(ex.ex_style_value(i,j)) === name).some(Boolean));
 const meter = surface('meter'), terminal = surface('terminal');
-if (indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
+const chevron = grouped && indices.some(i=>tag(i)==='link');
+if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
   const { symbols: table } = JSON.parse(readFileSync('../kernel/tables/schema.json', 'utf8'));
+  if (chevron) symbols['symbol:forward-chevron']=table.find(([name])=>name==='forward-chevron')[2];
   for (const i of indices) {
     const name = read(ex.ex_icon(i)) || (tag(i) === 'image' ? read(ex.ex_text(i)) : '');
     if (!name.startsWith('symbol:')) continue;
@@ -78,6 +80,8 @@ if (indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-bl
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
 if (defaultLinks) css += 'a{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
+if (indices.some(i=>tag(i)==='fieldset')) css+='fieldset{border:0;margin:0;padding:0;min-inline-size:0}';
+if (indices.some(i=>tag(i)==='header')) css+='header>button:not([data-exact-layout=b]){display:flex}';
 if (metadata) css += ':is(main,section)>button:not([data-exact-layout=b]){display:flex;box-sizing:border-box;appearance:auto}';
 if (indices.some(i => ex.ex_kind(i) === 3))
   css += '@layer{[data-exact-layout=b]{box-sizing:content-box}button[data-exact-layout=b]:disabled{opacity:.45}}';
@@ -89,6 +93,7 @@ if (grouped) css += `
 [data-exact-list-style="inset-grouped"] {
   position:relative;background:Canvas;
   &>section{width:100%;max-width:720px;margin:0 auto 16px}
+  &>section:not(:has(>header)){margin-top:16px}
   &>section>header{padding:10px 16px;box-sizing:border-box;font-size:1rem;font-weight:600;color:light-dark(black,white)}
   & [role=list]{display:flex;flex-direction:column;margin:0 16px;overflow:hidden;border-radius:12px;
     background:Canvas;border:1px solid light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent))}
@@ -96,8 +101,19 @@ if (grouped) css += `
   & [role=listitem]{display:contents}
   & [role=listitem]>*{display:flex;flex-direction:row;align-items:center;gap:8px;box-sizing:border-box;
     min-height:52px;padding:15px 16px;font:inherit;text-align:start;overflow-wrap:break-word;hyphens:auto}
+  & [role=listitem]:not(:last-child)>*{
+    background:linear-gradient(light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent)) 0 0)
+      content-box 0 calc(100% + 15px)/calc(100% + 100vw) 1px no-repeat padding-box}
+  & [role=listitem]>:is(label,a)>:first-child{min-width:0;flex-grow:1}
+  & [role=listitem]>label{flex-wrap:wrap}
+  & [role=listitem]>label>select{min-width:0;max-width:100%}
+  & [role=listitem]>a{color:CanvasText}
+  & [role=listitem] dl{margin-block:0;display:flex;align-items:center;flex-wrap:wrap;gap:0 .5rem}
+  & [role=listitem] dt{min-width:0;max-width:100%;flex:1 0 auto}
+  & [role=listitem] dd{min-width:0;margin-inline-start:0;color:color-mix(in srgb,CanvasText 72%,Canvas)}
   & [role=listitem]>button{width:100%;background:none;border:none;appearance:none;color:AccentColor}
   & [role=listitem] svg{width:1.415rem;height:1.17625rem;margin-right:.5225rem;flex-shrink:0;color:AccentColor}
+  & [role=listitem] svg[data-accessory]{width:.82em;height:.82em;margin:0;color:GrayText}
 }`.replace(/\s+/g,' ');
 let resize = '';
 if (sheets) {
@@ -115,7 +131,9 @@ if (duo) {
   resize += '\n'+readFileSync('../web/src/viewport-segments.js','utf8');
   if (!gestures) resize += '\n'+readFileSync('../web/src/drag-velocity.js','utf8');
 }
-if (chat || history || player || grouped || defaultLinks || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+// A plain link can use light-dark() for its ink without opting the
+// document into dark controls. Modal sheets and grouped rows opt in.
+if (chat || history || player || grouped || sheets || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';

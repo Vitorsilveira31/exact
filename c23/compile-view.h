@@ -1047,7 +1047,14 @@ static void view(int parent, int level, char *visible) {
             next();
             if (indent==child && !strncmp(p,"if ",3)) {
                 n->text=NULL;
-                n->rich=true;
+                // Conditional labels are child nodes. A plain button keeps
+                // browser chrome and centers all visible parts of its title.
+                n->rich=!web_target || n->icon || n->style_count || n->class_name || n->button_style;
+                if (!n->rich) {
+                    put_style(n,"display","\"flex\"");
+                    put_style(n,"align-items","\"center\"");
+                    put_style(n,"justify-content","\"center\"");
+                }
                 restore(title);
                 view(index, child, "1");
                 continue;

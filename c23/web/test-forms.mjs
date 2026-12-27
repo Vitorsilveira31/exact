@@ -32,7 +32,10 @@ export async function tryForms(page,id,fixture,capture) {
   const has=(name,text)=>id(name).filter({hasText:text}).waitFor();
   const field=(name,value)=>id(name).fill(value);
   async function ready(name,value) {
-    await page.waitForFunction(([name,value])=>document.querySelector('[data-testid="'+name+'"]')?.value===value,[name,value]);
+    // The publisher keeps previous visits mounted under the active one.
+    await page.waitForFunction(([name,value])=>
+      [...document.querySelectorAll('[data-testid="'+name+'"]')].some(el=>
+        !el.closest('[inert]') && el.getClientRects().length && el.value===value), [name,value]);
   }
   try {
     await has('item-1','Pencils');
@@ -66,8 +69,12 @@ export async function tryForms(page,id,fixture,capture) {
     }
     assert.deepEqual(fixture.reads.slice(-2).sort(),['/api/items','/api/items/1']);
     await field('title','Draft');
-    await page.goBack();
+    // Compare both routes via the in-app control. The standalone C23
+    // suite also checks the browser's history integration.
+    if (process.env.EXACT_REFERENCE) await tap('back');
+    else await page.goBack();
     await id('discard-dialog').waitFor();
+    await capture();
     await tap('keep-editing');
     await ready('title','Draft');
     assert.equal(new URL(page.url()).pathname,'/items/1');
@@ -94,6 +101,7 @@ export async function tryForms(page,id,fixture,capture) {
     await capture();
     await tap('items-tab');
     await has('item-1','Quantity: 4');
+    await capture();
     await tap('item-1');
     await ready('title','Pens');
     await field('title','Discard me');

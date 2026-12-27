@@ -59,17 +59,18 @@ permissions, online services and physical hardware need separate testing.
 ## Language checks
 
 The [corpus selection](tests/corpus.py) runs the original assertions in
-61 programs from `semantics/corpus`. Both engines passed the same 217
-tests with 585 assertions in 50 programs. The C23 runner passed another
-21 tests with 83 assertions in 11 programs. The Rust CLI stops at a
-refused event and its text queries omit SVG tspan content, so those
-11 programs do not count as shared checks.
+66 programs from `semantics/corpus`. Both engines passed the same 222
+tests with 607 assertions in 53 programs. The C23 runner passed another
+25 tests with 96 assertions in 13 programs. The Rust CLI stops at a
+refused initialization or event, and its text queries omit SVG tspan
+content. Those 13 programs are counted separately.
 
-The shared programs cover action ordering, expressions, UTF-16 strings,
-binary64 arithmetic and decimal formatting, list construction, records
-and view updates. The selection leaves out other language features.
-For example, trigonometric expressions and random draws still have
-uncovered cases. Run both engines from the repository root with
+The checks include all 17 programs in `numbers/`, with sine and cosine,
+deterministic draws and nonfinite state. Other cases cover action
+ordering, expressions, UTF-16 strings, binary64 arithmetic, decimal
+formatting, list construction, records and view updates. Materialized
+ranges are bounded by `EX_ROWS`, which defaults to 16.
+Run both engines from the repository root with
 
 ~~~sh
 make -C c23 test-corpus RUST_EXACT=/absolute/path/to/exact
@@ -87,11 +88,10 @@ All 84 pairs matched byte for byte in Chromium 156 on Linux. The test
 compares a fresh C23 screenshot with a fresh screenshot of the static
 Web build from the Exact 3 Rust publisher. It covers 42 states at
 390 × 810 in light mode and the same 42 at 1024 × 810 in dark mode.
-Additional comparisons matched four pairs for Surface Meter, eight for
-Apple Navigation, four for Apple Text, six for Apple Gestures and six
-for Sentry. That brings the total to 112 pairs across 19 apps.
-The other 20 apps lack a complete visual comparison. This covers neither native
-platforms nor other browser configurations.
+Another 42 pairs matched across seven more apps, for a total of
+**126 identical pairs across 21 apps**. The other 18 apps lack a
+complete Web comparison. These results apply to the tested views
+and browser configurations.
 
 | Original app | Identical PNG pairs |
 | --- | ---: |
@@ -109,6 +109,16 @@ platforms nor other browser configurations.
 | studio | 6/6 |
 | tier2-text | 4/4 |
 | web-fixture | 12/12 |
+
+| Additional app | Identical PNG pairs |
+| --- | ---: |
+| apple-navigation | 8/8 |
+| apple-text | 4/4 |
+| apple-gestures | 6/6 |
+| sentry | 6/6 |
+| product-tabs | 4/4 |
+| navigation-forms | 10/10 |
+| surface-meter | 4/4 |
 
 Install the [Web test dependencies](README.md#test-and-measure) and
 [Stocktake dependencies](README.md#stocktake-dependencies). Set
@@ -144,8 +154,24 @@ The wrapper supplies the document base CSS from `web/src/output.rs`.
 
 ~~~sh
 EXACT_REFERENCE=/absolute/path/to/rust CHROMIUM_PATH=/usr/bin/chromium \
-  bun web/test.mjs apple-navigation apple-text apple-gestures sentry
+  bun web/test.mjs apple-navigation apple-text apple-gestures sentry product-tabs navigation-forms
 ~~~
+
+Apple Text checks line heights, fractional opacity, wrapping and snap
+alignment. When both products fit, the second capture shows keyboard
+focus on Next word.
+
+For Product Tabs, add `"web_routes":{"external_exact":["/returns"]}`
+to a copy of app.json for the Rust publisher. Chromium paints an
+indeterminate progress bar outside the Web Animations API. The test
+captures each version independently when its blue segment reaches the
+left edge, then compares the full, unchanged PNGs.
+
+Navigation Forms compares the initial list, validation errors, discard
+confirmation, edited settings and the list after saving. Both versions
+use the in-app Back button in the comparison. The standalone C23 test
+uses browser Back. The Rust build did not show the discard dialog
+after browser Back in this run.
 
 Apple Gestures needs the upstream Web motion module. The test swipes the
 card open and closed, pans and pinches the photo, opens the drawer and
@@ -175,13 +201,31 @@ changes the level, sends a two-finger pinch, verifies tap count and zoom,
 then resizes the viewport for the second capture at each width.
 The C23 surface draws directly to a canvas. The Rust reference uses a
 WebGPU worker. The separate Surface Terminal reference failed to start
-a Rust thread in this browser, so it has no matched pairs.
+a Rust thread in this browser, so it has no matched pairs. The
+`wasm32-unknown-unknown` build calls `std::thread::spawn` in
+`apps/surface-terminal/src/source.rs`. Enabling cross-origin isolation
+and SharedArrayBuffer produced the same unsupported operation error.
+
+## Native comparisons
+
+The [Linux window check](desktop/README.md#compare-the-native-windows)
+matched all four pairs for Hello with GTK 3 and GTK 4 in Xvfb. It compares
+the opening window at 540 × 480 in both themes and the resized window at
+390 × 810 in light mode and 1024 × 810 in dark mode. Initial comparisons
+for Apple Text, Apple Alerts, Apple Fields, Apple Vectors and Forma Starter
+showed layout and control differences. Product Tabs has an animated progress
+indicator and did not settle for the static-window test.
+
+Android's [Robolectric tests](android/tests/README.md) exercise the C23
+widgets and JNI with controlled inputs. The Rust APK uses an ARM64 JNI
+library that cannot run in the x86-64 test JVM. Android has no direct
+Rust screenshot comparisons yet.
 
 ## Remaining Web references
 
 The Rust Web publisher refused 16 examples in the configurations tested.
-These failures concern the reference build. The C23 behavior checks run
-for every app in the table.
+The same 16 also failed with the Rust `--embed` option. The C23 behavior
+checks run for every app in the table.
 
 | Examples | What stopped publication |
 | --- | --- |
@@ -194,11 +238,9 @@ for every app in the table.
 | local-chat | Streaming NDJSON posts depend on a native provider |
 | caltrain, duo-lab | Runtime station arguments and unsupported system bar controls |
 
-Four more references published. The Surface Terminal startup failure is
-described above. Navigation Forms did not open the discard dialog after
-browser Back in the Rust run. Product Tabs has an animated native
-progress indicator. SDUI Demo requires its companion server to attach
-the demo client and serve data.
+Two more references published. Surface Terminal has the startup
+failure described above. SDUI Demo requires its companion server to
+attach the demo client and serve data.
 
 ## Screenshot method
 

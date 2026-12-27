@@ -289,6 +289,11 @@ if (GROUPED) {
         if (row === header) continue;
         const item = document.createElement('div');
         item.setAttribute('role','listitem');
+        if (row.localName==='a') {
+          const accessory=icon('symbol:forward-chevron');
+          accessory.setAttribute('data-accessory','');
+          row.append(accessory);
+        }
         item.append(row);
         body.append(item);
       }

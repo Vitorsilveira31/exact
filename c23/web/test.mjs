@@ -42,6 +42,10 @@ const parityFrames = {
   'apple-vectors':2, 'forma-starter':2, hello:1, 'tier2-text':2,
   'process-identity':1, studio:3, stocktake:3, notes:4, 'web-fixture':6, shop:7,
 };
+const additionalFrames = {
+  'apple-navigation':4, 'apple-text':2, 'apple-gestures':3, sentry:3,
+  'product-tabs':2, 'surface-meter':2, 'navigation-forms':5,
+};
 const parity = process.argv[2]==='--parity';
 const reference = process.env.EXACT_REFERENCE;
 if (parity) {
@@ -67,7 +71,9 @@ const browser = await chromium.launch({
 
 async function exercise(sample, directory, width, scheme, variant, identities, reportIds) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
-  page.setDefaultTimeout(10000);
+  // Building Shop's local catalog in unoptimized Wasm can take more
+  // than 10 seconds while the native test suites are also compiling.
+  page.setDefaultTimeout(sample==='shop' ? 60000 : 10000);
   // Duo includes a full-size local photo and thousands of controls. On a
   // busy build machine its standalone document can take longer to decode.
   if (sample==='duo-lab') page.setDefaultNavigationTimeout(30000);
@@ -178,7 +184,10 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
   async function capture() {
     await page.mouse.move(-1, -1);
     await page.evaluate(() => document.fonts.ready);
-    const data = await page.screenshot({ animations:'disabled', caret:'hide' });
+    const screenshot = () => page.screenshot({ animations:'disabled', caret:'hide' });
+    const data = reference && sample === 'product-tabs'
+      ? await (await import('./test-progress.mjs')).atProgressStart(page,screenshot)
+      : await screenshot();
     const folder = resolve('build/screens', sample, width+'-'+scheme);
     mkdirSync(folder,{recursive:true});
     writeFileSync(resolve(folder,variant+'-'+frames.length+'.png'),data);
@@ -312,7 +321,15 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
       await id('detail').waitFor();
     } else if (sample === 'apple-list') {
       const search = page.waitForResponse('https://list.example/search/blue');
-      await id('search').pressSequentially('blue',{ delay:15 });
+      // Send a single burst. Driver round trips can exceed the real
+      // 300 ms debounce on loaded builders and start a partial search.
+      await id('search').evaluate(el => {
+        el.focus();
+        for (const char of 'blue') {
+          el.value += char;
+          el.dispatchEvent(new InputEvent('input',{bubbles:true,data:char,inputType:'insertText'}));
+        }
+      });
       await search;
       // Dispatch both events in one task. On a busy CI host a round trip
       // through the driver can take longer than the debounce itself.
@@ -390,6 +407,8 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
       await tap('uncover');
       await id('cover-panel').waitFor({state:'hidden'});
     } else if (sample === 'apple-text') {
+      assert.equal(await id('opacity').evaluate(el=>getComputedStyle(el).opacity),'0.5');
+      assert.equal(await id('paragraph').evaluate(el=>el.style.lineHeight),'1.5');
       for (const name of ['definition','long-definition'])
         assert.equal((await id(name).boundingBox()).height,(await id('no-definition').boundingBox()).height);
       assert(await id('disabled').isDisabled());
@@ -401,6 +420,10 @@ async function exercise(sample, directory, width, scheme, variant, identities, r
         return el.scrollWidth <= el.clientWidth;
       });
       if (!fits) assert(await id('strip').evaluate(el => el.scrollLeft>0));
+      else {
+        await page.keyboard.press("Tab");
+        assert(await id("next-word").evaluate(el=>el.matches(":focus-visible")));
+      }
       await capture();
     } else if (sample === 'apple-alerts') {
       await tap('open');
@@ -509,7 +532,8 @@ try {
         const actual = await exercise(sample,dir,width,scheme,'c23',identities,reportIds);
         if (reference) {
           const expected = reports ?? await exercise(sample,resolve(reference,sample),width,scheme,'reference',identities);
-          if (parity) assert.equal(expected.length,parityFrames[sample],sample+' frame count at '+width);
+          const count = parityFrames[sample] ?? additionalFrames[sample];
+          if (count) assert.equal(expected.length,count,sample+' frame count at '+width);
           assert.equal(actual.length,expected.length);
           for (let i=0;i<actual.length;i++) assert(actual[i].equals(expected[i]), sample+' frame '+i+' differs at '+width);
           matched += actual.length;
