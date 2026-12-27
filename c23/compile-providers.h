@@ -3,6 +3,7 @@
 static bool geo_import, geo_used, listen_used, focus_used;
 enum { MAX_PROVIDERS=160 };
 static char *provider_reads[MAX_PROVIDERS];
+static char *failed_reads[MAX_PROVIDERS];
 static char *pending_reads[MAX_PROVIDERS],*provider_names[MAX_PROVIDERS];
 static bool storm_used,album_used;
 static char *storm_counter;
@@ -42,6 +43,30 @@ static bool activities_used, clock_used, time_value;
 #include "compile-activities.h"
 #include "compile-mutations.h"
 #include "compile-reflow.h"
+static bool capture_screens;
+static void require_module(const char *module, const char *op) {
+    const char *last=strrchr(path,'/');
+    FILE *file=fopen(format("%.*sgrants.json",last ? (int)(last-path+1) : 0,path),"rb");
+    if (!file) fail("missing grants.json for %s",op);
+    static char bytes[JSON_BYTES];
+    static Document doc;
+    int n=(int)fread(bytes,1,sizeof bytes,file);
+    if (ferror(file)) fail("cannot read grants.json");
+    fclose(file);
+    const Json *root=json_read(&doc,bytes,n);
+    const Json *entries=json_member(root,"app");
+    if (!entries || entries->kind!=J_ARRAY || json_num(json_member(root,"version"))!=1)
+        fail("expected grants version 1");
+    for (const Json *row=entries->first; row; row=row->next) {
+        if (!eq(json_text(json_member(row,"cap")),"native.module") ||
+            !eq(json_text(json_member(row,"module")),module)) continue;
+        const Json *ops=json_member(row,"ops");
+        if (!ops || ops->kind!=J_ARRAY) continue;
+        for (const Json *v=ops->first; v; v=v->next)
+            if (eq(json_text(v),op)) return;
+    }
+    fail("missing grant for %s.%s",module,op);
+}
 static void provider_decl(char *binding, char *id) {
     if (provider_count == MAX_PROVIDERS) fail("too many local sources");
     int i = provider_count++;
@@ -49,7 +74,18 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"exactSurface")) {
+    if (eq(id,"captureScreens")) {
+        require_module("screen-capture",id);
+        capture_screens=true;
+        int slot=service_call(id,-1);
+        need(")"); need("when");
+        services[slot].when=as(expression(0),BOOL);
+        need("as"); need("shape"); need("string");
+        result=STRING;
+        provider_reads[i]=format("service_value(&services[%d])",slot);
+        pending_reads[i]=format("model.calls[%d].token",slot);
+        failed_reads[i]=format("model.calls[%d].failed",slot);
+    } else if (eq(id,"exactSurface")) {
         if (meter_used || !take("\"meter\"")) fail("unknown or duplicate surface");
         result = provider_result();
         provider_shape(result,"Seen",1);
@@ -286,10 +322,11 @@ static void provider_decl(char *binding, char *id) {
         provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
     } else
         fail("unsupported data provider '%s'", id);
-    bind(binding, (Expr){result, format("provider%d", i)}, false);
+    bind(binding, project(result, format("provider%d", i)), false);
     next();
 }
 static void emit_providers(void) {
+    if (capture_screens) puts("#define EX_KOMA 1");
     if(storm_used) {
         if(resource_count) fail("cannot combine loopback and HTTPS sources");
         puts("#define EX_STORM 1");

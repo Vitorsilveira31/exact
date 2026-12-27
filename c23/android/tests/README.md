@@ -46,6 +46,8 @@ their callbacks without touching hardware or system data.
 Navigation Forms uses a simulated socket for the item list, individual
 records and PATCH requests, including HTTP 409, retry, refresh, field
 validation, discarded drafts and switching between tabs.
+Koma replaces PixelCopy with an in-memory callback. The shortcut case
+succeeds and the button case receives a simulated failure.
 
 ```sh
 make build/contract
@@ -73,16 +75,20 @@ run_widget_test() {
     build/contract "$source" > "$dir/app.h" &&
     cc -std=c23 -shared -fPIC -I. -I"$dir" -I"$out" -I"$JAVA_HOME/include" \
         -I"$JAVA_HOME/include/linux" exact.c android/bridge.c -lm -o "$dir/libexact.so" &&
-    java -cp "$out:$deps/*$extra" -Dcontract="$1" -Djava.library.path="$dir" \
-        -Drobolectric.graphicsMode="$graphics" \
-        -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
-        org.junit.runner.JUnitCore dev.exact.c23.Widgets
+    cases=false
+    if test "$1" = koma; then cases="false true"; fi
+    for button in $cases; do
+        java -cp "$out:$deps/*$extra" -Dcontract="$1" -Djava.library.path="$dir" \
+            -Dkoma.button="$button" -Drobolectric.graphicsMode="$graphics" \
+            -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
+            org.junit.runner.JUnitCore dev.exact.c23.Widgets || return 1
+    done
 }
 errors=0
 for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs \
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
-            navigation-forms; do
+            navigation-forms koma; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done

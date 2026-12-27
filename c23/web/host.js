@@ -19,6 +19,7 @@ const motion = GESTURES && gestures(ex, read, write, refresh);
 const stock = STOCK && (await import('./stock.js')).stock(ex,read,write,refresh);
 const badge = BADGE && (await import('./badge.js')).badges(ex,read,write,refresh);
 const camera = FRAME && (await import('./frame.js')).frame(ex,read,write,refresh);
+const capture = CAPTURE && (await import('./koma.js')).koma(ex,read,write,refresh);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -167,6 +168,7 @@ function refresh() {
   if (STOCK) stock.services();
   if (BADGE) badge.services();
   if (FRAME) camera.services();
+  if (CAPTURE) capture();
 }
 refresh();
 if (GROUPED) {

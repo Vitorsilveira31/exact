@@ -102,6 +102,12 @@ fields stay out of the focus order until the item arrives. The client
 accepts only GET on `/api/items` and GET or PATCH on `/api/items/{id}`
 at the declared loopback address `127.0.0.1:43189`.
 
+Koma keeps the original button and shortcut. Android restricts this
+experiment to the foreground Activity's content. PixelCopy samples that
+window once, releases the bitmap and reports the window size and density.
+The host never captures other displays or apps and saves no screenshot.
+Control+Shift+PrintScreen works when Android forwards the key to the app.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

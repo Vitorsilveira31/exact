@@ -136,6 +136,7 @@ typedef struct {
 } Service;
 typedef struct {
     int token;
+    bool started, failed;
     char args[4096];
 } ServiceCall;
 static int service_sequence;
@@ -151,6 +152,8 @@ static int next_service(void) {
 }
 [[maybe_unused]] static void service_start(ServiceCall *call, const Json *params) {
     encoded(call->args, sizeof call->args, params);
+    call->started=true;
+    call->failed=false;
     call->token = next_service();
 }
 [[maybe_unused]] static const Json *service_value(Service *s) {

@@ -90,7 +90,7 @@ static Expr construct_record(Type t) {
     return (Expr){t, object_call(entries, s->count)};
 }
 static struct {
-    char *name, *args;
+    char *name, *args, *when;
     int mutation;
 } services[32];
 static int service_count;
@@ -186,7 +186,7 @@ static void emit_services(void) {
 static void init_services(void) {
     for (int j = 0; j < service_count; ++j) {
         printf("service_init(&services[%d],\"%s\",%d);\n", j, services[j].name, services[j].mutation);
-        if (services[j].mutation < 0)
+        if (services[j].mutation < 0 && !services[j].when)
             printf("service_start(&model.calls[%d],%s);\n", j, services[j].args);
     }
 }

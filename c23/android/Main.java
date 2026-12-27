@@ -72,6 +72,7 @@ public final class Main extends Activity {
     Stock stock;
     Badge badge;
     Frame frame;
+    Koma koma;
     private Images images;
     private final boolean modern = Native.modern();
     private Store messages;
@@ -130,6 +131,7 @@ public final class Main extends Activity {
         if (Native.hasService("tally")) stock = new Stock(this, forma, this::refresh, saved);
         else if (Native.hasService("edit")) badge = new Badge(this, this::refresh);
         else if (Native.hasService("enable")) frame = new Frame(this, this::refresh, saved);
+        else if (Native.hasService("captureScreens")) koma = new Koma(this, this::refresh);
         else if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
@@ -229,6 +231,7 @@ public final class Main extends Activity {
             type.attach(i, view, forma);
             surfaces.attach(i, view);
             if (forms != null) forms.attach(i, view);
+            if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
             else if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
@@ -322,6 +325,10 @@ public final class Main extends Activity {
         if ((Native.dialog() >= 0 ? Native.dismiss() : Native.back()) != 0) refresh();
     }
 
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
+    }
+
     // Leave Android's normal task-level Back behavior in place at the root.
     private void syncBack(boolean canBack) {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -400,6 +407,7 @@ public final class Main extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (koma != null) koma.destroy();
         if (badge != null) badge.destroy();
         if (images != null) images.destroy();
         if (streams != null) streams.destroy();
@@ -804,6 +812,7 @@ public final class Main extends Activity {
         if (stock != null) stock.sync();
         if (badge != null) badge.sync();
         if (frame != null) frame.sync();
+        if (koma != null) koma.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();

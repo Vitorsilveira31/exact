@@ -12,10 +12,11 @@ import { tryStock, mockDevices } from './test-stock.mjs';
 import { tryBadge } from './test-badge.mjs';
 import { tryFrame, mockCamera } from './test-frame.mjs';
 import { tryForms, mockInventory } from './test-forms.mjs';
+import { tryCapture, mockDisplay } from './test-koma.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame','navigation-forms'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame','navigation-forms','koma'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -30,6 +31,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   const control = sample === 'studio' && await board(page);
   if (sample === 'stocktake') await mockDevices(page);
   if (sample === 'frame') await mockCamera(page);
+  if (sample === 'koma') await mockDisplay(page);
   const requests = [];
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
@@ -122,6 +124,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryFrame(page,id,capture);
     } else if (sample === 'navigation-forms') {
       await tryForms(page,id,inventory,capture);
+    } else if (sample === 'koma') {
+      await tryCapture(page,id,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

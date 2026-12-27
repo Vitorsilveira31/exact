@@ -151,6 +151,9 @@ public final class Widgets {
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
                     break;
+                case "koma":
+                    KomaFixture.exercise(activity, root);
+                    break;
                 case "navigation-forms":
                     forms.exercise(activity.get(), root, requests);
                     break;

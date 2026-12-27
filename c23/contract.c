@@ -377,6 +377,11 @@ static Expr call(char *id) {
             need(")");
             return (Expr){BOOL,"transcript.failed"};
         }
+        if (eq(id,"failed")) for (int j=0; j<provider_count; ++j)
+            if (failed_reads[j] && eq(provider_names[j],target)) {
+                need(")");
+                return (Expr){BOOL,failed_reads[j]};
+            }
         if(eq(id,"pending")) for(int j=0;j<provider_count;++j)
             if(pending_reads[j] && eq(provider_names[j],target)) {
                 need(")");
@@ -715,218 +720,7 @@ static char *assign(char *lhs, Expr rhs) {
 static bool targets;
 static void collect_video_literal(void);
 #include "compile-calls.h"
-static void state_decl(void) {
-    if (states==MAX_LINES) fail("too many state fields");
-    char *id = name();
-    bool typed = take(":");
-    Type t = typed ? type() : NUMBER;
-    need("=");
-    if (typed && (t & ARRAY) && !(t & OPTIONAL)) {
-        need("["); need("]");
-        char *key=format("s%d",states);
-        field[states]=format("const Json *%s;",key);
-        init[states++]=format("model.%s=NULL;",key);
-        bind(id,(Expr){t,format("model.%s",key)},true);
-        next();
-        return;
-    }
-    collect_video_literal();
-    Expr e = expression(0);
-    if (typed) as(e, t);
-    if (e.type > LIST) fail("unsupported state type");
-    char *key = format("s%d", states);
-    field[states] = format("%s %s%s;",
-                           e.type == STRING ? "char"
-                           : e.type == LIST ? "List"
-                                            : ctype_name(e.type),
-                           key, e.type == STRING ? "[CAP]" : "");
-    char *target = format("model.%s", key);
-    if(take("persist")) {
-        int pos=eq(id,"conversation")?0:eq(id,"opened")?1:eq(id,"online")?2:-1;
-        if(pos<0 || e.type!=(pos==0?STRING:BOOL)) fail("unsupported persisted field");
-        live_fields[pos]=target;
-    }
-    init[states++] = assign(target, e);
-    bind(id, (Expr){e.type, e.type == LIST ? format("&%s", target) : target}, true);
-    next();
-}
-static void body(int parent) {
-    enter();
-    int level = block(parent), saved = bound;
-    while (indent == level) {
-        if (take("if")) {
-            emit(format("if (!!(%s)) {", as(expression(0), BOOL)));
-            body(level);
-            while (indent == level) {
-                bool elif=take("elif");
-                if (!elif && !take("else")) break;
-                if (elif || take("if")) {
-                    emit(format("} else if (!!(%s)) {", as(expression(0), BOOL)));
-                    body(level);
-                    continue;
-                }
-                emit("} else {");
-                body(level);
-                break;
-            }
-            emit("}");
-            continue;
-        }
-        if(take("match")){match_statement(level);continue;}
-        char *platform=platform_action();
-        if(platform) emit(platform);
-        else if (take("preventDefault")) {
-            need("(");
-            need(")");
-            emit("pending.prevented=1;");
-        }
-        else if (take("focus")) {
-            need("(");
-            if (take(")")) {
-                focus_used=true;
-                emit("pending.focus=1;");
-            } else {
-                targets=true;
-                emit(format("pending.focus_request=%s;",string()));
-                need(")");
-            }
-        } else if (fence_import && take("removeGeofence")) {
-            need("("); need("name"); need("=");
-            emit(format("fence_request(&pending.fences,-1,1,%s,0,0,0);",as(expression(0),STRING)));
-            need(")");
-        } else if (fence_import && notification_import && take("showNotification")) {
-            need("("); need("title"); need("=");
-            char *title=as(expression(0),STRING);
-            need(",");need("body");need("=");
-            char *body=as(expression(0),STRING);
-            need(")");
-            emit(format("copy_text(pending.fences.title,%s);copy_text(pending.fences.body,%s);",title,body));
-        } else if (take("requestFullscreen")) {
-            targets=true;
-            need("(");
-            emit(format("pending.screen_request=%s;",string()));
-            need(")");
-        } else if (take("send")) {
-            emit(send_stmt());
-        } else if (take("setScheme")) {
-            scheme_used=true;
-            need("(");
-            emit(format("copy_text(pending.scheme,%s);",as(expression(0),STRING)));
-            need(")");
-        } else if (take("setMode")) {
-            emit(set_mode());
-        } else if (take("refresh")) {
-            char *which=name();
-            if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
-            else emit(format("pending.refresh[%d]=1;", resource_index(which)));
-        } else if (take("let")) {
-            char *id = name();
-            need("=");
-            Expr e = expression(0);
-            if (e.type == VISIT_IDS) {
-                bind(id, e, false);
-                next();
-                continue;
-            }
-            char *temp = format("l%d", local++);
-            emit(format("%s %s=%s; (void)%s;", ctype_name(e.type), temp, e.code, temp));
-            bind(id, (Expr){e.type, temp}, false);
-        } else {
-            char *id = name();
-            if(take("(")) {
-                emit(forward(id,true));
-                next();continue;
-            }
-            if (router && eq(id, router)) {
-                emit(nav_statement());
-                next();
-                continue;
-            }
-            int m=0;
-            while(m<mutation_count && !eq(mutations[m].name,id)) ++m;
-            if(m<mutation_count) {
-                need("=");
-                need("none");
-                emit(format("pending.replies[%d]=(Result){0};",m));
-                if(storm_used) emit(format("storm_cancel(&pending.storm,%d);",m));
-                next();
-                continue;
-            }
-            Binding *b = lookup(id);
-            if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
-            need("=");
-            Expr rhs = (b->value.type & ARRAY) && take("[]") ?
-                       (Expr){b->value.type,"NULL"} : expression(0);
-            as(rhs, b->value.type);
-            // All reads use the state at entry. Publish the whole action at once.
-            emit(assign(format("pending.%s", b->value.code + strlen("model.") + (rhs.type == LIST)),
-                        rhs));
-        }
-        next();
-    }
-    bound = saved;
-    --depth;
-}
-
-// A parameter without an annotation can get its scalar type from a direct
-// state assignment. The normal expression pass still checks every use.
-static Type inferred_type(int level, const char *param) {
-    char *saved = p, *after = cursor;
-    int old_line = line, old_indent = indent;
-    Type t = STRING;
-    for (;;) {
-        p += strlen(p);
-        next();
-        if (indent <= level) break;
-        if (!alpha(*p)) continue;
-        Binding *target = lookup(name());
-        if (target && target->writable && take("=") && take(param) && end()) {
-            t = target->value.type;
-            break;
-        }
-    }
-    p = saved;
-    cursor = after;
-    line = old_line;
-    indent = old_indent;
-    return t;
-}
-
-static Type reorder_type;
-static void action(int level) {
-    char *id = name();
-    if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
-    int saved = bound;
-    if(action_count==MAX_LINES) fail("too many actions");
-    Action *a = &actions[action_count];
-    a->name = id;
-    char *args = "";
-    if (take("(") && !take(")")) {
-        do {
-            if (a->count >= MAX_ARGS) fail("too many action parameters");
-            int i = a->count++;
-            a->params[i] = name();
-            if (take(":")) {
-                if (take("ReorderEvent")) {
-                    if (!reorder_type) reorder_type=imported_shape((Shape){.name="ReorderEvent",
-                        .fields={"from","to"},.types={STRING,STRING},.count=2});
-                    a->types[i]=reorder_type;
-                } else a->types[i]=type();
-                if (take("?")) a->types[i]|=OPTIONAL;
-            } else a->types[i]=inferred_type(level, a->params[i]);
-            char *arg = format("a%d", i);
-            args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
-            bind(a->params[i], (Expr){a->types[i], arg}, false);
-        } while (take(","));
-        need(")");
-    }
-    emit(format("[[maybe_unused]] static void act%d(%s) {", action_count++, *args ? args : "void"));
-    for (int i = 0; i < a->count; ++i)
-        emit(format("(void)a%d;", i));
-    body(level);
-    emit("}");
-    bound = saved;
-}
+#include "compile-actions.h"
 
 enum { PRESS, INPUT, CHANGE, RANGE_INPUT };
 static char *handler(int event) {
@@ -1082,11 +876,11 @@ static void parse(void) {
             continue;
         }
         if (take("resource")) {
-            int old_providers=provider_count;
+            int old_providers=provider_count, old_resources=resource_count;
             if (!modern) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
             if (provider_count>old_providers) after_derive[old_providers]=derives;
-            else resources[resource_count-1].after = derives;
+            else if (resource_count>old_resources) resources[resource_count-1].after = derives;
             continue;
         }
         if (take("derive")) {
@@ -1270,6 +1064,11 @@ static void generate(void) {
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
     puts("static void render(void) {");
+    for (int j=0; j<service_count; ++j) {
+        if (!services[j].when) continue;
+        printf("if ((%s) && !model.calls[%d].started) service_start(&model.calls[%d],%s);\n",
+            services[j].when,j,j,services[j].args);
+    }
 
     int next_provider=0;
     for (int i=0;i<=derives;++i) {

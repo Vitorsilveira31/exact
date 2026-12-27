@@ -1190,6 +1190,12 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         char *tag = name();
+        if (eq(tag,"head")) {
+            need("title"); need("=");
+            string();
+            next();
+            continue;
+        }
         if (eq(tag, "children")) {
             children(parent, level, visible);
             continue;

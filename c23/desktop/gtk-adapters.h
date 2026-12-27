@@ -9,7 +9,14 @@
 #include "gtk-frame.h"
 #endif
 
+#ifdef EX_KOMA_HOST
+#include "gtk-koma.h"
+#endif
+
 static void module_actions(void) {
+#ifdef EX_KOMA_HOST
+    koma_services();
+#endif
 #ifdef EX_STOCK_HOST
     stock_services();
     sync_scanner();
@@ -23,6 +30,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_KOMA_HOST
+    stop_koma();
+#endif
 #ifdef EX_STOCK_HOST
     stop_stock();
 #endif
@@ -38,6 +48,8 @@ static const char *module_title(void) {
     return "Stocktake";
 #elif defined(EX_FRAME_HOST)
     return "Frame";
+#elif defined(EX_KOMA_HOST)
+    return "Koma";
 #else
     return "Exact";
 #endif

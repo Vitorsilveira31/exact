@@ -56,6 +56,7 @@ The checks cover the following interactions.
 | `badge` | Original artwork, cancel, pan, zoom, rotate, crop, Escape and reset |
 | `frame` | Original sample landscape, grid, countdown, shutter, color picker, retake and camera state changes |
 | `navigation-forms` | Draft validation, discard dialogs, PATCH conflict and retry, checkbox, select and nested links |
+| `koma` | One-shot action and local shortcut, simulated approval and cancellation |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -129,3 +130,18 @@ including a conflict, retry and refreshed inventory.
 Type into the editor and press Enter in Quantity to save. Going back
 with unsaved changes opens the contract's discard dialog. Settings
 retains the reminders checkbox, frequency and meaning across routes.
+
+## Koma
+
+Use the capture button or Control+Shift+PrintScreen in the active
+window. The Linux host requests the interactive desktop screenshot
+portal (version 2 or newer). The desktop controls the selected area,
+image and storage. Koma uses the portal response to show a summary of
+connected monitors and the initial pointer position from GDK. It does
+not open the returned file, retain the URI or install a global shortcut.
+Restart Koma to request another capture.
+
+The GTK test build uses simulated monitor values and portal responses.
+Run both the approval and denial paths after `test-linux` with
+`c23/build/gtk/koma/check koma` and `c23/build/gtk/koma/check koma-denied`.
+Neither test calls the screenshot portal.

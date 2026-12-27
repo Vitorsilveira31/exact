@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_KOMA_HOST
+#include "gtk-koma-test.h"
+#endif
 #include "gtk-forms-test.h"
 #ifdef EX_FRAME_HOST
 #include "gtk-frame-test.h"
@@ -531,6 +534,10 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_FRAME_HOST
     else if (!strcmp(fixture, "frame")) check_frame();
+#endif
+#ifdef EX_KOMA_HOST
+    else if (!strcmp(fixture, "koma")) check_koma(true);
+    else if (!strcmp(fixture, "koma-denied")) check_koma(false);
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

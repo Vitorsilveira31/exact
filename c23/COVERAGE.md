@@ -5,7 +5,7 @@ top-level app.contract files under apps/. ChronoBounce, Plant Life and
 Vector Swarm front game surfaces and are outside this port. Nested test
 fixtures are separate from these 39 apps.
 
-**21 of 39** apps compile and construct a tree. The C tests exercise each
+**22 of 39** apps compile and construct a tree. The C tests exercise each
 of these directly from its original Contract.
 
 | App | Checks |
@@ -16,6 +16,7 @@ of these directly from its original Contract.
 | badge | Zoom, rotate, drag, crop, cancel, apply and reset the original Midnight design |
 | frame | Camera permissions, original sample, color picker, timer, grid and retake with simulated devices |
 | navigation-forms | Cold links, validation, per-visit drafts, discarded edits, settings, PATCH and refresh after retry |
+| koma | Single capture request, consent failure and success through synthetic display results |
 | hello | Text content and tree size |
 | forma-starter | Four controls and the action count |
 | apple-alerts | Confirmation, dismissal, cancel prevention and modal actions |
@@ -46,6 +47,6 @@ The command exits nonzero while any in-scope example fails to launch.
 | First area requiring work | Apps |
 | --- | --- |
 | Input, gestures and layout | duo-lab, sentry, sheet |
-| Host components and modules | form-check, koma, live-video, reading-room, shop |
+| Host components and modules | form-check, live-video, reading-room, shop |
 | Navigation, components and imports | caltrain, notes, sdui-demo, web-fixture |
 | Records, arrays, actions and sources | chat, fieldbook, files, local-chat, player, surface-terminal |

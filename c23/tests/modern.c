@@ -54,6 +54,22 @@ static void respond(int i,const char *json) {
     CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
     CHECK(!ex_respond(i,token,json,(int)strlen(json)));
 }
+static void koma(void) {
+    CHECK(find("ready")>=0 && find("status")<0 && !ex_service_token(0));
+    tap("Capture all displays");
+    CHECK(EQ(ex_text(find("status")),"Capturing"));
+    int i=service("captureScreens");
+    int token=ex_service_token(i);
+    CHECK(token && !ex_press(text("Capture all displays")));
+    const char *summary="\"Displays: 1. Pointer on display 1 at pixel (8, 9), 96 DPI.\"";
+    CHECK(ex_service_reply(i,token,summary,(int)strlen(summary)));
+    CHECK(EQ(ex_text(find("status")),"Displays: 1. Pointer on display 1 at pixel (8, 9), 96 DPI."));
+    CHECK(!ex_service_token(i) && !ex_service_reply(i,token,NULL,0));
+    ex_init();
+    tap("Capture all displays");
+    CHECK(ex_service_reply(i,ex_service_token(i),NULL,0));
+    CHECK(EQ(ex_text(find("status")),"Capture failed. Restart Koma to retry."));
+}
 static void forms(void) {
     const char *pencils="{\"id\":1,\"title\":\"Pencils\",\"quantity\":3}";
     const char *folders="{\"id\":2,\"title\":\"Folders\",\"quantity\":5}";
@@ -323,7 +339,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "navigation-forms")) forms();
+    if (EQ(app, "koma")) koma();
+    else if (EQ(app, "navigation-forms")) forms();
     else if (EQ(app, "frame")) frame();
     else if (EQ(app, "badge")) badge();
     else if (EQ(app, "stocktake")) stocktake();
