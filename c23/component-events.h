@@ -20,14 +20,16 @@ EX_API(ex_resize) int ex_resize(int i,double width,double height) {
 }
 #endif
 #ifdef EX_COMPONENT_EVENTS
-#if defined(EX_POINTER_FIELDS) || defined(EX_WHEEL_FIELDS)
+#if defined(EX_POINTER_FIELDS) || defined(EX_WHEEL_FIELDS) || defined(EX_CONTROL_EVENTS)
+enum { EVENT_OPTIONAL_STRING=-1 };
 static const Json *read_event(const EventField *fields,int count,Json *values,const char *data,int len) {
     static char bytes[CAP];
     const Json *record=json_read_into(bytes,CAP,values,count+1,data,len);
     if (!record || record->kind!=J_ARRAY || record->count!=count) return NULL;
     int j=0;
     for (Json *f=record->first;f;f=f->next,++j) {
-        if (f->kind!=fields[j].kind) return NULL;
+        if (f->kind!=fields[j].kind &&
+            !(fields[j].kind==EVENT_OPTIONAL_STRING && (f->kind==J_NULL || f->kind==J_STRING))) return NULL;
         f->key=fields[j].key;
     }
     values[0].kind=J_OBJECT;
@@ -46,6 +48,22 @@ int ex_event(int i, int kind, const char *data) {
     if (len == CAP || !utf8_valid(data, len)) return 0;
     if (kind==EX_HOVER && !equal(data,"true") && !equal(data,"false")) return 0;
     const Json *record = NULL;
+#ifdef EX_CONTROL_EVENTS
+    if (kind>=EX_CONTROL) {
+        int event=kind-EX_CONTROL;
+        if (event>=6 || !(ex_control_mask(i)&(1<<event))) return 0;
+        static const EventField input[]={
+            {"value",J_STRING},{"checked",J_BOOL},{"selectionStart",J_NUMBER},{"selectionEnd",J_NUMBER},
+            {"selectionDirection",J_STRING},{"inputType",J_STRING},{"data",EVENT_OPTIONAL_STRING},{"cancelable",J_BOOL},{"isComposing",J_BOOL}
+        };
+        static const EventField composition[]={{"value",J_STRING},{"data",J_STRING}};
+        static const EventField toggle[]={{"oldState",J_STRING},{"newState",J_STRING}};
+        static Json values[10];
+        const EventField *fields=event<2?input:event<4?composition:toggle;
+        record=read_event(fields,event<2?9:event==5?0:2,values,data,len);
+        if (!record) return 0;
+    }
+#endif
 #ifdef EX_WHEEL_FIELDS
     if (kind==(EX_CHANGE<<21)) {
         static Json values[EX_WHEEL_FIELDS+1];

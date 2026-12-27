@@ -45,7 +45,32 @@ static bool credential_field(const Node *n) {
     }
     return false;
 }
+// Datalist references are local to a component and may point forward.
+// The native HTML list attribute needs one unambiguous document id.
+static void check_suggestions(void) {
+    for (int i=0;i<count;++i) {
+        const Node *field=&nodes[i];
+        const char *id=style_value(field,"list");
+        if (!id) continue;
+        if (field->kind!=EX_INPUT) fail("expected a text or range input with list");
+        const char *type=style_value(field,"type");
+        if (type && !style_literal(type,"text") && !style_literal(type,"search") &&
+            !style_literal(type,"email") && !style_literal(type,"number") && !style_literal(type,"range"))
+            fail("expected a text or range input with list");
+        bool found=false;
+        for (int j=0;j<count;++j) {
+            const Node *target=&nodes[j];
+            if (!target->dom_id || !eq(target->dom_id,id)) continue;
+            if (found || target->instance!=field->instance || !target->tag || !eq(target->tag,"datalist"))
+                fail("expected a unique datalist id in the same component");
+            found=true;
+        }
+        if (!found) fail("missing datalist for input");
+    }
+}
+
 static void generate(void) {
+    if (web_target) check_suggestions();
     if (web_target && address_reads) for (int i=0;i<count;++i) {
         const Node *n=&nodes[i];
         if (n->kind!=EX_INPUT || !credential_field(n)) continue;
@@ -75,6 +100,7 @@ static void generate(void) {
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
+    if (projected_extent>number_capacity) number_capacity=projected_extent;
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
@@ -221,6 +247,7 @@ static void generate(void) {
     if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
+    if (viewport_gates) printf("ViewportGate gates[%d];\n",viewport_gates);
     if (viewport_segments || viewport_posture || viewport_density) puts("ViewportSegments segments;");
     if (online_used) puts("bool online;");
     if (geo_used) puts("GeoData geo;");

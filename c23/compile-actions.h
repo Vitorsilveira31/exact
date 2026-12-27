@@ -35,6 +35,7 @@ static void state_decl(void) {
         }
         p=start;
     }
+    number_extent=0;
     Expr e;
     if (typed && (t & OPTIONAL) && take("none")) e = (Expr){t, "NULL"};
     else if (typed && (t & ARRAY) && !(t & OPTIONAL) && take("[]")) e = (Expr){t, "NULL"};
@@ -68,6 +69,8 @@ static void state_decl(void) {
                            key, e.type == STRING ? "[CAP]" : "");
     init[states++] = assign(target, e);
     bind(id, (Expr){binding_type, e.type == LIST ? format("&%s", target) : target}, true);
+    if (binding_type==NUMBERS || binding_type==RANGE)
+        bindings[bound-1].number_extent=typed ? state_number_limit[states-1] : number_extent;
     next();
 }
 static void body(int parent) {
@@ -341,7 +344,7 @@ static void action(int level) {
             for (int k=saved;k<bound;++k)
                 if(eq(bindings[k].name,a->params[i]))fail("duplicate parameter");
             if (bound==MAX_LINES) fail("too many names");
-            bindings[bound++]=(Binding){a->params[i],{a->types[i],arg},false};
+            bindings[bound++]=(Binding){a->params[i],{a->types[i],arg},false,0};
         } while (take(","));
         need(")");
     }
@@ -357,7 +360,7 @@ static void action(int level) {
     bound = saved;
 }
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -377,7 +380,20 @@ static char *action_invocation(int event, bool direct) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;
     }
-    if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT || event==SNAP_INPUT) {
+    if (event==SELECT_INPUT || event==COMPOSE_INPUT || event==TOGGLE_INPUT) {
+        if (event==COMPOSE_INPUT) {
+            if (n==a->count || a->types[n]!=STRING) fail("expected composition value");
+            args=format("%s%sjson_text(json_member(camera,\"value\"))",args,n?",":"");
+            ++n;
+        }
+        if (n<a->count) {
+            Type type=event==SELECT_INPUT ? input_event_type :
+                      event==COMPOSE_INPUT ? composition_event_type : toggle_event_type;
+            if (!type || a->types[n]!=type) fail("wrong control event type in '%s'",id);
+            args=format("%s%scamera",args,n?",":"");
+            ++n;
+        }
+    } else if (event==FOCUS_INPUT || event==WHEEL_INPUT || event==POINTER_INPUT || event==SNAP_INPUT) {
         // A listener may accept a final event record after authored arguments.
         if (n<a->count) {
             Type type=event==FOCUS_INPUT ? focus_event_type :

@@ -5,11 +5,12 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {spring, springChecks, keyframes, motionFeel, presence} from './view-motion.mjs';
-import {viewportSegments} from './viewport-segments.mjs';
+import {viewportSegments,viewportGates} from './viewport-segments.mjs';
 import {focusBubble} from './focus-bubble.mjs';
 import {geometry} from './geometry.mjs';
 import {pointerRows} from './pointer-rows.mjs';
 import {wheel} from './wheel.mjs';
+import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
@@ -25,7 +26,7 @@ const controls=process.argv.includes('--compare-controls');
 if (controls && !process.env.RUST_EXACT) throw Error('Set RUST_EXACT to the original Exact CLI');
 const pixels=controls && await (await import('./contract-pixels.mjs')).contractPixels();
 const browser=pixels ? pixels.browser : await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function check(name, run, dir='contract/corpus') {
+async function check(name, run, dir='contract/corpus', prepare) {
   if (controls ? dir!=='web/tests' : process.argv.length>2 && !process.argv.slice(2).includes(name)) return;
   const app='../'+dir+'/'+name+'.contract';
   execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
@@ -43,6 +44,7 @@ async function check(name, run, dir='contract/corpus') {
   await page.route('**/*',route=>route.request().url()===url ?
     route.fulfill({body,contentType:'text/html'}) : route.abort());
   try {
+    if (prepare) await prepare(page);
     await page.goto(url);
     await run(id=>page.getByTestId(id),page,body);
     assert.deepEqual(errors,[]);
@@ -135,6 +137,7 @@ try {
   },'web/tests');
   await geometry(check);
   await pointerRows(check);
+  await selectionPopover(check);
   await buttonCaptions(check);
   await rangeViews(check);
   await fieldsets(check);
@@ -318,6 +321,7 @@ try {
     assert.equal(await get('label').textContent(),'big 30');
   });
   await check('segments',viewportSegments);
+  await viewportGates(check);
   await check('caltrain-home/hover',async get=>{
     const state=()=>Promise.all(['count','hot','outer'].map(id=>get(id).textContent()));
     assert.deepEqual(await state(),['0','','false']);

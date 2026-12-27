@@ -282,7 +282,15 @@ typedef struct {
     char *name;
     Expr value;
     bool writable;
+    int number_extent;
 } Binding;
+// A mapped range may feed more than one filter or conditional derive.
+// Carry its largest literal input through those reads, independently of
+// the runtime length of the result and of unrelated small list bindings.
+static int number_extent;
+static void note_number_extent(int n) {
+    if (n>number_extent && n<=1024) number_extent=n;
+}
 static Binding bindings[MAX_LINES];
 static int bound, scope = -1;
 static Binding *lookup(const char *id) {
@@ -293,7 +301,7 @@ static Binding *lookup(const char *id) {
 static void bind(char *id, Expr value, bool writable) {
     if (bound == MAX_LINES) fail("too many names");
     if (lookup(id)) fail("duplicate name '%s'", id);
-    bindings[bound++] = (Binding){id, value, writable};
+    bindings[bound++] = (Binding){id, value, writable, 0};
 }
 static Binding *resolve(char *id);
 static Expr expression(int prec);
@@ -634,6 +642,7 @@ static Expr primary(void) {
     Binding *b = resolve(id);
     if (!b) fail("unknown name '%s'", id);
     read_look(b);
+    note_number_extent(b->number_extent);
     return captured_value(numeric_map, b);
 }
 static Expr atom(void) {
@@ -1151,6 +1160,7 @@ static Binding *resolve(char *id) {
         if (!eq(d->id, id)) continue;
         if (resolved[i].name) {
             bind_derive(resolved[i].name, resolved[i].value, root_look_reads[i]);
+            bindings[bound-1].number_extent=resolved[i].number_extent;
             return &bindings[bound-1];
         }
         if (d->active) fail("cycle through derive '%s'", id);
@@ -1161,7 +1171,11 @@ static Binding *resolve(char *id) {
         line = d->line;
         NumericMap *saved_map = numeric_map;
         numeric_map = NULL;
+        int outer_extent=number_extent;
+        number_extent=0;
         Expr e = look_expression(&root_look_reads[i], true);
+        int extent=number_extent;
+        number_extent=outer_extent;
         numeric_map = saved_map;
         if (e.type == RANGE) e.code = format("range_count(%s)", e.code);
         if (!end()) fail("unexpected syntax near %.40s", p);
@@ -1172,6 +1186,7 @@ static Binding *resolve(char *id) {
         derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, span?span:e.code);
         if (span) key=location_string(key);
         bind_derive(d->id, (Expr){e.type, key}, root_look_reads[i]);
+        if (e.type==NUMBERS || e.type==RANGE) bindings[bound-1].number_extent=extent;
         resolved[i]=bindings[bound-1];
         p = saved_p;
         line = saved_line;

@@ -1,3 +1,4 @@
+import { controlEvents } from './control-events.js';
 import { binding, describe } from './props.js';
 import { bindDialog } from './bound-dialog.js';
 import { segmentedViewport } from './segments.js';
@@ -214,6 +215,14 @@ function mount(i, previous) {
       refresh();
     }
   });
+  const subscriptions=CONTROL_EVENTS && ex.ex_control_mask(i);
+  if (subscriptions) {
+    controlEvents(el,subscriptions,(kind,data)=>{
+      if (!el.isConnected || items[i]?.el!==el) return;
+      const ptr=write(JSON.stringify(data));
+      if (ptr && ex.ex_event(i,(1<<30)+kind,ptr)) refresh();
+    });
+  }
   if (SNAP_EVENTS) {
     snapKeys.set(el,()=>read(ex.ex_row_key(i))||null);
     if (ex.ex_event_mask(i)&(1<<29)) attachSnap(el,({snapped})=>{
@@ -485,8 +494,8 @@ function refresh(link=false) {
       if (!ex.ex_visible(i) && el.isConnected) el.replaceWith(item.anchor);
       else if (ex.ex_visible(i) && !el.isConnected) item.anchor.replaceWith(el);
     }
-    if (SELECTS && (name==='option' || name==='optgroup')) {
-      // Hidden options still count toward the native selection index.
+    if (OPTION_ROWS && (name==='option' || name==='optgroup')) {
+      // A hidden option still appears in a select or datalist's options collection.
       if (!ex.ex_visible(i) && el.parentNode) el.replaceWith(item.slot=document.createComment(''));
       else if (ex.ex_visible(i) && item.slot) {
         item.slot.replaceWith(el);

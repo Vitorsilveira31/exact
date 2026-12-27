@@ -35,7 +35,7 @@ export function describe(ex, read, i, roles) {
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
     ['main','dialog','header','section','progress','strong','em','canvas',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
-      'fieldset','legend','label','select','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
+      'fieldset','legend','label','select','datalist','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
@@ -142,7 +142,7 @@ export function describe(ex, read, i, roles) {
     if (name==='select' && key==='option-lines') continue;
     if (name==='optgroup' && key==='label') attrs.label=value;
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
-      'rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
+      'list','rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }
     else if (key === 'contextPopover') attrs['data-context']=value;
@@ -201,6 +201,9 @@ export function describe(ex, read, i, roles) {
       style[key] = value;
     }
   }
+  // The default range track spans its container. The browser places
+  // its native tick marks relative to that width, including end points.
+  if (name==='input' && attrs.type==='range' && !style.flex && !style.width) style.width='100%';
   if ('disabled-opacity' in style) {
     if (ex.ex_disabled(i)) style.opacity=style['disabled-opacity'];
     delete style['disabled-opacity'];

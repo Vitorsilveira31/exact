@@ -28,6 +28,37 @@ export async function rangeViews(check) {
     await first.getByTestId('row-83').waitFor();
     assert.equal(await get('list-a-done').evaluate(el=>el.scrollTop),0);
   },'web/tests');
+  await check('workloads/pressure',async (get,page)=>{
+    const ids=()=>get('rows').locator('[data-testid^=row-]').evaluateAll(nodes=>nodes.map(n=>n.dataset.testid));
+    const initial=rows(200,i=>'row-'+i), delivered=rows(200,i=>'row-'+(i-1));
+    assert.deepEqual(await ids(),initial);
+    assert.equal(await get('unread').textContent(),'100');
+    await get('start').press('j');
+    assert.equal(await get('current').textContent(),'1');
+    await get('start').press('k');
+    assert.equal(await get('current').textContent(),'0');
+    const pick=await get('pick-173').elementHandle();
+    await pick.evaluate(el=>el.click());
+    await get('expand-4').click();
+    assert.equal(await get('row-4').evaluate(el=>el.offsetHeight),64);
+    await get('deliver').click();
+    assert.deepEqual(await ids(),delivered);
+    assert.equal(await get('current').textContent(),'173');
+    assert.equal(await get('unread').textContent(),'101');
+    assert.equal(await get('pick-173').evaluate((el,old)=>el===old,pick),true);
+    await page.route('https://workload.example/note?*',r=>r.fulfill({
+      json:{term:new URL(r.request().url()).searchParams.get('q')},
+      headers:{'access-control-allow-origin':'*'}
+    }));
+    await get('search').fill('19');
+    await page.waitForFunction(()=>document.querySelector('[data-testid=remote]').textContent==='19');
+    assert.deepEqual(await ids(),delivered.filter(id=>id.includes('19')));
+    await get('pick-198').click();
+    assert.equal(await get('current').textContent(),'198');
+    await get('search').fill('');
+    assert.deepEqual(await ids(),delivered);
+    assert.equal(await get('row-4').evaluate(el=>el.offsetHeight),64);
+  },'web/tests');
   await check('workloads/reflow',async (get,page)=>{
     const cells=get('content').locator(':scope > *');
     assert.equal(await cells.count(),48);

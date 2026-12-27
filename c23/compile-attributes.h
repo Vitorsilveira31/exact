@@ -276,6 +276,8 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if (n->tag && eq(n->tag,"datalist") && !eq(k,"id") && !eq(k,"testId") && strncmp(k,"data-",5))
+            fail("a datalist does not accept '%s'",k);
         if(duo && n->tag && !strncmp(n->tag,"guide-",6)) {
             if(eq(k,"prompt") || eq(k,"page") || eq(k,"text") || eq(k,"reference") || eq(k,"summary")) {
                 need("=");
@@ -369,6 +371,7 @@ static void attrs(Node *n) {
             n->styles[n->style_count++].value=as(expression(0),STRING);
             need(")");continue;
         }
+        if (web_target && control_listener(n,k)) continue;
         if (web_target && eq(k,"scrollsnapchange")) {
             need("=");
             if (n->snapped) fail("duplicate snap listener");
@@ -427,6 +430,15 @@ static void attrs(Node *n) {
             n->custom[index]=format("act%td(%s);",a-actions,index==11?"":"data");
             n->mask|=EX_CHANGE<<index;
             presentation=true;
+            continue;
+        }
+        if (web_target && eq(k,"list") && n->kind==EX_INPUT && (!n->tag || !eq(n->tag,"textarea"))) {
+            need("=");
+            if (style_value(n,k)) fail("duplicate suggestion list");
+            char *id=string(), text[CAP];
+            if (!decoded_bytes(id,text) || !*text || strpbrk(text," \t\n\r\f"))
+                fail("expected the literal id of one datalist");
+            put_style(n,k,id);
             continue;
         }
         if (eq(k,"label") && n->tag && eq(n->tag,"optgroup")) {
@@ -1248,6 +1260,7 @@ static void check_attrs(Node *n) {
     if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
+    if (n->control_event[4] && !style_value(n,"popover")) fail("toggle expects a popover");
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
     if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON) fail("align-items requires a stack");
     if (n->kind == EX_TOGGLE && !n->checked) n->checked = "0";

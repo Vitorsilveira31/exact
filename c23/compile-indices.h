@@ -92,7 +92,7 @@ static bool simple_range_row(int level,char *item) {
     restore(start);
     return simple;
 }
-static int number_windows;
+static int number_windows, projected_extent;
 static bool project_range(int parent,int level,char *item,char *list,char *visible,bool direct,bool numbers) {
     if (parent+1!=count || (direct && !nodes[parent].list_rows)) {
         if (!direct) return false;

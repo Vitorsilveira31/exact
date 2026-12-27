@@ -20,20 +20,37 @@ typedef struct {
     record=provider_object(&field,1);
     return &record;
 }
-[[maybe_unused]] static const Json *viewport_record(const Viewport *v) {
+typedef struct { Json fields[5],record; } ViewportFields;
+static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     static const char *ptr[] = {"fine", "coarse", "none"};
-    static Json fields[5], record;
+    Json *fields=out->fields;
     fields[0] = (Json){.key = "width", .kind = J_NUMBER, .number = v->width};
     fields[1] = (Json){.key = "height", .kind = J_NUMBER, .number = v->height};
     fields[2] = (Json){.key = "prefersReducedMotion", .kind = J_BOOL, .number = v->reduced};
     fields[3] = (Json){.key = "pointer", .kind = J_STRING, .text = ptr[v->pointer]};
 #ifdef EX_TRANSPARENCY
     fields[4] = (Json){.key = "prefersReducedTransparency", .kind = J_BOOL, .number = v->transparency};
-    record = provider_object(fields, 5);
+    out->record = provider_object(fields, 5);
 #else
-    record = provider_object(fields, 4);
+    out->record = provider_object(fields, 4);
 #endif
-    return &record;
+    return &out->record;
+}
+[[maybe_unused]] static const Json *viewport_record(const Viewport *v) {
+    static ViewportFields out;
+    return viewport_fields(v,&out);
+}
+typedef struct { Viewport last; bool known, active; } ViewportGate;
+[[maybe_unused]] static const Json *gated_viewport(ViewportGate *gate,ViewportFields *out,
+                                                  const Viewport *v,bool active) {
+    // A live subscription receives the resize that closes its gate.
+    // Keep this sample in the model so a refused update rolls it back.
+    if (gate->active || active) {
+        gate->last=*v;
+        gate->known=true;
+    }
+    gate->active=active;
+    return gate->known ? viewport_fields(&gate->last,out) : NULL;
 }
 #ifdef EX_BOX_COUNT
 // Snapshot action geometry before dispatch. A missing element has a

@@ -194,7 +194,7 @@ static void match_binding(int start, Expr value) {
     for (int i = start; i < bound; ++i)
         if (eq(bindings[i].name, id)) fail("duplicate binding '%s'", id);
     if (bound == MAX_LINES) fail("too many names");
-    bindings[bound++] = (Binding){id, value, false};
+    bindings[bound++] = (Binding){id, value, false, 0};
 }
 static char *match_pattern(Match *m, bool braced) {
     if (m->wildcard) fail("unreachable arm after wildcard");

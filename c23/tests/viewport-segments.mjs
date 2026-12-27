@@ -1,5 +1,38 @@
 import assert from 'node:assert/strict';
 
+export async function viewportGates(check) {
+  async function expectWidth(page,id,value) {
+    await page.waitForFunction(([id,value])=>
+      document.querySelector('[data-testid="'+id+'"]')?.textContent===String(value),[id,value]);
+  }
+  await check('fixtures/viewport/gated',async (get,page)=>{
+    // The Rust publisher samples the closing resize, then holds that
+    // reading until the condition opens again.
+    for (const [width,measured] of [[390,0],[639,0],[640,640],[800,800],[960,960],
+        [500,500],[390,500],[550,500],[760,760],[610,610],[470,610],[800,800]]) {
+      await page.setViewportSize({width,height:810});
+      await expectWidth(page,'window',width);
+      assert.equal(await get('measured').textContent(),String(measured));
+    }
+  },'web/tests');
+  const answer=Promise.withResolvers();
+  await check('fixtures/viewport/keyed-gate',async (get,page)=>{
+    const request=await Promise.race([answer.promise,
+      new Promise((_,reject)=>setTimeout(()=>reject(Error('Missing viewport request')),5000))]);
+    assert.equal(await get('measured').textContent(),'0');
+    await page.setViewportSize({width:480,height:600});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await request.fulfill({json:'ready',headers:{'Access-Control-Allow-Origin':'*'}});
+    await expectWidth(page,'answers','ready');
+    await expectWidth(page,'measured',480);
+    await page.setViewportSize({width:800,height:600});
+    await expectWidth(page,'measured',800);
+  },'web/tests',async page=>{
+    await page.setViewportSize({width:800,height:600});
+    await page.route('https://viewport.example/enable/a',route=>answer.resolve(route));
+  });
+}
+
 // Exercise real media queries, posture events and env(viewport-segment-*).
 // At 390 x 810 the Rust build leaves a 40px hinge between two 175px panes.
 export async function viewportSegments(get,page) {

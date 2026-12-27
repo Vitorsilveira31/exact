@@ -2,6 +2,30 @@
 import assert from 'node:assert/strict';
 
 export async function selects(check) {
+  await check('fixtures/suggestions',async (get,page)=>{
+    const offered=id=>get(id).evaluate(field=>Array.from(field.list.options,o=>o.value));
+    const slider=get('goal');
+    const marks=()=>slider.screenshot({animations:'disabled'});
+    const marked=await marks();
+    await slider.evaluate(el=>el.removeAttribute('list'));
+    assert.equal(marked.equals(await marks()),false);
+    await slider.evaluate(el=>el.setAttribute('list',document.querySelector('datalist').id));
+    assert.ok(marked.equals(await marks()));
+    assert.deepEqual(await page.locator('datalist').evaluateAll(nodes=>nodes.map(el=>el.getClientRects().length)),[0,0]);
+    assert.deepEqual(await offered('goal'),['5','10','15','20','25']);
+    for (const [key,steps] of [['ArrowRight',[20,25,25]],['ArrowLeft',[20,15,10,5,5]]]) {
+      for (const step of steps) {
+        await slider.press(key);
+        assert.equal(await get('chosen').textContent(),step+' minutes, ');
+      }
+    }
+    assert.deepEqual(await offered('fruit'),['Apple','Pear']);
+    await get('ripen').click();
+    assert.deepEqual(await offered('fruit'),['Apple','Pear','Plum']);
+    await page.getByRole('combobox',{name:'Fruit'}).fill('Quince');
+    assert.equal(await get('chosen').textContent(),'5 minutes, Quince');
+  },'web/tests');
+
   const control=page=>page.getByRole('combobox',{name:'Note type'});
   await check('fixtures/select-group-default',async (get,page)=>{
     const menu=control(page);

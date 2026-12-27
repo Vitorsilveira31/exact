@@ -212,6 +212,7 @@ if (chat || history || player || grouped || sheets || usesRolePair(ex,read,indic
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
+if (indices.some(i=>tag(i)==='textarea')) css+='@layer{textarea{font-family:inherit;white-space:pre-wrap;overflow-wrap:break-word}}';
 if (sdui) css += sdui.demoCss;
 if (indices.some(i=>Array.from({length:ex.ex_style_count(i)},(_,j)=>read(ex.ex_style_key(i,j))).includes('popover')))
   css+='[popover]:not(:popover-open){display:none!important}';
@@ -249,6 +250,7 @@ if (ex.ex_build_page) {
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
   const defs = {
+    OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
     COLOR_ROLES: roles,
@@ -262,6 +264,7 @@ if (ex.ex_build_page) {
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)&(255<<19)),
     SNAP_EVENTS: snapEvents, POINTER_EVENTS: pointerEvents,
+    CONTROL_EVENTS: !!ex.ex_control_mask,
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),

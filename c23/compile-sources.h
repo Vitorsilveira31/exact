@@ -42,6 +42,7 @@ static SourceDecl sources[MAX_REQUESTS];
 static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
 static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
+static Type input_event_type,composition_event_type,toggle_event_type;
 static bool read_frame, read_measure;
 static Type geometry_shape(void) {
     if (!geometry_type) {
@@ -61,6 +62,27 @@ static Type record_type(void) {
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
     if (web_target && eq(ref.name,"Geometry")) return geometry_shape();
+    if (web_target && eq(ref.name,"InputEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="InputEvent",.count=9,
+            .fields={"value","checked","selectionStart","selectionEnd","selectionDirection",
+                     "inputType","data","cancelable","isComposing"},
+            .types={STRING,BOOL,NUMBER,NUMBER,STRING,STRING,OPTIONAL|STRING,BOOL,BOOL}};
+        input_event_type=(Type)(RECORD+shape_count++);
+        return input_event_type;
+    }
+    if (web_target && eq(ref.name,"CompositionEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="CompositionEvent",.count=1,.fields={"data"},.types={STRING}};
+        composition_event_type=(Type)(RECORD+shape_count++);
+        return composition_event_type;
+    }
+    if (web_target && eq(ref.name,"ToggleEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="ToggleEvent",.count=2,.fields={"oldState","newState"},.types={STRING,STRING}};
+        toggle_event_type=(Type)(RECORD+shape_count++);
+        return toggle_event_type;
+    }
     if (web_target && eq(ref.name,"SnapEvent")) {
         if (shape_count>MAX_SHAPES-2) fail("too many shapes");
         shapes[shape_count]=(Shape){.name="SnapTarget",.count=2,.fields={"id","key"},

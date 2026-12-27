@@ -12,6 +12,7 @@ static int provider_count;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
 static bool viewport_segments, viewport_posture, viewport_density;
+static int viewport_gates;
 static bool device_binding(char *name) {
     Binding *b=lookup(name);
     if (!b) return false;
@@ -36,8 +37,7 @@ static void provider_shape(Type t, const char *key, int count) {
     Shape *s = &shapes[t - RECORD];
     if (!eq(s->name, key) || s->count != count) fail("expected %s shape with %d fields", key, count);
 }
-static Type provider_result(void) {
-    need(")");
+static Type provider_shape_result(void) {
     need("as");
     need("shape");
     Type result = record_type();
@@ -47,6 +47,10 @@ static Type provider_result(void) {
         need(")");
     }
     return result;
+}
+static Type provider_result(void) {
+    need(")");
+    return provider_shape_result();
 }
 static bool activities_used, clock_used, time_value;
 #include "compile-history.h"
@@ -358,7 +362,9 @@ static void provider_decl(char *binding, char *id) {
         clock_used=true;
         provider_reads[i]="clock_record(model.epoch)";
     } else if (eq(id,"exactViewport")) {
-        result=provider_result();
+        need(")");
+        char *active=web_target && take("when") ? as(expression(0),BOOL) : NULL;
+        result=provider_shape_result();
         Shape *s=&shapes[result-RECORD];
         bool topology=false;
         for (int j=0;j<s->count;++j) {
@@ -388,6 +394,12 @@ static void provider_decl(char *binding, char *id) {
         pending_reads[i]=failed_reads[i]="0";
         provider_reads[i]=topology ? "segmented_viewport(&model.viewport,&model.segments)" :
                                      "viewport_record(&model.viewport)";
+        if (active) {
+            if (topology) fail("gated viewport segments, posture and density are unsupported");
+            int gate=viewport_gates++;
+            provider_reads[i]=format("gated_viewport(&model.gates[%d],&gate_fields[%d],&model.viewport,%s)",
+                                     gate,gate,active);
+        }
     } else if (fixture_location && eq(id,"watchPosition")) {
         result=provider_result();
         provider_shape(result,"GeolocationPosition",1);
@@ -555,6 +567,7 @@ static void emit_providers(void) {
     if (flow_used || reflow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
+    if (viewport_gates) printf("static ViewportFields gate_fields[%d];\n",viewport_gates);
     if (online_used) puts("#define EX_PAGE_ONLINE 1");
     if (geo_used) puts("#define EX_GEO 1");
     if (listen_used) puts("#define EX_LISTEN 1");

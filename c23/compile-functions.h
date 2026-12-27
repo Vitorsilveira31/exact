@@ -554,6 +554,7 @@ static Expr call(char *id) {
             if (take(")")) {
                 if ((negative && value!=0) || value>INT_MAX || (int)value!=value)
                     fail("range requires a nonnegative whole number");
+                note_number_extent((int)value);
                 return (Expr){RANGE,format("%d",(int)value)};
             }
         }

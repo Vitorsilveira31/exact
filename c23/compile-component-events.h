@@ -41,6 +41,21 @@ static void emit_event_fields(const char *name, Type type) {
                shape->types[i]==STRING ? "J_STRING" : "J_BOOL");
     puts("};");
 }
+// The control family shares a bit in the node mask. Individual listeners
+// retain separate identities even when one field subscribes to all four.
+static bool control_listener(Node *n,const char *key) {
+    static const char *names[]={"select","selectionchange","compositionstart","compositionend","toggle","scrollend"};
+    for (int j=0;j<6;++j) {
+        if (!eq(key,names[j])) continue;
+        if (j<4 && n->kind!=EX_INPUT) fail("expected a text control for '%s'",key);
+        if (n->control_event[j]) fail("duplicate control listener '%s'",key);
+        need("=");
+        n->control_event[j]=handler(j<2 ? SELECT_INPUT : j<4 ? COMPOSE_INPUT : j==4 ? TOGGLE_INPUT : PRESS);
+        n->mask|=EX_CONTROL;
+        return true;
+    }
+    return false;
+}
 static void emit_component_events(void) {
     bool any=map_import || pointer_events,resize=false;
     for (int i=0;i<count;++i) {
@@ -54,12 +69,24 @@ static void emit_component_events(void) {
         printf("case %d: %s return 1;\n",i,nodes[i].resized);
     }
     if (resize) puts("default:return 0;}}");
+    bool controls=false;
+    for (int i=0;i<count;++i) if (nodes[i].mask&EX_CONTROL) {
+        if (!controls) {
+            puts("#define EX_CONTROL_EVENTS 1");
+            puts("EX_API(ex_control_mask) int ex_control_mask(int i){switch(i){");
+            controls=true;
+        }
+        int mask=0;
+        for (int j=0;j<6;++j) if (nodes[i].control_event[j]) mask|=1<<j;
+        printf("case %d:return %d;\n",i,mask);
+    }
+    if (controls) puts("default:return 0;}}");
     if (!any) return;
     puts("#define EX_COMPONENT_EVENTS 1");
     if (snap_event_type) puts("#define EX_SNAP_EVENTS 1");
     if (key_events) puts("#define EX_KEY_EVENTS 1\nstatic DeviceEvent shortcut_event;");
     if (window_unload) puts("#define EX_WINDOW_UNLOAD 1");
-    if (wheel_events || pointer_events) puts("typedef struct {const char *key;int kind;} EventField;");
+    if (wheel_events || pointer_events || controls) puts("typedef struct {const char *key;int kind;} EventField;");
     if (wheel_events) emit_event_fields("WHEEL",wheel_event_type);
     if (pointer_events) emit_event_fields("POINTER",pointer_event_type);
     for (int i = 0; i < count; ++i)
@@ -75,6 +102,9 @@ static void emit_component_events(void) {
     for (int i=0; i<count; ++i)
         if (nodes[i].snapped)
             printf("if(i==%d && kind==EX_SNAP){%s return 1;}\n",i,nodes[i].snapped);
+    if (controls) for (int i=0;i<count;++i)
+        for (int j=0;j<6;++j) if (nodes[i].control_event[j])
+            printf("if(i==%d && kind==EX_CONTROL+%d){%s return 1;}\n",i,j,nodes[i].control_event[j]);
     if (pointer_events) for (int i=0; i<count; ++i)
         for (int j=0; j<4; ++j)
             if (nodes[i].pointer[j])

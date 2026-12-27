@@ -30,7 +30,7 @@ static void retain_rows(int parent, int root, int first, int count, char **keys)
     ++row_sets_used;
 }
 typedef struct {
-    int alternate;
+    int alternate, instance;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
     char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
     bool radio;
@@ -51,7 +51,7 @@ typedef struct {
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
     int mask;
-    char *custom[22], *snapped, *pointer[4], *limit_check;
+    char *control_event[6], *custom[22], *snapped, *pointer[4], *limit_check;
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded, *resized;
@@ -131,7 +131,7 @@ typedef struct {
     Position at;
 } Component;
 static Component components[256];
-static int component_count;
+static int component_count, instance, instances;
 static void skip_line(void) {
     p += strlen(p);
     next();
@@ -194,7 +194,7 @@ static void children(int parent, int level, char *visible) {
     scope = bound;
     for (int i = first; i < owner->bound; ++i) {
         if (bound==MAX_LINES) fail("too many names");
-        bindings[bound++]=(Binding){bindings[i].name,bindings[i].value,false};
+        bindings[bound++]=(Binding){bindings[i].name,bindings[i].value,false,bindings[i].number_extent};
     }
     int outer_action=first_action, outer_context=active_provider;
     first_action=owner->action_start;
@@ -441,6 +441,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             need("=");
             int reads = 0;
             component_derive = true;
+            number_extent=0;
             Expr value = look_expression(&reads, true);
             component_derive = false;
             // Compute expensive list projections after mounting the owner.
@@ -455,6 +456,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                 value.code=local;
             }
             bind_derive(key, value, reads);
+            if (value.type==NUMBERS || value.type==RANGE) bindings[bound-1].number_extent=number_extent;
             next();
         } else if (take("action")) action(member);
         else if (take("provide")) provide(member);
@@ -467,7 +469,10 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     need("view");
     resolve_provided();
     int before=count,before_buffers=buffers;
+    int outer_instance=instance;
+    instance=++instances;
     view(parent, block(member), visible);
+    instance=outer_instance;
     if (outlet && initial_requests!=resource_count) {
         if (action_count!=first_action) fail("route requests require a read-only screen");
         for (int j=before;j<count;++j)
@@ -660,7 +665,13 @@ static void view(int parent, int level, char *visible) {
             char *item = name();
             char *index = take(",") ? name() : NULL;
             need("in");
+            space();
+            // Literal arrays already fit the eager node table. Keep their
+            // individual keys available to hosts without a list adapter.
+            bool literal_array=*p=='[';
+            number_extent=0;
             Expr sequence = atom();
+            int extent=number_extent;
             char *list = sequence.code;
             char *predicates[EX_ROWS];
             bool filtered=sequence.type==STACK && take(".");
@@ -700,8 +711,12 @@ static void view(int parent, int level, char *visible) {
                 }
             }
             if (web_target && sequence.type==NUMBERS && !index && !in_repeat &&
-                parent>=0 && parent+1==count && nodes[parent].list_rows && nodes[parent].virtualized &&
-                project_range(parent,level,item,list,visible,false,true)) continue;
+                parent>=0 && parent+1==count && nodes[parent].list_rows &&
+                ((nodes[parent].virtualized && !literal_array) || extent>EX_ROWS) &&
+                project_range(parent,level,item,list,visible,false,true)) {
+                if (extent>projected_extent) projected_extent=extent;
+                continue;
+            }
             bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
             if (sequence.type == NUMBERS || sequence.type == BOOLS || records) {
                 Type element = records ? (Type)(sequence.type & ~ARRAY) : sequence.type==BOOLS ? BOOL : NUMBER;
@@ -1162,7 +1177,10 @@ static void view(int parent, int level, char *visible) {
         Node *n = &nodes[index];
         n->parent = parent;
         n->visible = visible;
+        n->instance=instance;
         const char *container=parent>=0 && nodes[parent].tag ? nodes[parent].tag : "";
+        bool suggestion=eq(container,"datalist");
+        if (suggestion && !eq(tag,"option")) fail("a datalist holds options");
         if ((eq(container,"select") || eq(container,"optgroup")) &&
             !eq(tag,"option") && !eq(tag,"optgroup")) fail("expected an option");
         n->svg_child=parent>=0 && nodes[parent].svg && !eq(nodes[parent].tag,"foreignObject");
@@ -1215,7 +1233,7 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
         } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"aside") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
-                   eq(tag,"fieldset") || (web_target && eq(tag,"legend")) || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
+                   eq(tag,"fieldset") || (web_target && (eq(tag,"legend") || eq(tag,"datalist"))) || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||
                    eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"footer") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
@@ -1239,7 +1257,7 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
             n->tag=tag;
         } else if (eq(tag,"option")) {
-            if (!eq(container,"select") && !eq(container,"optgroup")) fail("option outside select");
+            if (!suggestion && !eq(container,"select") && !eq(container,"optgroup")) fail("option outside select or datalist");
             n->kind=EX_TEXT;
             n->tag=tag;
             space();
@@ -1276,7 +1294,9 @@ static void view(int parent, int level, char *visible) {
                 n->tag="paragraph";
             }else{
                 n->kind = EX_TEXT;
-                n->text = as(expression(0), STRING);
+                Expr text=expression(0);
+                n->text=web_target && text.type==NUMBER ? format("decimal(%s,%s)",buffer(),text.code)
+                                                        : as(text,STRING);
             }
         } else if (eq(tag, "button")) {
             n->kind = EX_BUTTON;
@@ -1322,6 +1342,10 @@ static void view(int parent, int level, char *visible) {
             attrs(n);
             next();
         }
+        if (eq(tag,"datalist")) {
+            char id[CAP];
+            if (!decoded_bytes(n->dom_id,id) || !*id) fail("a datalist needs a literal id");
+        }
         if (eq(tag,"optgroup") && !style_value(n,"label")) fail("missing option group label");
         if (eq(tag,"option")) {
             // The option's accessible name and implicit value use the same
@@ -1331,6 +1355,7 @@ static void view(int parent, int level, char *visible) {
                 need("text");
                 char *line=as(expression(0),STRING);
                 if (!end()) fail("expected plain option text");
+                if (k && suggestion) fail("a datalist option has one line");
                 if (k && web_target) {
                     Node *menu=&nodes[eq(container,"optgroup") ? nodes[parent].parent : parent];
                     if (!style_value(menu,"option-lines")) put_style(menu,"option-lines","\"true\"");
@@ -1338,6 +1363,7 @@ static void view(int parent, int level, char *visible) {
                 n->text=k ? concat(concat(n->text,web_target ? "\"\\t\\n\"" : "\" \""),line) : line;
                 next();
             }
+            if (suggestion && !n->text && n->option) n->text="\"\"";
             if (!n->text) fail("missing option text");
             if (!n->option) n->option=format("option_value(%s,%s)",buffer(),n->text);
         }
