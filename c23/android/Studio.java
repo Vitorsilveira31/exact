@@ -45,17 +45,20 @@ final class Studio {
 
     static Result fetch(Streams.Factory sockets, String method, String url, byte[] body) {
         Result failed = new Result(0, null);
-        if (!url.startsWith(ORIGIN)) return failed;
-        String path = url.substring(ORIGIN.length());
-        if (!allowed(method, path, body)) return failed;
+        boolean forms = url.startsWith(Forms.ORIGIN + "/");
+        String origin = forms ? Forms.ORIGIN : ORIGIN;
+        int port = forms ? 43189 : 4740;
+        if (!url.startsWith(origin + "/")) return failed;
+        String path = url.substring(origin.length());
+        if (!(forms ? Forms.allowed(method, path, body) : allowed(method, path, body))) return failed;
         try (Socket endpoint = sockets.create()) {
             if (Thread.currentThread().isInterrupted()) return failed;
-            endpoint.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 4740), 5000);
+            endpoint.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port), 5000);
             endpoint.setSoTimeout(10000);
-            String head = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1:4740\r\nConnection: close\r\n"
+            String head = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nConnection: close\r\n"
                     + "Cache-Control: no-store\r\nAccept: application/json\r\n"
                     + (body.length == 0 ? "" : "Content-Type: application/json\r\n")
-                    + ("POST".equals(method) ? "Content-Length: " + body.length + "\r\n" : "") + "\r\n";
+                    + (!"GET".equals(method) ? "Content-Length: " + body.length + "\r\n" : "") + "\r\n";
             var out = endpoint.getOutputStream();
             out.write(head.getBytes(StandardCharsets.US_ASCII));
             out.write(body);

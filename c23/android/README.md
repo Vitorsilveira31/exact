@@ -96,6 +96,12 @@ destruction. Pausing hides the preview and closes any camera session.
 The color sampler averages the nearest 5 × 5 pixels before adding overlays.
 No image file is written.
 
+Navigation Forms keeps a separate scroll area above the tabs. The
+Contract owns the draft per visit and the discard prompts. Readonly
+fields stay out of the focus order until the item arrives. The client
+accepts only GET on `/api/items` and GET or PATCH on `/api/items/{id}`
+at the declared loopback address `127.0.0.1:43189`.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

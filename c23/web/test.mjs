@@ -11,10 +11,11 @@ import { tryGestures } from './test-gestures.mjs';
 import { tryStock, mockDevices } from './test-stock.mjs';
 import { tryBadge } from './test-badge.mjs';
 import { tryFrame, mockCamera } from './test-frame.mjs';
+import { tryForms, mockInventory } from './test-forms.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio','apple-gestures','stocktake','badge','frame','navigation-forms'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -24,7 +25,8 @@ async function exercise(sample, directory, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   const errors = [];
-  const origin = sample === 'studio' ? studioOrigin : 'https://exact.test';
+  const inventory = sample==='navigation-forms' && mockInventory();
+  const origin = inventory ? inventory.origin : sample === 'studio' ? studioOrigin : 'https://exact.test';
   const control = sample === 'studio' && await board(page);
   if (sample === 'stocktake') await mockDevices(page);
   if (sample === 'frame') await mockCamera(page);
@@ -46,6 +48,7 @@ async function exercise(sample, directory, width, scheme, variant) {
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (inventory && url.origin===origin && url.pathname.startsWith('/api/')) return inventory.request(route,url);
     if (url.origin === 'https://list.example' && sample === 'apple-list') {
       const headers = { 'access-control-allow-origin':'*' };
       requests.push(url.pathname);
@@ -90,6 +93,7 @@ async function exercise(sample, directory, width, scheme, variant) {
     await page.goto(origin+'/');
     await page.waitForSelector('body > :not(script,style)');
     if (sample === 'apple-tabs') await id('row-2').waitFor();
+    if (inventory) await id('item-1').waitFor();
     if (sample === 'studio') await page.getByText('current',{exact:true}).waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
     if (sample === 'apple-images') {
@@ -116,6 +120,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       await tryBadge(page,id,capture);
     } else if (sample === 'frame') {
       await tryFrame(page,id,capture);
+    } else if (sample === 'navigation-forms') {
+      await tryForms(page,id,inventory,capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

@@ -10,9 +10,13 @@ export function sources(ex, read, refresh) {
       const method = read(ex.ex_request_method(i));
       const studio = url.origin === 'http://127.0.0.1:4740' && !url.search && !url.hash;
       const readBoard = studio && url.pathname === '/board';
-      const operation = studio && method === 'POST' &&
-        (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname));
-      const local = readBoard || url.href === 'http://127.0.0.1:1/rows';
+      const items = url.origin==='http://127.0.0.1:43189' && !url.search && !url.hash;
+      const item = items && /^\/api\/items\/[^/]+$/.test(url.pathname);
+      const operation = (studio && method === 'POST' &&
+        (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname))) ||
+        (item && method==='PATCH');
+      const local = readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
+        (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
       const get = method === 'GET' && (local || diagnostics || url.protocol === 'https:');
       if (url.username || url.password || !(get || operation))

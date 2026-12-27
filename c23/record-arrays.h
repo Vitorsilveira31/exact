@@ -33,3 +33,19 @@ typedef struct {
     if (!value) overflow=1;
     return value;
 }
+
+[[maybe_unused]] static const Json *slice_rows(ArrayJoin *dst, const Json *list, double start, double end) {
+    int count=json_count(list), n=0;
+    int begin=offset((int)number(start),count), limit=offset((int)number(end),count);
+    int j=0;
+    for (const Json *row=list?list->first:NULL; row && j<limit; row=row->next,++j) {
+        if (j<begin) continue;
+        if (n==JSON_VALUES) { overflow=1; return NULL; }
+        dst->rows[n]=*row;
+        dst->rows[n].next=NULL;
+        if (n) dst->rows[n-1].next=&dst->rows[n];
+        ++n;
+    }
+    dst->root=(Json){.kind=J_ARRAY,.count=n,.first=n?dst->rows:NULL};
+    return &dst->root;
+}

@@ -22,8 +22,9 @@ export function describe(ex, read, i) {
   const inline = parent >= 0 && ['paragraph','strong','em'].includes(read(ex.ex_tag(parent)));
   const name = svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
-    ['main','dialog','header','section','progress','strong','em','canvas'].includes(tag) ? tag :
-    kind === 3 ? 'button' : kind === 4 ? 'input' : inline ? 'span' : 'div';
+    ['main','dialog','header','section','progress','strong','em','canvas',
+      'fieldset','label','select','option','dl','dt','dd'].includes(tag) ? tag :
+    kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i)) : '';
   const attrs = {}, style = {};
   let stops, viewport;
@@ -48,6 +49,7 @@ export function describe(ex, read, i) {
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = String(!!ex.ex_pressed(i));
   if (ex.ex_disabled(i)) attrs.disabled = '';
   if (kind === 4) put('placeholder', read(ex.ex_placeholder(i)));
+  if (name==='option') attrs.value = read(ex.ex_option(i));
   if (heading) {
     attrs['data-exact-layout'] = 'h';
     style['font-size'] = ([0,1.6875,1.3125,1.1875][heading] || 1)+'rem';
@@ -82,7 +84,7 @@ export function describe(ex, read, i) {
   px('margin-top', ex.ex_margin_top(i));
   if (ex.ex_flex(i)) style.flex = ex.ex_flex(i);
   if (ex.ex_absolute(i)) { style.position = 'absolute'; style.inset = '0'; }
-  if (ex.ex_relative(i) || read(ex.ex_nav_back(i))) style.position = 'relative';
+  else if (ex.ex_relative(i) || read(ex.ex_nav_back(i))) style.position = 'relative';
   const py = ex.ex_padding(i), x = ex.ex_padding_x(i);
   if (py || x) style.padding = py+'px '+x+'px';
   px('padding-top', ex.ex_padding_top(i));
@@ -104,6 +106,7 @@ export function describe(ex, read, i) {
     else if ((key==='feed'||key==='grid') && tag==='camera-preview') attrs[key] = value;
     else if (key === 'reorderGroup' || key === 'reorderFor') attrs['data-'+key.toLowerCase()] = value;
     else if (key === 'listStyle') attrs['data-exact-list-style'] = value;
+    else if (key === 'readonly') { if (value==='true') attrs.readonly=''; }
     else if (key === 'level' && name === 'canvas') attrs['aria-description'] = Math.round(Number(value)*100)+' percent';
     else if (key === 'placeholder-color') {
       if (value && value !== 'none') style['--exact-placeholder'] = value;
@@ -119,5 +122,6 @@ export function describe(ex, read, i) {
       style[key] = value;
     }
   }
+  if ((name==='fieldset' || name==='main') && style['flex-direction'] && !style.display) style.display='flex';
   return { name, style, attrs, text, stops, viewport };
 }

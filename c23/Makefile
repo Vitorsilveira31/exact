@@ -76,7 +76,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web

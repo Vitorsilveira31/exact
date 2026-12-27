@@ -2,11 +2,11 @@
 
 // The UI owns one task per resource. The worker reads a copy of the URL
 // and never touches a widget or the runtime's event-scoped strings.
-typedef enum { REMOTE, STUDIO, HELD, CONTROL, REJECT } Transport;
+typedef enum { REMOTE, STUDIO, INVENTORY, HELD, CONTROL, REJECT } Transport;
 typedef struct {
     int source, token;
     Transport transport;
-    bool post, oversized;
+    bool post, patch, oversized;
     const char *body;
 #ifdef EX_MODERN_HOST
     bool image;
@@ -50,12 +50,24 @@ static bool studio_route(const char *url, bool get, bool post) {
     for (; *path; ++path) if (!g_ascii_isalnum(*path)) return false;
     return true;
 }
+
+static bool inventory_route(const char *url, bool get, bool patch) {
+    static const char base[] = "http://127.0.0.1:43189/api/items";
+    if (!g_str_has_prefix(url, base)) return false;
+    const char *suffix = url + sizeof base - 1;
+    if (!*suffix) return get;
+    if ((!get && !patch) || *suffix != '/' || !suffix[1]) return false;
+    ++suffix;
+    size_t digits = strspn(suffix, "0123456789");
+    return digits > 0 && digits <= 10 && !suffix[digits] && g_ascii_strtoull(suffix, NULL, 10) <= G_MAXUINT32;
+}
 #endif
 
 static Transport request_type(int source, const char *url, const char *method) {
     bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
 #ifdef EX_MODERN_HOST
     if (studio_route(url, get, post)) return STUDIO;
+    if (inventory_route(url, get, !strcmp(method, "PATCH"))) return INVENTORY;
     if (get && !strcmp(url, "http://127.0.0.1:1/rows")) return REMOTE;
 #endif
     if (ex_request_count() != 130)
@@ -71,6 +83,10 @@ static Transport request_type(int source, const char *url, const char *method) {
 }
 
 #if defined(EX_GTK_TEST) && defined(EX_MODERN_HOST)
+bool allows_inventory(const char *url, const char *method) {
+    return request_type(0, url, method) == INVENTORY;
+}
+
 bool allows_studio(const char *url, const char *method) {
     return request_type(0, url, method) == STUDIO;
 }
@@ -81,7 +97,7 @@ static void start_requests(void);
 
 static size_t receive(char *data, size_t size, size_t count, void *output) {
     Request *request = output;
-    size_t limit = request->transport == REMOTE || request->transport == STUDIO ? sizeof request->json - 1 : 4096;
+    size_t limit = request->transport == HELD || request->transport == CONTROL ? 4096 : sizeof request->json - 1;
     if (!size || count > (limit - request->length) / size) {
         request->oversized = true;
         return 0;
@@ -134,7 +150,8 @@ static long fetch(Request *request, GCancellable *cancel) {
     if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
         (!local || curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK) &&
-        (!request->post || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body) == CURLE_OK) &&
+        (!(request->post || request->patch) || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body) == CURLE_OK) &&
+        (!request->patch || curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PATCH") == CURLE_OK) &&
 #if LIBCURL_VERSION_NUM >= 0x075500
         curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, local ? "http" : "https") == CURLE_OK &&
 #else
@@ -166,7 +183,10 @@ static void download(GTask *task, gpointer object, gpointer data, GCancellable *
         extern long test_local(const char *, bool, curl_write_callback, void *, GCancellable *);
 #ifdef EX_MODERN_HOST
         extern long test_studio(const char *, bool, const char *, curl_write_callback, void *);
-        if (request->transport == STUDIO)
+        extern long test_inventory(const char *, bool, const char *, curl_write_callback, void *);
+        if (request->transport == INVENTORY)
+            code = test_inventory(request->url, request->patch, request->body, receive, request);
+        else if (request->transport == STUDIO)
             code = test_studio(request->url, request->post, request->body, receive, request);
         else
 #endif
@@ -197,7 +217,7 @@ static void completed(GObject *object, GAsyncResult *result, gpointer data) {
     requests[request->source] = NULL;
     if (closing) return;
     int code = g_task_propagate_int(task, NULL);
-    if (request->transport == STUDIO) {
+    if (request->transport == STUDIO || request->transport == INVENTORY) {
         // Preserve non-2xx responses so the Contract can surface a refusal.
         if (request->oversized || code < 0) code = 0;
         if (ex_respond_status(request->source, request->token, code,
@@ -251,7 +271,7 @@ static void start_requests(void) {
         size_t size = strlen(url) + 1;
         const char *body = "";
 #ifdef EX_MODERN_HOST
-        if (transport == STUDIO) body = ex_request_body(i);
+        if (transport == STUDIO || transport == INVENTORY) body = ex_request_body(i);
 #endif
         size_t bytes = strlen(body) + 1;
         Request *request = g_malloc0(sizeof *request + size + bytes);
@@ -260,6 +280,7 @@ static void start_requests(void) {
         request->source = i;
         request->transport = transport;
         request->post = !strcmp(method, "POST");
+        request->patch = !strcmp(method, "PATCH");
         request->token = token;
         memcpy(request->url, url, size);
         GCancellable *cancel = g_cancellable_new();

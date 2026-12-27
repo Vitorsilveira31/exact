@@ -6,7 +6,7 @@ static bool modern_cover(int i) {
 
 static bool inline_container(int i) {
     const char *tag = ex_tag(i);
-    return !strcmp(tag, "paragraph") || !strcmp(tag, "link") || !strcmp(tag, "svg");
+    return !strcmp(tag, "paragraph") || (!strcmp(tag, "link") && ex_kind(i + 1) == EX_TEXT) || !strcmp(tag, "svg");
 }
 
 static void run_attr(PangoAttrList *attrs, PangoAttribute *attr, guint start, guint end) {
@@ -161,7 +161,16 @@ static void modern_label(GtkWidget *w, int i) {
 static void modern_input(GtkWidget *w, int i) {
     GtkEntry *entry = GTK_ENTRY(w);
     const char *mode = property(i, "inputmode"), *caps = property(i, "autocapitalize");
-    gtk_entry_set_input_purpose(entry, !strcmp(mode, "email") ? GTK_INPUT_PURPOSE_EMAIL : GTK_INPUT_PURPOSE_FREE_FORM);
+    gtk_entry_set_input_purpose(entry, !strcmp(mode, "email") ? GTK_INPUT_PURPOSE_EMAIL :
+                               !strcmp(mode, "numeric") ? GTK_INPUT_PURPOSE_DIGITS : GTK_INPUT_PURPOSE_FREE_FORM);
+    gtk_editable_set_editable(GTK_EDITABLE(entry), strcmp(property(i, "readonly"), "true") != 0);
+    if (*property(i, "aria-invalid")) {
+        bool invalid = !strcmp(property(i, "aria-invalid"), "true");
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        if (invalid) gtk_style_context_add_class(style, "error");
+        else gtk_style_context_remove_class(style, "error");
+        atk_object_notify_state_change(gtk_widget_get_accessible(w), ATK_STATE_INVALID_ENTRY, invalid);
+    }
     GtkInputHints hints = GTK_INPUT_HINT_NONE;
     if (!strcmp(caps, "words")) hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
     if (!strcmp(caps, "characters")) hints |= GTK_INPUT_HINT_UPPERCASE_CHARS;
@@ -296,6 +305,7 @@ static void modern_route(GtkWidget *w, int i) {
             g_object_set_data_full(G_OBJECT(w), "detent", gesture, g_object_unref);
         }
     }
+    if (header && ex_kind(i + 1) == EX_BUTTON && !strcmp(ex_dom_id(i + 1), "back")) return;
     GtkWidget *back = gtk_button_new_with_label("Back");
     gtk_widget_set_halign(back, GTK_ALIGN_START);
     gtk_widget_set_valign(back, GTK_ALIGN_CENTER);
@@ -756,6 +766,7 @@ static GtkWidget *modern_widget(int i) {
     }
     if (!strcmp(tag, "link")) {
         GtkWidget *w = gtk_link_button_new_with_label(property(i, "href"), ex_text(i + 1));
+        if (!inline_container(i)) gtk_container_remove(GTK_CONTAINER(w), gtk_bin_get_child(GTK_BIN(w)));
         g_signal_connect(w, "activate-link", G_CALLBACK(local_link), GINT_TO_POINTER(i));
         return w;
     }
@@ -766,6 +777,7 @@ static GtkWidget *modern_widget(int i) {
 static void next_editor(GtkEntry *entry, gpointer data) {
     (void)entry;
     int i = GPOINTER_TO_INT(data);
+    if (!rendering && ex_submit(i)) { refresh(); return; }
     if (strcmp(property(i, "enterkeyhint"), "next")) return;
     for (int j = i + 1; j < ex_count(); ++j)
         if (ex_kind(j) == EX_INPUT && widgets[j] && ex_visible(j) && !ex_disabled(j)) {
@@ -774,7 +786,23 @@ static void next_editor(GtkEntry *entry, gpointer data) {
         }
 }
 
+static void select_changed(GtkComboBox *combo, gpointer data) {
+    if (rendering) return;
+    const char *value = gtk_combo_box_get_active_id(combo);
+    if (value && ex_input(GPOINTER_TO_INT(data), value)) refresh();
+}
+
 static void modern_configure(GtkWidget *w, int i) {
+    if (!strcmp(ex_tag(i), "select"))
+        g_signal_connect(w, "changed", G_CALLBACK(select_changed), GINT_TO_POINTER(i));
+    if (!strcmp(ex_tag(i), "label") || !strcmp(ex_tag(i), "dl")) {
+        gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
+        gtk_box_set_spacing(GTK_BOX(w), 12);
+    }
+    if (!strcmp(ex_tag(i), "section") && !strcmp(property(ex_parent(i), "listStyle"), "inset-grouped")) {
+        gtk_box_set_spacing(GTK_BOX(w), 12);
+        gtk_container_set_border_width(GTK_CONTAINER(w), 12);
+    }
     modern_route(w, i);
 #if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
     module_layout(w, i);
@@ -829,7 +857,7 @@ static void modern_update(GtkWidget *w, int i) {
     GtkWidget *back = g_object_get_data(G_OBJECT(w), "return");
     if (back) gtk_widget_set_visible(back, ex_can_back() && (ex_modal() < 0 || ex_parent(i) == ex_modal()));
     if (GTK_IS_LINK_BUTTON(w)) {
-        gtk_button_set_label(GTK_BUTTON(w), ex_text(i + 1));
+        if (inline_container(i)) gtk_button_set_label(GTK_BUTTON(w), ex_text(i + 1));
         gtk_link_button_set_uri(GTK_LINK_BUTTON(w), property(i, "href"));
     }
     if (GTK_IS_IMAGE(w) && !strcmp(ex_tag(i), "svg")) modern_vector(w, i);
@@ -849,6 +877,8 @@ static void modern_update(GtkWidget *w, int i) {
         }
     }
     if (GTK_IS_ENTRY(w)) modern_input(w, i);
+    if (GTK_IS_COMBO_BOX_TEXT(w) && *ex_text(i))
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(w), ex_text(i));
     if (GTK_IS_PROGRESS_BAR(w)) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w), CLAMP(number(property(i, "value"), 0),0,1));
     ModernScroll *s = g_object_get_data(G_OBJECT(w), "scroller");
     if (s) {

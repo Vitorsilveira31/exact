@@ -508,6 +508,9 @@ static void refresh(void) {
         if (GTK_IS_LINK_BUTTON(w)) fallback = ex_text(i + 1);
 #ifdef EX_MODERN_HOST
         if (GTK_IS_LABEL(w)) fallback = gtk_label_get_text(GTK_LABEL(w));
+        if (GTK_IS_LINK_BUTTON(w) && !inline_container(i)) fallback = caption = button_name(i);
+        if ((GTK_IS_COMBO_BOX_TEXT(w) || ex_kind(i) == EX_TOGGLE) && !strcmp(ex_tag(ex_parent(i)), "label"))
+            fallback = ex_text(ex_parent(i) + 1);
 #endif
         const char *name = *label ? label : fallback;
 #ifdef EX_MODERN_HOST
@@ -1354,6 +1357,14 @@ int main(int argc, char **argv) {
             mount_popover(item, i);
         else if (GTK_IS_GRID(widgets[parent]))
             mount_grid(widgets[parent], item, i);
+#endif
+#ifdef EX_MODERN_HOST
+        else if (GTK_IS_LINK_BUTTON(widgets[parent]))
+            gtk_container_add(GTK_CONTAINER(widgets[parent]), item);
+        else if (!strcmp(ex_tag(parent), "label") || !strcmp(ex_tag(parent), "dl")) {
+            gtk_widget_set_valign(item, GTK_ALIGN_CENTER);
+            gtk_box_pack_start(GTK_BOX(widgets[parent]), item, i == parent + 1, TRUE, 0);
+        }
 #endif
         else if (GTK_IS_FLOW_BOX(widgets[parent])) {
 #ifdef EX_SHARED_HOST

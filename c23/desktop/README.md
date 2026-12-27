@@ -55,6 +55,7 @@ The checks cover the following interactions.
 | `stocktake` | Private inventory file, QR round trip, counts, invalid input, camera states and copy |
 | `badge` | Original artwork, cancel, pan, zoom, rotate, crop, Escape and reset |
 | `frame` | Original sample landscape, grid, countdown, shutter, color picker, retake and camera state changes |
+| `navigation-forms` | Draft validation, discard dialogs, PATCH conflict and retry, checkbox, select and nested links |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -116,3 +117,15 @@ An available GNOME privacy panel can be opened after a refusal. Leaving
 the active window stops the live stream. GTK tests use synthetic frames,
 permission decisions, settings and clipboard operations. They run the
 real three-second timer and check the color selected in the sample.
+
+## Navigation Forms
+
+The inventory sample uses the contract's loopback API. Reads use
+`http://127.0.0.1:43189/api/items` and `/api/items/<id>`. Saving sends a
+JSON PATCH to the numeric item path. The client does not use a proxy
+or follow redirects for that service. GTK tests simulate the responses,
+including a conflict, retry and refreshed inventory.
+
+Type into the editor and press Enter in Quantity to save. Going back
+with unsaved changes opens the contract's discard dialog. Settings
+retains the reminders checkbox, frequency and meaning across routes.

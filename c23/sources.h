@@ -87,3 +87,11 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
         if (!json_shape(item,source.shape)) return NULL;
     return v;
 }
+
+[[maybe_unused]] static const Json *parse_numeric(const char *s) {
+    static Document doc;
+    int n=0;
+    while (s[n] && n<CAP) ++n;
+    const Json *v=json_read(&doc,s,n);
+    return v && v->kind==J_NUMBER ? v : NULL;
+}

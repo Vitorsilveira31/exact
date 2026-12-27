@@ -502,6 +502,7 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#include "gtk-forms-test.h"
 #ifdef EX_FRAME_HOST
 #include "gtk-frame-test.h"
 #endif
@@ -554,6 +555,8 @@ static void check_modern(const char *fixture) {
     } else if (!strcmp(fixture, "apple-list")) {
         check_apple_list();
 #endif
+    } else if (!strcmp(fixture, "navigation-forms")) {
+        check_forms();
     } else if (!strcmp(fixture, "studio")) {
         check_studio();
     } else if (!strcmp(fixture, "apple-tabs")) {

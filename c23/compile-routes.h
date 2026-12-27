@@ -158,6 +158,10 @@ static Expr stack_map(Expr x) {
     need("=>");
     need(id);
     need(".");
+    if (take("id")) {
+        need(")");
+        return (Expr){VISIT_IDS,x.code};
+    }
     need("url");
     need(")");
     return (Expr){LIST, format("nav_urls(%s,%s)", list_buffer(), x.code)};

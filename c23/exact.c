@@ -266,14 +266,17 @@ static int offset(int v, int n) {
 #include "storm.h"
 #include "services.h"
 #include "record-arrays.h"
-[[maybe_unused]] static void source_body(char *out, const SourceArg *args) {
+typedef struct { const char *name, *value; bool numeric; } BodyArg;
+[[maybe_unused]] static void source_body(char *out, const BodyArg *args) {
     JsonWriter w={.out=out,.cap=4*CAP};
     json_emit(&w,'{');
     for (int k=0;args[k].name;++k) {
         if (k) json_emit(&w,',');
         json_quote(&w,args[k].name);
         json_emit(&w,':');
-        json_quote(&w,args[k].value);
+        if (args[k].numeric) {
+            for (const char *s=args[k].value; *s; ++s) json_emit(&w, *s);
+        } else json_quote(&w,args[k].value);
     }
     json_emit(&w,'}');
     out[w.n]=0;
@@ -434,7 +437,7 @@ const char *ex_request_body(int i) {
 #ifndef EX_STORM
 const char *ex_request_method(int i) {
 #ifdef EX_REMOTE_MUTATIONS
-    if (i>=0 && i<EX_SOURCES && posts[i]) return "POST";
+    if (i>=0 && i<EX_SOURCES && posts[i]) return posts[i] == 2 ? "PATCH" : "POST";
 #else
     (void)i;
 #endif
@@ -477,7 +480,9 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
             } else copy_text(error,ok ? "Invalid response" : "Network error");
         }
         pending = model;
-        if (r->value && invalidate[i]) pending.refresh[invalidate[i]-1]=1;
+        if (r->value)
+            for (int k=0; k<EX_SOURCES; ++k)
+                if (invalidate[i] & (1u << k)) pending.refresh[k]=1;
         complete_action(action);
         return commit();
     }
@@ -588,6 +593,12 @@ int ex_can_back(void) { return !overflow && (ex_dialog() >= 0 || selected_stack(
 int ex_back(void) {
     if (ex_dialog() >= 0) return ex_dismiss();
     if (!ex_can_back()) return 0;
+    for (int k=0; k<ex_count(); ++k) {
+        if (!ex_visible(k) || !nodes[k].nav_back || !*nodes[k].nav_back) continue;
+        for (int j=0; j<ex_count(); ++j) {
+            if (ex_visible(j) && equal(ex_dom_id(j),nodes[k].nav_back)) return ex_press(j);
+        }
+    }
     pending = model;
     dispatch(-1, "");
     return commit();
@@ -625,7 +636,7 @@ static int text_event(int i, const char *s) {
         if (!s[j]) return event(i, s);
     return 0;
 }
-int ex_input(int i, const char *s) { return (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select")) && text_event(i,s); }
+int ex_input(int i, const char *s) { return !equal(property(i,"readonly"),"true") && (ex_kind(i)==EX_INPUT || equal(ex_tag(i),"select")) && text_event(i,s); }
 static bool is_meter(int i) {
 #ifdef EX_METER
     return ex_visible(i) && equal(ex_tag(i), "canvas");

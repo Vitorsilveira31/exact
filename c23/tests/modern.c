@@ -49,6 +49,72 @@ static int service(const char *name) {
     CHECK(0);
     return -1;
 }
+static void respond(int i,const char *json) {
+    int token=ex_request_token(i);
+    CHECK(token && ex_respond(i,token,json,(int)strlen(json)));
+    CHECK(!ex_respond(i,token,json,(int)strlen(json)));
+}
+static void forms(void) {
+    const char *pencils="{\"id\":1,\"title\":\"Pencils\",\"quantity\":3}";
+    const char *folders="{\"id\":2,\"title\":\"Folders\",\"quantity\":5}";
+    const char *pens="{\"id\":1,\"title\":\"Pens\",\"quantity\":4}";
+    char list[256];
+    CHECK(ex_go("/items/0") && find("loading-item")>=0);
+    CHECK(!ex_input(find("title"),"too soon"));
+    CHECK(ex_back() && find("items-pane")>=0 && find("title")<0);
+    snprintf(list,sizeof list,"[%s,%s]",pencils,folders);
+    respond(0,list);
+    press("item-1");
+    CHECK(find("loading-item")>=0 && EQ(style(find("title"),"readonly"),"true"));
+    CHECK(EQ(ex_request_url(1),"http://127.0.0.1:43189/api/items/1"));
+    respond(1,pencils);
+    CHECK(EQ(ex_text(find("title")),"Pencils"));
+    CHECK(ex_input(find("title"),"  ") && find("title-error")>=0);
+    CHECK(EQ(style(find("title"),"aria-invalid"),"true"));
+    CHECK(ex_input(find("quantity"),"1.25") && find("quantity-error")>=0);
+    CHECK(ex_disabled(find("save")));
+    CHECK(ex_input(find("quantity"),"4") && ex_input(find("title"),"Pens"));
+    CHECK(ex_back() && find("discard-dialog")>=0);
+    press("keep-editing");
+    CHECK(ex_submit(find("quantity")) && ex_disabled(find("save")));
+    CHECK(!ex_input(find("title"),"not while saving"));
+    CHECK(EQ(ex_request_method(2),"PATCH"));
+    CHECK(EQ(ex_request_body(2),"{\"id\":\"1\",\"title\":\"Pens\",\"quantity\":4}"));
+    CHECK(ex_respond_status(2,ex_request_token(2),409,"{}",2));
+    CHECK(find("save-error")>=0 && !ex_disabled(find("save")));
+    press("save");
+    respond(2,pens);
+    snprintf(list,sizeof list,"[%s,%s]",pens,folders);
+    respond(0,list);
+    respond(1,pens);
+    CHECK(EQ(ex_text(find("title")),"Pens") && find("save-error")<0);
+    CHECK(ex_input(find("title"),"Unsaved"));
+    press("other-item");
+    respond(1,folders);
+    CHECK(EQ(ex_text(find("title")),"Folders"));
+    press("items-tab");
+    press("keep-stack");
+    CHECK(ex_back());
+    respond(1,pens);
+    CHECK(EQ(ex_text(find("title")),"Unsaved"));
+    press("cancel");
+    press("discard-edits");
+    CHECK(find("items-pane")>=0);
+    press("settings-tab");
+    press("preference");
+    press("reminders");
+    CHECK(ex_checked(find("reminders")));
+    CHECK(ex_input(find("frequency"),"weekly"));
+    press("details");
+    CHECK(EQ(ex_text(find("interval")),"weekly") && text("Reminders on")>=0);
+    CHECK(ex_back());
+    press("meaning");
+    CHECK(ex_input(find("meaning-field"),"Things"));
+    press("save-meaning");
+    CHECK(EQ(ex_text(find("summary-value")),"Things"));
+    press("items-tab");
+    CHECK(text("Quantity: 4")>=0);
+}
 static void frame(void) {
     int i=find("finder");
     CHECK(i>0 && EQ(ex_tag(i),"camera-preview") && EQ(style(i,"feed"),"auto"));
@@ -257,7 +323,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "frame")) frame();
+    if (EQ(app, "navigation-forms")) forms();
+    else if (EQ(app, "frame")) frame();
     else if (EQ(app, "badge")) badge();
     else if (EQ(app, "stocktake")) stocktake();
     else if (EQ(app, "apple-gestures")) gestures();

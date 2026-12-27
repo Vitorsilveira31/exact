@@ -353,3 +353,9 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     }
     overflow=1;return "";
 }
+
+[[maybe_unused]] static bool nav_has_id(const NavStack *stack, double id) {
+    for (int i=0; i<stack->count; ++i)
+        if (stack->entries[i].id==id) return true;
+    return false;
+}

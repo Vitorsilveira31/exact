@@ -9,13 +9,14 @@ typedef struct {
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     Type types[MAX_ARGS], result;
-    bool post, json;
+    bool post, json, patch;
     int count;
 } SourceDecl;
 typedef struct {
     char *name, *prepare;
     SourceDecl *source;
-    int completion, refresh;
+    int completion, after;
+    unsigned refresh;
 } ResourceDecl;
 static bool remote_mutations;
 static int array_sites;
@@ -113,7 +114,8 @@ static void source_decl(void) {
     }
     if (!take("->")) {need("as");need("shape");}
     s->result = type();
-    if ((s->result & ~ARRAY)<RECORD) fail("expected a record result");
+    if (take("?")) s->result |= OPTIONAL;
+    if ((s->result & ~(ARRAY | OPTIONAL))<RECORD) fail("expected a record result");
     int level = block(0);
     need("url");
     space();
@@ -134,7 +136,8 @@ static void source_decl(void) {
         next();
     }
     if (indent == level && take("method")) {
-        need("\"POST\"");
+        if (take("\"PATCH\"")) s->patch = true;
+        else need("\"POST\"");
         s->post=true;
         next();
     }
@@ -192,7 +195,9 @@ static void resource_decl(void) {
     char *active = take("when") ? as(expression(0), BOOL) : "1";
     need("as");
     need("shape");
-    if (type() != s->result) fail("incorrect response type for '%s'", id);
+    Type result = type();
+    if (take("?")) result |= OPTIONAL;
+    if (result != s->result) fail("incorrect response type for '%s'", id);
     if (take("else")) { need("empty"); need("("); need(")"); }
     r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
                         i, active, s->url, args, i);
@@ -205,13 +210,15 @@ static void emit_sources(void) {
     bool remote=false;
     for(int i=0;i<resource_count;++i)
         if(resources[i].source->result!=STRING)remote=true;
+    for (int i=0; i<source_count; ++i)
+        if (sources[i].patch) { puts("#define EX_FORMS 1"); break; }
     if (remote_mutations) {
         puts("#define EX_REMOTE_MUTATIONS 1");
         printf("static const unsigned char posts[%d]={",resource_count);
-        for(int i=0;i<resource_count;++i)printf("%d,",resources[i].source->post);
+        for(int i=0;i<resource_count;++i)printf("%d,",resources[i].source->patch ? 2 : resources[i].source->post);
         puts("};");
-        printf("static const int invalidate[%d]={",resource_count);
-        for(int i=0;i<resource_count;++i)printf("%d,",resources[i].refresh);
+        printf("static const unsigned invalidate[%d]={",resource_count);
+        for(int i=0;i<resource_count;++i)printf("%uu,",resources[i].refresh);
         puts("};");
         printf("static const int completion[%d]={", resource_count);
         for (int i=0; i<resource_count; ++i) printf("%d,",resources[i].completion);
@@ -236,7 +243,7 @@ static void emit_sources(void) {
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;
         if(s->result==STRING){puts("{\"\",NULL,0},");continue;}
-        printf("{%s,shape%d,%d},\n", s->pointer, (s->result & ~ARRAY) - RECORD, !!(s->result & ARRAY));
+        printf("{%s,shape%d,%d},\n", s->pointer, (s->result & ~(ARRAY | OPTIONAL)) - RECORD, !!(s->result & ARRAY));
     }
     puts("};");
 }

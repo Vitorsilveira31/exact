@@ -76,7 +76,7 @@ static bool style_attr(Node *n, char *key) {
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",
-        "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
+        "readonly", "aria-invalid", "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
         "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
         "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
@@ -161,6 +161,22 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        if (eq(k,"bind")) {
+            need("=");
+            Binding *state=lookup(name());
+            if (!state || !state->writable || n->call) fail("expected a writable binding");
+            Expr value=state->value;
+            if (n->kind==EX_TOGGLE) {
+                n->checked=as(value,BOOL);
+                n->event=CHANGE;
+                n->call=format("pending.%s=!%s;", value.code+6, value.code);
+            } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
+                n->text=as(value,STRING);
+                n->event=INPUT;
+                n->call=format("copy_text(pending.%s,value);", value.code+6);
+            } else fail("unsupported binding target");
+            continue;
+        }
         if (eq(k,"style")) {
             need("=");need("[");n->class_name=name();
             if (take("(")) {n->class_arg=as(expression(0),BOOL);need(")");}
@@ -1228,7 +1244,8 @@ static void view(int parent, int level, char *visible) {
         } else if ((frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if (eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
+        } else if (eq(tag,"fieldset") || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
+                   eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
             eq(tag, "view") || eq(tag, "main")) {
             n->kind = EX_COLUMN;
@@ -1317,6 +1334,13 @@ static void view(int parent, int level, char *visible) {
                 n->call=format("return dispatch(-2,%s);",url);
             }
         }
+        for (int k=parent; k>=0; k=nodes[k].parent) {
+            Node *outer=&nodes[k];
+            if (outer->tag && eq(outer->tag,"fieldset") && outer->disabled) {
+                n->disabled=n->disabled ? format("(%s||%s)",outer->disabled,n->disabled) : outer->disabled;
+                break;
+            }
+        }
         check_attrs(n);
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
@@ -1351,6 +1375,13 @@ static void view(int parent, int level, char *visible) {
                 n->label_id = string();
             }
             next();
+            if (indent==child && !strncmp(p,"if ",3)) {
+                n->text=NULL;
+                n->rich=true;
+                restore(title);
+                view(index, child, "1");
+                continue;
+            }
         }
         if (indent > level) {
             if (n->kind != EX_ROW && n->kind != EX_COLUMN) fail("unexpected children under '%s'", tag);

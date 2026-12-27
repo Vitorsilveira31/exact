@@ -111,7 +111,7 @@ static int block(int parent) {
     return indent;
 }
 
-typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK,
+typedef enum { NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE, WORDS, INDICES, CALLBACK, VISIT_IDS,
                RECORD = 16, ARRAY = 256, OPTIONAL = 512 } Type;
 typedef struct {
     Type type;
@@ -299,7 +299,7 @@ static void function(void) {
         } while (take(","));
         need(")");
     }
-    need(":");
+    if (!take("->")) need(":");
     f->result = type();
     need("=");
     f->line = line;
@@ -317,6 +317,11 @@ static void function(void) {
 
 #include "compile-routes.h"
 static Expr call(char *id) {
+    if (eq(id,"parseNumber")) {
+        char *arg = as(expression(0), STRING);
+        need(")");
+        return (Expr){NUMBER | OPTIONAL,format("parse_numeric(%s)", arg)};
+    }
     if (eq(id,"first")) {
         Expr list=expression(0);
         if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
@@ -544,6 +549,14 @@ static Expr atom(void) {
             char *sep=as(expression(0),STRING);
             need(")");
             x=(Expr){STRING,format("join_strings(%s,%s,%s)",buffer(),x.code,sep)};
+        } else if ((x.type & ARRAY) && take("slice")) {
+            need("(");
+            char *start=as(expression(0),NUMBER);
+            need(",");
+            char *end=as(expression(0),NUMBER);
+            need(")");
+            if (array_sites>=64) fail("too many array expressions");
+            x.code=format("slice_rows(&joins[%d],%s,%s,%s)",array_sites++,x.code,start,end);
         } else if ((x.type & ARRAY) && take("at")) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
             x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_at(%s,%s)",x.code,index)};
@@ -562,6 +575,12 @@ static Expr atom(void) {
             x = record_member(x);
         else if (x.type == TAB || x.type == ENTRY)
             x = route_member(x);
+        else if(x.type==VISIT_IDS && take("includes")) {
+            need("(");
+            char *visit=as(expression(0),NUMBER);
+            need(")");
+            x=(Expr){BOOL, format("nav_has_id(%s,%s)",x.code,visit)};
+        }
         else if(x.type==STACK && take("slice"))
             x=stack_predecessor(x);
         else if (x.type == STACK && take("map"))
@@ -738,8 +757,10 @@ static void body(int parent) {
         if (take("if")) {
             emit(format("if (!!(%s)) {", as(expression(0), BOOL)));
             body(level);
-            while (indent == level && take("else")) {
-                if (take("if")) {
+            while (indent == level) {
+                bool elif=take("elif");
+                if (!elif && !take("else")) break;
+                if (elif || take("if")) {
                     emit(format("} else if (!!(%s)) {", as(expression(0), BOOL)));
                     body(level);
                     continue;
@@ -802,6 +823,11 @@ static void body(int parent) {
             char *id = name();
             need("=");
             Expr e = expression(0);
+            if (e.type == VISIT_IDS) {
+                bind(id, e, false);
+                next();
+                continue;
+            }
             char *temp = format("l%d", local++);
             emit(format("%s %s=%s; (void)%s;", ctype_name(e.type), temp, e.code, temp));
             bind(id, (Expr){e.type, temp}, false);
@@ -829,7 +855,8 @@ static void body(int parent) {
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
             need("=");
-            Expr rhs = expression(0);
+            Expr rhs = (b->value.type & ARRAY) && take("[]") ?
+                       (Expr){b->value.type,"NULL"} : expression(0);
             as(rhs, b->value.type);
             // All reads use the state at entry. Publish the whole action at once.
             emit(assign(format("pending.%s", b->value.code + strlen("model.") + (rhs.type == LIST)),
@@ -1056,10 +1083,10 @@ static void parse(void) {
         }
         if (take("resource")) {
             int old_providers=provider_count;
-            for (int j=0;j<declared;++j) resolve(decls[j].id);
+            if (!modern) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
             if (provider_count>old_providers) after_derive[old_providers]=derives;
-            else if (derives) fail("declare HTTP sources before derives");
+            else resources[resource_count-1].after = derives;
             continue;
         }
         if (take("derive")) {
@@ -1243,9 +1270,11 @@ static void generate(void) {
     emit_timer_actions();
     if (template_count) puts("static void render_rows(int first,int last);");
     puts("static void render(void) {");
-    for (int i = 0; i < resource_count; ++i) puts(resources[i].prepare);
+
     int next_provider=0;
     for (int i=0;i<=derives;++i) {
+        for (int j=0; j<resource_count; ++j)
+            if (resources[j].after==i) puts(resources[j].prepare);
         while(next_provider<provider_count && after_derive[next_provider]==i) {
             printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
             ++next_provider;

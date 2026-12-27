@@ -59,6 +59,7 @@ public final class Main extends Activity {
     private Storm storm;
     private Orientation orientation;
     private Navigation navigation;
+    private Forms forms;
     private Gestures gestures;
     private Surfaces surfaces;
     private LocationProvider location;
@@ -98,8 +99,8 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((navigation != null || badge != null || frame != null)
-                        && child == views[0] && Native.fullHeight(0) != 0
+                if ((forms != null || (navigation != null || badge != null || frame != null)
+                        && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
                     child.measure(getChildMeasureSpec(w, usedWidth + getPaddingLeft() + getPaddingRight(),
@@ -151,6 +152,9 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
+        if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
+                && !decode(Native.navKey(0)).isEmpty())
+            forms = new Forms(this, views, forma);
         motion = new Motion(page, views.length, this::timer);
         // Stack absolutely positioned pages on top of the parent's regular
         // row or column. A hidden panel takes no space in the active page.
@@ -224,6 +228,7 @@ public final class Main extends Activity {
             views[i] = view;
             type.attach(i, view, forma);
             surfaces.attach(i, view);
+            if (forms != null) forms.attach(i, view);
             if (gestures != null) gestures.attach(i, view);
             else if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
@@ -263,6 +268,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 float grow = Native.flex(i);
+                if (forms != null && forms.stretch(i, parent)) grow = 1;
                 if (frame != null && forma.has(i, "flex")) grow = Forma.number(forma.prop(i, "flex"));
                 if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
                 if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
@@ -474,7 +480,7 @@ public final class Main extends Activity {
             String method = decode(Native.requestMethod(slot));
             byte[] body = Native.requestBody(slot);
             jobs[i] = network.submit(() -> {
-                if (modern && url.startsWith(Studio.ORIGIN + "/")) {
+                if (modern && (url.startsWith(Studio.ORIGIN + "/") || url.startsWith(Forms.ORIGIN + "/"))) {
                     Studio.Result result = Studio.fetch(sockets, method, url, body);
                     runOnUiThread(() -> {
                         if (network != null && Native.respondStatus(slot, token, result.status, result.body) != 0)
@@ -508,6 +514,10 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
+        if (forms != null) {
+            View form = forms.create(i);
+            if (form != null) return form;
+        }
         if (frame != null && "camera-preview".equals(decode(Native.tag(i)))) return frame;
         if (frame != null && "space-around".equals(forma.prop(i, "justify-content")))
             return new Frame.Tools(this);
@@ -744,6 +754,7 @@ public final class Main extends Activity {
             if (view instanceof Player) ((Player) view).update(forma);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
+            if (forms != null) forms.update(i, view);
             if (tour != null) tour.update(i, view);
             if (reflow != null) reflow.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();

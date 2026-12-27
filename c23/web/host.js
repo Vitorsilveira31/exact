@@ -58,9 +58,19 @@ for (let i = 0; i < ex.ex_count(); ++i) {
     e.stopPropagation();
     if (ex.ex_press(i)) refresh();
   });
-  if (name === 'input') el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input', () => {
+  if (kind===5) el.addEventListener('change',()=>{
+    if (ex.ex_press(i)) refresh();
+    else el.checked=!!ex.ex_checked(i);
+  });
+  if (kind===4 || name==='select') el.addEventListener(name==='select' || ex.ex_commit_only(i) ? 'change' : 'input', () => {
     const ptr = write(el.value);
     if (ptr && ex.ex_input(i, ptr)) refresh();
+  });
+  if (kind===4) el.addEventListener('keydown',e=>{
+    if (e.key==='Enter' && !e.isComposing && !e.repeat && ex.ex_submit(i)) {
+      e.preventDefault();
+      refresh();
+    }
   });
   if (ex.ex_event_mask(i) & 4096) {
     for (const event of ['pointerenter','pointerleave']) el.addEventListener(event, () => {
@@ -129,7 +139,8 @@ function refresh() {
     }
     for (const key in style) if (style[key] !== old?.style[key]) el.style.setProperty(key, style[key]);
     for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
-    if (name === 'input') {
+    if (name==='input' && attrs.type==='checkbox') el.checked=!!ex.ex_checked(i);
+    else if (name === 'input' || name==='select') {
       const value = read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) el.textContent = text;
@@ -139,6 +150,9 @@ function refresh() {
     if (METER && item.draw) item.draw();
     if (LISTS && item.list) item.list();
   }
+  // Options acquire their values after the parent in document order.
+  for (const item of items) if (item?.el.localName==='select' && item.el.value!==item.value)
+    item.el.value=item.value;
   if (DIALOGS) {
     const next = items[ex.ex_dialog()]?.el;
     if (dialog !== next) {

@@ -14,7 +14,16 @@ export function navigation(ex, items, read, write, refresh) {
     history.replaceState(current,'');
     addEventListener('popstate', ({ state }) => {
       if (!state?.path) return;
-      if (current.previous === state.path && route() !== state.path) ex.ex_back();
+      if (current.previous === state.path && route() !== state.path) {
+        ex.ex_back();
+        if (ex.ex_dialog()>=0) {
+          // A dirty form intercepted Back. Restore the current URL without
+          // discarding the original entry or overwriting the C draft.
+          history.pushState(current,'',current.path);
+          refresh();
+          return;
+        }
+      }
       current = state;
       if (route() !== state.path) ex.ex_go(write(state.path));
       refresh();
