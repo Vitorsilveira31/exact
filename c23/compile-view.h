@@ -63,6 +63,7 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "bitmap-width","bitmap-height",
         "navigationSource","sharedElement","-exact-layout-transition","portal","flex-basis","flex-grow",
         "viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
@@ -157,6 +158,21 @@ static void attrs(Node *n) {
             char **slot=eq(k,"geofenceenter")?&fence_enter:&fence_leave;
             if(*slot) fail("duplicate crossing handler");
             *slot=format("act%td(event);",a-actions);
+            continue;
+        }
+        if(n->tag && eq(n->tag,"canvas") && eq(k,"surface")) {
+            if(n->style_count>62)fail("too many attributes");
+            need("=");
+            int j=n->style_count++;
+            n->styles[j].key=k;
+            n->styles[j].value=format("\"%s\"",name());
+            need("(");
+            if(!take(")")){
+                int m=n->style_count++;
+                n->styles[m].key="step";
+                n->styles[m].value=format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER));
+                need(")");
+            }
             continue;
         }
         if(live_list && eq(k,"scroll")){
@@ -448,8 +464,8 @@ static void apply_class(Node *n) {
     if (!base) fail("unknown style class '%s'",n->class_name);
     if(!n->top)n->top=base->top;
     if(!n->font_size)n->font_size=base->font_size;
-    if (!n->width && !n->full_width) n->width=base->width;
-    if (!n->height && !n->full_height) n->height=base->height;
+    if (!n->width && !n->full_width && !n->dimensions[0]) n->width=base->width;
+    if (!n->height && !n->full_height && !n->dimensions[1]) n->height=base->height;
     for (int j=0;j<base->style_count;++j) {
         bool overridden=false;
         for (int k=0;k<n->style_count;++k)
@@ -983,6 +999,13 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (*p=='"' || *p=='\x60' || *p=='(') n->text=as(atom(),STRING);
             }
+        } else if (canvas_used && eq(tag,"canvas")) {
+            n->kind=EX_COLUMN;
+            n->tag=tag;
+            char *saved=p;
+            p="\"assets/tile.png\"";
+            n->asset=asset_decl(0);
+            p=saved;
         } else if (eq(tag,"video")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
@@ -993,7 +1016,7 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
             n->tag=tag;
             space();
-            if(album_used && *p!='"')n->text=as(atom(),STRING);
+            if((album_used || canvas_used) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
         } else if (eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||

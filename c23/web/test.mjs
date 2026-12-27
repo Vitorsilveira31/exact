@@ -6,6 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync,
 import assert from 'node:assert/strict';
 import { largeLiveList, messagesStress } from './test-transcript.mjs';
 import { sharedElements } from './test-shared.mjs';
+import { canvasGallery, compareGallery, regions } from './test-canvas.mjs';
 
 const reference = process.env.EXACT_REFERENCE;
 const samples = [
@@ -41,6 +42,7 @@ const samples = [
   ['large-live-list', 'apps/large-live-list/app.contract'],
   ['typetour', 'apps/typetour/app.contract'],
   ['shared-elements', 'apps/shared-elements/app.contract'],
+  ['canvas-gallery', 'apps/canvas-gallery/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -292,6 +294,7 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
     const folder = 'build/screens/' + sample + '/' + width + '-' + scheme;
     mkdirSync(folder, { recursive: true });
     writeFileSync(folder + '/' + variant + '-' + frames.length + '.png', frame);
+    if (sample === 'canvas-gallery') frame.regions = await regions(page);
     frames.push(frame);
   }
   try {
@@ -1113,6 +1116,8 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
       await largeLiveList(page, id, capture, socket);
     } else if (sample === 'shared-elements') {
       await sharedElements(page, id, capture, variant);
+    } else if (sample === 'canvas-gallery') {
+      await canvasGallery(page, id, capture, variant);
     } else if (sample === 'typetour') {
       const visit = async (key, path) => {
         await id(key).waitFor();
@@ -1270,14 +1275,15 @@ try {
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
         if (sample === 'activity-fixture')
           copyFileSync('../apps/activity-fixture/activities.contract', resolve(stage, 'activities.contract'));
-        if (sample === 'map-demo' || sample === 'large-live-list') {
+        if (['map-demo', 'large-live-list', 'canvas-gallery'].includes(sample)) {
           copyFileSync('../package.json', resolve(stage, 'package.json'));
           if (!existsSync(resolve(stage, 'node_modules')))
             symlinkSync(resolve('../node_modules'), resolve(stage, 'node_modules'), 'dir');
         }
-        if (['listen-fixture', 'stream-fixture', 'large-live-list'].includes(sample))
+        if (['listen-fixture', 'stream-fixture', 'large-live-list', 'canvas-gallery'].includes(sample))
           copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
-        if (['motion-gallery', 'svg-gallery', 'video-player', 'typetour'].includes(sample))
+        if (sample === 'canvas-gallery') copyFileSync('../apps/' + sample + '/fixtures.ts', resolve(stage, 'fixtures.ts'));
+        if (['motion-gallery', 'svg-gallery', 'video-player', 'typetour', 'canvas-gallery'].includes(sample))
           cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
         const design = '../' + path.replace(/\.contract$/, '.forma');
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
@@ -1311,9 +1317,10 @@ try {
           const expected = await exercise(resolve(reference, sample), sample, width, scheme, 'reference');
           assert.equal(expected.length, actual.length);
           for (let i = 0; i < actual.length; ++i) {
-            assert(actual[i].equals(expected[i]), 'Screenshot differs at ' + sample + '/' + width + '-' + scheme + ' frame ' + i);
+            if (sample === 'canvas-gallery') compareGallery(actual[i], expected[i]);
+            else assert(actual[i].equals(expected[i]), 'Screenshot differs at ' + sample + '/' + width + '-' + scheme + ' frame ' + i);
           }
-          console.log('Identical frames', sample, width, scheme, actual.length);
+          console.log(sample === 'canvas-gallery' ? 'Canvas parity' : 'Identical frames', sample, width, scheme, actual.length);
         }
       }
       console.log('PASS', path);

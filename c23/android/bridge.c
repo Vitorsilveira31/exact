@@ -588,6 +588,23 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_navKey(JNIEnv *env, jclas
     return utf8(env, ex_nav_key(i));
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_captureToken(JNIEnv *, jclass) {
+    return ex_capture_token();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_captureNode(JNIEnv *, jclass) {
+    return ex_capture_node();
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_capturePath(JNIEnv *env, jclass) {
+    return utf8(env, ex_capture_path());
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_captureDone(JNIEnv *, jclass, jint token, jint width,
+                                                            jint height, jdouble scale) {
+    return ex_capture_done(token, width, height, scale);
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_button_style(i));
 }

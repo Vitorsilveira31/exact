@@ -251,6 +251,7 @@ static int offset(int v, int n) {
 #include "storm.h"
 #include "services.h"
 #include "platform.h"
+#include "capture.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size,weight,italic; } Face;
 #include "coins.h"
@@ -438,6 +439,7 @@ static int commit(void) {
 #include "service-events.h"
 #include "effects.h"
 #include "component-events.h"
+#include "capture-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

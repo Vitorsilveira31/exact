@@ -419,6 +419,30 @@ without starting a network request.
 )
 ```
 
+Canvas Gallery draws the original six pages with Cairo and Pango. It
+keeps a context per mounted canvas and uses the bundled fonts and PNG.
+Font metrics, antialiasing and shadow blur can differ between renderers.
+The GTK host encodes PNG and JPEG in memory and decodes the current
+capture for the preview. The app's `app:/tmp/` paths never resolve to
+host files. The tests check the rendered tiles, retention and resize,
+image encodings, dimensions, transparency and rejected captures at two
+display scales.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/canvas-gallery/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_CANVAS_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 fontconfig) -lm -o build/gtk/canvas
+  G_DEBUG=fatal-warnings xvfb-run -a build/gtk/canvas canvas-gallery
+  GDK_SCALE=2 GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/canvas canvas-gallery
+)
+```
+
 Shared Elements uses the original JPEG assets, a 200-row virtualized
 photo list and two independent, muted FFmpeg players. Each video keeps
 its decoder when the app moves the portal to a new destination. Like

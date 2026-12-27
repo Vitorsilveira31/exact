@@ -102,7 +102,7 @@ static void emit_assets(void) {
         p=saved;
     }
     if (!asset_count) return;
-    if (has_images) puts("#define EX_IMAGES 1");
+    if (has_images && !canvas_used) puts("#define EX_IMAGES 1");
     printf("#define EX_ASSETS %d\n", asset_count);
     for (int i = 0; i < asset_count; ++i) {
         const AssetDecl *a = &assets[i];

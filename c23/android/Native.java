@@ -170,6 +170,10 @@ final class Native {
     static native int dark(int node, int dark);
     static native byte[] domId(int node);
     static native byte[] navKey(int node);
+    static native int captureToken();
+    static native int captureNode();
+    static native byte[] capturePath();
+    static native int captureDone(int token, int width, int height, double scale);
     static native byte[] text(int node);
     static native byte[] label(int node);
     static native byte[] labelId(int node);

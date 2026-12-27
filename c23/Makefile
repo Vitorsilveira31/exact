@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h
 build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -35,7 +35,7 @@ build/exact.html: build/web/index.html
 	$(BUN) web/shell.mjs --inline > $@.new
 	mv $@.new $@
 
-build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/services.js web/surfaces.js web/transcript.js web/store.js web/shared.js ../host/web/menu-rows.js ../host/web/navigation/popover.js ../host/web/navigation/layers.js ../packages/contacts/web/index.js ../packages/calendar/web/index.js ../packages/maps/web/index.js web/flow.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/services.js web/surfaces.js web/transcript.js web/store.js web/shared.js web/canvas.js ../apps/canvas-gallery/app.ts ../apps/canvas-gallery/fixtures.ts ../host/web/menu-rows.js ../host/web/navigation/popover.js ../host/web/navigation/layers.js ../packages/contacts/web/index.js ../packages/calendar/web/index.js ../packages/maps/web/index.js web/flow.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
                       ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
                       ../host/web/navigation/page-scroll.js ../host/web/navigation/sheet-stack.js ../host/web/navigation/facts.js \
@@ -49,13 +49,14 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h desktop/gtk-map.h desktop/gtk-surfaces.h desktop/gtk-http.h desktop/gtk-history.h desktop/gtk-store.h desktop/gtk-tour.h desktop/gtk-fonts.h desktop/gtk-shared.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h desktop/gtk-map.h desktop/gtk-surfaces.h desktop/gtk-http.h desktop/gtk-history.h desktop/gtk-store.h desktop/gtk-tour.h desktop/gtk-fonts.h desktop/gtk-shared.h desktop/gtk-canvas.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -Eq '^#define (EX_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
-	if grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	if grep -q '^#define EX_CANVAS ' build/app.h; then http="$$http -DEX_CANVAS_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	elif grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
 	elif grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_FLOW ' build/app.h; then http="$$http -DEX_FLOW_HOST"; fi; \
@@ -168,6 +169,9 @@ test: build/contract
 	build/contract ../apps/shared-elements/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/shared.c -o build/tests/shared -lm && \
 	build/tests/shared || errors=1; \
+	build/contract ../apps/canvas-gallery/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/canvas.c -o build/tests/canvas -lm && \
+	build/tests/canvas || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

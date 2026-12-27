@@ -51,6 +51,7 @@ public final class Main extends Activity {
     private VariableType type;
     private Tour tour;
     Shared shared;
+    CanvasGallery gallery;
     Player.Factory media = android.media.MediaPlayer::new;
     Streams.Factory sockets = java.net.Socket::new;
     private Streams streams;
@@ -138,6 +139,8 @@ public final class Main extends Activity {
             if (forma.has(i, "wrap-flow")) exclusions[Native.parent(i)] = true;
             if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
                 shared = new Shared(this, forma, views);
+            if (gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i))))
+                gallery = new CanvasGallery(this, forma, tour, views);
         }
         int templateEnd = 0;
         for (int i = 0; i < views.length; i++) {
@@ -152,6 +155,7 @@ public final class Main extends Activity {
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
             if (view == null && shared != null) view = shared.create(i);
+            if (view == null && gallery != null) view = gallery.create(i);
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
             if (view == null) view = create(i);
@@ -571,6 +575,7 @@ public final class Main extends Activity {
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
             if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
+            if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
             if (!shown) continue;
             int parent = Native.parent(i);
             if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
@@ -594,6 +599,7 @@ public final class Main extends Activity {
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
             if (shared != null) shared.update(i, view);
+            if (gallery != null) gallery.update(i, view);
             if (view instanceof Svg.ClipBox) ((Svg.ClipBox) view).update(forma.prop(i, "clip-path"));
             if (view instanceof TextFlow) view.requestLayout();
             if (view instanceof Svg) ((Svg) view).update();
@@ -654,6 +660,7 @@ public final class Main extends Activity {
         if (people != null) people.sync();
         surfaces.sync();
         if (shared != null) shared.finish();
+        if (gallery != null) gallery.capture();
         if (messages != null) messages.sync();
     }
 

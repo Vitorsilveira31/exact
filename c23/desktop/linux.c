@@ -378,6 +378,9 @@ static void update_layers(void) {
 #ifdef EX_TYPE_TOUR_HOST
 #include "gtk-tour.h"
 #endif
+#ifdef EX_CANVAS_HOST
+#include "gtk-canvas.h"
+#endif
 #ifdef EX_HISTORY_HOST
 static GtkWidget *make_widget(int i);
 static GtkWidget *layout_widget(int i, GtkWidget *w);
@@ -459,6 +462,9 @@ static void refresh(void) {
 #endif
 #ifdef EX_MAP_HOST
             if (!strcmp(ex_tag(i), "exact-map")) update_map(i);
+#endif
+#ifdef EX_CANVAS_HOST
+            if (canvas_node(i)) paint_canvas(w, i);
 #endif
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
             if (GTK_IS_SPINNER(w)) {
@@ -546,6 +552,9 @@ static void refresh(void) {
     update_shared();
 #endif
     rendering = FALSE;
+#ifdef EX_CANVAS_HOST
+    if (capture_canvas()) refresh();
+#endif
 #ifdef EX_LIVE_LIST_HOST
     update_store();
 #endif
@@ -882,6 +891,12 @@ static GtkWidget *make_widget(int i) {
             break;
         }
 #endif
+#ifdef EX_CANVAS_HOST
+        if (canvas_node(i)) {
+            w = canvas_widget();
+            break;
+        }
+#endif
         if (!strcmp(ex_tag(i), "svg")) {
             w = svg_widget(i);
             break;
@@ -1030,6 +1045,10 @@ static GtkWidget *make_widget(int i) {
     case EX_TEXT: {
         w = gtk_label_new(NULL);
         bool nowrap = !strcmp(property(i, "white-space"), "nowrap");
+#ifdef EX_CANVAS_HOST
+        // Keep the heading and page controls on one line.
+        if (ex_flex(i) || ex_kind(ex_parent(i)) == EX_BUTTON) nowrap = true;
+#endif
         gtk_label_set_line_wrap(GTK_LABEL(w), !nowrap);
         if (nowrap && (ex_min_zero(ex_parent(i)) & 1))
             gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
@@ -1225,6 +1244,14 @@ int main(int argc, char **argv) {
 #ifdef EX_VIDEO_HOST
     start_player(window);
 #endif
+#ifdef EX_CANVAS_HOST
+    gtk_window_set_default_size(GTK_WINDOW(window), 422, 700);
+    if (!register_families()) {
+        unregister_families();
+        g_printerr("Could not register the canvas fonts.\n");
+        return 1;
+    }
+#endif
 #ifdef EX_TYPE_HOST
     if (ex_face_count() && ex_wants_viewport()) return run_poster(window, argc == 2 ? argv[1] : "");
 #endif
@@ -1327,6 +1354,9 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
+#ifdef EX_CANVAS_HOST
+    stop_canvas();
+#endif
 #ifdef EX_SHARED_HOST
     stop_shared();
 #endif

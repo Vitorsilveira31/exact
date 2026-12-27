@@ -1066,6 +1066,7 @@ static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(history_site>=0) puts("#define EX_HISTORY 1");
     if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    if(canvas_used)puts("#define EX_CANVAS 1");
     if(album_used)puts("#define EX_SHARED 1");
     live_config();
     puts("#ifndef EX_CONFIG");
@@ -1111,6 +1112,7 @@ static void generate(void) {
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog;");
     if (effects_used) puts("EffectQueue effects;");
+    if(canvas_used)puts("Capture capture;");
     if(live_list) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");

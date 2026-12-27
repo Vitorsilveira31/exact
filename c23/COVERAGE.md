@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **29 of 60 entry points**. A launch means compilation
+The current result is **30 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -23,7 +23,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/auth-fixture](../apps/auth-fixture/app.contract) | Line 22 · `use … from "@exact/passkeys"` |
 | [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
 | [apps/caltrain](../apps/caltrain/app.contract) | activities.contract Line 15 · `component DepartureActivity` |
-| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 52 · `send captured = capture(surface, path)` |
+| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Six pages, 34 surfaces, persistent strokes and PNG/JPEG previews in memory |
 | [apps/carousel](../apps/carousel/app.contract) | 25,000 cards, eager 2,000-card strip, 200 feed posts, nested lists and jumps |
 | [apps/completion-storm](../apps/completion-storm/app.contract) | 128 independent lanes, wave controls, cancellation, stale and malformed responses |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Status and pages, native Android contacts and calendar, Web pick and iCalendar export, Linux substitute |

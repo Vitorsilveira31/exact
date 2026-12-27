@@ -1,44 +1,16 @@
 // Local font bindings and flex alignment for the phone-sized type specimen.
 #include "gtk-fonts.h"
 
-static char **tour_paths, **tour_families;
-
 static const char *tour_family(int i) {
     while (i >= 0 && !*property(i, "font-family")) i = ex_parent(i);
     const char *name = property(i, "font-family");
     for (int j = 0; j < ex_face_count(); ++j)
-        if (!strcmp(name, ex_face_name(j))) return tour_families[j];
+        if (!strcmp(name, ex_face_name(j))) return fonts.families[j];
     return "Sans";
 }
 
 static bool start_tour(GtkWidget *window) {
-    int count = ex_face_count();
-    tour_paths = g_new0(char *, count);
-    tour_families = g_new0(char *, count);
-    for (int j = 0; j < count; ++j) {
-        if (!register_face(j, &tour_paths[j])) return false;
-        int first = 0;
-        while (first < j && strcmp(ex_face_name(j), ex_face_name(first))) ++first;
-        tour_families[j] = g_strdup_printf("Exact Embedded %d", first);
-    }
-    // The Contract can alias the internal family of a TTF. Register private
-    // family names to disambiguate even if a system font has the same name.
-    FcFontSet *set = FcConfigGetFonts(NULL, FcSetApplication);
-    for (int n = 0; set && n < set->nfont; ++n) {
-        FcPattern *face = set->fonts[n];
-        FcChar8 *file;
-        if (FcPatternGetString(face, FC_FILE, 0, &file) != FcResultMatch) continue;
-        for (int j = 0; j < count; ++j) {
-            if (strcmp((char *)file, tour_paths[j])) continue;
-            FcPatternDel(face, FC_FAMILY);
-            FcPatternAddString(face, FC_FAMILY, (FcChar8 *)tour_families[j]);
-            FcPatternDel(face, FC_WEIGHT);
-            FcPatternAddInteger(face, FC_WEIGHT, FcWeightFromOpenType(ex_face_weight(j)));
-            FcPatternDel(face, FC_SLANT);
-            FcPatternAddInteger(face, FC_SLANT, ex_face_italic(j) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
-        }
-    }
-    pango_font_map_changed(pango_cairo_font_map_get_default());
+    if (!register_families()) return false;
     gtk_window_set_default_size(GTK_WINDOW(window), 402, 874);
     GtkCssProvider *theme = gtk_css_provider_new();
     const char *rules =
@@ -59,12 +31,7 @@ static bool start_tour(GtkWidget *window) {
 }
 
 static void stop_tour(void) {
-    for (int j = 0; j < ex_face_count(); ++j) {
-        unregister_face(tour_paths[j]);
-        g_free(tour_families[j]);
-    }
-    g_free(tour_paths);
-    g_free(tour_families);
+    unregister_families();
 }
 
 static void tour_scale(GtkRange *range, gpointer data) {

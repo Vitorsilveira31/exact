@@ -13,6 +13,7 @@ const overlay = EXACT_SURFACES && await import('./surfaces.js');
 const transcript = EXACT_TRANSCRIPT && await import('./transcript.js');
 const persistence = EXACT_LIVE && await import('./store.js');
 const transitions = EXACT_SHARED && await import('./shared.js');
+const graphics = EXACT_CANVAS && await import('./canvas.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
@@ -70,6 +71,7 @@ async function mount(ex) {
   const images = EXACT_IMAGES && new Map();
   const definitions = EXACT_SVG && new Map();
   const shared = EXACT_SHARED && transitions.shared(ex, read, items);
+  const gallery = EXACT_CANVAS && await graphics.canvases(ex, memory, read);
 
   function picture(el, i) {
     const ptr = ex.ex_asset_data(i);
@@ -110,7 +112,9 @@ async function mount(ex) {
       el.dataset.exactBar = '';
     } else if (EXACT_IMAGES && tag === 'image') {
       el.decoding = 'async';
-      if (!EXACT_SHARED) picture(el, i);
+      if (!EXACT_SHARED && !EXACT_CANVAS) picture(el, i);
+    } else if (EXACT_CANVAS && tag === 'canvas') {
+      el.style.display = 'block';
     } else if (tag === 'box') {
       el.style.display = 'block';
     } else if (EXACT_VIDEO && tag === 'video') {
@@ -409,6 +413,7 @@ async function mount(ex) {
     if (ex.ex_pressed(i) >= 0) el.setAttribute('aria-pressed', String(!!ex.ex_pressed(i)));
     if (el.getAttribute('role') === 'radio') el.setAttribute('aria-checked', String(!!ex.ex_checked(i)));
     const value = read(ex.ex_text(i));
+    if (EXACT_CANVAS && el.localName === 'img' && visible) gallery.preview(el, value);
     if (EXACT_VIDEO && item.player && !item.retired) {
       if (EXACT_SHARED && !visible) {
         item.player.dispose();
@@ -488,6 +493,7 @@ async function mount(ex) {
     if (EXACT_SURFACES) layers.effects();
     if (EXACT_LIVE) session(items);
     if (EXACT_SHARED) shared.settle();
+    if (EXACT_CANVAS && gallery.render(items)) return refresh();
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_STREAMS) updateStreams();
@@ -664,6 +670,8 @@ function design(ex, read) {
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
       else if (EXACT_SHARED && transitions.property(item, key, value)) continue;
+      else if (EXACT_CANVAS && el.localName === 'canvas' &&
+        ['surface', 'step', 'bitmap-width', 'bitmap-height'].includes(key)) item[key] = value;
       else if (EXACT_TRANSCRIPT && key === 'scrollFollowEnd') item.follow = value === 'true';
       else if (EXACT_TRANSCRIPT && key === 'scroll-start') item.atEnd = value === 'end';
       else if (EXACT_TRANSCRIPT && key === 'retainFocus') {

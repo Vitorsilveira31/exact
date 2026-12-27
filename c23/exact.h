@@ -57,6 +57,12 @@ EX_API(ex_frame_name) const char *ex_frame_name(int j);
 EX_API(ex_frame_key) const char *ex_frame_key(int j);
 EX_API(ex_frame_value) const char *ex_frame_value(int j);
 // App-owned media embedded at compile time. Image bytes are immutable.
+// Resolve after drawing at the committed size. Zero dimensions report an
+// encoding failure. Each new capture invalidates the previous token.
+EX_API(ex_capture_token) int ex_capture_token(void);
+EX_API(ex_capture_node) int ex_capture_node(void);
+EX_API(ex_capture_path) const char *ex_capture_path(void);
+EX_API(ex_capture_done) int ex_capture_done(int token,int width,int height,double scale);
 EX_API(ex_asset_data) const unsigned char *ex_asset_data(int i);
 EX_API(ex_asset_size) int ex_asset_size(int i);
 EX_API(ex_timer_count) int ex_timer_count(void);

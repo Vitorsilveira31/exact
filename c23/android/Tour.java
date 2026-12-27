@@ -82,6 +82,10 @@ final class Tour {
         int weight = (int)Forma.number(inherit(i, "font-weight"));
         if (weight == 0) weight = 400;
         boolean italic = "italic".equals(inherit(i, "font-style"));
+        return face(family, weight, italic);
+    }
+
+    Typeface face(String family, int weight, boolean italic) {
         int best = Integer.MAX_VALUE;
         Typeface match = null;
         for (Face face : faces) {

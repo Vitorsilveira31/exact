@@ -157,6 +157,7 @@ const bundle = await Bun.build({
     EXACT_CONTROLS: JSON.stringify(surfaces || tour),
     EXACT_TYPE_TOUR: JSON.stringify(tour),
     EXACT_SHARED: JSON.stringify(shared),
+    EXACT_CANVAS: JSON.stringify(tags.has('canvas')),
     // A route's dynamic tokens may be absent while the route is unmounted.
     EXACT_COLOR_DEFAULTS: surfaces || tour || shared ? JSON.stringify(Object.fromEntries(
       colors.filter(row => wasm.includes('-exact-' + row[0])).map(row =>
@@ -189,6 +190,7 @@ if (kinds.has(3)) elements += '<span data-exact-text><button data-native data-bu
 if (names.size) elements += '<img data-symbol-path data-symbol-source src alt>';
 if (tags.has('image')) elements += '<img src alt decoding>';
 if (tags.has('video')) elements += '<video src controls playsinline autoplay loop muted preload>';
+if (tags.has('canvas')) elements += '<canvas>';
 if (routed) elements += '<main navigationkey navigationback data-exact-visit data-exact-policy>';
 if (tabs) elements += '<div aria-selected aria-controls data-exact-tab-bar-placed data-exact-tab-bar data-exact-above-tab-bar data-exact-sidebar data-exact-sidebar-tabs inert>';
 if (tags.has('header')) elements += '<header data-exact-bar data-exact-back-word>';

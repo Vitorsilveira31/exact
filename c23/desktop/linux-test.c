@@ -1121,6 +1121,9 @@ static void check_lab(void) {
 #ifdef EX_SHARED_HOST
 #include "gtk-shared-test.h"
 #endif
+#ifdef EX_CANVAS_HOST
+#include "gtk-canvas-test.h"
+#endif
 #ifdef EX_TYPE_TOUR_HOST
 #include "gtk-tour-test.h"
 #endif
@@ -1144,6 +1147,10 @@ static gboolean drive(gpointer data) {
 #ifdef EX_SHARED_HOST
     } else if (!strcmp(fixture, "shared-elements")) {
         check_shared();
+#endif
+#ifdef EX_CANVAS_HOST
+    } else if (!strcmp(fixture, "canvas-gallery")) {
+        check_canvas();
 #endif
     } else if (!strcmp(fixture, "orientation-fixture")) {
         check_orientation();

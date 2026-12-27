@@ -110,6 +110,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "canvas-gallery":
+                    CanvasFixture.exercise(root);
+                    break;
                 case "shared-elements":
                     SharedFixture.exercise(root, video);
                     break;

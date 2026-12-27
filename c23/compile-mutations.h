@@ -6,6 +6,7 @@ typedef struct {
 } Mutation;
 static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
+static bool canvas_used;
 static char *then_action[MAX_REQUESTS];
 typedef struct {
     char *version, *multiplier;
@@ -91,7 +92,16 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if(live_list) {
+    if(eq(op,"capture") || eq(op,"captureRust")) {
+        provider_shape(t,"Captured",2);
+        provider_field(t,"record",STRING);
+        provider_field(t,"path",STRING);
+        char *surface=as(expression(0),STRING);
+        need(",");
+        char *file=as(expression(0),STRING);
+        canvas_used=true;
+        call=format("capture_start(&pending.capture,&pending.replies[%d],%d,%s,%s);",i,i,surface,file);
+    } else if(live_list) {
         call=live_send(op,t,i);
         if(then_action[i]) call=format("%s if(!pending.replies[%d].failed) pending.completed=%d;",call,i,i+1);
     } else if(service_type(op,true)!=NUMBER) {

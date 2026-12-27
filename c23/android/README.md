@@ -225,6 +225,15 @@ Page transitions use Android view transforms and an outgoing snapshot.
 Fullscreen Zoom uses an Android page transition. Image cropping and text
 scaling during the spring can differ from the Apple compositor.
 
+`APP=../apps/canvas-gallery/app.contract` draws the original 34 named surfaces on
+transparent Android bitmaps. The six pages include the retained drawing
+sequences, Exposure Sans, the bundled PNG and post-action captures. C
+validates paths and formats the status record. The current encoded PNG
+or JPEG stays in memory until the next successful capture or recreation.
+The drawing code implements these fixtures specifically. Font baselines,
+shadows, color conversion and the API 30 radial gradient can vary from
+browser rendering.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
