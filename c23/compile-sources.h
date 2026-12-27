@@ -99,6 +99,7 @@ static Expr project(Type t, char *code) {
     return (Expr){t, code};
 }
 static Expr record_member(Expr obj) {
+    if (obj.type < RECORD || obj.type >= ARRAY) fail("expected a known record type");
     char *key = name();
     if(duo && eq(key,"arrangementAvailable"))return (Expr){BOOL,"0"};
     Shape *s = &shapes[obj.type - RECORD];

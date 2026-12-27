@@ -104,6 +104,49 @@ static char *join(char *dst, const char *a, const char *b) {
     return dst;
 }
 [[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }
+
+// Bounded rows use unrolled Model fields. Match the nth occurrence of each
+// key to the nth old occurrence, then move its slots and mount bits together.
+typedef struct { bool present; char text[CAP]; } RowIdentity;
+typedef struct { void *field; size_t bytes; } RowField;
+[[maybe_unused]] static void match_rows(RowIdentity *old, const char *const *keys, int count,
+                                        const RowField *fields, int width) {
+    int source[EX_ROWS];
+    bool taken[EX_ROWS]={0}, keep[EX_ROWS]={0};
+    for (int i=0;i<count;++i) {
+        source[i]=-1;
+        if (!keys[i]) continue;
+        for (int j=0;j<count;++j) {
+            if (taken[j] || !old[j].present || !equal(old[j].text,keys[i])) continue;
+            source[i]=j;
+            taken[j]=keep[i]=true;
+            break;
+        }
+    }
+    // Fill unmatched destinations from retired rows, making a permutation.
+    for (int i=0,j=0;i<count;++i) if (source[i]<0) {
+        while (taken[j]) ++j;
+        source[i]=j++;
+    }
+    for (int i=0;i<count;++i) {
+        int j=source[i];
+        if (j!=i || (!keep[i] && (keys[i] || old[i].present))) {
+            for (int k=0;k<width;++k) {
+                const RowField *dst=&fields[i*width+k], *src=&fields[j*width+k];
+                if (dst->bytes!=src->bytes) {overflow=1;return;}
+                unsigned char *a=dst->field, *b=src->field;
+                for (size_t n=0;n<dst->bytes;++n) {
+                    unsigned char saved=a[n];
+                    a[n]=keep[i] ? b[n] : 0;
+                    if (i!=j) b[n]=saved;
+                }
+            }
+            for (int k=i+1;k<count;++k) if (source[k]==i) source[k]=j;
+        }
+        old[i].present=keys[i]!=NULL;
+        if (keys[i]) copy_text(old[i].text,keys[i]);
+    }
+}
 #include "decimal.h"
 #ifdef EX_TRIG
 #include "trig.h"

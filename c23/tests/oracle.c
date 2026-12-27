@@ -52,6 +52,25 @@ int main(int argc, char **argv) {
         expect("label","😀");
         if (!ex_press(find("twice"))) return 1;
         expect("label","x y");
+    } else if (!strcmp(argv[1],"keyed-reorder")) {
+        // items(0) and items(1) yield distinct singletons, then items(2)
+        // contains three new IDs. Returning to a removed key starts fresh.
+        expect("cell-0","ü#0");
+        if (!ex_press(find("hit-0"))) return 1;
+        expect("cell-0","ü#1");
+        if (!ex_press(find("prev"))) return 1;
+        expect("cell-0","😀#0");
+        if (!ex_press(find("next"))) return 1;
+        expect("cell-0","ü#0");
+    } else if (!strcmp(argv[1],"bool-keys")) {
+        // items(2) is the longest list, keyed false, false, true, true.
+        // The script flips all four keys twice and hits the first false
+        // occurrence while the two pairs are swapped.
+        expect("row-0","0:2"); expect("row-1","1:2");
+        expect("row-2","2:0"); expect("row-3","3:0");
+        if (!ex_press(find("toggle"))) return 1;
+        expect("row-0","0:0"); expect("row-1","1:0");
+        expect("row-2","2:2"); expect("row-3","3:2");
     } else return 1;
     return failures!=0;
 }

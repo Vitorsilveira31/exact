@@ -1,3 +1,19 @@
+// Nested keyed lists are part of their owning row, including their key tables.
+static void emit_row_match(RowSet *r) {
+    puts("{ static const RowField fields[]={");
+    for (int i=r->first;i<r->first+r->count*r->stride;++i) {
+        for (int j=0;j<r->id;++j) if (row_sets[j].first==i)
+            printf("{&model.keys%d,sizeof model.keys%d},\n",j,j);
+        if (mounts[i].end) printf("{&model.mounted%d,sizeof model.mounted%d},\n",i,i);
+        printf("{&model.s%d,sizeof model.s%d},\n",i,i);
+    }
+    printf("}; match_rows(model.keys%d,(const char *const[]){\n",r->id);
+    for (int j=0;j<r->count;++j) {
+        if (r->parent>=0) printf("nodes[%d].visible ?",r->parent);
+        printf("%s%s,\n",r->keys[j],r->parent>=0 ? ":NULL" : "");
+    }
+    printf("},%d,fields,sizeof fields/sizeof *fields/%d); }\n",r->count,r->count);
+}
 static void generate(void) {
     if (target && eq(target, "linux")) {
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
@@ -90,6 +106,8 @@ static void generate(void) {
         if(!strncmp(field[i],"const Json *",12))
             printf("[[maybe_unused]] static %s s%d_storage[2];\n",small_state[i]?"SheetSmall":"Document",i);
     puts("static struct Model { unsigned char reserved;");
+    for (int i=0;i<row_sets_used;++i)
+        printf("RowIdentity keys%d[%d];\n",i,row_sets[i].count);
     if (terminal_surface) puts("unsigned newest;");
     if(duo)puts("int duo_blur;");
     if (mutation_count) printf("#define EX_MUTATIONS %d\nResult replies[EX_MUTATIONS];\n",mutation_count);
@@ -283,6 +301,7 @@ static void generate(void) {
             if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
         }
         Node n = nodes[i];
+        for (RowSet *r=row_start[i];r;r=r->next) emit_row_match(r);
         // Initialize a child only on mount, after its props have settled.
         // The mount bit lives in Model so a refused commit rolls it back too.
         for (Mount *m=n.mount; m; m=m->next) {

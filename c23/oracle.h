@@ -7,7 +7,7 @@ struct OracleType {
     const OracleType *fields;
     const char *const *members;
 };
-enum { O_OPTION = J_ARRAY + 1, O_INPUT };
+enum { O_OPTION = J_ARRAY + 1, O_INPUT, O_OPEN };
 // The Json array also carries compound inputs. Keep their declared
 // field order and optional types alongside each value until it is read.
 typedef struct {
@@ -51,7 +51,7 @@ static uint64_t oracle_typed_arg(uint64_t h, const Json *v, const OracleType *ty
         h = oracle_typed_arg(oracle_bytes(h, "some("), v, type->fields);
         return oracle_byte(h, ')');
     }
-    if (!v || v->kind != type->kind) {
+    if (!v || (v->kind != type->kind && type->kind != O_OPEN)) {
         overflow = 1;
         return h;
     }

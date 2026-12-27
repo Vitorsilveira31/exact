@@ -20,6 +20,8 @@ static char *oracle_shape(Type t, bool flags, int depth) {
         return format(".kind=%s,.fields=(const OracleType[]){{%s}}",t&OPTIONAL?"O_OPTION":"J_ARRAY",
                       oracle_shape(inner,flags,depth+1));
     }
+    // A send may precede the first write that determines an option's scalar type.
+    if (t==OPEN_VALUE) return ".kind=O_OPEN";
     if (t==NUMBER) return ".kind=J_NUMBER";
     if (t==BOOL) return ".kind=J_BOOL";
     if (t==STRING) return ".kind=J_STRING";
@@ -29,7 +31,7 @@ static char *oracle_shape(Type t, bool flags, int depth) {
         for (int i=0;i<v->count;++i) values=format("%s%s,",values,v->values[i]);
         return format(".kind=J_STRING,.count=%d,.members=(const char *const[]){%s}",v->count,values);
     }
-    if (t<RECORD || enum_for(t)) fail("unsupported test source result type");
+    if (t<RECORD || (int)t>=RECORD+shape_count || enum_for(t)) fail("unsupported test source result type");
     Shape *s=&shapes[t-RECORD];
     char *fields="";
     for (int i=0;i<s->count;++i) {

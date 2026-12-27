@@ -7,6 +7,27 @@ typedef struct Mount {
     struct Mount *next;
 } Mount;
 static Mount mounts[MAX_LINES];
+// A keyed group owns consecutive, equally shaped blocks of row state.
+typedef struct RowSet {
+    int parent, first, stride, count, id;
+    char *keys[EX_ROWS];
+    struct RowSet *next;
+} RowSet;
+static RowSet row_sets[MAX_LINES], *row_start[MAX_NODES];
+static int row_sets_used;
+static void retain_rows(int parent, int root, int first, int count, char **keys) {
+    if (first==states) return;
+    if (count<=0 || count>EX_ROWS || (states-first)%count || row_sets_used==MAX_LINES)
+        fail("unsupported keyed row layout");
+    RowSet *set=&row_sets[row_sets_used];
+    *set=(RowSet){parent,first,(states-first)/count,count,row_sets_used,{0},row_start[root]};
+    for (int i=0;i<count;++i) {
+        if (!keys[i]) fail("inconsistent stateful row template");
+        set->keys[i]=keys[i];
+    }
+    row_start[root]=set;
+    ++row_sets_used;
+}
 typedef struct {
     int alternate;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
@@ -536,6 +557,8 @@ static void view(int parent, int level, char *visible) {
                 if (size < 1 || size > EX_ROWS) fail("computed keys must fit the view capacity");
                 int before = bound;
                 Position key_at = position();
+                int row_root=count, row_state=states;
+                char *keys[EX_ROWS];
                 for (int j = 0; j < size; ++j) {
                     restore(key_at);
                     char *value = records ? format("json_item(%s,%d)", list, j) : format("(%s).items[%d]", list, j);
@@ -553,9 +576,11 @@ static void view(int parent, int level, char *visible) {
                     view(parent, block(level), shown);
                     // Re-evaluate retained keys on each commit, including
                     // clock-dependent keys. An absent row has no key to read.
-                    if (count > root) nodes[root].row_key = format("(%s?%s:NULL)", shown, text);
+                    keys[j]=format("(%s?%s:NULL)",shown,text);
+                    if (count > root) nodes[root].row_key=keys[j];
                     bound = before;
                 }
+                retain_rows(parent,row_root,row_state,size,keys);
                 continue;
             }
             if(sequence.type==INDICES) {
@@ -714,13 +739,25 @@ static void view(int parent, int level, char *visible) {
                     if (buffers>(duo?16384:4096)) fail("too many string operations");
                     continue;
                 }
+                int row_root=count, row_state=states;
+                char *keys[EX_ROWS]={0};
                 for (int j = 0; j < rows; ++j) {
                     restore(first);
-                    bind(item, (Expr){element, format("json_item(%s,%d)", list, j)}, false);
+                    Expr row={element,format("json_item(%s,%d)", list, j)};
+                    bind(item, row, false);
                     if (index) bind(index, (Expr){NUMBER, format("%d", j)}, false);
-                    view(parent, child, format("(%s&&%d<json_count(%s))", visible, j, list));
+                    char *shown=format("(%s&&%d<json_count(%s))",visible,j,list);
+                    view(parent,child,shown);
+                    if (key && states>row_state) {
+                        if (rows>EX_ROWS) fail("too many stateful record rows");
+                        char *field=format("json_member(%s,\"%s\")",row.code,key);
+                        char *text=s->types[k]==STRING ? format("json_text(%s)",field) :
+                            format("decimal(%s,slot_number(json_num(%s)))",buffer(),field);
+                        keys[j]=format("(%s?%s:NULL)",shown,text);
+                    }
                     bound = before;
                 }
+                if (key) retain_rows(parent,row_root,row_state,rows,keys);
                 continue;
             }
             if (sequence.type == TABS || sequence.type == STACK) {
@@ -804,6 +841,8 @@ static void view(int parent, int level, char *visible) {
             int repetitions=(shop_app || duo)?3:sheet_app?26:EX_ROWS;
             for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
             if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
+            int row_root=count, row_state=states;
+            char *keys[EX_ROWS]={0};
             for (int i = 0; i < repetitions; ++i) {
                 p = start;
                 cursor = after;
@@ -813,9 +852,13 @@ static void view(int parent, int level, char *visible) {
                 if (index) bind(index, (Expr){NUMBER, format("%d", i)}, false);
                 int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
-                if (keyed && count>root) nodes[root].row_key=dynamic_key?dynamic_key:format("(%s)->item[%d]", list,i);
+                if (keyed && count>root) {
+                    nodes[root].row_key=dynamic_key?dynamic_key:format("(%s)->item[%d]", list,i);
+                    if (i<EX_ROWS) keys[i]=format("(%s&&%d<(%s)->count?%s:NULL)",visible,i,list,nodes[root].row_key);
+                }
                 bound = saved;
             }
+            if (keyed) retain_rows(parent,row_root,row_state,repetitions,keys);
             continue;
         }
         if (take("if")) {
