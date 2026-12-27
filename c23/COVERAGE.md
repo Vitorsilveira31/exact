@@ -11,7 +11,8 @@ subset of Exact 3. A successful build does not establish that a new
 app's imports, providers or UI work on its target platform. See
 [nested Web entry points](#nested-web-entry-points) and
 [language checks](#language-checks) for the broader tests. The
-[standalone Web survey](#standalone-web-sources) lists compiler gaps.
+[standalone Web survey](#standalone-web-sources) explains the checks.
+[Open the list of compiler differences](WEB_FIXTURES.md) for individual files.
 
 **Visual comparisons with Rust.** Chromium matched all 138 pairs across
 22 apps, including the original 84. The [native comparisons](#native-comparisons)
@@ -306,8 +307,8 @@ refusals. The Rust diagnostics fall into these groups.
 The next checks exercise behavior beyond the decision to publish.
 
 * [Browser checks](tests/contract-views.mjs) passed on 18 files in
-  `contract/corpus`, four [Web form fixtures](tests/fieldsets.mjs)
-  and the original route fixture
+  `contract/corpus`. The separate [Web suite](#standalone-web-sources)
+  includes the original route fixture
   [history-commits-split](../web/tests/routes/history-commits-split.contract).
   These checks exercise
   conditional styles and dimensions, nested scroll offsets, responsive
@@ -329,11 +330,13 @@ The next checks exercise behavior beyond the decision to publish.
   inline link focusability, list semantics, light and dark [role colours](web/roles.mjs)
   and focus retention during pointer input. The Web route test checks
   that an unnumbered heading defaults to level two before and after navigation.
-* The four form fixtures and the route fixture also matched the initial
-  Rust PNG in all five cases. The form tests exercise disabled button
-  styles, the first legend exemption, nested groups, keyboard submission
-  and default selections. Use `make -C c23 compare-web-controls` with
-  the same `RUST_EXACT` and `CHROMIUM_PATH` settings as above.
+* The [form tests](tests/fieldsets.mjs) exercise disabled buttons,
+  the first legend exemption, nested groups, keyboard submission,
+  default selections and typed checkbox edits. The [select tests](tests/selects.mjs)
+  cover grouped choices, headings and two-line content. Run
+  `make -C c23 compare-web-controls` with the same `RUST_EXACT` and
+  `CHROMIUM_PATH` settings as above to compare the Web fixtures' initial
+  PNGs and run their browser assertions. These are separate from the 138 app pairs.
 * [Range tests](tests/derive_limits.py) check the boundary at 65,535
   and 65,536 items, guarded reads and shared budgets for repeated reads
   within one text binding. C23 reports `CallLimit` without the Rust VM's
@@ -354,33 +357,51 @@ The next checks exercise behavior beyond the decision to publish.
 
 ## Standalone Web sources
 
-In the local Web survey, Rust accepted **223 of 254** original sources.
-C23 generated a header for **143 of those 223**. Of the other 31 files,
-six generated a C23 header and 25 failed both checks. The three checkbox
-cases now have [browser tests](tests/contract-views.mjs) for typed input,
-keyboard activation, the disabled state and actions that reject an edit.
+[See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
+Rust accepted **223 of 254** original Web test files. C23 emitted a header
+for **169 of those 223** and refused 54. Five files generated a C23
+header despite a Rust refusal. The remaining 26 failed both checks.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
 for both compilers. Sibling imports, application assets and custom providers
-are absent. Some files are fragments or deliberate refusal cases. A passing
-check says nothing about a Wasm build, startup, rendering or behavior.
+are absent. Some files are fragments or deliberate refusal cases. This
+measures compilation only. It does not establish that the app will run,
+render the same pixels or respond to input correctly.
 
-| Examples among the 80 files accepted only by Rust | First gap in C23 |
+| Example accepted only by Rust | First gap in C23 |
 | --- | --- |
-| [Display density](../web/tests/fixtures/viewport/pixel-ratio.contract) | `devicePixelRatio` on the viewport |
-| [Grouped choices](../web/tests/fixtures/select-groups.contract) | Option groups in a select control |
-| [Wheel gestures](../web/tests/fixtures/wheel.contract) | Typed `WheelEvent` |
-| [Search visits](../web/tests/fixtures/visit-inputs/search/app.contract) | Typed query arguments |
-| [Mounted dialog](../web/tests/commit-windows/dialog-mounted/app.contract) | Dialog binding to optional text |
-| [Navigation history](../web/tests/routes/history.contract) | Range exceeds the current view capacity |
+| [Atom press](../web/tests/fixtures/atom-press.contract) | Inline atom declarations |
+| [Query redirects](../web/tests/fixtures/list-window/query.contract) | Conditional route redirects |
+| [Search visits](../web/tests/fixtures/visit-inputs/search/app.contract) | Screen actions with local requests |
+| [Split reader](../web/tests/routes/split-reader.contract) | Split navigation declarations |
+| [Inbox](../web/tests/workloads/inbox.contract) | Numeric list capacity |
 
-**The six C23-only headers also need review.** In particular, the
-[visit resource](../web/tests/routes/visit-resource.contract) uses a password
-field to construct a request address. Rust reports `web.credential-in-address`.
-C23 accepted it during header generation. Keep credentials out of request
-URLs. This survey makes no network request from the generated app.
+**Browser checks.** The [range cases](tests/range-views.mjs) include
+a 4,096-button board, 1,024 retained rows and rollback after a negative
+extent. Simple dynamic ranges can use a shared template. Stateful and
+nested rows remain subject to the compiler's expansion limits.
+[Query changes](tests/query-window.mjs) exercise visit identity, remounting,
+fragment focus and scroll. A [read-only results screen](tests/visit-inputs.mjs)
+makes GETs against test responses. This does not cover every combination
+of editable state and local requests across visits.
 
-The other five cases cover [focus without a target](../web/tests/fixtures/active/active.contract),
+[Page metadata](tests/document-head.mjs) covers title, description, canonical
+link, image and robots, including nested overrides and restoration. Fixed
+build routes publish their metadata and status codes. Interactive bodies
+still need Wasm. Other checks cover [bound dialogs](tests/bound-dialogs.mjs),
+[typed pointers](tests/pointer-rows.mjs), display density, hover, styles,
+SVG filters and [wheel delivery](tests/wheel.mjs). A synthetic event
+with the name `wheel` and no wheel fields is rejected by C23. The original
+Rust page displayed invalid numbers for that malformed input.
+
+Both compilers refuse the [visit resource](../web/tests/routes/visit-resource.contract)
+with `web.credential-in-address`. The [C23 checks](tests/imports.py) trace
+password and payment inputs into request and navigation addresses at
+compile time. They do not cover all data flows through arbitrary actions
+or providers. Keep secrets out of URLs.
+
+The five C23-only headers need review. They cover
+[focus without a target](../web/tests/fixtures/active/active.contract),
 [visit ownership](../web/tests/fixtures/covered-gates.contract),
 [duplicate dialog targets](../web/tests/fixtures/dialog-conditional-copy.contract),
 [mode configuration](../web/tests/fixtures/mode-viewport/app.contract)

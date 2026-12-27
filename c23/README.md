@@ -9,7 +9,8 @@ for the behavior exercised in each one. The platform adapters cover
 these examples and only a subset of the full Exact APIs. The compiler
 does not automatically translate an app's custom TypeScript or Rust
 providers into C. Check the [nested entry points](COVERAGE.md#nested-web-entry-points)
-for concrete examples of outstanding language and provider gaps.
+and the [Web test sources](WEB_FIXTURES.md) for the remaining language
+and provider gaps.
 
 Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
 Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
