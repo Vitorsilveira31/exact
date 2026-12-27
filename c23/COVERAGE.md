@@ -12,6 +12,12 @@ app's imports, providers or UI work on its target platform. See
 [nested Web entry points](#nested-web-entry-points) and
 [language checks](#language-checks) for the broader tests.
 
+**Verification scope.** The 138 Web screenshot matches below predate
+the changes to inline links, spring curves, focus handling and colour
+roles. Those changes passed separate JavaScript checks. The browser
+suite and screenshot comparisons still need to run on the updated host.
+The Linux table covers 11 apps. Android has no Rust screenshot baseline.
+
 | App | Checks |
 | --- | --- |
 | studio | Card grid, periodic refresh, selection, JSON edits and refusal handling against test responses |
@@ -265,14 +271,28 @@ refusals. The Rust diagnostics fall into these groups.
 
 The next checks exercise behavior beyond the decision to publish.
 
-* [Browser checks](tests/contract-views.mjs) use 16 original files for
+* [Browser checks](tests/contract-views.mjs) passed on 16 original files
+  before the latest Web changes. These checks exercise
   conditional styles and dimensions, nested scroll offsets, responsive
   widths, accessibility, keyboard focus, inline image layout, stacking,
   popovers, dialogs, per-tab navigation history, action geometry, viewport
   segments and CSS animation timing. [Focus changes](tests/focus-bubble.mjs)
   replay 11 original steps plus three extra checks against Rust's event log.
-  The browser assertions are independent of screenshot comparisons. The inline image test verifies attributes and layout,
+  The browser assertions are independent of screenshot comparisons.
+  The inline image test verifies attributes and layout,
   without loading the unbundled `app:/` images.
+* Two more browser cases cover `spring` and `transition`. The resting
+  [spring converter](web/springs.js) matched 49,561 CSS samples across
+  72 sets of coefficients at six decimal places. The comparison used
+  the original [Web solver](../web/src/height-drag-spring.js) and the
+  sampling rule in [height_drag.rs](../web/src/height_drag.rs). It
+  measured numeric curves in JavaScript. Browser playback and velocity
+  after interrupting a running spring remain unverified.
+* The updated checks for `accessibility` and `insets` exercise inline
+  link focusability, list semantics, light and dark [role colours](web/roles.mjs)
+  and focus retention during pointer input. The generated attributes,
+  colour expressions and event decisions were tested with simulated
+  inputs. The new browser assertions still need to run.
 * [Range tests](tests/derive_limits.py) check the boundary at 65,535
   and 65,536 items, guarded reads and shared budgets for repeated reads
   within one text binding. C23 reports `CallLimit` without the Rust VM's
