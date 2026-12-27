@@ -359,7 +359,7 @@ The next checks exercise behavior beyond the decision to publish.
 
 [See every discrepancy and its first diagnostic](WEB_FIXTURES.md).
 Rust accepted **223 of 254** original Web test files. C23 emitted a header
-for **180 of those 223** and refused 43. Five files generated a C23
+for **201 of those 223** and refused 22. Five files generated a C23
 header despite a Rust refusal. The remaining 26 failed both checks.
 
 Each file runs alone as `app.contract`, with the same minimal `app.json`
@@ -367,12 +367,13 @@ for both compilers. Sibling imports, application assets and custom providers
 are absent. Some files are fragments or deliberate refusal cases.
 
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
-**180** shared cases. All 180 modules instantiated and returned a ready,
+**201** shared cases. All 201 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser
 delivers events, device readings or network replies.
 
-**First frames.** In batches, 49 distinct files from this set matched
-the Rust initial PNG in Chromium at 390 × 810. The browser tests also
+**First frames.** In batches, 70 distinct files from this set matched
+the Rust initial PNG in Chromium at 390 × 810. Requests were held pending
+for the initial comparison in the network cases. The browser tests also
 exercise the C23 interactions. These files are separate from the 138
 app comparisons. Subsequent frames can still differ. In the 200-row
 [mail workload](../web/tests/workloads/pressure.contract), six of seven
@@ -383,7 +384,7 @@ one gray level apart.
 | --- | --- |
 | [Atom press](../web/tests/fixtures/atom-press.contract) | Inline atom declarations |
 | [Query redirects](../web/tests/fixtures/list-window/query.contract) | Conditional route redirects |
-| [Search visits](../web/tests/fixtures/visit-inputs/search/app.contract) | Screen actions with local requests |
+| [Blur guard](../web/tests/fixtures/turn-blur-guard.contract) | Pending route screens |
 | [Split reader](../web/tests/routes/split-reader.contract) | Split navigation declarations |
 | [Inbox](../web/tests/workloads/inbox.contract) | Numeric list capacity |
 
@@ -395,9 +396,25 @@ can share a template with a bound of 256 values by default, up to 1,024
 when the compiler infers a larger literal range. Stateful and
 nested rows remain subject to the compiler's expansion limits.
 [Query changes](tests/query-window.mjs) exercise visit identity, remounting,
-fragment focus and scroll. A [read-only results screen](tests/visit-inputs.mjs)
-makes GETs against test responses. This does not cover every combination
-of editable state and local requests across visits.
+fragment focus and scroll.
+
+[Visit requests](tests/visit-requests.mjs) and [editable visits](tests/visit-inputs.mjs)
+cover restoring completed GETs and scalar drafts on Back. Drafts live in
+memory and are lost on page reload. Editing the active visit does not
+yet refresh a covered visit's query. [Covered rows](tests/covered-rows.mjs)
+exercise keyed drafts while a tab is hidden, with numeric JSON arrays at
+8 and 64 entries. Larger or malformed arrays are rejected in this path.
+[Scroll ownership](tests/scroll-ownership.mjs) covers a fixed-width split
+and Back navigation. [Window visibility](tests/window-visibility.mjs)
+checks scrolling and intersection events. The extra rows mounted outside
+the viewport and intermediate scroll measurements can differ from Rust.
+
+[GraphQL checks](tests/graphql.mjs) exercise 12 sets of intercepted responses
+from [the Rust suite](../web/tests/sources-requests.rs). Each runs a read,
+a write and a refresh, including partial data and failed writes.
+[Storefront](tests/storefront.mjs) follows the original checkout flow.
+[Motion](tests/view-motion.mjs) and [drag handles](tests/drag-handles.mjs)
+cover reduced motion, pan, pinch and keyboard reordering.
 
 [Page metadata](tests/document-head.mjs) covers title, description, canonical
 link, image and robots, including nested overrides and restoration. Fixed
@@ -422,7 +439,10 @@ Rust page displayed invalid numbers for that malformed input.
 Both compilers refuse the [visit resource](../web/tests/routes/visit-resource.contract)
 with `web.credential-in-address`. The [C23 checks](tests/imports.py) trace
 password and payment inputs into request and navigation addresses at
-compile time. They do not cover all data flows through arbitrary actions
+compile time, including change values and visible row keys.
+[Private rows](tests/private-rows.mjs) also exercise allowed navigation
+after a password edit and a scroll. These checks do not cover all data
+flows through arbitrary actions
 or providers. Keep secrets out of URLs.
 
 The five C23-only headers need review. They cover
