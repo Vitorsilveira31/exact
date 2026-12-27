@@ -209,12 +209,26 @@ export function describe(ex, read, i, roles) {
   // A literal link has the same line box as a link with a text child.
   const block=parentTag==='main' || parentTag==='section';
   if (name==='a' && kind===2 && block && !style.display) style.display='block';
+  if (tag==='button-caption' || tag==='turning-caption') {
+    style.display ||= 'flex';
+    const column=style['flex-direction']==='column';
+    const side=tag==='turning-caption' ? 'center' : style['text-align'] || 'center';
+    style['justify-content'] ||= column ? 'center' : side;
+    style['align-items'] ||= !column ? 'center' : side==='left' ? 'start' : side==='right' ? 'end' : side;
+  }
   // Simple native captions use the browser's own centering when sized.
   // Unsized buttons keep flex placement in block containers and in rows.
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
-    if (block || parentTag==='view') style.display=sized ? 'block' : 'flex';
+    if (block || parentTag==='view') {
+      let grid=false;
+      for (let j=0;j<ex.ex_style_count(parent);++j) {
+        if (read(ex.ex_style_key(parent,j))==='display') grid=read(ex.ex_style_value(parent,j)).endsWith('grid');
+      }
+      const inset=style.left && style.right || style.top && style.bottom;
+      style.display=sized || grid || inset ? 'block' : 'flex';
+    }
     else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };

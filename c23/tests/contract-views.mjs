@@ -10,6 +10,7 @@ import {focusBubble} from './focus-bubble.mjs';
 import {geometry} from './geometry.mjs';
 import {pointerRows} from './pointer-rows.mjs';
 import {wheel} from './wheel.mjs';
+import {buttonCaptions} from './button-captions.mjs';
 import {rangeViews} from './range-views.mjs';
 import {fieldsets} from './fieldsets.mjs';
 import {selects} from './selects.mjs';
@@ -115,6 +116,7 @@ try {
   },'web/tests');
   await geometry(check);
   await pointerRows(check);
+  await buttonCaptions(check);
   await rangeViews(check);
   await fieldsets(check);
   await selects(check);

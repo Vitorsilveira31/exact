@@ -606,6 +606,23 @@ static char *panel_children(int i) {
     panel_sites[panel_count++]=(PanelSite){i,root,s};
     return format("model.s%d",s);
 }
+// Keep the native button face while laying out a symbol and title, or
+// several caption lines. A changing direction has no fixed alignment axis.
+static bool native_caption(Node *n,int child) {
+    if (!web_target || n->class_name || n->class_choice || n->button_style || style_value(n,"appearance"))
+        return false;
+    char *direction=style_value(n,"flex-direction");
+    bool symbol=!strncmp(p,"image \"symbol:",14);
+    if (!symbol && !(direction && !strncmp(p,"text ",5))) return false;
+    Position first=position();
+    skip_line();
+    bool caption=indent==child && take("text");
+    restore(first);
+    if (!caption) return false;
+    n->tag=direction && *direction!='"' ? "turning-caption" : "button-caption";
+    return true;
+}
+
 static void view(int parent, int level, char *visible) {
     enter();
     for (int swipe=-1; indent == level; finish_swipe(swipe),swipe=-1) {
@@ -1373,6 +1390,10 @@ static void view(int parent, int level, char *visible) {
             if (!strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || ((album_used || (web_target && (strstr(p," width=") || strstr(p," height=")))) && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
+                continue;
+            }
+            if (!duo && native_caption(n,child)) {
+                view(index,child,"1");
                 continue;
             }
             if (duo && !strncmp(p,"image \"symbol:",14)) {

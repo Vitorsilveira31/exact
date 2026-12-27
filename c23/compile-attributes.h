@@ -205,6 +205,8 @@ static bool style_attr(Node *n, char *key) {
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
         else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
+        else if (web_target && x.type==(OPTIONAL|STRING) && eq(key,"text-align"))
+            n->styles[j].value=format("json_text(%s)",x.code);
         else fail("expected a scalar style value");
     }
     return true;

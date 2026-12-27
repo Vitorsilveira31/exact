@@ -79,7 +79,7 @@ if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
     if (duo && duo.icons[key]) { symbols[name]=duo.icons[key]; continue; }
     const spelling=key.replace(/^sf\//,'').replace(/[._]/g,'-');
     const role=symbolAliases.find(([alias])=>alias===spelling)?.[1];
-    const art=table.find(([portable,sf])=>key===portable || key==='sf/'+sf || portable===role);
+    const art=table.find(([portable,sf])=>key===portable || key==='sf/'+sf || portable===role) || table.find(([,sf])=>sf===key);
     if (!art) throw Error('Unsupported icon: ' + name);
     symbols[name] = art[2];
   }
