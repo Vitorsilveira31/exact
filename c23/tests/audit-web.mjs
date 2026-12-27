@@ -14,6 +14,13 @@ const apps = readdirSync(root, {recursive:true, withFileTypes:true})
   .sort();
 if (!apps.length) throw Error('No Contracts found under '+root);
 
+// Keep reporting known platform refusals. If support is added the case
+// must pass the same build and initialization checks as every other app.
+const nestedRefusals=new Map([
+  ['../apps/notes/fixtures/local/app.contract',/collection notes: Note key id origin/],
+  ['../apps/notes/release/app.contract',/unsupported HTTP header/],
+  ['../apps/web-fixture/refusals/app.contract',/unresolved action relaunch/],
+]);
 const reference=corpus && process.env.RUST_EXACT;
 let ready=0, failed=0, refused=0, accepted=0, missing=0, extra=0, expectedLimit=0;
 for (const app of apps) {
@@ -30,7 +37,9 @@ for (const app of apps) {
     }
   }
   if (run.status !== 0) {
-    console.log('BUILD FAILED',app,run.stderr.trim().split('\n')[0]);
+    const diagnostic=run.stderr.trim().split('\n')[0];
+    if (!corpus && !nestedRefusals.get(app)?.test(diagnostic)) ++missing;
+    console.log('BUILD FAILED',app,diagnostic);
     ++failed;
     continue;
   }

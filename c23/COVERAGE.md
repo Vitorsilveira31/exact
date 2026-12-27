@@ -74,9 +74,10 @@ separate from the 39 examples and the screenshot comparisons.
 make -C c23 audit-web WASM_OPT=-O0
 ~~~
 
-The audit prints the first build diagnostic for each failure. It exits
-successfully if at least one entry point initializes. For the three
-failures we also ran `exact build web --release` in the original app
+The audit prints the first build diagnostic for each failure. A new
+build failure, an unexpected diagnostic for the three known refusals,
+or any initialization failure makes the check fail. For the three
+refusals we also ran `exact build web --release` in the original app
 directories with fresh output paths. Diagnostics differ between engines.
 
 | Entry point under apps/ | C23 | Rust |
