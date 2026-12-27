@@ -63,6 +63,7 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "viewport-fit","navigationBar","line-clamp","border-top-style","step",
         "overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "max-width","max-height","scroll-start","reach-margin",
         "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
@@ -83,7 +84,7 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
+    bool length_value = eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
                         eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
@@ -122,7 +123,7 @@ static bool style_attr(Node *n, char *key) {
 }
 static void dimension(Node *n,int k,int *target) {
     space();
-    if (*p=='"' || digit(*p)) { *target=length(); return; }
+    if ((*p=='"' && digit(p[1])) || digit(*p)) { *target=length(); return; }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -345,7 +346,7 @@ static void attrs(Node *n) {
             n->text = as(atom(), STRING);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
-            static const char *types[]={"text","search","checkbox","radio","range","email","number","password",NULL};
+            static const char *types[]={"text","search","checkbox","radio","range","email","number","password","date","time","datetime-local",NULL};
             int t=0;
             while(types[t] && !take(format("\"%s\"",types[t]))) ++t;
             if(!types[t]) fail("unsupported input type");
@@ -396,7 +397,8 @@ static void attrs(Node *n) {
                     n->event = INPUT;
                 }
             }
-            n->call = handler(n->event);
+            bool range=n->tag && eq(n->tag,"range") && n->event==INPUT;
+            n->call = handler(range?RANGE_INPUT:n->event);
         }
     }
     n->is_heading = heading;
@@ -465,9 +467,9 @@ static void check_attrs(Node *n) {
         fail("event does not match control");
     n->toggle = toggle;
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
-    if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN) fail("align-items requires a stack");
+    if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON) fail("align-items requires a stack");
     if (n->kind == EX_TOGGLE && !n->checked && !n->radio) fail("expected checked");
-    if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN)
+    if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON)
         fail("padding and gap require a container");
 }
 typedef struct {
@@ -568,7 +570,8 @@ static void component(int parent, int level, char *visible, char *id) {
             space();
             char *at=p;
             Action *callback=alpha(*p)?find_action(name()):NULL;
-            if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
+            if(callback && *p=='(') {p=at;args[argc++]=(Expr){CALLBACK,handler(PRESS)};}
+            else if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
             else {p=at;args[argc++] = expression(0);}
         } while (take(","));
         need(")");
@@ -1020,7 +1023,7 @@ static void view(int parent, int level, char *visible) {
         if (n->kind == EX_BUTTON && !n->text) {
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p, "column", 6) || !strncmp(p, "row", 3)) {
+            if (!strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4)) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

@@ -49,6 +49,7 @@ public final class Main extends Activity {
     private Forma forma;
     private Motion motion;
     private VariableType type;
+    private Tour tour;
     Player.Factory media = android.media.MediaPlayer::new;
     Streams.Factory sockets = java.net.Socket::new;
     private Streams streams;
@@ -96,6 +97,7 @@ public final class Main extends Activity {
         material = new Material(this, dark);
         type = new VariableType(page, this::refresh);
         forma = new Forma(this, material, dark);
+        if (Native.faceCount() > 1) tour = new Tour(this, forma, this::refresh);
         orientation = new Orientation(this, material, this::up);
         surfaces = new Surfaces(this, forma, material, this::refresh);
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
@@ -149,6 +151,7 @@ public final class Main extends Activity {
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
             if (view == null) view = create(i);
+            if (tour != null) tour.prepare(i, view);
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
@@ -188,7 +191,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
-                if (row && i == parent + 1 && Native.kind(parent) == Native.ROW
+                if (tour == null && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
@@ -202,6 +205,7 @@ public final class Main extends Activity {
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
+                if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
                     container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1));
                 } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
@@ -314,6 +318,7 @@ public final class Main extends Activity {
         syncBack(false);
         orientation.destroy();
         surfaces.dismiss();
+        if (tour != null) tour.destroy();
         motion.destroy();
         super.onDestroy();
     }
@@ -391,7 +396,8 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
-        View special = surfaces.create(i);
+        View special = tour == null ? null : tour.create(i);
+        if (special == null) special = surfaces.create(i);
         if (special != null) return special;
         TextView text;
         switch (Native.kind(i)) {
@@ -592,12 +598,14 @@ public final class Main extends Activity {
             if (view instanceof Player) ((Player) view).update(forma);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
+            if (tour != null) tour.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
             if (view instanceof History) ((History) view).mount();
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));
+                if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
                 if (!editing && !TextUtils.equals(value, text.getText())) {

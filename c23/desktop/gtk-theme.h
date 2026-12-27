@@ -13,7 +13,7 @@ static const char *property(int i, const char *key) {
 
 static bool parse_color(int i, const char *name, GdkRGBA *color) {
     bool dark = ex_dark(i, system_dark);
-#ifdef EX_SURFACES_HOST
+#if defined(EX_SURFACES_HOST) || defined(EX_TYPE_TOUR_HOST)
     if (!strcmp(name, "AccentColorText") || !strcmp(name, "AccentColor")) {
         int node = i;
         while (node >= 0 && (!*property(node, "accent-color") || !strcmp(property(node, "accent-color"), "AccentColor")))
@@ -39,6 +39,12 @@ static bool parse_color(int i, const char *name, GdkRGBA *color) {
     if (!strcmp(name, "-exact-placeholder")) name = dark ? "#999" : "#777";
     if (!strcmp(name, "-exact-system-blue") || !strcmp(name, "LinkText")) name = dark ? "#68a5fe" : "#0b66d6";
     if (!strcmp(name, "-exact-system-green")) name = dark ? "#30d158" : "#34c759";
+    if (!strcmp(name, "-exact-system-orange")) name = dark ? "#ff9f0a" : "#ff9500";
+    if (!strcmp(name, "-exact-system-yellow")) name = dark ? "#ffd60a" : "#ffcc00";
+    if (!strcmp(name, "-exact-system-indigo")) name = dark ? "#5e5ce6" : "#5856d6";
+    if (!strcmp(name, "-exact-system-pink")) name = dark ? "#ff375f" : "#ff2d55";
+    if (!strcmp(name, "-exact-system-gray")) name = "#8e8e93";
+    if (!strcmp(name, "-exact-secondary-fill")) name = dark ? "#ffffff1f" : "#00000019";
     if (!strcmp(name, "ButtonFace")) name = dark ? "#303030" : "#e5e5e5";
     if (!strcmp(name, "ButtonText")) name = dark ? "#fff" : "#000";
     if (!strcmp(name, "Highlight")) name = dark ? "#68a5fe" : "#0b66d6";
@@ -179,6 +185,9 @@ static void apply_theme(GtkWidget *w, int i) {
     if (paint_color(i, property(i, "border-color"), &color)) add_color(css, "border-color", &color);
     int width = pixels(property(i, "border-width")), radius = pixels(property(i, "border-radius"));
     int bottom = pixels(property(i, "border-bottom-width"));
+#ifdef EX_TYPE_TOUR_HOST
+    if (!strcmp(property(i, "border-bottom-width"), "0.5px")) bottom = 1;
+#endif
     if (bottom > 0 && !strcmp(property(i, "border-bottom-style"), "solid"))
         g_string_append_printf(css, "border-bottom-width: %dpx; border-bottom-style: solid;", bottom);
     if (width > 0 && !strcmp(property(i, "border-style"), "solid"))

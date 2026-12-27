@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **27 of 60 application entry
+C for the selected screen and its actions. **28 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -82,6 +82,10 @@ source files.
   from the original SQLite database. It holds up to 1,536 additional
   messages across the three threads, with 100 queued per thread.
   Each mode has its own store. The headless runner uses memory only.
+* [Type Tour](../apps/typetour/app.contract) loads the original seven faces
+  of Exposure Sans and Exciting Lilt. The lock screen links directly to a
+  thread. Settings include appearance, text scale, switches and date/time
+  fields. The six message threads are local examples.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -272,6 +276,9 @@ interaction checks.
 Large Live List exercises both modes, window anchors, malformed snapshots,
 relaunch, queue overflow, burst delivery, deduplication and acknowledgements.
 Socket tests use loopback or an in-memory transport.
+Type Tour exercises both settings screens, notification routing, the six
+conversations, submit and send. Web comparison includes 24 captures in
+two viewport and theme combinations.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

@@ -339,6 +339,28 @@ events to the interactive elements on page 6.
 )
 ```
 
+Type Tour registers all seven bundled faces under process-local names.
+The GTK host opens at the phone-sized 402 × 874 dimensions from app.json,
+with native date/time editing, switches, a scheme menu and a keyboard
+slider. The driver visits each route and all six conversations, checks
+the slider increment, returns through Settings, validates date edits and
+sends drafts using both Enter and the button.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  build/contract ../apps/typetour/app.contract > build/gtk/app.h
+  cc -std=c23 -DEX_GTK_TEST -DEX_TYPE_TOUR_HOST -I. -Ibuild/gtk \
+    desktop/linux.c desktop/linux-test.c exact.c \
+    $(pkg-config --cflags --libs gtk+-3.0 fontconfig) -lm -o build/gtk/tour
+  GTK_THEME=Adwaita G_DEBUG=fatal-warnings xvfb-run -a build/gtk/tour typetour
+  GTK_THEME=Adwaita:dark G_DEBUG=fatal-warnings xvfb-run -a build/gtk/tour typetour
+)
+```
+
 The Variable Type test checks the selected font, bitmap changes,
 accessibility description, pointer drag and cancellation, holding,
 keyboard controls, viewport changes and reduced motion.

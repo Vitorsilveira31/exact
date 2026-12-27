@@ -61,8 +61,7 @@ static void emit_routes(void) {
            tabbed);
 }
 
-static char *nav_statement(void) {
-    need("=");
+static char *nav_operation(void) {
     char *op = name();
     char *verb = eq(op, "back")      ? "NAV_BACK"
                  : eq(op, "select")  ? "NAV_SELECT"
@@ -83,6 +82,32 @@ static char *nav_statement(void) {
     return format("nav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", verb, arg);
 }
 
+static char *nav_statement(void){
+    need("=");
+    space();
+    char *at=p;
+    char *op=name();
+    p=at;
+    if(eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
+        return nav_operation();
+    char *cond=as(expression(-1),BOOL);
+    need("?");
+    char *yes=nav_operation();
+    need(":");
+    char *no=nav_operation();
+    return format("if(%s){%s}else{%s}",cond,yes,no);
+}
+// Fold slice(0, visits.map(...id).indexOf(id)).at(-1) to a direct
+// search on the existing stack, retaining its original visit IDs.
+static Expr stack_predecessor(Expr x) {
+    need("(");need("0");need(",");
+    Binding *b=lookup(name());
+    if(!b || b->value.type!=STACK || !eq(b->value.code,x.code))fail("expected this navigation stack");
+    need(".");need("map");need("(");char *v=name();need("=>");need(v);need(".");need("id");need(")");
+    need(".");need("indexOf");need("(");char *key=as(expression(0),NUMBER);need(")");need(")");
+    need(".");need("at");need("(");need("-");need("1");need(")");
+    return (Expr){ENTRY|OPTIONAL,format("nav_previous(%s,%s)",x.code,key)};
+}
 static Expr route_call(char *id) {
     if (eq(id, "fragment")) {
         char *v = as(expression(0), ENTRY);

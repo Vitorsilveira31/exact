@@ -56,21 +56,32 @@ static void attach_video_assets(int i) {
     }
 }
 static int face_count;
-static struct { char *family; int index; } font_faces[MAX_ASSETS];
-static void font_decl(void) {
-    if (face_count==MAX_ASSETS) fail("too many font faces");
-    font_faces[face_count].family=string();
+static struct { char *family; int index, weight, italic; } font_faces[MAX_ASSETS];
+static bool tour_used;
+static void face_decl(char *family,int weight,int italic){
+    if(face_count==MAX_ASSETS)fail("too many font faces");
     need("=");
-    font_faces[face_count++].index=asset_decl(true);
-    string();
-    next();
+    int asset=asset_decl(true);
+    font_faces[face_count++]=(typeof(font_faces[0])){family,asset,weight,italic};
+    string();next();
+}
+static void font_decl(void) {
+    char *family=string();
+    if(!end()) {face_decl(family,0,0);return;}
+    int level=block(0);
+    while(indent==level){
+        int weight=integer();
+        if(weight<1 || weight>1000)fail("invalid font weight");
+        face_decl(family,weight,take("italic"));
+    }
 }
 static void emit_faces(void) {
     if (!face_count) return;
+    if(tour_used)puts("#define EX_TYPE_TOUR 1");
     printf("#define EX_FACES %d\nstatic const Face faces[EX_FACES]={\n",face_count);
     for(int j=0;j<face_count;++j) {
         int i=font_faces[j].index;
-        printf("{%s,image%d,sizeof image%d},\n",font_faces[j].family,i,i);
+        printf("{%s,image%d,sizeof image%d,%d,%d},\n",font_faces[j].family,i,i,font_faces[j].weight,font_faces[j].italic);
     }
     puts("};");
 }

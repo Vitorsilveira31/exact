@@ -49,13 +49,14 @@ build/web/app.wasm: $(RUNTIME) build/app.h
 	$(WASMCC) $(WASMFLAGS) -Ibuild exact.c -o $@
 
 linux: build/exact-linux
-build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h desktop/gtk-map.h desktop/gtk-surfaces.h desktop/gtk-http.h desktop/gtk-history.h desktop/gtk-store.h $(RUNTIME) build/app.h
+build/exact-linux: desktop/linux.c desktop/gtk-theme.h desktop/gtk-listen.h desktop/gtk-charts.h desktop/gtk-motion.h desktop/gtk-svg.h desktop/gtk-type.h desktop/gtk-video.h desktop/gtk-lists.h desktop/gtk-stream.h desktop/gtk-flow.h desktop/gtk-map.h desktop/gtk-surfaces.h desktop/gtk-http.h desktop/gtk-history.h desktop/gtk-store.h desktop/gtk-tour.h desktop/gtk-fonts.h $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -Eq '^#define (EX_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
-	if grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
+	if grep -q '^#define EX_TYPE_TOUR ' build/app.h; then http="$$http -DEX_TYPE_TOUR_HOST $$(pkg-config --cflags --libs fontconfig)"; \
+	elif grep -q '^#define EX_FACES ' build/app.h; then http="$$http -DEX_TYPE_HOST $$(pkg-config --cflags --libs fontconfig)"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_FLOW ' build/app.h; then http="$$http -DEX_FLOW_HOST"; fi; \
 	if grep -q '^#define EX_STREAMS ' build/app.h; then http="$$http -DEX_STREAM_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
@@ -160,6 +161,9 @@ test: build/contract
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/live.c -o build/tests/live -lm && \
 		build/tests/live || errors=1; \
 	done; \
+	build/contract ../apps/typetour/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/tour.c -o build/tests/tour -lm && \
+	build/tests/tour || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

@@ -125,6 +125,7 @@ static Type type(void) {
         return (Type)(OPTIONAL | v);
     }
     if (take("action")) return CALLBACK;
+    if(take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) return NUMBER;
     if (take("string")) {
         if (take("[")) {
@@ -315,6 +316,12 @@ static Expr call(char *id) {
         if(!(list.type&ARRAY) || (list.type&OPTIONAL)) fail("first expects a record array");
         need(")");
         return (Expr){(Type)((list.type&~ARRAY)|OPTIONAL),format("json_item(%s,0)",list.code)};
+    }
+    if(router && eq(id,"path")) {
+        char *route=as(expression(0),STRING);
+        char *arg=take(",")?as(expression(0),STRING):"NULL";
+        need(")");
+        return (Expr){STRING,format("nav_path(%s,route_table,%s,%s)",buffer(),route,arg)};
     }
     if (eq(id,"performanceNow")) {
         need(")");
@@ -525,6 +532,8 @@ static Expr atom(void) {
             x = record_member(x);
         else if (x.type == TAB || x.type == ENTRY)
             x = route_member(x);
+        else if(x.type==STACK && take("slice"))
+            x=stack_predecessor(x);
         else if (x.type == STACK && take("map"))
             x = stack_map(x);
         else if (take("length")) {
@@ -832,13 +841,19 @@ static void action(int level) {
     bound = saved;
 }
 
-enum { PRESS, INPUT, CHANGE };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT };
 static char *handler(int event) {
     char *id = name();
     Action *a = find_action(id);
     if (!a) {
         Binding *callback=lookup(id);
-        if(callback && callback->value.type==CALLBACK) a=&actions[atoi(callback->value.code)];
+        if(callback && callback->value.type==CALLBACK){
+            if(!digit(*callback->value.code)){
+                if(event!=PRESS) fail("expected a press handler");
+                return callback->value.code;
+            }
+            a=&actions[atoi(callback->value.code)];
+        }
     }
     if(!a && live_list && event==PRESS) return forward(id,take("("));
     if (!a) fail("unknown action '%s'", id);
@@ -856,9 +871,9 @@ static char *handler(int event) {
         }
     }
     if (event != PRESS) {
-        if (n == a->count || a->types[n] != (event == CHANGE ? BOOL : STRING))
+        if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
-        args = format("%s%s%s", args, n ? "," : "", event == CHANGE ? "!nodes[i].checked" : "value");
+        args = format("%s%s%s", args, n ? "," : "", event==RANGE_INPUT?"range_value(value)":event == CHANGE ? "!nodes[i].checked" : "value");
         ++n;
     }
     if (n != a->count) fail("wrong argument count for '%s'", id);
@@ -949,6 +964,7 @@ static void parse(void) {
     if (take("routes")) parse_routes();
     while (indent == 0) {
         if (take("font")) font_decl();
+        else if (!router && take("routes")) parse_routes();
         else if (take("style")) style_decl();
         else if (take("keyframes")) keyframes_decl();
         else if (take("shape")) shape_decl();
@@ -958,7 +974,7 @@ static void parse(void) {
     }
     index_components();
     need("component");
-    name();
+    tour_used=eq(name(),"TypeTour");
     int level = block(0);
     while (indent == level) {
         if (take("mutation")) {

@@ -327,3 +327,29 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     }
     return out;
 }
+
+[[maybe_unused]] static const Visit *nav_previous(const NavStack *stack,int id){
+    for(int j=1;j<stack->count;++j)
+        if(stack->entries[j].id==id)return &stack->entries[j-1];
+    return NULL;
+}
+[[maybe_unused]] static const char *nav_path(char *out,RouteTable table,const char *name,const char *param){
+    for(int i=0;i<table.count;++i)if(equal(table.routes[i].name,name)){
+        int n=0;
+        const char *p=table.routes[i].pattern;
+        while(*p) {
+            if(*p!=':'){n=nav_write(out,n,*p++);continue;}
+            if(!param){overflow=1;return "";}
+            while(*p && *p!='/')++p;
+            while(*param){
+                unsigned char c=*param++;
+                bool plain=(c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+                           c=='-'||c=='_'||c=='.'||c=='~';
+                n=plain?nav_write(out,n,c):nav_encode(out,n,c);
+            }
+            param=NULL;
+        }
+        out[n]=0;return out;
+    }
+    overflow=1;return "";
+}

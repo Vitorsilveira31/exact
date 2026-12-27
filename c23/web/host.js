@@ -195,12 +195,11 @@ async function mount(ex) {
       el.style.maxWidth = '100%';
       el.addEventListener('change', () => edit(i, el.value));
     } else if (tag === 'option') {
-      el.value = read(ex.ex_option(i));
+      // Its value is assigned when the select is attached.
     } else if (kind === column || kind === row) {
       el.style.display = 'flex';
       if (kind === column) el.style.flexDirection = 'column';
       if (ex.ex_start(i)) el.style.alignItems = 'flex-start';
-      if (ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
       if (EXACT_SURFACES && ex.ex_pressable(i)) {
         const press = () => {
           bind?.();
@@ -266,7 +265,7 @@ async function mount(ex) {
         if (name) el.name = name;
         if (ex.ex_switch(i)) {
           el.setAttribute('switch', '');
-          if (EXACT_SURFACES) {
+          if (EXACT_CONTROLS) {
             delete el.dataset.exactControl;
             el.dataset.exactSwitch = '';
           }
@@ -315,6 +314,7 @@ async function mount(ex) {
         if (ex.ex_event(i, 2048, write(''))) refresh();
       });
     if (ex.ex_width(i)) el.style.width = ex.ex_width(i) + 'px';
+    if (ex.ex_gap(i)) el.style.gap = ex.ex_gap(i) + 'px';
     if (ex.ex_height(i)) {
       el.style.height = ex.ex_height(i) + 'px';
       if (kind === button || tag === 'select') el.dataset.exactSaid = 'height';
@@ -326,7 +326,7 @@ async function mount(ex) {
     if (ex.ex_margin_top(i)) el.style.marginTop = ex.ex_margin_top(i) + 'px';
     if (ex.ex_full_width(i)) {
       el.style.width = '100%';
-      el.style.boxSizing = 'border-box';
+      if (!EXACT_TYPE_TOUR) el.style.boxSizing = 'border-box';
     }
     if (ex.ex_padding(i) || ex.ex_padding_x(i))
       el.style.padding = ex.ex_padding(i) + 'px ' + ex.ex_padding_x(i) + 'px';
@@ -423,7 +423,6 @@ async function mount(ex) {
         });
       }
     }
-    if (el.localName === 'select' && value && el.value !== value) el.value = value;
     if (EXACT_FLOW && item.flow) item.flow.text = value;
     else if (kind === text || kind === button || (EXACT_SVG && content?.nodeType === Node.TEXT_NODE)) {
       if (content && content.textContent !== value) content.textContent = value;
@@ -433,6 +432,11 @@ async function mount(ex) {
     } else if (kind === toggle) {
       el.checked = !!ex.ex_checked(i);
       el.setAttribute('aria-checked', String(el.checked));
+    }
+    // Options on a new route are inserted after their select is updated.
+    if (el.localName === 'option' && visible) {
+      el.value = read(ex.ex_option(i));
+      el.selected = el.value === read(ex.ex_text(ex.ex_parent(i)));
     }
   }
 
@@ -590,7 +594,7 @@ function design(ex, read) {
     tokens.set(name, name === 'AccentColor' ? '--exact-accent' : '--x-' + name.replaceAll('.', '-'));
   }
   function css(value, scope, definitions) {
-    if (EXACT_SURFACES) {
+    if (EXACT_CONTROLS) {
       if (value === 'LinkText') return 'var(--exact-linktext, var(--exact-accent, AccentColor))';
       if (value === 'AccentColorText') return 'var(--exact-accent-text, AccentColorText)';
       if (value === 'AccentColor') return 'var(--exact-accent, AccentColor)';
@@ -627,7 +631,8 @@ function design(ex, read) {
     let continuous = false;
     for (let j = 0; j < ex.ex_style_count(i); ++j) {
       const key = read(ex.ex_style_key(i, j));
-      const value = read(ex.ex_style_value(i, j));
+      const raw = read(ex.ex_style_value(i, j));
+      const value = key === 'color-scheme' && raw === 'system' ? 'light dark' : raw;
       if (key === '-exact-mode') {
         boundary = true;
         el.dataset.xPin = value;
@@ -640,6 +645,17 @@ function design(ex, read) {
       else if (EXACT_TRANSCRIPT && key === 'scroll-start') item.atEnd = value === 'end';
       else if (EXACT_TRANSCRIPT && key === 'retainFocus') {
         el.onmousedown = value === 'true' ? event => event.preventDefault() : null;
+      }
+      else if (EXACT_CONTROLS && ['type', 'autocomplete', 'maxlength', 'enterkeyhint', 'rows', 'min', 'max', 'step', 'value'].includes(key)) {
+        el.setAttribute(key, value);
+        if (key === 'type' && value === 'range') {
+          delete el.dataset.native;
+          el.dataset.exactControl = '';
+          el.setAttribute('role', 'slider');
+        } else if (key === 'type' && ['date', 'time', 'datetime-local'].includes(value)) {
+          delete el.dataset.native;
+          el.dataset.exactField = '';
+        }
       }
       else if (EXACT_SURFACES && overlay.property(item, key, value)) continue;
       else if (EXACT_MAPS && el.localName === 'exact-map' &&
@@ -654,8 +670,18 @@ function design(ex, read) {
         const meta = document.querySelector('meta[name="viewport"]');
         if (meta && !meta.content.includes('interactive-widget=')) meta.content += ', interactive-widget=' + value;
       }
+      else if (key === 'viewport-fit') {
+        const meta = document.querySelector('meta[name="viewport"]');
+        if (meta && !meta.content.includes('viewport-fit=')) meta.content += ', viewport-fit=' + value;
+      }
       else if (key === 'tabindex' || key.startsWith('aria-')) el.setAttribute(key, value);
       else if (key === 'font-variation-settings') el.style.fontVariationSettings = value;
+      else if (key === 'line-clamp') {
+        item.display = '-webkit-box';
+        el.style.webkitLineClamp = value;
+        el.style.webkitBoxOrient = 'vertical';
+        el.style.overflow = 'hidden';
+      }
       else if (key === 'corner-shape' && value === '-exact-continuous') continuous = true;
       else if (EXACT_WINDOWED && key === 'virtualized') el.dataset.virtualized = value;
       else if (EXACT_WINDOWED && key === 'estimated-item-height') el.dataset.estimateditemheight = value;
@@ -674,7 +700,8 @@ function design(ex, read) {
         }
         if (key === 'justify-content' && read(ex.ex_tag(i)) === 'box') item.display = 'flex';
         if (key === 'align-items' && el.hasAttribute('data-exact-text')) item.display = 'flex';
-        if (key === 'flex-direction' && read(ex.ex_tag(i)) === 'view') item.display = 'flex';
+        if (key === 'flex-direction' && (read(ex.ex_tag(i)) === 'view' || el.localName === 'button'))
+          item.display = 'flex';
         if (EXACT_RECORDS && key === 'overflow-x' && value === 'scroll' && ex.ex_list_end(i))
           item.display = 'flex';
         if (key === 'background-color' && el.localName === 'button') {

@@ -1,9 +1,7 @@
 // The Variable Type poster uses the embedded variable face in Pango.
 // Fontconfig registrations are private to this process. Keep the backing
 // file alive until the Pango layouts have been released.
-#include <errno.h>
-#include <fontconfig/fontconfig.h>
-#include <unistd.h>
+#include "gtk-fonts.h"
 
 typedef struct {
     double weight, stretch, slant, x, y, scale;
@@ -20,29 +18,6 @@ typedef struct {
     Axes target, from;
     Animation font_motion, grip_motion, size_motion;
 } Poster;
-
-static bool load_face(Poster *p) {
-    int file = g_file_open_tmp("exact-font-XXXXXX", &p->path, NULL);
-    if (file < 0) return false;
-    int size = ex_face_size(0), copied = 0;
-    const unsigned char *bytes = ex_face_data(0);
-    while (bytes && copied < size) {
-        ssize_t n = write(file, bytes + copied, size - copied);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        copied += n;
-    }
-    if (close(file) || copied != size || !FcConfigAppFontAddFile(NULL, (FcChar8 *)p->path)) return false;
-    pango_font_map_changed(pango_cairo_font_map_get_default());
-    return true;
-}
-
-static void free_face(Poster *p) {
-    if (p->path) {
-        unlink(p->path);
-        g_free(p->path);
-    }
-}
 
 static double elapsed_ms(Poster *p, gint64 time) {
     return MAX(0, frame_time(p->canvas) - time) / 1000.;
@@ -337,9 +312,9 @@ static int run_poster(GtkWidget *window, const char *fixture) {
         if (ex_event_mask(i) & EX_KEY) p.pad = i;
         if (p.pad && ex_parent(i) == p.pad && *property(i, "translate")) p.handle = i;
     }
-    if (!p.rows || !p.pad || !p.handle || !load_face(&p)) {
+    if (!p.rows || !p.pad || !p.handle || !register_face(0, &p.path)) {
         g_printerr("Could not load the poster and embedded font.\n");
-        free_face(&p);
+        unregister_face(p.path);
         return 1;
     }
     p.surface = ex_parent(p.rows);
@@ -365,6 +340,6 @@ static int run_poster(GtkWidget *window, const char *fixture) {
     gtk_main();
 #endif
     g_signal_handler_disconnect(settings, listener);
-    free_face(&p);
+    unregister_face(p.path);
     return status;
 }

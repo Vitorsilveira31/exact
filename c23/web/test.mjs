@@ -38,6 +38,7 @@ const samples = [
   ['unsaid', 'apps/unsaid/app.contract'],
   ['messages-stress', 'apps/messages-stress/app.contract'],
   ['large-live-list', 'apps/large-live-list/app.contract'],
+  ['typetour', 'apps/typetour/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -1107,6 +1108,49 @@ async function exercise(dir, sample, width, scheme, variant, socket) {
       await messagesStress(page, id, capture, variant);
     } else if (sample === 'large-live-list') {
       await largeLiveList(page, id, capture, socket);
+    } else if (sample === 'typetour') {
+      const visit = async (key, path) => {
+        await id(key).waitFor();
+        assert.equal(new URL(page.url()).pathname, path);
+        await page.evaluate(() => document.fonts.ready);
+        await capture();
+      };
+      await visit('lock-screen', '/');
+      await id('lock-unlock').click();
+      await visit('home-screen', '/home');
+      await id('dock-settings').click();
+      await visit('settings-screen', '/settings');
+      await id('toggle-airplane').click();
+      for (const [field, value] of [['date', '2030-10-17'], ['time', '11:43'], ['alarm', '2030-10-17T11:43']]) {
+        await id(field).fill(value);
+        await id(field).blur();
+        assert.equal(await id(field).inputValue(), value);
+      }
+      await id('row-display').click();
+      await visit('display-screen', '/settings/display');
+      assert.equal(await id('appearance').inputValue(), 'system');
+      await id('appearance').selectOption('dark');
+      assert.equal(await id('appearance').inputValue(), 'dark');
+      await id('appearance').selectOption('system');
+      await id('text-size').press('ArrowRight');
+      assert.equal(await id('text-size').inputValue(), '1.01');
+      await id('text-size').press('ArrowLeft');
+      await id('text-size').press('ArrowLeft');
+      assert.equal(await id('text-size').inputValue(), '0.99');
+      await id('text-size').press('ArrowRight');
+      await id('display-screen').getByTestId('home-bar').click();
+      await id('dock-messages').click();
+      await visit('messages-list', '/messages');
+      for (const thread of ['nico', 'crew', 'mom', 'james', 'builds', 'ortega']) {
+        await id('conversation-' + thread).click();
+        await visit('thread-screen', '/messages/' + thread);
+        await id('thread-back').click();
+      }
+      await id('messages-list').getByTestId('home-bar').click();
+      await id('app-typetour').click();
+      await id('back-settings').click();
+      await id('row-app-lock').click();
+      await id('lock-screen').waitFor();
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -1228,7 +1272,7 @@ try {
         }
         if (['listen-fixture', 'stream-fixture', 'large-live-list'].includes(sample))
           copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
-        if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')
+        if (['motion-gallery', 'svg-gallery', 'video-player', 'typetour'].includes(sample))
           cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
         const design = '../' + path.replace(/\.contract$/, '.forma');
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));

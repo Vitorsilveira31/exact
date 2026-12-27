@@ -109,6 +109,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "typetour":
+                    TourFixture.exercise(root);
+                    break;
                 case "large-live-list":
                     live.exercise(activity.get(), root);
                     break;

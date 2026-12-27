@@ -88,3 +88,12 @@ typedef struct {
     q->items[i].kind = kind;
     encoded(q->items[i].args, sizeof q->items[i].args, args);
 }
+
+[[maybe_unused]] static double range_value(const char *s) {
+    static Document d;
+    int n=0;
+    while(s[n] && n<CAP)++n;
+    const Json *v=json_read(&d,s,n);
+    if(!v || v->kind!=J_NUMBER){overflow=1;return 0;}
+    return number(v->number);
+}

@@ -56,19 +56,13 @@ export function surfaces(ex, read, write, refresh) {
   return { prepare, effects };
 }
 
-const attrs = new Set(['popover', 'contextPopover', 'popovertarget', 'popovertargetaction',
-  'type', 'autocomplete', 'maxlength', 'enterkeyhint', 'rows', 'min', 'max', 'value']);
+const attrs = new Set(['popover', 'contextPopover', 'popovertarget', 'popovertargetaction']);
 
 export function property(item, key, value) {
   const { el } = item;
   if (attrs.has(key)) {
     el.setAttribute(key, value);
     if (key === 'popover') el.dataset.defaultsurface = 'true';
-    if (key === 'type' && value === 'range') {
-      delete el.dataset.native;
-      el.dataset.exactControl = '';
-      el.setAttribute('role', 'slider');
-    }
     if (key === 'contextPopover') el.dataset.exactOn = 'press contextmenu';
   } else if (key === 'href' && el.localName === 'a') {
     if (/^(https?:|mailto:|tel:)/i.test(value)) {

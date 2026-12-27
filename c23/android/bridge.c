@@ -73,6 +73,14 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_faceCount(JNIEnv *, jclass) {
     return ex_face_count();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_faceWeight(JNIEnv *, jclass, jint j) {
+    return ex_face_weight(j);
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_faceItalic(JNIEnv *, jclass, jint j) {
+    return ex_face_italic(j);
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_faceData(JNIEnv *env, jclass, jint i) {
     return copy_data(env, ex_face_size(i), ex_face_data(i));
 }

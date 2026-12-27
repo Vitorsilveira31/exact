@@ -110,6 +110,8 @@ final class Native {
     static native int activityReset();
     static native int activityRestore(String id, int ended, int promoted);
     static native int faceCount();
+    static native int faceWeight(int index);
+    static native int faceItalic(int index);
     static native byte[] faceName(int index);
     static native byte[] faceData(int index);
     static native int canBack();

@@ -1118,6 +1118,9 @@ static void check_lab(void) {
 #ifdef EX_VIDEO_HOST
 #include "gtk-video-test.h"
 #endif
+#ifdef EX_TYPE_TOUR_HOST
+#include "gtk-tour-test.h"
+#endif
 #ifdef EX_TYPE_HOST
 #include "gtk-type-test.h"
 #endif
@@ -1131,6 +1134,10 @@ static gboolean drive(gpointer data) {
         check_slots();
     } else if (!strcmp(fixture, "windows-desk")) {
         check_desk();
+#ifdef EX_TYPE_TOUR_HOST
+    } else if (!strcmp(fixture, "typetour")) {
+        check_tour();
+#endif
     } else if (!strcmp(fixture, "orientation-fixture")) {
         check_orientation();
     } else if (!strcmp(fixture, "activity-fixture") || !strcmp(fixture, "activity-detail")) {

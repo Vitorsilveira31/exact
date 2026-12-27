@@ -211,6 +211,11 @@ at build time to enable the optional loopback WebSocket variant. Use
 the same port as the local fixture. Each port uses its own file. Only
 socket builds declare Internet access for this example.
 
+`APP=../apps/typetour/app.contract` embeds the seven original Exposure
+Sans and Exciting Lilt font faces. The display screen uses a decimal
+slider, and the device date and time pickers commit changes to C.
+The Activity applies the system insets once around the route stack.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

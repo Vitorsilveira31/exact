@@ -19,11 +19,15 @@ int ex_viewport(int width, int height, int reduced, int pointer) {
 }
 #endif
 #ifdef EX_FACES
+int ex_face_weight(int j) {return j>=0 && j<EX_FACES?faces[j].weight:0;}
+int ex_face_italic(int j) {return j>=0 && j<EX_FACES?faces[j].italic:0;}
 int ex_face_count(void) { return EX_FACES; }
 const char *ex_face_name(int j) { return j >= 0 && j < EX_FACES ? faces[j].family : ""; }
 int ex_face_size(int j) { return j >= 0 && j < EX_FACES ? faces[j].size : 0; }
 const unsigned char *ex_face_data(int j) { return j >= 0 && j < EX_FACES ? faces[j].data : NULL; }
 #else
+int ex_face_weight(int j) {(void)j;return 0;}
+int ex_face_italic(int j) {(void)j;return 0;}
 int ex_face_count(void) { return 0; }
 const char *ex_face_name(int j) {
     (void)j;

@@ -252,7 +252,7 @@ static int offset(int v, int n) {
 #include "services.h"
 #include "platform.h"
 #include "layout.h"
-typedef struct { const char *family; const unsigned char *data; int size; } Face;
+typedef struct { const char *family; const unsigned char *data; int size,weight,italic; } Face;
 #include "coins.h"
 #include "live-store.h"
 #include "live-socket.h"

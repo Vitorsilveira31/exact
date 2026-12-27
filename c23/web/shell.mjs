@@ -11,6 +11,7 @@ const inline = process.argv.includes('--inline');
 const wasm = readFileSync('build/web/app.wasm');
 const header = readFileSync('build/app.h', 'utf8');
 const live = /^#define EX_LIVE_LIST 1$/m.test(header);
+const tour = /^#define EX_TYPE_TOUR 1$/m.test(header);
 const transcript = live || /^#define EX_HISTORY 1$/m.test(header);
 const { instance: { exports: ex } } = await WebAssembly.instantiate(wasm);
 ex.ex_init();
@@ -22,6 +23,8 @@ const memory = new Uint8Array(ex.memory.buffer);
 function descriptors(index) {
   const view = new DataView(memory.buffer, ex.ex_face_data(index), ex.ex_face_size(index));
   const result = { display: 'optional' };
+  if (ex.ex_face_weight(index)) result.weight = String(ex.ex_face_weight(index));
+  if (ex.ex_face_italic(index)) result.style = 'italic';
   for (let i = 0; i < view.getUint16(4); ++i) {
     const entry = 12 + i * 16;
     if (view.getUint32(entry) !== 0x66766172) continue; // fvar
@@ -150,8 +153,10 @@ const bundle = await Bun.build({
     EXACT_SERVICES: JSON.stringify(ex.ex_service_count() > 0),
     EXACT_MAPS: JSON.stringify(tags.has('exact-map')),
     EXACT_SURFACES: JSON.stringify(surfaces),
+    EXACT_CONTROLS: JSON.stringify(surfaces || tour),
+    EXACT_TYPE_TOUR: JSON.stringify(tour),
     // A route's dynamic tokens may be absent while the route is unmounted.
-    EXACT_COLOR_DEFAULTS: surfaces ? JSON.stringify(Object.fromEntries(
+    EXACT_COLOR_DEFAULTS: surfaces || tour ? JSON.stringify(Object.fromEntries(
       colors.filter(row => wasm.includes('-exact-' + row[0])).map(row =>
         ['-exact-' + row[0], 'light-dark(' + row[6] + ',' + row[7] + ')']))) : 'null',
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
@@ -210,8 +215,9 @@ if (fonts.size) elements += '<div data-fontshorthand>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
+if (tour) elements += '<input min max step value data-exact-switch data-exact-field><button data-exact-on>';
 const used = tokens(elements);
-if (surfaces) for (const [name] of colors) {
+if (surfaces || tour) for (const [name] of colors) {
   const variable = '-exact-' + name;
   if (wasm.includes(variable)) used.add('v:-' + variable);
 }

@@ -267,7 +267,7 @@ static char *buffer_text(GtkTextBuffer *buffer) {
 
 // The options are rows of the native combo box, not separate GTK controls.
 static void update_options(GtkComboBoxText *combo, int i) {
-#ifdef EX_VIDEO_HOST
+#if defined(EX_TYPE_TOUR_HOST) || defined(EX_VIDEO_HOST)
     if (gtk_combo_box_get_active(GTK_COMBO_BOX(combo)) >= 0) {
         if (g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)), ex_text(i)))
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), ex_text(i));
@@ -375,6 +375,9 @@ static void update_layers(void) {
 #ifdef EX_SURFACES_HOST
 #include "gtk-surfaces.h"
 #endif
+#ifdef EX_TYPE_TOUR_HOST
+#include "gtk-tour.h"
+#endif
 #ifdef EX_HISTORY_HOST
 static GtkWidget *make_widget(int i);
 static GtkWidget *layout_widget(int i, GtkWidget *w);
@@ -438,6 +441,9 @@ static void refresh(void) {
             if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
             if (!strcmp(ex_tag(i), "svg")) update_svg(w);
         }
+#ifdef EX_TYPE_TOUR_HOST
+        update_tour(w, i);
+#endif
         switch (ex_kind(i)) {
         case EX_COLUMN:
 #ifdef EX_SURFACES_HOST
@@ -561,6 +567,12 @@ static void activated(GtkWidget *w, gpointer data) {
         ex_input(i, value);
         g_free(value);
     } else if (ex_kind(i) == EX_INPUT) {
+#ifdef EX_TYPE_TOUR_HOST
+        if (!tour_date_valid(i, gtk_entry_get_text(GTK_ENTRY(w)))) {
+            refresh();
+            return;
+        }
+#endif
         bool accepted = ex_input(i, gtk_entry_get_text(GTK_ENTRY(w)));
 #ifdef EX_SURFACES_HOST
         // An unbound field keeps its native edit until its page disappears.
@@ -883,6 +895,8 @@ static GtkWidget *make_widget(int i) {
             w = gtk_combo_box_text_new();
 #ifdef EX_VIDEO_HOST
             g_signal_connect(w, "changed", G_CALLBACK(video_selected), GINT_TO_POINTER(i));
+#elif defined(EX_TYPE_TOUR_HOST)
+            g_signal_connect(w, "changed", G_CALLBACK(tour_selected), GINT_TO_POINTER(i));
 #endif
             break;
         }
@@ -967,6 +981,12 @@ static GtkWidget *make_widget(int i) {
         }
         break;
     case EX_INPUT:
+#ifdef EX_TYPE_TOUR_HOST
+        if (!strcmp(ex_tag(i), "range")) {
+            w = tour_slider(i);
+            break;
+        }
+#endif
         if (!strcmp(ex_tag(i), "textarea")) {
             w = gtk_text_view_new();
             gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(w), GTK_WRAP_WORD_CHAR);
@@ -1098,6 +1118,9 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_vexpand(w, TRUE);
         gtk_widget_set_valign(w, GTK_ALIGN_FILL);
     }
+#ifdef EX_TYPE_TOUR_HOST
+    tour_layout(w, i);
+#endif
     return w;
 }
 
@@ -1169,6 +1192,13 @@ int main(int argc, char **argv) {
 #ifdef EX_FLOW_HOST
     start_flow(window);
 #endif
+#ifdef EX_TYPE_TOUR_HOST
+    if (!start_tour(window)) {
+        stop_tour();
+        g_printerr("Could not register the app fonts.\n");
+        return 1;
+    }
+#endif
 #ifdef EX_VIDEO_HOST
     start_player(window);
 #endif
@@ -1233,6 +1263,10 @@ int main(int argc, char **argv) {
             // other routes and panels hidden until selected.
             GtkWidget *box = widgets[parent];
             if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
+#ifdef EX_TYPE_TOUR_HOST
+            pack_tour(GTK_BOX(box), item, i, parent);
+            continue;
+#endif
             if (!strcmp(property(parent, "justify-content"), "center") && !gtk_box_get_center_widget(GTK_BOX(box)))
                 gtk_box_set_center_widget(GTK_BOX(box), item);
 #if defined(EX_FLOW_HOST) || defined(EX_SURFACES_HOST)
@@ -1261,6 +1295,9 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
+#ifdef EX_TYPE_TOUR_HOST
+    stop_tour();
+#endif
 #ifdef EX_LIVE_LIST_HOST
     stop_store();
 #endif

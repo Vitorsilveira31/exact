@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **27 of 60 entry points**. A launch means compilation
+The current result is **28 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -23,7 +23,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/auth-fixture](../apps/auth-fixture/app.contract) | Line 22 · `use … from "@exact/passkeys"` |
 | [apps/bench](../apps/bench/app.contract) | Line 3 · `use … from "@exact/serial"` |
 | [apps/caltrain](../apps/caltrain/app.contract) | activities.contract Line 15 · `component DepartureActivity` |
-| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 18 · `font "Exposure Sans"` |
+| [apps/canvas-gallery](../apps/canvas-gallery/app.contract) | Line 52 · `send captured = capture(surface, path)` |
 | [apps/carousel](../apps/carousel/app.contract) | 25,000 cards, eager 2,000-card strip, 200 feed posts, nested lists and jumps |
 | [apps/completion-storm](../apps/completion-storm/app.contract) | 128 independent lanes, wave controls, cancellation, stale and malformed responses |
 | [apps/contacts-calendar-fixture](../apps/contacts-calendar-fixture/app.contract) | Status and pages, native Android contacts and calendar, Web pick and iCalendar export, Linux substitute |
@@ -58,7 +58,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/photos-fixture](../apps/photos-fixture/app.contract) | Line 11 · `use … from "@exact/photos"` |
 | [apps/realworld](../apps/realworld/app.contract) | Line 9 · `tab home "/" render=cached` |
 | [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
-| [apps/reflow](../apps/reflow/app.contract) | Line 14 · `font "Exposure Sans"` |
+| [apps/reflow](../apps/reflow/app.contract) | Line 123 · `font-size=11` |
 | [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
 | [apps/shared-elements](../apps/shared-elements/app.contract) | Line 47 · `::view-transition-new` |
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
@@ -68,7 +68,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Ten stages and shape presses. Native effects differ by renderer |
 | [apps/textflow](../apps/textflow/app.contract) | Seven scenes, deterministic geometry, paragraph exclusions, drag, pause, scheme and type size |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |
-| [apps/typetour](../apps/typetour/app.contract) | Line 17 · `font "Exposure Sans"` |
+| [apps/typetour](../apps/typetour/app.contract) | Seven local font faces, scale, settings, six message threads and route navigation |
 | [apps/ui-gallery](../apps/ui-gallery/app.contract) | text-styles.contract Line 1 · `style TextHeading` |
 | [apps/unsaid](../apps/unsaid/app.contract) | All six routes, editable forms, dialogs, popovers, effects and the 240-row list |
 | [apps/update-lab](../apps/update-lab/app.contract) | C ports of both probes, timer, pause and reset. Rebuild to read edited constants |

@@ -79,6 +79,8 @@ EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);
 EX_API(ex_key) int ex_key(int i,const char *key,int shift);
 EX_API(ex_wants_viewport) int ex_wants_viewport(void);
 EX_API(ex_viewport) int ex_viewport(int width,int height,int reduced,int pointer);
+EX_API(ex_face_weight) int ex_face_weight(int j);
+EX_API(ex_face_italic) int ex_face_italic(int j);
 EX_API(ex_face_count) int ex_face_count(void);
 EX_API(ex_face_name) const char *ex_face_name(int j);
 EX_API(ex_face_size) int ex_face_size(int j);

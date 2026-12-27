@@ -46,6 +46,7 @@ final class VariableType {
             Configuration c = context.getResources().getConfiguration();
             resize(c.screenWidthDp, c.screenHeightDp);
         }
+        if (Native.faceCount() > 1) return; // The static family loader owns multi-face sets.
         for (int j = 0; j < Native.faceCount(); j++) {
             String family = decode(Native.faceName(j));
             byte[] bytes = Native.faceData(j);

@@ -156,6 +156,12 @@ final class Forma {
                         ? Color.BLACK : Color.WHITE;
                 case "-exact-system-blue": return dark == 1 ? 0xffa8c8ff : 0xff005ac1;
                 case "-exact-system-green": return dark == 1 ? 0xff7fdb82 : 0xff006e1c;
+                case "-exact-secondary-fill": return (palette.ink & 0xffffff) | 0x29000000;
+                case "-exact-system-gray": return dark == 1 ? 0xffb8b9bf : 0xff61646c;
+                case "-exact-system-pink": return dark == 1 ? 0xffffb1c2 : 0xffac2856;
+                case "-exact-system-orange": return dark == 1 ? 0xffffb783 : 0xff914c00;
+                case "-exact-system-yellow": return dark == 1 ? 0xffe8c344 : 0xff725c00;
+                case "-exact-system-indigo": return dark == 1 ? 0xffbfbeff : 0xff4845a1;
                 case "FieldText":
                 case "-exact-label": return palette.ink;
                 case "-exact-secondary-label": return palette.variant;
@@ -282,9 +288,10 @@ final class Forma {
                 text.setIncludeFontPadding(false);
             }
             if (prop(node, "text-align").equals("center")) text.setGravity(Gravity.CENTER_HORIZONTAL);
-            float line = number(prop(node, "line-height"));
+            String rawHeight = prop(node, "line-height");
+            float line = number(rawHeight);
             if (line > 0 && !(view instanceof TextFlow))
-                text.setLineHeight(Math.round(line * text.getTextSize()));
+                text.setLineHeight(Math.round(rawHeight.endsWith("px") ? px(rawHeight) : line * text.getTextSize()));
         }
     }
 
