@@ -26,7 +26,7 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 if (!OPENING) ex.ex_init();
-if (CONTRAST) document.querySelector('[data-exact-initial]')?.remove();
+if (CONTRAST || ROOT_SNAPSHOT) document.querySelector('[data-exact-initial]')?.remove();
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
@@ -466,8 +466,9 @@ function refresh(link=false) {
     const { name, style, attrs, text } = node;
     if (LIVE_GROUND && i===0) {
       const color=ground(node);
-      document.body.style.backgroundColor=color;
-      document.body.style.colorScheme=color && (style['color-scheme'] || '');
+      document.body.style.setProperty('--exact-ground',color || 'unset');
+      if ('color-scheme' in style)
+        document.body.style.setProperty('--exact-scheme',style['color-scheme'] || 'unset');
     }
     if (WINDOW_UNLOAD && (ex.ex_event_mask(i)&131072)) {
       // An inactive editor must not keep the page ineligible for the back/forward cache.

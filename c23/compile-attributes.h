@@ -151,6 +151,31 @@ static bool paint_transition(const char *code) {
     }
     return !native;
 }
+// A root that can become narrower than the page must never paint the
+// canvas, even in its full-width state. Inspect only the result arms of
+// an inline choice, not literals read by the condition.
+static bool panel_root;
+static bool covering_choice(const char *key, const char *code) {
+    for (int i=mode_count-1;i>=0;--i) {
+        const ModeChoice *choice=&mode_choices[i];
+        if (choice->result==code)
+            return covering_choice(key,choice->yes) && covering_choice(key,choice->no);
+    }
+    char value[CAP];
+    if (!decoded_bytes(code,value)) return true;
+    if (eq(key,"display")) return eq(value,"flex") || eq(value,"block") || eq(value,"grid");
+    if (eq(key,"position")) return eq(value,"relative") || eq(value,"static");
+    return eq(value,"100%");
+}
+static Expr layout_atom(Node *n,char *key) {
+    if (!web_target || n!=nodes || panel_root) return atom();
+    mode_count=0;
+    reading_mode=true;
+    Expr value=atom();
+    reading_mode=false;
+    if (mode_count && value.type==STRING && !covering_choice(key,value.code)) panel_root=true;
+    return value;
+}
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
@@ -219,7 +244,7 @@ static bool style_attr(Node *n, char *key) {
     if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         length_expression = true;
-        Expr x=atom();
+        Expr x=eq(key,"max-width") ? layout_atom(n,key) : atom();
         length_expression = false;
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,true);
@@ -259,7 +284,7 @@ static void dimension(Node *n,int k,int *target) {
     int j=n->style_count++;
     n->styles[j].key=keys[k];
     length_expression=true;
-    Expr value=atom();
+    Expr value=k==0 ? layout_atom(n,keys[k]) : atom();
     length_expression=false;
     if (value.type==STRING) { n->styles[j].value=value.code; return; }
     n->dimensions[k]=as(value,NUMBER);
@@ -796,7 +821,7 @@ static void attrs(Node *n) {
                 if (n->style_count==64)fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key=k;
-                n->styles[j].value=as(atom(),STRING);
+                n->styles[j].value=as(layout_atom(n,k),STRING);
             }
         } else if (eq(k, "inset")) {
             if (length()) fail("only inset=0 is supported");
@@ -806,7 +831,7 @@ static void attrs(Node *n) {
             else if (take("\"grid\"")) put_style(n, k, "\"grid\"");
             else if (take("\"flex\"")) put_style(n, k, "\"flex\"");
             else {
-                char *display = as(atom(), STRING);
+                char *display = as(layout_atom(n,k), STRING);
                 // Hidden shortcut targets remain mounted while CSS hides
                 // the toolbar. Conditional branches still gate dispatch.
                 if (!web_target || !json_count(json_member(json_member(manifest,"web_shortcuts"),"when_hidden")))

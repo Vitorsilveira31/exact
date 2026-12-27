@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import {pageGround} from './page-ground.mjs';
 import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -47,6 +48,7 @@ async function run(path, check) {
   }
 }
 try {
+  await pageGround(browser);
   for (const path of ['turn','turn-startup/8','turn-startup/64']) {
     await run(path, async get => {
       await get('load-1024').click();

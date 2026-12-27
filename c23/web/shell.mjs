@@ -283,15 +283,22 @@ if (duo || segments) {
 if (chat || history || player || grouped || sheets || usesRolePair(ex,read,indices,roles) || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
+const root=describe(ex,read,0,roles);
+const paint=ground(root);
 const liveGround=dynamic && flags.includes('#define EX_LIVE_GROUND 1');
-if (!liveGround && ex.ex_count()) {
-  const root=describe(ex,read,0,roles);
-  const paint=ground(root);
-  if (paint) {
-    const scheme=root.style['color-scheme'];
-    const prefix=['light','dark','light dark','dark light'].includes(scheme) ? 'color-scheme:'+scheme+';' : '';
-    css+='body{'+prefix+'background-color:'+paint+'}';
-  }
+const panelRoot=flags.includes('#define EX_PANEL_GROUND 1');
+if (!panelRoot && (paint || liveGround)) {
+  // The page has its initial paint before activation. Binding changes
+  // update private variables so a later stylesheet can still win.
+  const raw=root.style['color-scheme'];
+  const scheme=['light','dark','light dark','dark light'].includes(raw) ? raw : '';
+  const prefix=liveGround && raw!==undefined
+    ? '--exact-scheme:'+(scheme||'unset')+';color-scheme:var(--exact-scheme);'
+    : scheme ? 'color-scheme:'+scheme+';' : '';
+  const fill=liveGround
+    ? '--exact-ground:'+(paint||'unset')+';background-color:var(--exact-ground)'
+    : 'background-color:'+paint;
+  css+='body{'+prefix+fill+'}';
 }
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
 if (indices.some(i=>tag(i)==='textarea')) css+='@layer{textarea{font-family:inherit;white-space:pre-wrap;overflow-wrap:break-word}}';
@@ -358,7 +365,7 @@ if (ex.ex_build_page) {
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
-    COLOR_ROLES: roles, LIVE_GROUND: liveGround, MARKUP: gestureStyles.has('markup'), CONTRAST: !!ex.ex_viewport_contrast,
+    COLOR_ROLES: roles, LIVE_GROUND: liveGround && !panelRoot, ROOT_SNAPSHOT: liveGround, MARKUP: gestureStyles.has('markup'), CONTRAST: !!ex.ex_viewport_contrast,
     BOUND_DIALOGS: !!ex.ex_dialog_bound,
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
@@ -422,7 +429,8 @@ if (ex.ex_build_page) {
     '<script>(async()=>{'+script+'})()</script>';
   else markup = '<script type="module">' + script + '</script>';
 }
-if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
+const initialPage=(ex.ex_viewport_contrast || (liveGround && paint && !sources && !ex.ex_live_page)) && !policy;
+if (!ex.ex_build_page && (!dynamic || initialPage)) {
   const parts = [];
   for (const i of indices) {
     if (!ex.ex_visible(i) || tag(i)==='head') continue;
@@ -441,13 +449,13 @@ if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
     return open + escape(text) + children.map(render).join('') + '</' + name + '>';
   }
   if (dynamic) {
-    markup='<script>('+guardContrast+')()</script><div data-exact-initial style="display:contents">'+
+    const guard=ex.ex_viewport_contrast ? '<script>('+guardContrast+')()</script>' : '';
+    markup=guard+'<div data-exact-initial style="display:contents">'+
       render(parts[0])+'</div>'+markup;
   } else markup = render(parts[0]);
   if (!dynamic && shortcuts) markup+='<script type="module">'+shortcuts+'</script>';
 }
 // Only recognized tokens belong in the viewport metadata.
-const root=describe(ex,read,0,roles);
 const initialFit=(!routed && ['auto','cover','contain'].includes(root.viewport)) ? root.viewport :
   (meter || stock || badge || frame || shop || train ? 'cover' : '');
 const keyboard=root.style['interactive-widget'];
