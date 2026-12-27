@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { deliverCommands } from '../web/commands.js';
+import { deliverCommands, focusTarget } from '../web/commands.js';
 import { binding } from '../web/props.js';
 
 execFileSync('make',['-s','web','APP=../semantics/corpus/actions/commands.contract'],{stdio:'inherit'});
@@ -51,3 +51,49 @@ publish();
 publish();
 assert.deepEqual(seen,[['2','copyText',{text:'n is 2'}],['2','haptic',{kind:'success'}]]);
 console.log('commands: Wasm presentation, focus, blur and rollback passed');
+
+// The Web command target must belong to this app and be unambiguous.
+function checkTargets(items,expected,row) {
+  const calls=[];
+  const el={id:'entry',focus:()=>calls.push('focus'),scrollIntoView:()=>calls.push('scroll')};
+  const doc={getElementById:()=>el};
+  const nodes=items?.(el,calls);
+  const queue=[['focus',{id:'entry'}],['scrollIntoView',{id:'entry'}],
+    ['scrollIntoView',{id:'entry',key:0,row}]];
+  const host={
+    ex_effect_kind:()=>queue[0]?.[0],
+    ex_effect_args:()=>JSON.stringify(queue[0][1]),
+    ex_effect_pop:()=>queue.shift(),
+    ex_visible:i=>!nodes[i].hidden,
+    ex_tag:()=>'list',
+    ex_row_key_type:()=>2,
+    ex_row_key:i=>String(i),
+  };
+  deliverCommands(host,s=>s,doc,nodes);
+  assert.deepEqual(calls,expected);
+  if (nodes) {
+    calls.length=0;
+    focusTarget(host,s=>s,doc,nodes,'entry');
+    assert.deepEqual(calls,expected.filter(call=>call==='focus'));
+  }
+}
+const direct=['focus','scroll'];
+const targets=(el,calls)=>({el,list:{reveal:()=>calls.push('row')}});
+checkTargets(undefined,direct);
+checkTargets(()=>[],[]);
+checkTargets((el,calls)=>[targets(el,calls)],[...direct,'row']);
+checkTargets(()=>[{el:{id:'other'}}],[]);
+checkTargets((el,calls)=>[{...targets(el,calls),covered:true}],[]);
+checkTargets((el,calls)=>[targets(el,calls),targets({...el},calls)],[]);
+checkTargets((el,calls)=>[targets(el,calls),targets({...el},calls)],['row'],1);
+checkTargets((el,calls)=>[{el:{...el},hidden:true},targets(el,calls)],[...direct,'row']);
+checkTargets((el,calls)=>[
+  targets({...el,closest:selector=>selector==='[data-route-frame][inert]'},calls),targets(el,calls),
+],[...direct,'row']);
+for (const blocked of [
+  {isConnected:false},
+  {parentElement:{isConnected:false}},
+  {getAttribute:key=>key==='aria-hidden'?'true':null},
+  {parentElement:{hasAttribute:key=>key==='inert'}},
+]) checkTargets((el,calls)=>[targets(Object.assign(el,blocked),calls)],[]);
+checkTargets(el=>[{el:{id:'list',querySelectorAll:()=>[el]},list:{}}],direct);
