@@ -14,7 +14,7 @@ static Type imported_shape(Shape s) {
 #include "compile-manifest.h"
 #include "compile-map.h"
 #include "compile-pages.h"
-static void import_local(char **names, char **aliases, int n);
+static void import_local(char **names, char **aliases, int n, bool content);
 static Type input_shape, size_shape;
 static char *item_normalizer;
 static void module_import(void) {
@@ -42,7 +42,11 @@ static void module_import(void) {
     space();
     if (!strncmp(p, "\"./", 3) || !strncmp(p, "\"../", 4)) {
         ++p;
-        import_local(names, aliases, n);
+        import_local(names, aliases, n, false);
+        return;
+    }
+    if (web_target && take("\"exact:content\"")) {
+        import_local(names,aliases,n,true);
         return;
     }
     if (n == 1 && eq(names[0], "Browser") && take("\"@exact/webview\"")) {

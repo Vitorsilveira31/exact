@@ -53,6 +53,7 @@ static Type provider_result(void) {
     return provider_shape_result();
 }
 static bool activities_used, clock_used, time_value;
+static bool viewport_contrast;
 static bool utc_offsets,viewport_scheme,wall_source[MAX_PROVIDERS];
 static Type browser_clock(void) {
     static Type inferred;
@@ -410,6 +411,10 @@ static void provider_decl(char *binding, char *id) {
             if ((eq(key,"width") || eq(key,"height")) && t==NUMBER) continue;
             if (eq(key,"prefersReducedTransparency") && t==BOOL) { transparency_used=true; continue; }
             if (eq(key,"prefersReducedMotion") && t==BOOL) continue;
+            if (web_target && eq(key,"prefersContrast") && t==STRING) {
+                viewport_contrast=true;
+                continue;
+            }
             if (web_target && eq(key,"prefersColorScheme") && t==STRING) {
                 viewport_scheme=true;
                 continue;

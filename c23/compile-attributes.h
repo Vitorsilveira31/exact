@@ -229,15 +229,17 @@ static bool style_attr(Node *n, char *key) {
         n->start=1;
         n->styles[j].value="\"flex-start\"";
     } else {
+        optional_style = web_target && eq(key,"color-scheme");
         Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
                  web_target && eq(key,"-exact-mode") ? mode_expression() :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
+        optional_style = false;
         if (web_target && eq(key,"transition")) n->paint_transition=paint_transition(x.code);
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
         else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
-        else if (web_target && x.type==(OPTIONAL|STRING) && eq(key,"text-align"))
+        else if (web_target && x.type==(OPTIONAL|STRING) && (eq(key,"text-align") || eq(key,"color-scheme")))
             n->styles[j].value=format("json_text(%s)",x.code);
         else fail("expected a scalar style value");
     }

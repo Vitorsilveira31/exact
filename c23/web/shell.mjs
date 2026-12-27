@@ -304,6 +304,24 @@ if (book) {
 }
 const movement=motionPlan(ex,read,indices);
 css+=movement.css;
+// Keep the published default snapshot visible until activation, unless
+// the browser already knows it disagrees with that contrast preference.
+function guardContrast() {
+  const media=['custom','less','more'].map(v=>matchMedia('(prefers-contrast: '+v+')'));
+  const pending=document.createElement('style');
+  pending.dataset.exactViewportPending='';
+  pending.textContent='[data-exact-initial]{visibility:hidden}';
+  const sample=()=>{
+    if (media.some(q=>q.matches)) document.head.append(pending);
+    else pending.remove();
+  };
+  for (const q of media) q.addEventListener('change',sample);
+  sample();
+  document.body.addEventListener('exact-viewport-ready',()=>{
+    for (const q of media) q.removeEventListener('change',sample);
+    pending.remove();
+  },{once:true});
+}
 let markup = '', policy='';
 if (ex.ex_build_page) {
   const { publish } = await import('./static-pages.mjs');
@@ -319,7 +337,7 @@ if (ex.ex_build_page) {
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
-    COLOR_ROLES: roles,
+    COLOR_ROLES: roles, CONTRAST: !!ex.ex_viewport_contrast,
     BOUND_DIALOGS: !!ex.ex_dialog_bound,
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
@@ -378,7 +396,8 @@ if (ex.ex_build_page) {
     policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train||duo?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';
-} else {
+}
+if (!ex.ex_build_page && (!dynamic || (ex.ex_viewport_contrast && !policy))) {
   const parts = [];
   for (const i of indices) {
     if (!ex.ex_visible(i) || tag(i)==='head') continue;
@@ -396,8 +415,11 @@ if (ex.ex_build_page) {
     if (name === 'input') return open;
     return open + escape(text) + children.map(render).join('') + '</' + name + '>';
   }
-  markup = render(parts[0]);
-  if (shortcuts) markup+='<script type="module">'+shortcuts+'</script>';
+  if (dynamic) {
+    markup='<script>('+guardContrast+')()</script><div data-exact-initial style="display:contents">'+
+      render(parts[0])+'</div>'+markup;
+  } else markup = render(parts[0]);
+  if (!dynamic && shortcuts) markup+='<script type="module">'+shortcuts+'</script>';
 }
 // Only recognized tokens belong in the viewport metadata.
 const root=describe(ex,read,0,roles);

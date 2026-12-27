@@ -356,6 +356,10 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             while (i < argc && !eq(keys[i], key))
                 ++i;
             if (i==argc && outlet) { bind(key,component_argument(outlet_argument(outlet,key),t),false); next(); continue; }
+            if (web_target && (t&OPTIONAL) && take("=")) {
+                need("none");
+                if (i==argc) { bind(key,(Expr){t,"NULL"},false); next(); continue; }
+            }
             if (i == argc) fail("missing prop '%s'", key);
             args[i] = share ? typed_argument(args[i], t) : component_argument(args[i], t);
             if(share) {

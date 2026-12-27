@@ -109,8 +109,20 @@ static bool declares(const char *file, char *id) {
     return false;
 }
 
-static void import_local(char **names, char **aliases, int n) {
-    const char *file = local_path();
+// Resolve the built-in library relative to the compiler, never the app.
+// Its declarations use the same parser and prop binding as local imports.
+static const char *content_path(void) {
+    const char *file="contract/lib/content.contract";
+    size_t prefix=directory_length(compiler_path);
+    if (prefix) {
+        char *path=format("%.*s../../%s",(int)prefix,compiler_path,file);
+        if (readable_contract(path)) return path;
+    }
+    char *path=format("../%s",file);
+    return readable_contract(path) ? path : file;
+}
+static void import_local(char **names, char **aliases, int n, bool content) {
+    const char *file = content ? content_path() : local_path();
     if (eq(file, entry_path)) fail("circular local import");
     int j = 0;
     while (j < import_count && !eq(imports[j].path, file)) ++j;

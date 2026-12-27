@@ -286,6 +286,8 @@ static Expr match_expression(void) {
         } else if (count && value.type==OPEN_VALUE && type!=OPEN_VALUE) {
             value=typed_argument(value,type);
         }
+        // An absent optional CSS value clears the inline declaration.
+        if (optional_style && value.type==OPTIONAL) value=(Expr){STRING,"\"\""};
         if (!count || (type == OPTIONAL && (value.type & OPTIONAL))) type = value.type;
         if (value.type == OPTIONAL && (type & OPTIONAL)) value.type = type;
         if (length_expression && count && type==NUMBER && value.type==STRING) {

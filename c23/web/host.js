@@ -23,14 +23,23 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 ex.ex_init();
+if (CONTRAST) document.querySelector('[data-exact-initial]')?.remove();
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
   const transparency=ex.ex_media && matchMedia('(prefers-reduced-transparency:reduce)');
   const update=WATCH_SEGMENTS || WATCH_POSTURE || WATCH_DENSITY ? segmentedViewport(ex,changed) : ex.ex_media || ex.ex_viewport;
   const dark=COLOR_SCHEME && matchMedia('(prefers-color-scheme:dark)');
+  const contrast=CONTRAST && ['custom','less','more'].map(v=>matchMedia('(prefers-contrast: '+v+')'));
+  if (CONTRAST) {
+    for (const q of contrast) q.addEventListener('change',changed);
+    document.body.addEventListener('exact-retire',()=>{
+      for (const q of contrast) q.removeEventListener('change',changed);
+    },{once:true});
+  }
   let paused=false,lastScheme;
   const sample=()=>{
+    if (CONTRAST) ex.ex_viewport_contrast(contrast.findIndex(q=>q.matches)+1);
     if (COLOR_SCHEME) {
       if (paused) return false;
       lastScheme=dark.matches;
@@ -621,6 +630,7 @@ function refresh(link=false) {
   }
 }
 refresh();
+if (CONTRAST) document.body.dispatchEvent(new Event('exact-viewport-ready'));
 if (FIELDBOOK) book.workspace();
 if (SDUI) (await import('./sdui.js')).showcase(ex,read);
 if (GROUPED) {

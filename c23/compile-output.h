@@ -235,6 +235,7 @@ static void generate(void) {
             if (wall_source[i]) provider_reads[i]="wall_record(&model.wall)";
     }
     if (utc_offsets) puts("#define EX_UTC_OFFSETS 1");
+    if (viewport_contrast) puts("#define EX_CONTRAST 1");
     if (viewport_scheme) puts("#define EX_COLOR_SCHEME 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
     if (viewport_posture) puts("#define EX_VIEWPORT_POSTURE 1");

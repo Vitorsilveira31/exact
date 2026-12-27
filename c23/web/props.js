@@ -123,6 +123,8 @@ export function describe(ex, read, i, roles) {
   if (py || x) style.padding = py+'px '+x+'px';
   px('padding-top', ex.ex_padding_top(i));
   if (read(ex.ex_font(i)) === '-exact-body') style.font = '1rem system-ui,sans-serif';
+  if (read(ex.ex_font(i)) === '-exact-caption1')
+    Object.assign(style,{'font-size':'0.6875rem','font-style':'normal'});
   px('font-size', ex.ex_font_size(i));
   if (ex.ex_tabular(i)) style['font-variant-numeric'] = 'tabular-nums';
   const ink=value=>roles && Object.hasOwn(roles,value) ? roles[value] : value;

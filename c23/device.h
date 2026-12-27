@@ -32,6 +32,14 @@ EX_API(ex_take_wall_refresh) int ex_take_wall_refresh(void) {
     return requested;
 }
 #endif
+#ifdef EX_CONTRAST
+static int viewport_contrast;
+EX_API(ex_viewport_contrast) int ex_viewport_contrast(int value) {
+    if (value<0 || value>3) return 0;
+    viewport_contrast=value;
+    return 1;
+}
+#endif
 #ifdef EX_COLOR_SCHEME
 // Stage the query with the other media features for one viewport commit.
 static bool viewport_dark;
@@ -45,6 +53,9 @@ static int prepare_viewport(int width, int height, int reduced, int pointer, int
         return 0;
     pending = model;
     pending.viewport = (Viewport){.width=width,.height=height,.reduced=!!reduced,.pointer=pointer};
+#ifdef EX_CONTRAST
+    pending.viewport.contrast=viewport_contrast;
+#endif
 #ifdef EX_COLOR_SCHEME
     pending.viewport.dark=viewport_dark;
 #endif

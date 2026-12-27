@@ -15,6 +15,7 @@ import {selectionPopover} from './selection-popover.mjs';
 import {buttonCaptions} from './button-captions.mjs';
 import {wallClock} from './wall-clock.mjs';
 import {windowVisibility} from './window-visibility.mjs';
+import {badge} from './badge.mjs';
 import {widgetKeys} from './widget-keys.mjs';
 import {dragHandles} from './drag-handles.mjs';
 import {rangeViews} from './range-views.mjs';
@@ -155,6 +156,7 @@ try {
   await buttonCaptions(check);
   await wallClock(check);
   await windowVisibility(check);
+  await badge(check);
   await widgetKeys(check);
   await dragHandles(check);
   await rangeViews(check);

@@ -14,6 +14,9 @@ static DeviceEvent click_event;
 #endif
 typedef struct {
     int width, height, reduced, pointer;
+#ifdef EX_CONTRAST
+    int contrast;
+#endif
 #ifdef EX_COLOR_SCHEME
     bool dark;
 #endif
@@ -27,7 +30,7 @@ typedef struct {
     record=provider_object(&field,1);
     return &record;
 }
-typedef struct { Json fields[6],record; } ViewportFields;
+typedef struct { Json fields[7],record; } ViewportFields;
 static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     static const char *ptr[] = {"fine", "coarse", "none"};
     Json *fields=out->fields;
@@ -41,6 +44,10 @@ static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
 #endif
 #ifdef EX_COLOR_SCHEME
     fields[count++] = (Json){.key = "prefersColorScheme", .kind = J_STRING, .text = v->dark?"dark":"light"};
+#endif
+#ifdef EX_CONTRAST
+    static const char *values[]={"no-preference","custom","less","more"};
+    fields[count++]=(Json){.key="prefersContrast",.kind=J_STRING,.text=values[v->contrast]};
 #endif
     out->record=provider_object(fields,count);
     return &out->record;

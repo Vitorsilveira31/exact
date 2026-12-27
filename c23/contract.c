@@ -266,7 +266,7 @@ static char *as(Expr e, Type t) {
 }
 // Convert a range where the receiving parameter requires a concrete list.
 // Keep the code at its use site so hidden branches remain lazy.
-static bool lazy_ranges, length_expression;
+static bool lazy_ranges, length_expression, optional_style;
 static Expr typed_argument(Expr e, Type t) {
     if (e.type == RANGE && t == NUMBERS) {
         lazy_ranges = true;
