@@ -153,3 +153,79 @@ executable uses shared GTK libraries. An Android package includes the
 selected ABI. Toolchains, dependency caches and checkout size are separate
 costs. Compare identical features and build profiles before inferring a
 speed or size improvement.
+
+## Results for 16201887
+
+The reference checkout was `87bcb62a`. The original app and semantics
+sources were unchanged. The [inventory](COVERAGE.md) counts applications
+separately from controls and language tests.
+
+| Check | Result |
+| --- | --- |
+| Headless language tests | 55 inline cases from 23 original files and 2 local boundary tests passed |
+| Chromium 156 | 29 original sources, 66 matching PNG pairs at 390 × 720 light and 1024 × 720 dark |
+| GTK 3.24.49 on Xvfb | 29 original sources passed the widget tests |
+| Android 15 on Robolectric with JNI | 29 original sources passed in groups. ARM64 APK signing and alignment checked separately |
+| Application and Material inventories | 4/60 and 21/24 launched. Both commands still return failure |
+
+The 29 sources are four application entries, 21 Material specimens and
+four semantics fixtures (actions, committed input, branches and dynamic
+test IDs). The browser captured additional frames for button actions,
+conditional views and Windows Desk edits. Chromium used the same font
+environment and full rasterization on both paths. The single-file HTML
+versions of the four apps and 21 controls also matched their initial
+1024 px dark references when loaded into a browser page without network
+access. The managed browser blocked direct navigation to local file URLs.
+
+The native tests cover interactions and selected layout properties. In
+Select Walk at 480 × 560 the GTK body started at (10, 246) with width
+460, matching the Rust kernel's monospace test setup. The GTK root was
+364 px high and the kernel's was 348.8 px high. The test kernel measures
+lines at 19.2 px and GTK measured 23 px. A full Linux painter comparison
+and Android device screenshots remain open.
+
+### C23 build measurements
+
+One run on a shared Linux x86-64 machine with four virtual CPUs. Each
+target began with an empty build directory and installed tools. The
+first run includes compiling the C23 compiler and, for Android, generating
+the debug key. Repeat used the same files. Switch changed `APP` from
+Hello to Select Walk and reused the build directory. Times are wall
+seconds. Sizes are sums of file lengths in bytes, before compression
+for transport.
+
+| Target | Clean Hello | Repeat | Switch | Hello output | All Hello build files | Select Walk output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Web | 1.968 s | 0.015 s | 0.361 s | 29,760 | 64,091 | 31,819 |
+| Linux | 2.354 s | 0.020 s | 1.113 s | 26,592 | 60,923 | 27,344 |
+| Android arm64-v8a | 10.134 s | 0.017 s | 1.009 s | 53,770 | 252,780 | 53,770 |
+
+GCC 14.2 with `CFLAGS="-std=c23 -Os -s"`, Clang 19.0.1 with `-Oz` for
+Wasm and Android, Bun 1.4.2, Android SDK 35, NDK r28c, JDK 21 with
+`JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"`.
+The web size counts index.html, host.js and app.wasm. The optional Hello
+single-file HTML is 32,575 bytes. GTK dependencies, SDKs and source
+checkout size are excluded. Keeping both implementations in this branch
+still incurs the storage cost of the original sources.
+
+### Web builds with tools already installed
+
+These medians cover three fresh output directories per path and app.
+The build order alternated. The commands were `make -C c23 web APP=…`
+after `make -C c23 build/contract`, and the original
+`bun host/web-js/build.mjs <input> --out <output> --render none --production`
+with the minimal manifest described above. The original compiler and
+filesystem helper were already built with Rust 1.100.1 in the debug
+profile. Production here applies to the JavaScript bundle.
+
+| Original Contract | C23 median | Original median | C23 web files | Original HTML + main JS |
+| --- | ---: | ---: | ---: | ---: |
+| Hello | 0.436 s | 7.499 s | 29,760 B | 146,330 B |
+| Windows Desk | 0.389 s | 5.587 s | 69,006 B | 202,588 B |
+
+The original size excludes the manifest, duplicate shell, plans and
+optional JavaScript chunks. The two build pipelines perform different
+work. In particular the C23 path skips much of the original framework
+and packaging, and the compiler optimization settings differ. This
+experiment cannot isolate a language effect or predict results for the
+remaining apps.
