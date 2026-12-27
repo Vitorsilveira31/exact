@@ -1018,36 +1018,18 @@ static bool shop_handler(const char *id,int level);
 enum { PRESS, INPUT, CHANGE, RANGE_INPUT };
 static char *action_invocation(int event, bool direct) {
     char *id = name();
-    Action *a = find_action(id);
-    if (!a) {
+    ActionCall call={find_action(id),0,""};
+    if (!call.action) {
         Binding *callback=lookup(id);
-        if(callback && callback->value.type==CALLBACK){
-            if(!digit(*callback->value.code)){
-                if(event!=PRESS) fail("expected a press handler");
-                return callback->value.code;
-            }
-            a=&actions[atoi(callback->value.code)];
-        }
+        if(callback && callback->value.type==CALLBACK) call=callback_call(callback->value);
     }
-    if(!a && (modern || live_list) && event==PRESS) return forward(id,take("("));
+    Action *a=call.action;
+    if(!a && direct && (modern || live_list) && event==PRESS) return forward(id,take("("));
     if (!a) fail("unknown action '%s'", id);
-    int n = 0;
-    char *args = "";
-    if (take("(")) {
-        if (!take(")")) {
-            do {
-                if (n == a->count) fail("too many arguments to '%s'", id);
-                Expr arg = expression(0);
-                // Only arguments crossing the event boundary are validated
-                // here. A curried callback keeps its captured expression.
-                char *value = as(arg, a->types[n]);
-                if (direct && a->types[n] == NUMBER) value = format("slot_number(%s)", value);
-                args = format("%s%s%s", args, n ? "," : "", value);
-                ++n;
-            } while (take(","));
-            need(")");
-        }
-    }
+    if (take("(")) action_arguments(&call,direct);
+    if (!direct) return callback_value(call).code;
+    int n=call.count;
+    char *args=call.args;
     if ((files_app || sheet_app) && event==PRESS && n+1==a->count && a->types[n]==KEYBOARD) {
         args=format("%s%s&shortcut_event",args,n?",":"");
         ++n;

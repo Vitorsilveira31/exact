@@ -176,7 +176,7 @@ static void children(int parent, int level, char *visible) {
     for (int i = first; i < owner->bound; ++i)
         bind(bindings[i].name, bindings[i].value, false);
     int outer_action=first_action;
-    if(duo)first_action=owner->action_start;
+    first_action=owner->action_start;
     slot = owner->outer;
     restore(owner->fill);
     int start=count;
@@ -204,6 +204,34 @@ static RowGroup group_pool[MAX_NODES];
 static char *arguments[MAX_NODES];
 static RowGroup *groups[MAX_NODES],*last_group;
 #include "compile-duo.h"
+// A call-shaped prop can be a function result or a partially applied
+// action. Use the callee's declared parameter, even when both namespaces
+// contain the same name. The caller restores the argument position.
+static bool action_parameter(Component *def, char *key) {
+    restore(def->at);
+    if (take("(") && !take(")")) {
+        do {
+            char *param=name();
+            need(":");
+            if (eq(param,key)) return take("action");
+            if (type()==CALLBACK && take("(") && !take(")")) {
+                do { type(); } while (take(","));
+                need(")");
+            }
+        } while (take(","));
+        need(")");
+    }
+    int member=block(0);
+    if (take("slot")) next();
+    if (take("props")) {
+        int row=block(member);
+        while (indent==row) {
+            if (take(key)) { need(":"); return take("action"); }
+            skip_line();
+        }
+    }
+    return false;
+}
 static void component(int parent, int level, char *visible, char *id) {
     LocalName ref = resolve_local(id);
     Component *def = NULL;
@@ -220,12 +248,16 @@ static void component(int parent, int level, char *visible, char *id) {
             keys[argc] = name();
             need("=");
             space();
-            char *at=p;
-            Action *callback=alpha(*p)?find_action(name()):NULL;
-            space();
-            if(callback && *p=='(') {p=at;args[argc++]=(Expr){CALLBACK,action_invocation(PRESS,false)};}
-            else if(callback && (*p==',' || *p==')')) args[argc++]=(Expr){CALLBACK,format("%td",callback-actions)};
-            else {p=at;args[argc++] = expression(0);}
+            Position at=position();
+            bool callback=false;
+            if (alpha(*p)) {
+                char *id=name();
+                Binding *b=lookup(id);
+                if (find_action(id) || (b && b->value.type==CALLBACK))
+                    callback=action_parameter(def,keys[argc]);
+            }
+            restore(at);
+            args[argc++] = callback ? (Expr){CALLBACK,action_invocation(PRESS,false)} : expression(0);
         } while (take(","));
         need(")");
     }
@@ -363,24 +395,31 @@ static void component(int parent, int level, char *visible, char *id) {
         else if(take("derive"))duo_derive();
         else break;
     }
-    while (indent==member && take("state")) {
-        if (in_repeat) fail("large record lists require stateless rows");
-        state_decl();
+    int outer_provided=provided_start;
+    provided_start=provided_count;
+    while (indent==member) {
+        if (take("state")) {
+            if (in_repeat) fail("large record lists require stateless rows");
+            state_decl();
+        } else if (take("derive")) {
+            char *key = name();
+            need("=");
+            int reads = 0;
+            Expr value = look_expression(&reads, true);
+            bind_derive(key, value, reads);
+            next();
+        } else if (take("action")) action(member);
+        else if (take("provide")) provide(member);
+        else break;
     }
     int after_states=states;
-    while (indent == member && take("derive")) {
-        char *key = name();
-        need("=");
-        int reads = 0;
-        Expr value = look_expression(&reads, true);
-        bind_derive(key, value, reads);
-        next();
-    }
-    while (indent==member && take("action")) action(member);
     if (indent != member) fail("expected view in '%s'", id);
     need("view");
+    resolve_provided();
     int before=count,before_buffers=buffers;
     view(parent, block(member), visible);
+    provided_count=provided_start;
+    provided_start=outer_provided;
     if(share) {
         for(int i=before;i<count;++i)
             if(nodes[i].call || nodes[i].mask || nodes[i].submit || repeats[i].rows || templates[i].sequence)

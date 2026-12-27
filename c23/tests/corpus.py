@@ -23,9 +23,9 @@ SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params record-param swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
-                   "deep-derive fill-state-when init-order nested nonfinite-prop-action "
+                   "deep-derive derive-fn fill-state-when fn-binders init-order nested nonfinite-prop-action "
                    "own-state prop-event-time prop-guarded prop-sharing prop-sharing-forwarded "
-                   "prop-sharing-refused props tab-eligibility tab-list tab-order tab-panel-in-list "
+                   "prop-sharing-refused props provide-inject state-fn value-prop-fn tab-eligibility tab-list tab-order tab-panel-in-list "
                    "tab-panels tab-rows tail-call"),
     "derives": "chain types",
     "edge": "action-body-now handler-arg-now timer-fractional tostring-shortest-tie typed-controls",

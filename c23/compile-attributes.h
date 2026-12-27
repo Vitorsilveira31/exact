@@ -769,8 +769,8 @@ static void attrs(Node *n) {
                 char *id = name();
                 Action *a = find_action(id);
                 Binding *callback = lookup(id);
-                if (!a && callback && callback->value.type == CALLBACK && digit(*callback->value.code))
-                    a = &actions[atoi(callback->value.code)];
+                if (!a && callback && callback->value.type == CALLBACK)
+                    a = callback_call(callback->value).action;
                 p = save;
                 if ((n->tag && eq(n->tag,"range")) || (a && a->count && a->types[a->count - 1] == STRING)) {
                     n->commit = 1;

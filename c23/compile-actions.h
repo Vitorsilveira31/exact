@@ -177,19 +177,10 @@ static void body(int parent) {
             if(take("(")) {
                 Binding *callback=lookup(id);
                 if (callback && callback->value.type == CALLBACK) {
-                    if (!digit(*callback->value.code)) {
-                        need(")");
-                        emit(callback->value.code);
-                        next();
-                        continue;
-                    }
-                    Action *a=&actions[atoi(callback->value.code)];
-                    char *args="";
-                    for(int i=0;i<a->count;++i) {
-                        if(i)need(",");
-                        args=format("%s%s%s",args,i?",":"",as(expression(0),a->types[i]));
-                    }
-                    need(")");emit(format("act%td(%s);",a-actions,args));
+                    ActionCall call=callback_call(callback->value);
+                    action_arguments(&call,false);
+                    if(call.count!=call.action->count) fail("wrong argument count for '%s'",id);
+                    emit(format("act%td(%s);",call.action-actions,call.args));
                 } else emit(forward(id,true));
                 next();continue;
             }

@@ -1,3 +1,31 @@
+// An action prop captures a prefix of arguments in the declaring scope.
+// Keep their expressions until the consumer supplies the remaining args.
+typedef struct { Action *action; int count; char *args; } ActionCall;
+static ActionCall callbacks[MAX_LINES];
+static int callback_count;
+static Expr callback_value(ActionCall call) {
+    if (callback_count==MAX_LINES) fail("too many callbacks");
+    callbacks[callback_count]=call;
+    return (Expr){CALLBACK,format("%d",callback_count++)};
+}
+static ActionCall callback_call(Expr value) {
+    return callbacks[atoi(as(value,CALLBACK))];
+}
+static void action_arguments(ActionCall *call, bool direct) {
+    if (take(")")) return;
+    do {
+        int n=call->count;
+        if (n==call->action->count) fail("too many arguments to '%s'",call->action->name);
+        Type t=call->action->types[n];
+        char *arg=as(expression(0),t);
+        // Validate only values crossing the host event boundary.
+        if (direct && t==NUMBER) arg=format("slot_number(%s)",arg);
+        call->args=format("%s%s%s",call->args,n?",":"",arg);
+        ++call->count;
+    } while (take(","));
+    need(")");
+}
+
 // Resolve calls before leaving the component that declared the actions.
 // A macro keeps arguments evaluated against the same action snapshot.
 static struct {

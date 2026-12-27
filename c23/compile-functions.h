@@ -55,6 +55,15 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
     }
     return (Expr){value.type|ARRAY,format("records%d(%s)",id,source.code)};
 }
+// An arrow's parameters may shadow outer bindings. The body can still
+// capture other values from that scope.
+static void bind_arrow(char *item, Expr input, char *index) {
+    int outer=scope;
+    scope=bound;
+    bind(item,input,false);
+    if (index) bind(index,(Expr){NUMBER,"((double)i)"},false);
+    scope=outer;
+}
 static Expr map_numbers(Expr source) {
     need("(");
     bool indexed = take("(");
@@ -68,8 +77,7 @@ static Expr map_numbers(Expr source) {
     bool range = source.type == RANGE;
     NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
     numeric_map = &map;
-    bind(item, (Expr){NUMBER, range ? "((double)i)" : "xs.items[i]"}, false);
-    if (index) bind(index, (Expr){NUMBER, "((double)i)"}, false);
+    bind_arrow(item,(Expr){NUMBER,range ? "((double)i)" : "xs.items[i]"},index);
     Expr value = expression(0);
     numeric_map = map.outer;
     bound = map.first;
@@ -155,8 +163,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     NumericMap map={.outer=numeric_map,.first=bound,.params="",.args=""};
     numeric_map=&map;
     Expr input={element,records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
-    bind(item,input,false);
-    if (index) bind(index,(Expr){NUMBER,"((double)i)"},false);
+    bind_arrow(item,input,index);
     Expr value=expression(0);
     numeric_map=map.outer;
     bound=map.first;
