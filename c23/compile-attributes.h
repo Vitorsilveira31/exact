@@ -21,7 +21,7 @@ static bool style_attr(Node *n, char *key) {
         "gesture", "reorderFor", "reorderGroup", "corner-shape", "touch-action", "aria-hidden", "aria-valuetext", "font-stretch", "line-height",
         "font-variation-settings", "tabindex", "border", "translate", "scale",
         "accent-color", "interactive-widget","controls","autoplay","muted","loop","playsinline","preload",
-        "paused","currentTime","flex-direction",NULL
+        "paused","playbackRate","volume","muted","currentTime","flex-direction",NULL
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
@@ -99,6 +99,14 @@ static void attrs(Node *n) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
             Action *a=find_action(name());
+            if (index==10 && a && a->count==3 && a->types[0]==NUMBER &&
+                a->types[1]==STRING && a->types[2]==KEYBOARD) {
+                need("(");char *row=as(expression(0),NUMBER);need(")");
+                n->custom[index]=format("act%td(%s,data,&shortcut_event);",a-actions,row);
+                n->mask|=EX_CHANGE<<index;
+                presentation=true;
+                continue;
+            }
             if (index==10 && a && a->count==2 && a->types[0]==STRING && a->types[1]==KEYBOARD) {
                 n->custom[index]=format("act%td(data,&shortcut_event);",a-actions);
                 n->mask|=EX_CHANGE<<index;
@@ -450,7 +458,7 @@ static void attrs(Node *n) {
                 n->styles[j].key="flex";
                 n->styles[j].value=string();
                 n->flex=1;
-            } else if(digit(*p) && p[strspn(p,"0123456789")]=='.'){
+            } else if(*p=='(' || (digit(*p) && p[strspn(p,"0123456789")]=='.')){
                 if (n->style_count>=64)fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key="flex";
@@ -550,7 +558,7 @@ static void attrs(Node *n) {
                 char *save = p;
                 Action *a = find_action(name());
                 p = save;
-                if (a && a->count && a->types[a->count - 1] == STRING) {
+                if ((n->tag && eq(n->tag,"range")) || (a && a->count && a->types[a->count - 1] == STRING)) {
                     n->commit = 1;
                     n->event = INPUT;
                 }

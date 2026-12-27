@@ -79,6 +79,9 @@ public final class Main extends Activity {
     private Terminal terminal;
     private Fixture fixture;
     LocalChat chat;
+    Playlist playlist;
+    Playlist.Resolver tracks = Playlist::read;
+    DocumentSave documentSave;
     private boolean[] metadata;
     private Images images;
     private final boolean modern = Native.modern();
@@ -107,7 +110,8 @@ public final class Main extends Activity {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
-                if ((forms != null || chat != null || (navigation != null || badge != null || frame != null || terminal != null)
+                if ((forms != null || chat != null || playlist != null
+                        || (navigation != null || badge != null || frame != null || terminal != null)
                         && Native.fullHeight(0) != 0) && child == views[0]
                         && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                     int available = MeasureSpec.getSize(h) - usedHeight - getPaddingTop() - getPaddingBottom();
@@ -163,6 +167,8 @@ public final class Main extends Activity {
         }
         views = new View[Native.count()];
         if (Native.localChat() || Native.chatHistory()) chat = new LocalChat(this, sockets, views, forma);
+        if (Native.playlist()) playlist = new Playlist(this, views, forma);
+        if (chat != null || playlist != null) documentSave = new DocumentSave(this);
         if (modern && "main".equals(decode(Native.tag(0))) && Native.inset(0) != 0
                 && !decode(Native.navKey(0)).isEmpty())
             forms = new Forms(this, views, forma);
@@ -179,7 +185,7 @@ public final class Main extends Activity {
                 fixture = new Fixture(this, page, views, forma);
             if (modern && panes == null && "reference-page".equals(decode(Native.tag(i))))
                 panes = new Panes(this, forma, this::refresh);
-            if (modern && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
+            if (modern && playlist == null && gestures == null && (forma.has(i, "gesture") || forma.has(i, "reorderFor")))
                 gestures = new Gestures(page, views, forma, this::refresh);
             if (modern && navigation == null && forma.has(i, "navigationBar"))
                 navigation = new Navigation(this, page, views, forma, material);
@@ -254,6 +260,7 @@ public final class Main extends Activity {
             surfaces.attach(i, view);
             if (fixture != null) fixture.prepare(i, view);
             if (chat != null) chat.prepare(i, view);
+            if (playlist != null) playlist.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
@@ -334,6 +341,7 @@ public final class Main extends Activity {
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
+                if (playlist != null && view instanceof Player) height = 0;
                 if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
                 if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
@@ -371,6 +379,7 @@ public final class Main extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (playlist != null && playlist.shortcut(event)) return true;
         if (chat != null && chat.shortcut(event)) return true;
         return (koma != null && koma.shortcut(event)) || super.dispatchKeyEvent(event);
     }
@@ -454,7 +463,13 @@ public final class Main extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (people != null) people.result(requestCode, resultCode, data);
-        if (chat != null) chat.result(requestCode, resultCode, data);
+        if (chat != null && chat.history != null) chat.history.result(requestCode, resultCode, data);
+        if (playlist != null) playlist.result(requestCode, resultCode, data);
+        if (documentSave != null) documentSave.result(requestCode, resultCode, data);
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return playlist == null ? null : playlist.retain();
     }
 
     @Override public void onDestroy() {
@@ -468,6 +483,7 @@ public final class Main extends Activity {
         if (storm != null) storm.destroy();
         for (View view : views) if (view instanceof MapView) ((MapView) view).destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
+        if (playlist != null) playlist.destroy();
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
@@ -598,7 +614,8 @@ public final class Main extends Activity {
     }
 
     private View create(int i) {
-        if (chat != null && chat.toolbar(i)) return new LocalChat.Toolbar(this);
+        if ((chat != null || playlist != null) && LocalChat.toolbar(i,views)) return new LocalChat.Toolbar(this);
+        if (playlist != null && "audio".equals(decode(Native.tag(i)))) return new Player(this,i,media,this::refresh);
         if (fixture != null) {
             View element = fixture.create(i);
             if (element != null) return element;
@@ -855,6 +872,7 @@ public final class Main extends Activity {
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
+            if (playlist != null) playlist.layout(i,view);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (forms != null) forms.update(i, view);
@@ -891,7 +909,7 @@ public final class Main extends Activity {
         if (chat != null) chat.sync();
         if (gestures != null) gestures.sync();
         motion.schedule();
-        int target = Native.takeFocusTarget();
+        int target = playlist == null ? Native.takeFocusTarget() : -1;
         if (target >= 0) {
             views[target].setFocusableInTouchMode(true);
             views[target].requestFocus();
@@ -919,6 +937,7 @@ public final class Main extends Activity {
         if (sentry != null) sentry.sync();
         if (terminal != null) terminal.sync();
         surfaces.sync();
+        if (playlist != null) playlist.focus();
         if (shared != null) shared.finish();
         if (gallery != null) gallery.capture();
         if (messages != null) messages.sync();

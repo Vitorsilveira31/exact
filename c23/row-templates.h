@@ -103,6 +103,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#ifdef EX_PLAYER
+    if(window_at(i))return playlist_version;
+#endif
 #ifdef EX_CHAT_HISTORY
     if (window_at(i)) return document_revision;
 #endif
@@ -132,6 +135,9 @@ const char *ex_list_key(int i,int row){
     RecordWindow *window=window_at(i);
     if (window && window->period==-4)
         return integer_text(key,(int)json_num(json_member(json_item(window->list,row),"number")));
+#endif
+#ifdef EX_PLAYER
+    if(window_at(i))return json_text(json_member(json_item(window_at(i)->list,row),"id"));
 #endif
     return integer_text(key,row);
 }

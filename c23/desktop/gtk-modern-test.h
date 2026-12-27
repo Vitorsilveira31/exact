@@ -502,6 +502,9 @@ static void check_studio(void) {
 #endif
 
 #include "gtk-gestures-test.h"
+#ifdef EX_PLAYER_HOST
+#include "gtk-player-test.h"
+#endif
 #ifdef EX_CHAT_HISTORY_HOST
 #include "gtk-conversation-test.h"
 #endif
@@ -578,6 +581,9 @@ static void check_modern(const char *fixture) {
 #endif
 #ifdef EX_CHAT_HISTORY_HOST
     else if (!strcmp(fixture, "chat")) check_conversation();
+#endif
+#ifdef EX_PLAYER_HOST
+    else if (!strcmp(fixture, "player")) check_player();
 #endif
     else if (!strcmp(fixture, "apple-gestures")) check_gestures();
     else if (!strcmp(fixture, "apple-navigation")) check_modern_navigation();

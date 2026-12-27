@@ -203,6 +203,10 @@ static void chat_setup(GtkWindow *window) {
 #include "gtk-conversation.h"
 #endif
 
+#ifdef EX_PLAYER_HOST
+#include "gtk-player.h"
+#endif
+
 static void chat_effects(void) {
     static bool started;
     GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(widgets[0]));
@@ -210,11 +214,16 @@ static void chat_effects(void) {
         started = true;
         chat_setup(window);
     }
+#ifdef EX_PLAYER_HOST
+    player_apply();
+    char *target = g_strdup(ex_take_focus_id());
+#else
     int target = ex_take_focus_target();
     if (target >= 0 && target < ex_count() && ex_visible(target) && widgets[target]) {
         gtk_widget_set_can_focus(widgets[target], TRUE);
         gtk_widget_grab_focus(widgets[target]);
     }
+#endif
     while (*ex_effect_kind()) {
         static Document doc;
         const char *kind = ex_effect_kind();
@@ -224,8 +233,17 @@ static void chat_effects(void) {
         if (object && !strcmp(kind, "saveFile"))
             chat_save(window, json_text(json_member(object, "suggestedName")), text);
         else if (object && !strcmp(kind, "copyText")) chat_copy(text);
-#ifdef EX_CHAT_HISTORY_HOST
+#if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST)
         else if (object && !strcmp(kind, "scrollIntoView")) conversation_scroll(object);
+#endif
+#ifdef EX_PLAYER_HOST
+        else if (!strcmp(kind, "openPlaylist"))
+            g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, player_choose, g_object_ref(window), g_object_unref);
+        else if (object && !strcmp(kind, "fastSeek") && media.node >= 0 &&
+                 !strcmp(json_text(json_member(object, "id")), ex_dom_id(media.node)))
+            player_seek(json_num(json_member(object, "seconds")), media.rate);
+#endif
+#ifdef EX_CHAT_HISTORY_HOST
         else if (!strcmp(kind, "openDocument"))
             g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, conversation_choose, g_object_ref(window), g_object_unref);
 #endif
@@ -240,4 +258,8 @@ static void chat_effects(void) {
 #endif
         ex_effect_pop();
     }
+#ifdef EX_PLAYER_HOST
+    player_request_focus(target);
+    g_free(target);
+#endif
 }

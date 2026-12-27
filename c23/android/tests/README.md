@@ -99,7 +99,7 @@ for name in hello forma-starter apple-text apple-vectors apple-tabs product-tabs
             apple-alerts apple-appearance apple-fields tier2-text process-identity apple-images \
             surface-meter apple-list apple-navigation studio apple-gestures stocktake badge frame \
             navigation-forms koma sentry form-check reading-room live-video surface-terminal web-fixture notes \
-            local-chat chat; do
+            local-chat chat player; do
     echo "$name"
     run_widget_test "$name" || errors=1
 done
@@ -121,6 +121,10 @@ Chat history reads a generated 40-message conversation and writes
 the starred note through in-memory content streams. It checks cancellation,
 retry, keyboard navigation, search, a matched line outside the viewport,
 switching views and a small embedded PNG.
+Player uses a simulated picker, three synthetic track descriptors and
+mock MediaPlayer callbacks. It checks transport controls, keyboard seeks,
+bookmarks, track order, video sizing and an in-memory M3U8 export. Actual
+device codecs and audio output remain untested.
 
 Robolectric exercises the actual Activity, Android widgets and compiled C23
 runtime through JNI. These checks cover behavior and selected layout and

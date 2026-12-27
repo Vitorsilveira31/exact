@@ -25,6 +25,14 @@ static GtkWidget *conversation_record(int list, int row) {
             *press = (ConversationPress){list, row, i};
             g_object_set_data_full(G_OBJECT(w), "conversation-row", press, g_free);
             g_signal_connect(w, "clicked", G_CALLBACK(conversation_select), press);
+#ifdef EX_PLAYER_HOST
+            g_object_set_data_full(G_OBJECT(w), "track-id", g_strdup(ex_dom_id(i)), g_free);
+            g_object_set_data(G_OBJECT(w), "queue-list", GINT_TO_POINTER(list + 1));
+            g_object_set_data(G_OBJECT(w), "queue-row", GINT_TO_POINTER(row + 1));
+            if (ex_event_mask(i) & 65536)
+                g_object_set_data(G_OBJECT(w), "queue-key", GINT_TO_POINTER(i));
+            if (*property(i, "reorderFor")) player_drag(w);
+#endif
             if (*ex_label(i)) atk_object_set_name(gtk_widget_get_accessible(w), ex_label(i));
             if (i == root) gtk_button_set_relief(GTK_BUTTON(w), GTK_RELIEF_NONE);
         } else if (kind == EX_TEXT) w = gtk_label_new(NULL);
@@ -42,7 +50,9 @@ static GtkWidget *conversation_record(int list, int row) {
         style_record(w, i);
         if (kind == EX_TEXT) {
             gtk_label_set_xalign(GTK_LABEL(w), 0);
+#ifndef EX_PLAYER_HOST
             gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+#endif
             gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
             gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
             modern_label(w, i);
@@ -53,6 +63,10 @@ static GtkWidget *conversation_record(int list, int row) {
         }
         int h = MAX(ex_height(i), pixels(property(i, "min-height")));
         if (ex_width(i) || h) gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, h ? h : -1);
+#ifdef EX_PLAYER_HOST
+        if (!strcmp(property(ex_parent(i), "align-items"), "center")) gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+        if (*property(i, "padding-right")) gtk_widget_set_margin_end(w, pixels(property(i, "padding-right")));
+#endif
         if (i == root) continue;
         GtkWidget *parent = items[ex_parent(i) - root];
         if (GTK_IS_BUTTON(parent)) gtk_container_add(GTK_CONTAINER(parent), w);
@@ -128,3 +142,34 @@ static void conversation_scroll(const Json *args) {
         }
     }
 }
+
+#ifdef EX_PLAYER_HOST
+static void player_dragging(GtkGestureDrag *drag, double x, double y, gpointer data) {
+    (void)x;
+    (void)data;
+    if (fabs(y) > 5) gtk_gesture_set_state(GTK_GESTURE(drag), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+static void player_drop(GtkGestureDrag *drag, double x, double y, gpointer data) {
+    (void)x;
+    (void)data;
+    if (fabs(y) < 5) return;
+    GtkWidget *button = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(drag));
+    ConversationPress press = *(ConversationPress *)g_object_get_data(G_OBJECT(button), "conversation-row");
+    RecordList *list = g_object_get_data(G_OBJECT(widgets[press.list]), "records");
+    if (!list || press.row >= list->count) return;
+    double center = (list->prefix[press.row] + list->prefix[press.row + 1]) / 2.0 + y;
+    int before = 0;
+    while (before < list->count && center > (list->prefix[before] + list->prefix[before + 1]) / 2.0)
+        ++before;
+    move_track(press.list, press.row, before);
+}
+
+static void player_drag(GtkWidget *button) {
+    GtkGesture *drag = gtk_gesture_drag_new(button);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(player_dragging), NULL);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(player_drop), NULL);
+    g_object_set_data_full(G_OBJECT(button), "player-drag", drag, g_object_unref);
+}
+#endif

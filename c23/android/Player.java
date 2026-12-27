@@ -25,6 +25,7 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
     interface Factory { MediaPlayer create(); }
     private static final int PLAY = 1, PAUSE = 2, ERROR = 3, TIME = 4, DURATION = 5, FULLSCREEN = 6;
     private static final int LOADED_METADATA = 7;
+    private static final int ENDED = 8, RATE_CHANGE = 9;
     private final int node;
     private final Factory factory;
     private final Runnable refresh;
@@ -37,12 +38,16 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
     private boolean ready, active, paused, muted, loop, cover, destroyed, interactive;
     private int videoWidth, videoHeight, seek;
     private String source = "";
+    private final Playlist playlist;
+    private String revision = "";
+    private float volume = 1, speed = 1, applied = 1;
 
     Player(Context context, int node, Factory factory, Runnable refresh) {
         super(context);
         this.node = node;
         this.factory = factory;
         this.refresh = refresh;
+        playlist = ((Main)context).playlist;
         texture = new TextureView(context);
         texture.setOpaque(false);
         texture.setSurfaceTextureListener(this);
@@ -127,6 +132,7 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
 
     private void open() {
         close();
+        applied = 1;
         MediaPlayer next = factory.create();
         player = next;
         next.setOnErrorListener((p, what, extra) -> {
@@ -143,24 +149,27 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
             if (p != player) return;
             ready = true;
             p.setLooping(loop);
-            float volume = muted ? 0 : 1;
-            p.setVolume(volume, volume);
+            float level = muted ? 0 : volume;
+            p.setVolume(level, level);
             if (seek > 0) p.seekTo(seek, MediaPlayer.SEEK_CLOSEST);
             event(DURATION, getDuration() / 1000.0, null);
-            event(LOADED_METADATA, getDuration() / 1000.0, null);
+            if (playlist == null) event(LOADED_METADATA, getDuration() / 1000.0, null);
             playback();
         });
         next.setOnCompletionListener(p -> {
-            if (p == player && !loop) event(PAUSE, 0, null);
+            if (p == player && !loop) event(playlist == null ? PAUSE : ENDED, 0, null);
         });
         next.setOnSeekCompleteListener(p -> {
             if (p == player && ready) event(TIME, getCurrentPosition() / 1000.0, null);
         });
         try {
-            byte[] bytes = Native.asset(node);
-            if (bytes != null) next.setDataSource(new Embedded(bytes));
-            else if (source.startsWith("https://")) next.setDataSource(source);
-            else throw new IOException("Missing source");
+            if (playlist != null) playlist.attach(source,next);
+            else {
+                byte[] bytes = Native.asset(node);
+                if (bytes != null) next.setDataSource(new Embedded(bytes));
+                else if (source.startsWith("https://")) next.setDataSource(source);
+                else throw new IOException("Missing source");
+            }
             texture.setVisibility(VISIBLE);
             if (surface != null) next.setSurface(surface);
             next.prepareAsync();
@@ -174,6 +183,10 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
         paused = "true".equals(forma.prop(node, "paused"));
         loop = "true".equals(forma.prop(node, "loop"));
         muted = "true".equals(forma.prop(node, "muted"));
+        if (playlist != null) {
+            volume = Math.min(1,Math.max(0,Forma.number(forma.prop(node,"volume"))));
+            speed = Math.min(2,Math.max(.75f,Forma.number(forma.prop(node,"playbackRate"))));
+        }
         interactive = "true".equals(forma.prop(node, "controls"));
         boolean crop = "cover".equals(forma.prop(node, "object-fit"));
         if (cover != crop) {
@@ -181,13 +194,19 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
             fit();
         }
         int ms = Math.round(Forma.number(forma.prop(node, "currentTime")) * 1000);
-        if (!source.equals(path)) {
+        String load = forma.prop(node,"playback");
+        if (!source.equals(path) || !revision.equals(load)) {
             source = path;
+            revision = load;
             seek = ms;
             open();
         } else if (ms != seek) {
             seek = ms;
             if (ready) player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
+        }
+        if (playlist != null && ready) {
+            float level = muted ? 0 : volume;
+            player.setVolume(level,level);
         }
         playback();
     }
@@ -208,11 +227,24 @@ final class Player extends FrameLayout implements MediaController.MediaPlayerCon
     private void playback() {
         if (!ready) return;
         boolean play = active && !paused && isShown();
-        if (play == player.isPlaying()) return;
+        boolean changed = play != player.isPlaying();
+        // setPlaybackParams can start a prepared player. Defer it until
+        // playback is requested, including after a lifecycle pause.
+        if (playlist != null && play && speed != applied) {
+            MediaPlayer current = player;
+            try {
+                player.setPlaybackParams(new android.media.PlaybackParams().allowDefaults().setSpeed(speed));
+                applied = speed;
+                post(() -> { if (current == player) event(RATE_CHANGE,applied,null); });
+            } catch (IllegalArgumentException | IllegalStateException unsupported) {
+                post(() -> { if (current == player) event(ERROR,0,"playbackRate"); });
+            }
+        }
+        if (!changed) return;
         removeCallbacks(tick);
         setKeepScreenOn(play);
         if (play) {
-            player.start();
+            if (!player.isPlaying()) player.start();
             postDelayed(tick, 250);
         } else player.pause();
     }

@@ -74,6 +74,8 @@ static const char *row_word(const Json *indices,int row) {
     const Words *words=(const Words *)((const char *)indices - offsetof(Words,indices));
     return words->word[row];
 }
+#endif
+#if defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
 static int text_index(const char *s,const char *needle) {
     int before=0;
     while(*s) {
@@ -85,6 +87,8 @@ static int text_index(const char *s,const char *needle) {
     }
     return *needle?-1:before;
 }
+#endif
+#ifdef EX_CHAT_HISTORY
 static const Json *document_history(const char *text) {
     (void)text;
     return &parsed_history;

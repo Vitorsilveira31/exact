@@ -19,7 +19,7 @@ typedef struct {
     char *on_close,*on_cancel;
     char *row_key, *release, *drop;
     int release_mask;
-    char *gesture, *dimensions[6], *submit, *media[7];
+    char *gesture, *dimensions[6], *submit, *media[9];
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
@@ -465,7 +465,7 @@ static void view(int parent, int level, char *visible) {
                 Position first = position();
                 int before = bound;
                 int period=s->period;
-                if (modern && (array_sites || chat_history) && parent>=0 && nodes[parent].list_rows)
+                if (modern && (array_sites || chat_history || player) && parent>=0 && nodes[parent].list_rows)
                     period=-4;
                 if(album_used && eq(s->name,"Photo") && parent>=0 && nodes[parent].list_rows)
                     period=-3;
@@ -490,6 +490,7 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
+                if (player && eq(s->name,"Step")) rows=4;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
                 bool grid=false;
@@ -686,10 +687,15 @@ static void view(int parent, int level, char *visible) {
             p="\"assets/tile.png\"";
             n->asset=asset_decl(0);
             p=saved;
-        } else if (eq(tag,"video")) {
+        } else if (eq(tag,"video") || eq(tag,"audio")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
             has_video=true;
+            if (player) {
+                int j=n->style_count++;
+                n->styles[j].key="playback";
+                n->styles[j].value=format("decimal(%s,%s)",buffer(),as(lookup("playback")->value,NUMBER));
+            }
             collect_video_literal();
             n->text=as(atom(),STRING);
         } else if (eq(tag,"image")) {

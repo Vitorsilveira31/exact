@@ -80,7 +80,7 @@ typedef struct {
     int start, count;
     struct {
         const char *kind;
-#if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
+#if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
         char args[2*CAP+512];
 #else
         char args[4096];

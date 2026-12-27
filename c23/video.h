@@ -8,6 +8,14 @@ void ex_set_time(double ms) {
 #endif
     }
 }
+const char *ex_take_focus_id(void) {
+#ifdef EX_TARGETS
+    const char *s=model.focus_request;
+    model.focus_request=NULL;
+    if (s && !overflow) return s;
+#endif
+    return "";
+}
 #ifdef EX_TARGETS
 static int take_control(const char **request) {
     const char *name = *request;
@@ -39,7 +47,7 @@ int ex_submit(int i) {
 }
 int ex_video_event(int i, int kind, double value, const char *text) {
 #ifdef EX_VIDEO
-    if (!ex_visible(i) || ex_disabled(i) || !equal(ex_tag(i), "video")) return 0;
+    if (!ex_visible(i) || ex_disabled(i) || (!equal(ex_tag(i), "video") && !equal(ex_tag(i),"audio"))) return 0;
     if (!(value >= 0 && value <= 2147483647.0)) return 0;
     if (!text) text = "";
     int n = 0;

@@ -15,7 +15,9 @@ static char *forward(char *id, bool arguments) {
         do {
             int k = forwards[n].count++;
             if (k == MAX_ARGS) fail("too many arguments");
-            Expr arg = expression(0);
+            Action *target=find_action(id);
+            Expr arg = (target && k<target->count && (target->types[k]&ARRAY) && take("[]")) ?
+                (Expr){target->types[k],"NULL"} : expression(0);
             forwards[n].types[k] = arg.type;
             args = format("%s%s%s", args, k ? "," : "", arg.code);
         } while (take(","));

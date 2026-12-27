@@ -1,6 +1,8 @@
 // Bounded JSON documents. Responses live outside the action snapshot.
 // Strings are unescaped in place, and children are linked in input order.
-#ifdef EX_CHAT_HISTORY
+#ifdef EX_PLAYER
+enum { JSON_BYTES = 1<<20, JSON_VALUES = 6208, JSON_DEPTH = 32 };
+#elif defined(EX_CHAT_HISTORY)
 enum { JSON_BYTES = 1048577, JSON_VALUES = 53248, JSON_DEPTH = 32 };
 #else
 enum { JSON_BYTES = 65536, JSON_VALUES = 1024, JSON_DEPTH = 32 };

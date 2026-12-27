@@ -30,6 +30,7 @@ const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/not
 const flags = readFileSync('build/app.h','utf8');
 const chat = flags.includes('#define EX_LOCAL_CHAT 1');
 const history = flags.includes('#define EX_CHAT_HISTORY 1');
+const player = flags.includes('#define EX_PLAYER 1');
 const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
@@ -94,7 +95,7 @@ if (sheets) {
   if (!resize) throw Error('Missing routeResize in web/src/route-sheet.js');
 }
 if (gestures) resize += '\n' + readFileSync('../web/src/drag-velocity.js','utf8');
-if (chat || history || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+if (chat || history || player || grouped || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 css += 'body{margin:0;font:1rem system-ui,sans-serif}';
@@ -104,7 +105,7 @@ if (dynamic) {
     SOURCE: sources, ROUTED: routed, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, GROUPED: grouped, GESTURES: gestures,
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
-    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history,
+    PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
     SYMBOLS: symbols, DATA: wasm.toString('base64'),
   };
   const bundle = await Bun.build({
@@ -113,11 +114,10 @@ if (dynamic) {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   const script = resize + (await bundle.outputs[0].text()).replace(/<\/script/gi,'<\\/script');
-  if (history) {
-    // This viewer handles private, user-selected files. Its packaged script
-    // and inline raster images need no network or third-party resources.
+  if (history || player) {
+    // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`;
+    policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; ${player?'media-src blob:; ':''}base-uri 'none'; form-action 'none'">`;
   }
   markup = '<script type="module">' + script + '</script>';
 } else {

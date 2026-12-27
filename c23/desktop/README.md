@@ -66,6 +66,7 @@ The checks cover the following interactions.
 | `notes` | Independent retry, retained draft, pin, cancelled read, failed and successful PATCH, cleared title and Back |
 | `local-chat` | Model catalogue, review, request body, streamed UTF-8, cancellation, history, exports and leave confirmation |
 | `chat` | Cancel and retry, three inline image formats, virtual lists, Markdown, starred notes, shortcuts and search matches |
+| `player` | Local selection, playlist order, playback controls, seeking, video display, drag, keyboard and export |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -251,3 +252,24 @@ back. Read here moves to the matching line. Use the arrow keys to
 select messages and Control+D to toggle a star. Copy and Save note use
 the message source. The test uses a generated conversation and memory
 substitutes for opening, copying and saving.
+
+
+## Player
+
+Install the GStreamer development packages `libgstreamer1.0-dev` and
+`libgstreamer-plugins-base1.0-dev`, plus the base and good plugins.
+Media support depends on the installed codecs. For H.264 and AAC on
+Debian install `gstreamer1.0-libav` and `gstreamer1.0-plugins-bad`.
+
+Select up to 32 local WAV, MP3 or MP4 files of up to 64 MiB each. To
+reopen the chooser after canceling or rejecting a selection, use
+Control+O. Optionally select one M3U8 alongside the files to order
+them. The playlist must list every selected filename once on its own
+line. It cannot grant access to additional files or network resources.
+Export requires unique plain filenames and asks for a destination.
+
+Use Space to play or pause, digits to seek, Control+K to change speed
+and Control+E to expand a video. Drag a Move grip, activate it to show
+step buttons or press Control+Up or Control+Down while it has focus.
+The tests generate silence and black frames in a temporary directory,
+use a fake audio sink and intercept the open and save dialogs.

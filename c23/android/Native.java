@@ -15,6 +15,8 @@ final class Native {
     static native boolean modern();
     static native boolean localChat();
     static native boolean chatHistory();
+    static native boolean playlist();
+    static native byte[] takeFocusId();
     static native int openDocument(byte[] data);
     static native int shortcut(int node, String key, int modifiers);
     static native boolean prevented();

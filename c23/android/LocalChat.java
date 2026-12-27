@@ -1,8 +1,6 @@
 package dev.exact.c23;
 
-import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -17,17 +15,13 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.json.JSONException;
 import org.json.JSONObject;
 import static dev.exact.c23.Native.decode;
 
 final class LocalChat {
-    static final int SAVE = 4303;
     private final Main main;
     private final Streams.Factory sockets;
     private final View[] views;
@@ -35,7 +29,6 @@ final class LocalChat {
     private final Forma style;
     private final ChatExchange[] exchanges = new ChatExchange[Native.requestCount()];
     private ScrollView reading;
-    private String saving;
     private boolean follow;
     private final Runnable scrollEnd = () -> {
         if (follow && reading != null && reading.getVisibility() == View.VISIBLE)
@@ -64,7 +57,6 @@ final class LocalChat {
         if (history != null) history.destroy();
         for (int i = 0; i < exchanges.length; i++) cancel(i);
         if (reading != null) reading.removeCallbacks(scrollEnd);
-        saving = null;
     }
 
     void closeRequest() {
@@ -96,54 +88,15 @@ final class LocalChat {
         return true;
     }
 
-    // An export presents Android's document picker. A cancelled picker
-    // discards the in-memory snapshot and never opens an output stream.
-    @SuppressWarnings("deprecation")
-    boolean effect(String kind, JSONObject args) throws JSONException {
+    boolean effect(String kind, JSONObject args) {
         if (history != null && history.effect(kind, args)) return true;
-        if (kind.equals("close")) {
-            destroy();
-            main.finish();
-            return true;
-        }
-        if (!kind.equals("saveFile")) return false;
-        String name = args.getString("suggestedName");
-        if (saving != null || !name.matches("[A-Za-z0-9 ]+[.](md|json)")) return true;
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(name.endsWith(".md") ? "text/markdown" : "application/json")
-                .putExtra(Intent.EXTRA_TITLE, name);
-        saving = args.getString("text");
-        try { main.startActivityForResult(intent, SAVE); }
-        catch (android.content.ActivityNotFoundException | SecurityException error) {
-            saving = null;
-            failedSave();
-        }
+        if (!kind.equals("close")) return false;
+        destroy();
+        main.finish();
         return true;
     }
 
-    private void failedSave() {
-        if (!main.isDestroyed()) Toast.makeText(main, "Could not save file.", Toast.LENGTH_SHORT).show();
-    }
-
-    void result(int requestCode, int resultCode, Intent data) {
-        if (history != null) history.result(requestCode, resultCode, data);
-        if (requestCode != SAVE) return;
-        String text = saving;
-        saving = null;
-        if (resultCode != Activity.RESULT_OK || text == null || data == null || data.getData() == null
-                || !"content".equals(data.getData().getScheme())) return;
-        var target = data.getData();
-        new Thread(() -> {
-            try (var out = main.getContentResolver().openOutputStream(target, "wt")) {
-                if (out == null) throw new IOException("Missing destination");
-                out.write(text.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException | SecurityException | IllegalArgumentException error) {
-                main.runOnUiThread(this::failedSave);
-            }
-        }, "Exact document export").start();
-    }
-
-    boolean toolbar(int node) {
+    static boolean toolbar(int node, View[] views) {
         if (Native.kind(node) != Native.ROW) return false;
         int controls = 0;
         for (int j = node+1; j < views.length && Native.parent(j) >= node; j++)
@@ -173,6 +126,8 @@ final class LocalChat {
                 if (item.getVisibility() == GONE) continue;
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)item.getLayoutParams();
                 int width = lp.width;
+                if (width == 0 && item instanceof android.widget.SeekBar)
+                    width = Math.round(96 * getResources().getDisplayMetrics().density);
                 if (width < 0 || width == 0 && item instanceof TextView) {
                     item.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
                             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));

@@ -342,9 +342,42 @@ static void function(void) {
 }
 
 #include "compile-routes.h"
+static void emit(char *);
+static int loop_counter;
+static Expr transform(Expr list,bool sort) {
+    if (!(list.type&ARRAY)) fail("expected record array");
+    int n=loop_counter++,saved=bound;
+    need("(");char *item=name();need(",");char *index=name();need(")");need("=>");
+    char *row=format("maprow%d",n);
+    char *j=format("mapidx%d",n);
+    bind(item,(Expr){list.type&~ARRAY,row},false);
+    bind(index,(Expr){NUMBER,j},false);
+    char *value=as(expression(0),sort?NUMBER:BOOL);
+    bound=saved;
+    need(")");
+    char *input=format("input%d",n);
+    char *output=format("output%d",n);
+    emit(format("const Json *%s=%s;",input,list.code));
+    if (sort) emit(format("static double %s[JSON_VALUES];",output));
+    else emit(format("int %s=1;",output));
+    emit(format("int %s=0;for(const Json *%s=%s?%s->first:NULL;%s;%s=%s->next,++%s){",
+                j,row,input,input,row,row,row,j));
+    if (sort) {
+        if (array_sites>=64) fail("too many projections");
+        emit(format("if (%s>=JSON_VALUES){overflow=1;break;}%s[%s]=%s;}",j,output,j,value));
+        return (Expr){list.type,format("sorted_rows(&joins[%d],%s,%s)",array_sites++,input,output)};
+    }
+    emit(format("if (!(%s)){%s=0;break;}}",value,output));
+    return (Expr){BOOL,output};
+}
 static Expr call(char *id) {
     if (eq(id,"sortBy")) {
-        char *xs=as(expression(0),NUMBERS);
+        Expr list=expression(0);
+        if (list.type&ARRAY) {
+            need(",");
+            return transform(list,true);
+        }
+        char *xs=as(list,NUMBERS);
         need(","); char *item=name();need("=>");need(item);need(")");
         return (Expr){NUMBERS,format("sort_numbers(%s)",xs)};
     }
@@ -576,7 +609,7 @@ static Expr atom(void) {
             if (x.type==POINTER && (eq(field,"offsetX") || eq(field,"offsetY")))
                 x=(Expr){NUMBER,format("(%s)->%s",x.code,field)};
             else if (x.type==KEYBOARD && (eq(field,"shiftKey") || eq(field,"ctrlKey") ||
-                                         eq(field,"altKey") || eq(field,"metaKey")))
+                                         eq(field,"altKey") || eq(field,"metaKey") || eq(field,"repeat")))
                 x=(Expr){BOOL,format("(%s)->%s",x.code,field)};
             else fail("unsupported input field");
         } else if (x.type==RANGE) {
@@ -638,6 +671,9 @@ static Expr atom(void) {
             }
         } else if (x.type==WORDS) {
             x=word_method(x);
+        } else if ((x.type & ARRAY) && take("every")) {
+            need("(");
+            x=transform(x,false);
         } else if ((x.type & ARRAY) && take("some")) {
             need("(");
             char *key=name(); need("=>");
@@ -680,8 +716,7 @@ static Expr atom(void) {
         } else if ((x.type & ARRAY) && take("slice")) {
             need("(");
             char *start=as(expression(0),NUMBER);
-            need(",");
-            char *end=as(expression(0),NUMBER);
+            char *end=take(",") ? as(expression(0),NUMBER) : "2147483647";
             need(")");
             if (array_sites>=64) fail("too many array expressions");
             x.code=format("slice_rows(&joins[%d],%s,%s,%s)",array_sites++,x.code,start,end);
@@ -799,7 +834,7 @@ static Expr expression(int prec) {
         } else {
             as(x, NUMBER);
             x.code = eq(op,"/") ? format("quotient(%s,%s)",a,b) : eq(op, "%") ? format("modulo(%s,%s)", a, b)
-                                 : format("%s((double)%s%s%s)", (time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
+                                 : format("%s((double)%s%s%s)", (player || time_value || (clock_used && eq(op,"+") && eq(b,"clock_ms")))?"timestamp_value":"number",a,op,b);
         }
     }
     if (!prec && take("??")) {
@@ -1023,7 +1058,16 @@ static void parse(void) {
                 if (eq(decls[j].id, id)) fail("duplicate name '%s'", id);
             need("=");
             space();
-            if(eq(p,"[")) {
+            if (*p && p[strlen(p)-1]=='{') {
+                char *body=p;
+                int start=line;
+                do {
+                    p+=strlen(p);next();
+                    if(indent<level) fail("unclosed match");
+                    body=format("%s %s",body,p);
+                } while (*p!='}');
+                decls[declared++]=(Derive){id,body,start,false};
+            } else if(eq(p,"[")) {
                 char *begin=p;
                 int start=line;
                 do {
@@ -1088,6 +1132,7 @@ static void generate(void) {
     if(modern) puts("#define EX_MODERN 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");
+    if (player) puts("#define EX_PLAYER 1");
     if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (enum_decl.type && eq(enum_decl.name,"Draft")) puts("#define EX_NOTES 1");
     if (input_shape) puts("#define EX_VIEWER 1");
@@ -1163,6 +1208,18 @@ static void generate(void) {
     for (int i = 0; i < states; ++i)
         puts(field[i]);
     puts("} model, pending, previous;");
+    if (player) {
+        puts("static int queue_changed(const struct Model *next) {");
+        const char *keys[]={"orderVersion","position","moving","mode","stopAtEnd","notice","expanded",NULL};
+        for(int j=0;keys[j];++j) {
+            Binding *b=lookup(keys[j]);
+            if (!b || !b->writable) fail("missing playback state %s",keys[j]);
+            const char *v=b->value.code;
+            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            else printf("if(%s!=next->%s)return 1;\n",v,v+6);
+        }
+        puts("return 0;}");
+    }
     for (int i = 0; i < derives; ++i) {
         Expr e = derived_values[i];
         printf("static %s %s;\n", ctype_name(e.type), e.code);

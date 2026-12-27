@@ -42,10 +42,17 @@ static Expr word_method(Expr x) {
 }
 static char *platform_action(void) {
     const char *kind;
+    if (take("fastSeek")) {
+        effects_used=true;
+        need("(");char *id=field_init("id",STRING);
+        need(",");char *seconds=field_init("seconds",NUMBER);
+        need(")");
+        return format("emit_effect(&pending.effects,\"fastSeek\",%s);",object_call(format("%s%s",id,seconds),2));
+    }
     if (take("scrollIntoView")) {
         effects_used=true;
         need("(");char *id=field_init("id",STRING);
-        need(",");char *key=field_init("key",NUMBER);
+        need(",");char *key=field_init("key",player?STRING:NUMBER);
         need(",");need("block");need("=");char *block=field_init("block",STRING);
         char *offset="";
         if(take(",")){need("offset");need("=");offset=field_init("offset",NUMBER);}

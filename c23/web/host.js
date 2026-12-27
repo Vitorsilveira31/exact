@@ -11,7 +11,7 @@ const { read, write } = binding(ex);
 const ns = 'http://www.w3.org/2000/svg';
 const items = [];
 ex.ex_init();
-const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && sources(ex, read, refresh);
+const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && sources(ex, read, refresh);
 const updateTimers = TIMERS && timers(ex, refresh);
 let dialog;
 const routes = ROUTED && navigation(ex, items, read, write, refresh);
@@ -27,6 +27,7 @@ const terminal = TERMINAL && (await import('./terminal.js')).attachTerminal;
 const content = METADATA && (await import('./fixture.js')).content(ex,read);
 const chat = LOCAL_CHAT && (await import('./chat.js')).localChat(ex,read,write,refresh,items);
 const conversation = CHAT_HISTORY && (await import('./documents.js')).conversation(ex,read,write,refresh,items);
+const player = PLAYER && (await import('./player.js')).player(ex,read,write,refresh,items);
 
 function icon(name) {
   const svg = document.createElementNS(ns,'svg');
@@ -96,7 +97,7 @@ for (let i = 0; i < ex.ex_count(); ++i) {
   const draw = TERMINAL && name==='canvas' ? terminal(ex,i,el,read,refresh) :
     METER && name === 'canvas' && attachMeter(ex, i, el, write, refresh);
   const end = LISTS && ex.ex_list_end(i);
-  const list = end && attachList(ex, i, el, read, write, refresh);
+  const list = end && (PLAYER ? player.attach(i,el) : attachList(ex, i, el, read, write, refresh));
   const preview = VIEWER && tag==='live-video' ? viewer(ex,el,i,write,refresh) :
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
@@ -163,7 +164,7 @@ function refresh() {
     for (const key in attrs) if (attrs[key] !== old?.attrs[key]) el.setAttribute(key, attrs[key]);
     if (name==='input' && attrs.type==='checkbox') el.checked=!!ex.ex_checked(i);
     else if (name === 'input' || name==='select' || name==='textarea') {
-      const value = read(ex.ex_text(i));
+      const value = attrs.type==='range' ? attrs.value ?? read(ex.ex_text(i)) : read(ex.ex_text(i));
       if (value !== item.value) el.value = item.value = value;
     } else if (!glyph && (text || old?.text) && text !== old?.text) {
       if (CHAT_HISTORY && node.markup==='markdown') conversation.markdown(el,text);
@@ -172,6 +173,7 @@ function refresh() {
       else el.textContent = text;
     }
     item.old = node;
+    if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
     if (STOCK) stock.render(el,i,attrs);
     if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
     if ((METER || TERMINAL) && item.draw) item.draw();
@@ -190,9 +192,10 @@ function refresh() {
   }
   if (ROUTED) routes.update();
   if (METADATA) content.update();
-  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY) updateRequests();
+  if (SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER) updateRequests();
   if (LOCAL_CHAT) chat.update();
   if (CHAT_HISTORY) conversation.update();
+  if (PLAYER) player.update();
   if (TIMERS) updateTimers();
   if (STOCK) stock.services();
   if (BADGE) badge.services();

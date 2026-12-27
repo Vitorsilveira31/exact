@@ -8,7 +8,7 @@
 #undef EX_CONFIG
 #if defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
 enum { CAP = 65536 };
-#elif defined(EX_STOCK)
+#elif defined(EX_PLAYER) || defined(EX_STOCK)
  enum { CAP = 16384 };
 #elif defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 enum { CAP = 4096 };
@@ -334,6 +334,7 @@ static const char *meter_level(char *dst,double value) {
 }
 #endif
 #include "chat-history.h"
+#include "playlist.h"
 #ifdef EX_LOCAL_CHAT
 static const Json *chat_transcript(const Json *, int);
 #endif
@@ -450,6 +451,10 @@ void ex_init(void) {
     for (size_t j = 0; j < sizeof model; ++j)
         ((unsigned char *)&model)[j] = 0;
     initial();
+#ifdef EX_PLAYER
+    player_queue=NULL;
+    emit_effect(&model.effects,"openPlaylist",&(Json){.kind=J_OBJECT});
+#endif
 #ifdef EX_CHAT_HISTORY
     document_valid=0;
     emit_effect(&model.effects,"openDocument",&(Json){.kind=J_OBJECT});
@@ -629,7 +634,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#if defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
+#if defined(EX_PLAYER) || defined(EX_CHAT_HISTORY) || defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }
@@ -648,6 +653,10 @@ int ex_timer_token(int j) {
 static int commit(void) {
 #ifdef EX_CHAT_HISTORY
     document_revision = document_revision==2147483647 ? 1 : document_revision+1;
+#endif
+#ifdef EX_PLAYER
+    if (queue_changed(&pending))
+        playlist_version=playlist_version==2147483647?1:playlist_version+1;
 #endif
     previous = model;
     model = pending;

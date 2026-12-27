@@ -36,6 +36,10 @@ final class Lists extends FrameLayout {
     final Rows rows;
     private int count, extent, pending = -1;
     private final boolean conversation = Native.chatHistory();
+    private final boolean queue = Native.playlist();
+    private int queueVersion=-1, focusedNode=-1, focusedRow=-1;
+    private View focused;
+    private String queuedFocus="";
     private final SparseIntArray extraHeight = new SparseIntArray();
     private int previousWidth;
     private int seekRow = -1;
@@ -101,6 +105,12 @@ final class Lists extends FrameLayout {
 
     void mount() {
         int n = Native.listCount(node);
+        if (queue && queueVersion != Native.listVersion(node)) {
+            queueVersion=Native.listVersion(node);
+            rows.clear();
+            focused=null;
+            requestLayout();
+        }
         if (conversation) {
             // Current selection and stars can change without changing count.
             rows.clear();
@@ -153,6 +163,39 @@ final class Lists extends FrameLayout {
             port.scrollTo(horizontal ? offset : 0, horizontal ? 0 : offset);
         }
         checkEnd(horizontal ? port.getScrollX() : port.getScrollY());
+        if (!queuedFocus.isEmpty()) {
+            View target=rows.findViewWithTag(queuedFocus);
+            if (target==null) target=findTrack(rows,queuedFocus);
+            if (target!=null) {
+                queuedFocus="";
+                target.setFocusableInTouchMode(true);
+                target.requestFocus();
+            }
+        }
+    }
+
+    private static View findTrack(View view, String key) {
+        if (key.equals(view.getTransitionName())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for (int j=0;j<group.getChildCount();j++) {
+                View hit=findTrack(group.getChildAt(j),key);
+                if (hit!=null) return hit;
+            }
+        }
+        return null;
+    }
+
+    void focusTrack(String key) {
+        queuedFocus=key;
+        requestLayout();
+    }
+
+    boolean keyOnTrack(View target,String key,int mask) {
+        if (!queue || target==null || target!=focused || Native.listBind(node,focusedRow)==0) return false;
+        int sent=Native.shortcut(focusedNode,key,mask);
+        Native.listBind(node,-1);
+        return sent!=0;
     }
 
     // The last row must intersect the viewport extended by the trailing
@@ -327,14 +370,64 @@ final class Lists extends FrameLayout {
         if (kind == Native.BUTTON) {
             view.setEnabled(Native.disabled(i) == 0);
             pressable(view, i, row);
+            if (queue) {
+                view.setTransitionName(decode(Native.domId(i)));
+                if ((Native.eventMask(i)&65536)!=0) view.setOnFocusChangeListener((v,on) -> {
+                    if (on) {
+                        focused=v;
+                        focusedNode=i;
+                        focusedRow=row;
+                    } else if (focused==v) focused=null;
+                });
+                if (forma.has(i,"reorderFor")) view.setOnTouchListener(new Move(row));
+            }
         }
         return view;
+    }
+
+    private final class Move implements OnTouchListener {
+        private final int row;
+        private float origin;
+        private boolean dragging;
+        Move(int row) { this.row=row; }
+
+        @Override public boolean onTouch(View grip, MotionEvent event) {
+            int action=event.getActionMasked();
+            if (action==MotionEvent.ACTION_DOWN) {
+                origin=event.getRawY();
+                dragging=false;
+                grip.getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (action==MotionEvent.ACTION_MOVE) {
+                if (Math.abs(event.getRawY()-origin)>dp(6)) dragging=true;
+                if (dragging) {
+                    int[] location=new int[2];
+                    port.getLocationOnScreen(location);
+                    float y=event.getRawY()-location[1];
+                    if (y<dp(16) || y>port.getHeight()-dp(16)) port.scrollBy(0, y<dp(16)?-dp(20):dp(20));
+                }
+            } else if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) {
+                grip.getParent().requestDisallowInterceptTouchEvent(false);
+                if (!dragging) return false;
+                grip.setPressed(false);
+                if (action==MotionEvent.ACTION_UP && row<count) {
+                    int[] location=new int[2];
+                    port.getLocationOnScreen(location);
+                    float y=event.getRawY()-location[1]+port.getScrollY();
+                    int before=0;
+                    while (before<count && y>=(offset(before)+offset(before+1))*.5f) ++before;
+                    if (before!=row && before!=row+1 && Native.reorder(node,Native.listKey(node,row),
+                            before==count ? new byte[0] : Native.listKey(node,before),Native.domId(node))!=0)
+                        ((Main)getContext()).refreshRows();
+                }
+            }
+            return dragging;
+        }
     }
 
     private View item(int row) {
         if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
         int root = node + 1, end = Native.listEnd(node);
-        if (conversation) return message(root, end, row);
+        if (conversation || queue) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
             text(root, label);

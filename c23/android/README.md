@@ -163,6 +163,13 @@ Timeline, thread and matching lines mount only the visible rows, with
 extra layout space for wrapped text. Embedded PNG, JPEG and WebP data
 use the local decoder. No URL is fetched from a conversation.
 
+Player asks for one to 32 local, seekable WAV, MP3 or MP4 files via the
+system picker. Each file must have a known size of at most 64 MiB. Android
+keeps the selected file descriptors for this session and passes opaque
+track IDs to C. Save playlist opens a second picker and writes a UTF-8
+M3U8 using only the original filenames. Export requires distinct, plain
+filenames. Keep the playlist in the same directory as its tracks.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

@@ -644,7 +644,8 @@ int main(int argc, char **argv) {
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app,"chat")) chat_history();
+    if (EQ(app,"player")) player();
+    else if (EQ(app,"chat")) chat_history();
     else if (EQ(app, "local-chat")) local_chat();
     else if (EQ(app, "notes")) notes();
     else if (EQ(app, "web-fixture")) fixture();

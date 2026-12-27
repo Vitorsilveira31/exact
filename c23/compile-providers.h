@@ -76,7 +76,14 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"conversationText")) {
+    if (eq(id,"playlist")) {
+        result=provider_result();
+        provider_shape(result,"Queue",2);
+        player=true;
+        provider_reads[i]="player_queue";
+        failed_reads[i]="!player_queue";
+        pending_reads[i]="0";
+    } else if (eq(id,"conversationText")) {
         chat_history=true;
         need(")"); need("as"); need("shape"); need("string");
         result=STRING;

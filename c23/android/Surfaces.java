@@ -309,8 +309,12 @@ final class Surfaces {
             ProgressBar bar = (ProgressBar)view;
             ColorStateList tint = ColorStateList.valueOf(forma.color(i, "AccentColor"));
             bar.setProgressTintList(tint);
-            if (bar instanceof SeekBar) ((SeekBar)bar).setThumbTintList(tint);
-            else {
+            if (bar instanceof SeekBar) {
+                ((SeekBar)bar).setThumbTintList(tint);
+                bar.setMin(Math.round(Forma.number(forma.prop(i, "min"))));
+                bar.setMax(Math.round(Forma.number(forma.prop(i, "max"))));
+                if (!bar.isPressed()) bar.setProgress(Math.round(Forma.number(forma.prop(i, "value"))));
+            } else {
                 float max = Forma.number(forma.prop(i, "max"));
                 float value = Forma.number(forma.prop(i, "value"));
                 if (max <= 0) max = 1;
@@ -537,6 +541,8 @@ final class Surfaces {
                 if (main.frame != null && main.frame.effect(kind, args)) continue;
                 if (main.panes != null && main.panes.effect(kind, args)) continue;
                 if (main.chat != null && main.chat.effect(kind, args)) continue;
+                if (main.playlist != null && main.playlist.effect(kind,args)) continue;
+                if (main.documentSave != null && main.documentSave.effect(kind,args)) continue;
                 switch (kind) {
                     case "scrollIntoView":
                         main.scrollIntoView(args.getString("id"), args.getString("key"),

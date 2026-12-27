@@ -54,3 +54,75 @@ static void chat_history(void) {
     press("details-1");
     CHECK(ex_shortcut(0,"End",0) && EQ(ex_text(find("body")),"Third"));
 }
+static void drain(void) {
+    while (*ex_effect_kind()) ex_effect_pop();
+}
+static void player(void) {
+    CHECK(EQ(ex_effect_kind(),"openPlaylist"));
+    drain();
+    CHECK(ex_open_document("{}",2) && text("Could not open your playlist")>=0);
+    const char *q="{\"tracks\":["
+       "{\"id\":\"a\",\"title\":\"A\",\"format\":\"WAV\",\"name\":\"a.wav\"},"
+       "{\"id\":\"b\",\"title\":\"B\",\"format\":\"MP3\",\"name\":\"b.mp3\"},"
+       "{\"id\":\"c\",\"title\":\"C\",\"format\":\"MP4\",\"name\":\"c.mp4\"}],\"seed\":3485638245}";
+    CHECK(ex_open_document(q,(int)strlen(q)));
+    int list=find("queue");
+    CHECK(ex_list_count(list)==3 && EQ(ex_list_key(list,2),"c"));
+    CHECK(text("A")>=0);
+    int audio=find("audio");
+    CHECK(EQ(ex_text(audio),"a") && EQ(style(audio,"paused"),"true"));
+    press("toggle");
+    CHECK(EQ(style(audio,"paused"),"false"));
+    int revision=ex_list_version(list);
+    CHECK(ex_video_event(audio,EX_DURATIONCHANGE,134.1,""));
+    CHECK(ex_video_event(audio,EX_TIMEUPDATE,65.9,"") && text("1:05 / 2:14")>=0);
+    CHECK(ex_list_version(list)==revision);
+    press("mark");
+    press("ahead10");
+    CHECK(EQ(ex_effect_kind(),"fastSeek") && strstr(ex_effect_args(),"75"));
+    drain();
+    CHECK(ex_video_event(audio,EX_TIMEUPDATE,75,""));
+    press("go-to-mark");
+    CHECK(EQ(ex_effect_kind(),"fastSeek") && strstr(ex_effect_args(),"65"));
+    drain();
+    CHECK(ex_video_event(audio,EX_TIMEUPDATE,65,""));
+    CHECK(ex_input(find("volume"),"40") && EQ(style(audio,"volume"),"0.4"));
+    press("mute");
+    CHECK(EQ(style(audio,"muted"),"true"));
+    press("speed");
+    CHECK(EQ(style(audio,"playbackRate"),"1.25"));
+    CHECK(ex_video_event(audio,EX_MEDIA_ERROR,0,"playbackRate"));
+    CHECK(EQ(style(audio,"playbackRate"),"1"));
+    CHECK(ex_video_event(audio,EX_ENDED,0,""));
+    CHECK(EQ(ex_text(audio),"b"));
+    press("next");
+    int video=find("video");
+    CHECK(EQ(ex_text(video),"c"));
+    press("expand");
+    CHECK(find("queue")<0 && ex_shortcut(0,"Escape",0));
+    CHECK(ex_list_bind(list,0));
+    press("play-0");
+    CHECK(EQ(ex_text(audio),"a"));
+    drain();
+    CHECK(ex_reorder(list,"c","b","tracks") && EQ(ex_list_key(list,1),"c"));
+    press("undo-order");
+    CHECK(EQ(ex_list_key(list,1),"b"));
+    press("redo-order");
+    CHECK(EQ(ex_list_key(list,1),"c"));
+    press("restore-order");
+    CHECK(EQ(ex_list_key(list,1),"b"));
+    press("shuffle");
+    CHECK(EQ(ex_list_key(list,0),"a") && EQ(ex_list_key(list,1),"c"));
+    CHECK(ex_list_bind(list,2));
+    press("move-2");
+    CHECK(ex_list_bind(list,2));
+    press("first-2");
+    CHECK(EQ(ex_list_key(list,0),"b"));
+    drain();
+    press("save-playlist");
+    CHECK(EQ(ex_effect_kind(),"saveFile") && strstr(ex_effect_args(),"b.mp3\\u000aa.wav\\u000ac.mp4\\u000a"));
+    drain();
+    CHECK(ex_shortcut(0,"End",0) && EQ(ex_take_focus_id(),"c"));
+    press("stop-at-end");
+    CHECK(ex_video_event(audio,EX_ENDED,0,"") && text("Finished")>=0);
+}

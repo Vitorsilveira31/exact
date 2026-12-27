@@ -58,10 +58,10 @@ final class LocalChatFixture extends LoopbackFixture {
     private void picker(Main main, String name) {
         ShadowActivity shadow = Shadow.extract(main);
         var picker = shadow.getNextStartedActivityForResult();
-        assertEquals(LocalChat.SAVE, picker.requestCode);
+        assertEquals(DocumentSave.SAVE, picker.requestCode);
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.intent.getAction());
         assertEquals(name, picker.intent.getStringExtra(Intent.EXTRA_TITLE));
-        main.onActivityResult(LocalChat.SAVE, Activity.RESULT_CANCELED, null);
+        main.onActivityResult(DocumentSave.SAVE, Activity.RESULT_CANCELED, null);
     }
 
     void exercise(Main main, View root, BlockingQueue<Reply> external) throws Exception {

@@ -27,6 +27,9 @@ const char *ex_row_key(int i) {
 #ifdef EX_REORDER
 static const char *row_in(int list,const char *key) {
     if (!key || !*key) return NULL;
+#ifdef EX_PLAYER
+    for(int i=0;i<ex_list_count(list);++i) if(equal(ex_list_key(list,i),key)) return ex_list_key(list,i);
+#endif
     for (int j=list+1;j<ex_count();++j)
         if (ex_parent(j)==list && ex_visible(j) && nodes[j].row_key && equal(key,nodes[j].row_key))
             return nodes[j].row_key;

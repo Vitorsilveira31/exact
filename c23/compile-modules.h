@@ -155,9 +155,13 @@ static Expr filter_records(Expr x) {
     char *params="", *args="";
     for (int j=0;j<outer;++j) {
         Expr arg=bindings[j].value;
-        if (arg.type!=BOOL || arg.code[0]!='a' || !digit(arg.code[1]) || arg.code[2] ||
-            !strstr(test,arg.code) || strstr(args,arg.code)) continue;
-        params=format("%s,int %s",params,arg.code);
+        if ((arg.code[0]!='a' && arg.code[0]!='l') || !digit(arg.code[1])) continue;
+        const char *ref=test;
+        int n=(int)strlen(arg.code);
+        while ((ref=strstr(ref,arg.code)) && ((ref!=test && (digit(ref[-1]) || alpha(ref[-1]))) ||
+               part(ref+n))) ref+=n;
+        if (!ref || strstr(args,arg.code)) continue;
+        params=format("%s,%s %s",params,ctype_name(arg.type),arg.code);
         args=format("%s,%s",args,arg.code);
     }
     filter_types[i]=params;

@@ -63,7 +63,7 @@ static char *field_init(const char *key, Type t) {
         need("(");
         t = (Type)(t & ~OPTIONAL);
     }
-    char *v = as(expression(0), t);
+    char *v = (t&ARRAY) && take("[]") ? "NULL" : as(expression(0), t);
     if (optional) need(")");
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
@@ -213,7 +213,7 @@ static void init_services(void) {
 }
 static char *row_maps[256];
 static bool row_matches[256];
-static bool row_sums[256];
+static bool row_sums[256], row_indices[256];
 static int row_map_count;
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
@@ -245,6 +245,13 @@ static Expr map_join(Expr list) {
         return (Expr){BOOL,format("map_contains%d(%s,%s)",i,list.code,want)};
     }
     char *value=as(mapped,STRING);
+    if (take("indexOf")) {
+        need("(");char *target=as(expression(0),STRING);need(")");
+        int i=row_map_count++;
+        row_indices[i]=true;
+        row_maps[i]=value;
+        return (Expr){NUMBER,format("row_index%d(%s,%s)",i,list.code,target)};
+    }
     need("join");
     need("(");
     char *sep = as(expression(0), STRING);
@@ -255,6 +262,12 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
+        if (row_indices[i]) {
+            printf("static int row_index%d(const Json *list,const char *wanted){int n=0;"
+                   "for (const Json *row=list?list->first:NULL;row;row=row->next,++n){"
+                   "if (equal(%s,wanted))return n;}return -1;}\n",i,row_maps[i]);
+            continue;
+        }
         if (row_sums[i]) {
             printf("static double map_sum%d(const Json *list){double total=0;"
                    "for(const Json *row=list?list->first:NULL;row;row=row->next){"

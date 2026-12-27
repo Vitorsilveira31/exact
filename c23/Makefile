@@ -11,7 +11,7 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
+RUNTIME = releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
 build/contract: Makefile contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-variant.h compile-context.h compile-attributes.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
@@ -59,6 +59,7 @@ build/exact-linux: desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/
 	if grep -q '^#define EX_TERMINAL ' build/app.h; then http="$$http -DEX_TERMINAL_HOST"; fi; \
 	if grep -q '^#define EX_LOCAL_CHAT ' build/app.h; then http="$$http -DEX_LOCAL_CHAT_HOST"; fi; \
 	if grep -q '^#define EX_CHAT_HISTORY ' build/app.h; then http="$$http -DEX_CHAT_HISTORY_HOST $$(pkg-config --cflags --libs libwebp)"; fi; \
+	if grep -q '^#define EX_PLAYER ' build/app.h; then http="$$http -DEX_PLAYER_HOST $$(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)"; fi; \
 	if grep -q '^#define EX_BADGE ' build/app.h; then http="$$http -DEX_BADGE_HOST"; fi; \
 	if grep -q '^#define EX_MODERN ' build/app.h; then http="$$http -DEX_MODERN_HOST"; fi; \
 	if grep -q '^#define EX_MAP ' build/app.h; then http="$$http -DEX_MAP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
@@ -83,7 +84,7 @@ android: generate
 	$(MAKE) -C android
 
 # Use the original apps as the test inputs. Each one gets its own generated header.
-APPS = hello chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
+APPS = hello player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web
@@ -115,6 +116,7 @@ test-linux: build/contract
 		if grep -q '^#define EX_TERMINAL ' "$$dir/app.h"; then extra="$$extra -DEX_TERMINAL_HOST"; fi; \
 		if grep -q '^#define EX_LOCAL_CHAT ' "$$dir/app.h"; then extra="$$extra -DEX_LOCAL_CHAT_HOST"; fi; \
 		if grep -q '^#define EX_CHAT_HISTORY ' "$$dir/app.h"; then extra="$$extra -DEX_CHAT_HISTORY_HOST"; deps="$$deps libwebp"; fi; \
+		if grep -q '^#define EX_PLAYER ' "$$dir/app.h"; then extra="$$extra -DEX_PLAYER_HOST"; deps="$$deps gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0"; fi; \
 		if grep -q '^#define EX_BADGE ' "$$dir/app.h"; then extra="$$extra -DEX_BADGE_HOST"; fi; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST $$extra \
 			desktop/linux.c desktop/linux-test.c exact.c -o "$$dir/check" \

@@ -9,20 +9,20 @@ static bool media_attr(Node *n, const char *key) {
         has_submit = true;
         return true;
     }
-    if (!n->tag || !eq(n->tag, "video")) return false;
+    if (!n->tag || (!eq(n->tag, "video") && !eq(n->tag,"audio"))) return false;
     static const char *events[] = {"play",       "pause",          "error",
-                                   "timeupdate", "durationchange", "fullscreenchange","loadedmetadata"};
-    for (int j = 0; j < 7; ++j) {
+                                   "timeupdate", "durationchange", "fullscreenchange","loadedmetadata","ended","ratechange"};
+    for (int j = 0; j < 9; ++j) {
         if (!eq(key, events[j])) continue;
         if (n->media[j]) fail("duplicate media event");
         need("=");
         char *id = name();
         Action *a = find_action(id);
         Type t = j == 2 ? STRING : j == 5 ? BOOL : NUMBER;
-        if (!a || a->count != ((j < 2 || j==6) ? 0 : 1) || (j >= 2 && j!=6 && a->types[0] != t))
+        if (!a || a->count != ((j < 2 || j>=6) ? 0 : 1) || (j >= 2 && j<6 && a->types[0] != t))
             fail("wrong argument type for video event %s", key);
         n->media[j] = format("act%td(%s);", a - actions,
-                             (j < 2 || j==6) ? ""
+                             (j < 2 || j>=6) ? ""
                              : j == 2 ? "text"
                              : j == 5 ? "!!value"
                                       : "value");
@@ -37,9 +37,9 @@ static void emit_media_events(void) {
         puts("static int send_media(int i,int kind,double value,const char *text){"
              "(void)value;(void)text;switch(i){");
         for (int i = 0; i < count; ++i) {
-            if (!nodes[i].tag || !eq(nodes[i].tag, "video")) continue;
+            if (!nodes[i].tag || (!eq(nodes[i].tag, "video") && !eq(nodes[i].tag,"audio"))) continue;
             printf("case %d:switch(kind){\n", i);
-            for (int j = 0; j < 7; ++j)
+            for (int j = 0; j < 9; ++j)
                 if (nodes[i].media[j]) printf("case %d:%s return 1;\n", j + 1, nodes[i].media[j]);
             puts("}break;");
         }

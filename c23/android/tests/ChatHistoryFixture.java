@@ -87,12 +87,12 @@ final class ChatHistoryFixture {
         assertEquals("Assistant",label(root,"author"));
         tap(root,"save-stars");
         var save = host.getNextStartedActivityForResult();
-        assertEquals(LocalChat.SAVE,save.requestCode);
+        assertEquals(DocumentSave.SAVE,save.requestCode);
         assertEquals("Starred.md",save.intent.getStringExtra(Intent.EXTRA_TITLE));
         ByteArrayOutputStream stars = new ByteArrayOutputStream();
         Uri target = Uri.parse("content://fixture/note.md");
         resolver.registerOutputStream(target,stars);
-        main.onActivityResult(LocalChat.SAVE,Activity.RESULT_OK,new Intent().setData(target));
+        main.onActivityResult(DocumentSave.SAVE,Activity.RESULT_OK,new Intent().setData(target));
         await(() -> stars.size() > 0);
         assertTrue(stars.toString("UTF-8").contains("**Cedar** tea."));
         tap(root,"stars");

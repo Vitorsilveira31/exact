@@ -85,7 +85,7 @@ static void modern_label(GtkWidget *w, int i) {
         gtk_label_set_text(label, text->str);
         g_string_free(text, TRUE);
     } else if (!strcmp(property(i, "markup"), "markdown")) {
-#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST)
+#if defined(EX_LOCAL_CHAT_HOST) || defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST)
         chat_markdown(label, ex_text(i), attrs);
 #else
         document_code(label, ex_text(i), attrs);
@@ -343,6 +343,9 @@ static bool modern_detent(GtkWidget *body, GdkRectangle *rect) {
 }
 
 static bool modern_visible(int i) {
+#ifdef EX_PLAYER_HOST
+    if (!strcmp(ex_tag(i), "audio")) return false;
+#endif
     if (!strcmp(ex_tag(i), "head")) return false;
     if (!strcmp(ex_tag(i), "header") && !strcmp(property(ex_parent(i), "navigationBar"), "none")) return false;
     return ex_visible(i);
@@ -734,6 +737,10 @@ static GtkWidget *meter_widget(int i) {
 }
 
 static GtkWidget *modern_widget(int i) {
+#ifdef EX_PLAYER_HOST
+    GtkWidget *player = player_widget(i);
+    if (player) return player;
+#endif
 #ifdef EX_TERMINAL_HOST
     GtkWidget *terminal = terminal_widget(i);
     if (terminal) return terminal;
@@ -880,6 +887,9 @@ static bool modern_hidden(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_PLAYER_HOST
+    player_update(w, i);
+#endif
     update_gesture(w, i);
 #ifdef EX_CHAT_HISTORY_HOST
     if (!strcmp(ex_tag(i), "image")) gtk_widget_queue_draw(w);

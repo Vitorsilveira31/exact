@@ -33,6 +33,14 @@ JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_chatHistory(JNIEnv *, jclas
 #endif
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_playlist(JNIEnv *, jclass) {
+#ifdef EX_PLAYER
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_openDocument(JNIEnv *env, jclass, jbyteArray bytes) {
     int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
     if (n <= 0 || n > 1048576) return ex_open_document(NULL, 0);
@@ -478,6 +486,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_rowKey(JNIEnv *env, jclas
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_location(JNIEnv *env, jclass) {
     return utf8(env, ex_location());
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_takeFocusId(JNIEnv *env, jclass) {
+    return utf8(env, ex_take_focus_id());
 }
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_go(JNIEnv *env, jclass, jbyteArray path) {

@@ -77,7 +77,10 @@ static void body(int parent) {
             if (!edit || edit->count!=1 || edit->types[0]!=STRING) fail("missing draft edit action");
             emit(format("act%td(%s);",edit-actions,value));
         }
-        else if (take("preventDefault")) {
+        else if (take("stopPropagation")) {
+            need("(");need(")");
+            // The native host dispatches keydown to the innermost bound node once.
+        } else if (take("preventDefault")) {
             need("(");
             need(")");
             emit("pending.prevented=1;");
@@ -139,6 +142,16 @@ static void body(int parent) {
                             slot,slot,tab_count,tab_count,slot,slot,slot,url));
                 bind(id,(Expr){STACK,format("(&preview%d[preview%d_nav.selected])",slot,slot)},false);
                 next(); continue;
+            }
+            space();
+            if (*p && p[strlen(p)-1]=='{') {
+                char *value=p;
+                do {
+                    p+=strlen(p);next();
+                    if (indent<level) fail("unclosed match");
+                    value=format("%s %s",value,p);
+                } while (*p!='}');
+                p=value;
             }
             Expr e = expression(0);
             if (e.type == VISIT_IDS) {

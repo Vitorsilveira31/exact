@@ -83,7 +83,7 @@ EX_API(ex_map_config) const char *ex_map_config(void);
 // Whether the most recent component event prevented its default action.
 // A selected UTF-8 document (up to 1 MiB), or NULL on cancellation.
 EX_API(ex_open_document) int ex_open_document(const char *data,int length);
-// Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8).
+// Modifier bits are Shift (1), Control (2), Alt (4) and Meta (8) and key repeat (16).
 EX_API(ex_shortcut) int ex_shortcut(int node,const char *key,int modifiers);
 EX_API(ex_prevented) int ex_prevented(void);
 EX_API(ex_event) int ex_event(int i,int kind,const char *data);
@@ -116,8 +116,9 @@ EX_API(ex_inset) int ex_inset(int i);
 EX_API(ex_set_time) void ex_set_time(double ms);
 EX_API(ex_submit) int ex_submit(int i);
 EX_API(ex_take_fullscreen) int ex_take_fullscreen(void);
+EX_API(ex_take_focus_id) const char *ex_take_focus_id(void);
 EX_API(ex_take_focus_target) int ex_take_focus_target(void);
-enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE, EX_LOADEDMETADATA };
+enum { EX_PLAY=1, EX_PAUSE, EX_MEDIA_ERROR, EX_TIMEUPDATE, EX_DURATIONCHANGE, EX_FULLSCREENCHANGE, EX_LOADEDMETADATA, EX_ENDED, EX_RATECHANGE };
 EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char *text);
 // For lazy record lists the subtree [i+1,ex_list_end(i)) is a reusable
 // read-only row template. A host copies its attributes before binding
