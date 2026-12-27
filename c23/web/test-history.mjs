@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mockChat } from './test-chat.mjs';
+import { mockChat, waitForSave } from './test-chat.mjs';
 
 export async function mockHistory(page) {
   await mockChat(page);
@@ -42,6 +42,7 @@ export async function tryHistory(page,id,capture) {
   assert.equal(await id('body').locator('strong').innerText(),'Green');
   await tap('copy');
   await tap('note');
+  await waitForSave(page,1);
   const state=await page.evaluate(()=>window.testChat);
   assert.deepEqual(state.copied,['**Green**.']);
   assert.deepEqual(state.saved,[['Message 2.md','**Green**.']]);
@@ -57,7 +58,10 @@ export async function tryHistory(page,id,capture) {
   await tap('star');
   await tap('stars');
   await tap('save-stars');
-  assert((await page.evaluate(()=>window.testChat.saved.at(-1)[1])).includes('## Assistant (#2, 1 image omitted)'));
+  await waitForSave(page,2);
+  const [filename,markdown]=await page.evaluate(()=>window.testChat.saved.at(-1));
+  assert.equal(filename,'Starred.md');
+  assert(markdown.includes('## Assistant (#2, 1 image omitted)'));
   await tap('stars');
   await tap('latest');
   await body('Item 39');

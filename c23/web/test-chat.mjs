@@ -46,6 +46,11 @@ export async function mockChat(page) {
   });
 }
 
+// The browser click completes before the mock finishes reading Blob.text().
+export async function waitForSave(page, count) {
+  await page.waitForFunction(n=>window.testChat.saved.length>=n,count);
+}
+
 export async function tryChat(page,id,capture) {
   const tap=name=>id(name).click();
   const calls=()=>page.evaluate(()=>window.testChat);
@@ -100,8 +105,10 @@ export async function tryChat(page,id,capture) {
   await tap('latest');
   await tap('export-chat');
   await tap('save-chat');
+  await waitForSave(page,1);
   await tap('export-format');
   await tap('save-markdown');
+  await waitForSave(page,2);
   const {saved}=await calls();
   assert.equal(saved[0][0],'Conversation.json');
   assert.equal(JSON.parse(saved[0][1]).messages.at(-1).content,'Café!');
