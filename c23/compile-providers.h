@@ -10,7 +10,14 @@ static bool storm_used,album_used;
 static char *storm_counter;
 static int provider_count;
 static Type geo_type;
-static bool viewport_used;
+static bool viewport_used, online_used, device_fact[MAX_PROVIDERS];
+static bool device_binding(char *name) {
+    Binding *b=lookup(name);
+    if (!b) return false;
+    for (int j=0;j<provider_count;++j)
+        if (device_fact[j] && eq(b->value.code,format("provider%d",j))) return true;
+    return false;
+}
 static int stream_count;
 static bool meter_used;
 static bool flow_used, scheme_used, reflow_used;
@@ -160,9 +167,18 @@ static void provider_decl(char *binding, char *id) {
         pending_reads[i]=format("(file_requests[%d].token!=0)",slot);
         failed_reads[i]=format("file_requests[%d].failed",slot);
     } else if (eq(id,"exactPage")) {
-        fieldbook=true;
         result=provider_result();
-        provider_reads[i]="book_page()";
+        Shape *shape=&shapes[result-RECORD];
+        if (shape->count==1 && eq(shape->fields[0],"onLine") && shape->types[0]==BOOL) {
+            online_used=true;
+            provider_reads[i]="page_online_record(model.online)";
+        } else {
+            provider_field(result,"hasFocus",BOOL);
+            fieldbook=true;
+            provider_reads[i]="book_page()";
+        }
+        device_fact[i]=true;
+        pending_reads[i]=failed_reads[i]="0";
     } else if (fieldbook && eq(id,"listNotes")) {
         char *folder=as(expression(0),STRING);need(",");
         char *term=as(expression(0),STRING);need(",");
@@ -350,6 +366,8 @@ static void provider_decl(char *binding, char *id) {
             fail("unsupported viewport property '%s'",key);
         }
         viewport_used=true;
+        device_fact[i]=true;
+        pending_reads[i]=failed_reads[i]="0";
         provider_reads[i]="viewport_record(&model.viewport)";
     } else if (fixture_location && eq(id,"watchPosition")) {
         result=provider_result();
@@ -510,6 +528,7 @@ static void emit_providers(void) {
     if (flow_used || reflow_used) puts("#define EX_FLOW 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
+    if (online_used) puts("#define EX_PAGE_ONLINE 1");
     if (geo_used) puts("#define EX_GEO 1");
     if (listen_used) puts("#define EX_LISTEN 1");
     if (focus_used) puts("#define EX_FOCUS 1");

@@ -137,7 +137,7 @@ static Type oracle_decl(int i, char *source) {
     need("as");need("shape");
     Type result=type();
     if (take("?")) result|=OPTIONAL;
-    if (take("else")) {need("empty");need("(");need(")");}
+    if (take("else")) {if (!take("fallback")) need("empty");need("(");need(")");}
     int slot=oracle_slot(provider_names[i]);
     provider_reads[i]=format("oracle_read(%d,\"%s\",%s,(%s)?%s:NULL)",slot,source,oracle_type(result),gate,args);
     // The differential source returns synchronously and never reports a failure.

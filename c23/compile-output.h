@@ -149,6 +149,7 @@ static void generate(void) {
     if (scheme_used) puts("char scheme[CAP];");
     if (stream_count) puts("Feed feeds[EX_STREAMS];");
     if (viewport_used) puts("Viewport viewport;");
+    if (online_used) puts("bool online;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog,prevented;");
@@ -228,6 +229,7 @@ static void generate(void) {
     if(duo)puts("duo_init();");
     if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
+    if (online_used) puts("model.online=true;");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");
     if (resource_count)

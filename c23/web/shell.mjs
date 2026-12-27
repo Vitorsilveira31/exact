@@ -82,7 +82,7 @@ const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_c
 const localized = !!ex.ex_language;
 const permission = Array.from({length:ex.ex_service_count()},(_,i)=>i)
   .filter(i=>read(ex.ex_service_name(i))==='geolocationPermission');
-const dynamic = permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const dynamic = !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
@@ -176,6 +176,7 @@ if (ex.ex_build_page) {
   process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
 } else if (dynamic) {
   const defs = {
+    PAGE_ONLINE: !!ex.ex_page_online,
     PERMISSION_SITES: permission.length ? permission : null,
     LOCALIZED: localized,
     FIELD_EVENTS: indices.some(i=>ex.ex_event_mask(i)>=524288),

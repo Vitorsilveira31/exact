@@ -141,7 +141,9 @@ static void body(int parent) {
             emit(set_mode());
         } else if (take("refresh")) {
             char *which=name();
-            if (oracle_index(which)>=0) emit(format("oracle[%d].dirty=true;",oracle_index(which)));
+            // Device facts already sample the current host state on every commit.
+            if (device_binding(which)) emit(";");
+            else if (oracle_index(which)>=0) emit(format("oracle[%d].dirty=true;",oracle_index(which)));
             else if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
                 emit(format("sheet_refresh(%d);",eq(which,"sheet")));
             else if (fieldbook && eq(which,"library")) emit(";");

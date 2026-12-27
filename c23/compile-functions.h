@@ -513,6 +513,7 @@ static Expr call(char *id) {
     if(eq(id,"failed") || eq(id,"pending")) {
         char *saved=p;
         char *target=name();
+        if (device_binding(target)) { need(")"); return (Expr){BOOL,"0"}; }
         for(int j=0;j<mutation_count;++j) if(eq(target,mutations[j].name)) {
             need(")");
             return (Expr){BOOL,format("model.replies[%d].%s",j,eq(id,"failed")?"failed":"pending")};

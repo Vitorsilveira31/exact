@@ -11,6 +11,12 @@ typedef struct {
 typedef struct {
     int width, height, reduced, pointer;
 } Viewport;
+[[maybe_unused]] static const Json *page_online_record(bool online) {
+    static Json field,record;
+    field=(Json){.key="onLine",.kind=J_BOOL,.number=online};
+    record=provider_object(&field,1);
+    return &record;
+}
 [[maybe_unused]] static const Json *viewport_record(const Viewport *v) {
     static const char *ptr[] = {"fine", "coarse", "none"};
     static Json fields[4], record;

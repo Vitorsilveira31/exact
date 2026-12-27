@@ -141,6 +141,7 @@ EX_API(ex_reorder) int ex_reorder(int target,const char *item,const char *before
 EX_API(ex_pointer) int ex_pointer(int i,int kind,double x,double y);
 EX_API(ex_key) int ex_key(int i,const char *key,int shift);
 EX_API(ex_wants_viewport) int ex_wants_viewport(void);
+int ex_page_online(int online);
 EX_API(ex_viewport) int ex_viewport(int width,int height,int reduced,int pointer);
 EX_API(ex_face_weight) int ex_face_weight(int j);
 EX_API(ex_face_italic) int ex_face_italic(int j);

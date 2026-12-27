@@ -81,6 +81,7 @@ INLINE = {
 # generator. The normal Rust CLI and C23 hosts have no such source.
 ORACLE = {
     "actions": "refused-atomic",
+    "components": "device-facts",
     "derives": "reads-mutation",
     "edge": ("body-reads-clock-derive boot-refused-with-source key-infinity key-nan open-list-slot "
              "row-init-nonfinite timer-writes-row-slot"),
@@ -158,7 +159,7 @@ def check_source_values(directory, compiler, cc):
     # Cases already in ORACLE count only once.
     extra = ("resources/primitive", "resources/record-args", "edge/resource-chain", "edge/resource-arg-signed-zero",
              "mutations/send-in-branch", "rows/bool-keys", "rows/input-in-rows")
-    cases = (*extra, "mutations/queue-two-sends", "rows/keyed-reorder", "resources/each", "resources/resource-in-rows")
+    cases = (*extra, "components/device-facts", "mutations/queue-two-sends", "rows/keyed-reorder", "resources/each", "resources/resource-in-rows")
     for name in cases:
         fixture = CORPUS / f"{name}.contract"
         header = run([compiler, "--test-oracle", fixture], directory, fixture)

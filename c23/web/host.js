@@ -16,6 +16,12 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 ex.ex_init();
+if (PAGE_ONLINE) {
+  ex.ex_page_online(+navigator.onLine);
+  const update=()=>{ if (ex.ex_page_online(+navigator.onLine)) refresh(); };
+  window.addEventListener('online',update);
+  window.addEventListener('offline',update);
+}
 // performanceNow() is relative to this app's boot. Leave the committed
 // values alone until an event actually reaches a handler.
 const originMs = READ_CLOCK && performance.now();

@@ -1,3 +1,13 @@
+#ifdef EX_PAGE_ONLINE
+EX_API(ex_page_online) int ex_page_online(int online) {
+    if (overflow) return 0;
+    pending=model;
+    pending.online=!!online;
+    return commit();
+}
+#else
+int ex_page_online(int online) { (void)online; return 0; }
+#endif
 #ifdef EX_VIEWPORT
 int ex_wants_viewport(void) { return 1; }
 int ex_viewport(int width, int height, int reduced, int pointer) {

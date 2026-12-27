@@ -27,6 +27,15 @@ int main(int argc, char **argv) {
         expect("n","100"); expect("s","ü"); expect("flag","true"); expect("maybe","-");
         if (!ex_input(find("q"),"b")) return 1;
         expect("n","5"); expect("s"," padded "); expect("flag","true"); expect("maybe"," padded ");
+    } else if (!strcmp(argv[1],"device-facts")) {
+        if (!ex_page_online(0) || !ex_viewport(640,480,1,1)) return 1;
+        expect("direct-a","true offline 6");
+        expect("label-b","true offline true offline");
+        expect("fill-a","true offline");
+        if (!ex_press(find("update-a")) || !ex_page_online(1)) return 1;
+        expect("shown-a","true offline true offline");
+        expect("shown-b","true online true online");
+        expect("direct-b","true online 6");
     } else if (!strcmp(argv[1],"each")) {
         // After add, drop and twice, receive("b","callback") occurs twice.
         expect("phases","ü,Hello,a,b,ü"); expect("count","4 2");

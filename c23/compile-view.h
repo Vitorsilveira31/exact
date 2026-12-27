@@ -417,7 +417,16 @@ static void component(int parent, int level, char *visible, char *id) {
         else break;
     }
     while (indent==member) {
-        if (take("state")) {
+        if (take("resource")) {
+            char *key=name();
+            need("=");
+            char *id=name();
+            if (!eq(id,"exactViewport") && !eq(id,"exactPage"))
+                fail("expected a device fact in this component");
+            int i=provider_count;
+            provider_decl(key,id);
+            after_derive[i]=derives;
+        } else if (take("state")) {
             if (in_repeat) fail("large record lists require stateless rows");
             state_decl();
         } else if (take("derive")) {
