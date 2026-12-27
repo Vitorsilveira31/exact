@@ -48,6 +48,12 @@ int ex_list_offset(int i, int row) {
     RecordWindow *w = window_at(i);
     if (!w || row < 0 || row > json_count(w->list)) return -1;
     if (!row) return 0;
+    if (w->period == -6 || w->period == -4) {
+        const char *s=property(i,"estimated-item-height");
+        int px=0;
+        while (*s>='0' && *s<='9' && px<=4096) px=px*10+*s++-'0';
+        if ((!*s || equal(s,"px")) && px>0 && px<=4096) return row*px;
+    }
     if (w->period == -6) return row*(ex_height(i+1)>0 && ex_height(i+1)<=4096?ex_height(i+1):96);
     if (w->period == -5) {
         int height=ex_height(i+1);
@@ -56,14 +62,6 @@ int ex_list_offset(int i, int row) {
     }
 #ifdef EX_SHOP
     if (w->period == -4)return row*(equal(ex_id(i),"product-grid")?330:101);
-#endif
-#ifdef EX_RECORD_MAPS
-    if (w->period==-4) {
-        const char *s=property(i,"estimated-item-height");
-        int px=0;
-        while (*s>='0' && *s<='9' && px<=4096) px=px*10+*s++-'0';
-        if ((!*s || equal(s,"px")) && px>0 && px<=4096) return row*px;
-    }
 #endif
     if (w->period == -4) return row * (ex_height(i+1)>0?ex_height(i+1):96);
     if (w->period == -3) return row*76;

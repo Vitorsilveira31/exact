@@ -74,7 +74,8 @@ static void generate(void) {
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
-    if (number_limit>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_limit);
+    int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
+    if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     if (viewport_segments) puts("#define EX_VIEWPORT_SEGMENTS 1");
     if (viewport_posture) puts("#define EX_VIEWPORT_POSTURE 1");
@@ -185,6 +186,7 @@ static void generate(void) {
     printf("static Node nodes[%d];\n", count);
     if (template_count) {
         printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
+        if (number_windows) printf("static Numbers number_rows[%d];\n",number_windows);
         printf("static const int template_end[%d]={\n",count);
         for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);
         puts("};");
@@ -369,11 +371,10 @@ static void generate(void) {
     // Keep the optimizer's working set bounded on large screens. Never
     // split in the middle of a repeated body or a list binding.
     int chunks=0,chunk_at[MAX_NODES]={0};
-    // List templates also need bounded functions. Even one template
-    // disables the plain render path, and an unoptimized Wasm function
-    // spanning every screen can exceed the 50,000-local engine limit.
+    // Even without a list template, a large unoptimized Wasm render
+    // function can exceed the engine's limit of 50,000 locals.
     const char *params=template_count ? "int first,int last" : "void";
-    if (duo || (record_maps && count>192) || (web_target && template_count && count>192)) {
+    if (duo || ((record_maps || web_target) && count>192)) {
         int step=0;
         for(int j=0;j<count;++j) {
             if(step++%48==0) {
@@ -385,7 +386,7 @@ static void generate(void) {
     }
     puts("static void render(void) {");
     check_persisted_bounds();
-    if (number_limit>EX_ROWS) {
+    if (number_capacity>EX_ROWS) {
         for (int i=0;i<states;++i) if (state_number_limit[i])
             printf("if(model.s%d.count>%d)overflow=1;\n",i,state_number_limit[i]);
     }

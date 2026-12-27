@@ -250,7 +250,10 @@ test: test-compiler
 		"$$dir/check" "$$name"; \
 	done
 
-.PHONY: audit-web audit-contract-web compare-contract-web compare-web-controls survey-web
+.PHONY: audit-web audit-contract-web compare-contract-web compare-web-controls survey-web audit-web-fixtures
+audit-web-fixtures: build/contract
+	$(BUN) tests/audit-web.mjs --fixtures --boot
+
 survey-web: build/contract
 	$(BUN) tests/audit-web.mjs --fixtures
 

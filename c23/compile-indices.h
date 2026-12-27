@@ -92,7 +92,8 @@ static bool simple_range_row(int level,char *item) {
     restore(start);
     return simple;
 }
-static bool project_range(int parent,int level,char *item,char *list,char *visible,bool direct) {
+static int number_windows;
+static bool project_range(int parent,int level,char *item,char *list,char *visible,bool direct,bool numbers) {
     if (parent+1!=count || (direct && !nodes[parent].list_rows)) {
         if (!direct) return false;
         // Ordinary literal ranges use the compact C loop if the node table
@@ -108,7 +109,10 @@ static bool project_range(int parent,int level,char *item,char *list,char *visib
     }
     int slot=template_count++, saved=bound, root=count, before=states;
     in_repeat=true;
-    bind(item,(Expr){NUMBER,format("((double)windows[%d].row)",slot)},false);
+    int values=numbers ? number_windows++ : -1;
+    char *value=numbers ? format("(windows[%d].row<0 ? 0 : number_rows[%d].items[windows[%d].row])",slot,values,slot)
+                        : format("((double)windows[%d].row)",slot);
+    bind(item,(Expr){NUMBER,value},false);
     Expr key=expression(0);
     char *text=key.type==NUMBER ? format("decimal(%s,slot_number(%s))",buffer(),key.code)
                                 : as(key,STRING);
@@ -121,6 +125,9 @@ static bool project_range(int parent,int level,char *item,char *list,char *visib
     nodes[root].row_key=format("(windows[%d].item?%s:NULL)",slot,text);
     nodes[root].row_key_type=key.type;
     projected_rows[parent]=true;
+    // The row position is in the filtered list. Only the bound value
+    // carries the original number, used for both identity and content.
+    if (numbers) list=format("(number_rows[%d]=%s).count",values,list);
     templates[parent]=(Template){format("window_indices(&windows[%d],%s)",slot,list),count,-6,slot};
     return true;
 }

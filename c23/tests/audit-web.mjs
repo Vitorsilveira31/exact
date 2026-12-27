@@ -18,12 +18,42 @@ if (!apps.length) throw Error('No Contracts found under '+root);
 if (fixtures) {
   const cli=process.env.RUST_EXACT;
   if (!cli) throw Error('Set RUST_EXACT to the original Exact CLI');
-  const rows=apps.map(path=>({path,...checkWeb(cli,path,false,'build/contract')}));
+  const launch=process.argv.includes('--boot');
+  let ready=0;
+  function verify(path,source) {
+    const result=spawnSync('make',['-s','web','APP='+path],{encoding:'utf8'});
+    if (result.error) throw result.error;
+    if (result.signal) throw Error('Build stopped by '+result.signal);
+    if (result.status!==0) {
+      const message=result.stderr.trim().split('\n').slice(0,3).join(' ').replaceAll(path,'app.contract');
+      console.log('BUILD FAILED',source,message.slice(0,280));
+      return;
+    }
+    try {
+      const html=readFileSync('build/web/index.html','utf8');
+      if (!html.includes('<body>') || !html.includes('</body>')) throw Error('Incomplete document');
+      const module=new WebAssembly.Module(readFileSync('build/app.wasm'));
+      const ex=new WebAssembly.Instance(module).exports;
+      ex.ex_init();
+      if (!ex.ex_ready() || ex.ex_count()<=0)
+        throw Error(ex.ex_count()>0 ? binding(ex).read(ex.ex_text(0)) : 'Empty tree');
+      console.log('READY',source);
+      ++ready;
+    } catch (error) {
+      console.log('BOOT FAILED',source,error.message);
+    }
+  }
+  const rows=apps.map(path=>({path,...checkWeb(cli,path,false,'build/contract',launch ? verify : null)}));
   const accepted=rows.filter(r=>!r.rust);
   const gaps=accepted.filter(r=>r.c);
   const extra=rows.filter(r=>r.rust && !r.c);
   const refused=rows.filter(r=>r.rust && r.c);
   const both=accepted.length-gaps.length;
+  if (launch) {
+    console.log('Rust accepted',accepted.length,'C23 headers',both,'Wasm ready',ready,
+      'missing headers',gaps.length,'failed builds or boots',both-ready);
+    process.exit(ready && ready===both ? 0 : 1);
+  }
   console.log('# Standalone Web fixtures\n');
   console.log('Rust accepted **'+accepted.length+' of '+rows.length+'** files. C23 emitted headers for **'+both+
     ' of those '+accepted.length+'** and refused **'+gaps.length+'**.\n');

@@ -4,6 +4,30 @@ import assert from 'node:assert/strict';
 // Every row shares the same compiled projection but its own text and style.
 export async function rangeViews(check) {
   const rows=(n,format)=>Array.from({length:n},(_,i)=>format(i));
+  await check('fixtures/list-window/nested',async get=>{
+    const lane=get('list-b-todo');
+    assert.equal(await lane.getByTestId('row-0').textContent(),'Row 0');
+    assert.equal(await get('list-a-done').getByTestId('row-0').textContent(),'Row 0');
+    // Scroll using the measured prefix and the estimate for unmounted
+    // rows. The twentieth position corresponds to key 20, skipping 19.
+    await lane.evaluate(el=>{
+      const mounted=el.querySelectorAll('[role=listitem]');
+      const last=mounted[mounted.length-1];
+      el.scrollTop=last.offsetTop+last.offsetHeight+(19-mounted.length)*64;
+    });
+    await lane.getByTestId('row-20').waitFor();
+    assert.equal(await lane.getByTestId('row-20').getAttribute('aria-posinset'),'20');
+    assert.equal(await lane.getByTestId('row-19').count(),0);
+    assert.equal(await get('list-b-done').evaluate(el=>el.scrollTop),0);
+    await lane.evaluate(el=>el.scrollTop=el.scrollHeight);
+    await lane.getByTestId('row-42').waitFor();
+    await get('close-second').click();
+    assert.equal(await lane.isVisible(),false);
+    const first=get('list-a-todo');
+    await first.evaluate(el=>el.scrollTop=el.scrollHeight);
+    await first.getByTestId('row-83').waitFor();
+    assert.equal(await get('list-a-done').evaluate(el=>el.scrollTop),0);
+  },'web/tests');
   await check('workloads/reflow',async (get,page)=>{
     const cells=get('content').locator(':scope > *');
     assert.equal(await cells.count(),48);

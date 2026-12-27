@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 
-export function checkWeb(executable,app,publish=false,compiler=null) {
+export function checkWeb(executable,app,publish=false,compiler=null,verify=null) {
   const dir=mkdtempSync(join(tmpdir(),'exact-contract-'));
   try {
     const appInfo={id:'dev.exact.fixture',name:'Fixture'};
@@ -26,6 +26,7 @@ export function checkWeb(executable,app,publish=false,compiler=null) {
       const first=header.stderr.trim().split('\n')[0];
       if (header.status!==0 && !(header.status===1 && /\.contract:\d+: /.test(first)))
         throw Error(app+' unexpected C23 result: '+first);
+      if (verify && !result.status && !header.status) verify(join(dir,'app.contract'),app);
       return {rust:result.status===0 ? null : code,c:header.status===0 ? null : first};
     }
     if (result.status===0) {

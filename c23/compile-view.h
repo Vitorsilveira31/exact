@@ -693,12 +693,15 @@ static void view(int parent, int level, char *visible) {
                 bool direct=take(item) && end();
                 p=start;
                 if (web_target && parent>=0 && !in_repeat && !index &&
-                    project_range(parent,level,item,list,visible,direct)) continue;
+                    project_range(parent,level,item,list,visible,direct,false)) continue;
                 if (!direct) {
                     list=format("number_range(%s)",list);
                     sequence=(Expr){NUMBERS,list};
                 }
             }
+            if (web_target && sequence.type==NUMBERS && !index && !in_repeat &&
+                parent>=0 && parent+1==count && nodes[parent].list_rows && nodes[parent].virtualized &&
+                project_range(parent,level,item,list,visible,false,true)) continue;
             bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
             if (sequence.type == NUMBERS || sequence.type == BOOLS || records) {
                 Type element = records ? (Type)(sequence.type & ~ARRAY) : sequence.type==BOOLS ? BOOL : NUMBER;

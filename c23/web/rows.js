@@ -174,12 +174,20 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     }
     retained=next;
     if (!virtual) return;
+    let changed=false;
     for (const {position:n,nodes} of next.values()) {
       const h=nodes.get(index+1).el.getBoundingClientRect().height;
       if (h && heights[n]!==h) {
         heights[n]=h;
-        if (prefix[n+1]-prefix[n]!==h) schedule();
+        if (prefix[n+1]-prefix[n]!==h) changed=true;
       }
+    }
+    if (changed) {
+      // Position the mounted band with its measured heights before the
+      // first paint. The next frame may need to change the band itself.
+      measure(count);
+      for (const {roots,position:n} of next.values()) roots[0].style.top=prefix[n]+'px';
+      schedule();
     }
     if (end!==reached) {
       reached=end;
