@@ -265,6 +265,10 @@ final class Surfaces {
             try {
                 JSONObject args = new JSONObject(json);
                 switch (kind) {
+                    case "scrollIntoView":
+                        main.scrollIntoView(args.getString("id"), args.getString("key"),
+                                "end".equals(args.optString("block")));
+                        break;
                     case "haptic":
                         main.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
                         break;

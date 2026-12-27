@@ -192,6 +192,10 @@ static const Json *json_member(const Json *obj, const char *field) {
     while (index--) child = child->next;
     return child;
 }
+[[maybe_unused]] static const Json *json_at(const Json *v,int index) {
+    if(v && index<0) index+=v->count;
+    return json_item(v,index);
+}
 [[maybe_unused]] static int json_count(const Json *list) { return list ? list->count : 0; }
 [[maybe_unused]] static const char *json_text(const Json *v) { return v && v->text ? v->text : ""; }
 [[maybe_unused]] static double json_num(const Json *v) { return v ? v->number : 0; }

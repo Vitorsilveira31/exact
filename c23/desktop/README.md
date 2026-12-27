@@ -397,6 +397,33 @@ without starting a network request.
 )
 ```
 
+Large Live List saves a private, versioned snapshot under
+`$XDG_DATA_HOME/exact/large-live-list` (normally
+`~/.local/share/exact/large-live-list`). Fixture and socket modes use
+separate files. For socket mode, set `MESSAGE_SOCKET` to the loopback
+URL printed by the original app's `socket.mjs` when building. The GTK
+host uses libcurl 7.86+ with WebSocket support and disables redirects
+and proxy discovery. The tests redirect to a private ephemeral listener
+and use disposable storage in both modes. They exercise paging, unread
+counts, relaunch, offline replay, duplicate frames, a gap, reconnect
+and a server acknowledgement of a queued send.
+
+```sh
+(
+  set -e
+  cd c23
+  make build/contract
+  mkdir -p build/gtk
+  for url in "" ws://127.0.0.1:48732; do
+    MESSAGE_SOCKET="$url" build/contract ../apps/large-live-list/app.contract > build/gtk/app.h
+    cc -std=c23 -DEX_GTK_TEST -DEX_LIST_HOST -DEX_HISTORY_HOST -DEX_LIVE_LIST_HOST -I. -Ibuild/gtk \
+      desktop/linux.c desktop/linux-test.c exact.c \
+      $(pkg-config --cflags --libs gtk+-3.0 libcurl) -lm -o build/gtk/live
+    G_DEBUG=fatal-warnings xvfb-run -a build/gtk/live large-live-list
+  done
+)
+```
+
 Messages Stress keeps variable-height rows aligned by key and follows
 the tail until the user scrolls away. Manual and eager modes build and
 retain the entire supplied page of text records in C. Virtualized mode

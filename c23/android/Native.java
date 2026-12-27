@@ -13,6 +13,16 @@ final class Native {
 
     private static native void init();
     static native int count();
+    static native boolean usesStore();
+    static native int storeVersion();
+    static native byte[] storeData();
+    static native int storeLoad(byte[] data);
+    static native void storeClient(String id);
+    static native byte[] socketUrl();
+    static native int socketToken();
+    static native int socketEvent(int token, String type, byte[] data);
+    static native byte[] socketFrame();
+    static native void socketPop();
     static final int CHANGE = 64, MOVEEND = 128, CONTEXTMENU = 256;
     static final int REACHSTART = 512, REACHEND = 1024, SWIPE = 2048;
     static native byte[] effectKind();

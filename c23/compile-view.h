@@ -47,7 +47,13 @@ static void insets(Node *n) {
         if (n->padding_x > 4096) fail("oversized padding");
         if (n->padding_x) need("px"); else take("px");
         ++n->padding_x;
-        need("\"");
+        if(!take("\"")) {
+            if(n->style_count==64) fail("too many properties");
+            int j=n->style_count++;
+            n->styles[j].key="padding-bottom";
+            n->styles[j].value=format("\"%dpx\"",length());
+            take("px");need("\"");
+        }
     }
     if (n->padding > 4096 || n->padding_x > 4097) fail("oversized padding");
 }
@@ -149,6 +155,14 @@ static void attrs(Node *n) {
             char **slot=eq(k,"geofenceenter")?&fence_enter:&fence_leave;
             if(*slot) fail("duplicate crossing handler");
             *slot=format("act%td(event);",a-actions);
+            continue;
+        }
+        if(live_list && eq(k,"scroll")){
+            need("=");
+            Action *a=find_action(name());
+            if(!a || a->count!=2 || a->types[0]!=NUMBER || a->types[1]!=NUMBER || scroll_action)
+                fail("expected one scroll handler");
+            scroll_action=format("if(i==%d) act%td(x,y);",(int)(n-nodes),a-actions);
             continue;
         }
         if(eq(k,"reachstart") || eq(k,"reachend") || eq(k,"swipe")){
@@ -343,7 +357,8 @@ static void attrs(Node *n) {
             else if(t==2 || t==3) {n->kind=EX_TOGGLE;n->radio=t==3;}
             else if(t==4) n->tag="range";
         } else if (eq(k, "role")) {
-            if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
+            if(n->kind==EX_TEXT && take("\"status\"")) n->role="\"status\"";
+            else if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
             else if(n->kind==EX_COLUMN && (*p=='(' || !strncmp(p,"\"menu\"",6) || !strncmp(p,"\"alertdialog\"",13))) n->role=as(atom(),STRING);
             else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";

@@ -6,12 +6,16 @@
 #define EX_CONFIG
 #include <app.h>
 #undef EX_CONFIG
-#ifdef EX_HISTORY
+#if defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 enum { CAP = 4096 };
 #else
 enum { CAP = 1024 };
 #endif
-typedef struct { int delay, done; } Timer;
+typedef struct { int delay, done;
+#ifdef EX_LIVE_LIST
+char key[CAP];
+#endif
+} Timer;
 typedef struct { const char *key, *value; } Style;
 typedef struct { const char *name, *key, *value; int percent; } Frame;
 typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
@@ -250,6 +254,8 @@ static int offset(int v, int n) {
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
+#include "live-store.h"
+#include "live-socket.h"
 #include "cards.h"
 #include "feed.h"
 #include "geometry.h"
@@ -264,6 +270,9 @@ typedef struct { const char *family; const unsigned char *data; int size; } Face
 void ex_init(void) {
     clock_ms=0;
     overflow = 0;
+#ifdef EX_LIVE_LIST
+    store_reset();
+#endif
     model = (struct Model){0};
     initial();
     render();
@@ -389,7 +398,7 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
-#if defined(EX_SERVICES) || defined(EX_HISTORY)
+#if defined(EX_SERVICES) || defined(EX_HISTORY) || defined(EX_LIVE_LIST)
 char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
 #else
 char *ex_response_buffer(void) { return NULL; }
@@ -400,6 +409,15 @@ char *ex_response_buffer(void) { return NULL; }
 static int commit(void) {
     previous = model;
     model = pending;
+#ifdef EX_LIVE_LIST
+    if(model.completed) {
+        int n=model.completed;
+        model.completed=0;
+        pending=model;
+        complete_action(n);
+        model=pending;
+    }
+#endif
     render();
     if (!overflow) return 1;
     model = previous;
@@ -411,6 +429,7 @@ static int commit(void) {
 #include "provider-events.h"
 #include "device.h"
 #include "video.h"
+#include "store-events.h"
 #include "row-templates.h"
 #include "exclusions.h"
 #include "fence-events.h"

@@ -37,6 +37,19 @@ static char *platform_action(void) {
         kind = "openURL";
     else if (take("share"))
         kind = "share";
+    else if (take("scrollIntoView")) {
+        effects_used=true;
+        need("(");
+        const char *keys[]={"id","key","block","behavior"};
+        char *fields="";
+        for(int j=0;j<4;++j){
+            if(j)need(",");
+            if(j>=2){need(keys[j]);need("=");}
+            fields=format("%s%s",fields,field_init(keys[j],STRING));
+        }
+        need(")");
+        return format("emit_effect(&pending.effects,\"scrollIntoView\",%s);",object_call(fields,4));
+    }
     else if (take("showModal")) {
         show_modal = true;
         need("(");

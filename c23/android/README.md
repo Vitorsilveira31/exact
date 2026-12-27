@@ -202,6 +202,15 @@ Eager mode constructs the selected records on each revision. Up to
 ListView recycles the views to bound Android heap use. This changes
 the cost of the largest eager runs compared with the Rust renderer.
 
+`APP=../apps/large-live-list/app.contract` opens a local fixture by
+default. Prepare a conversation and use the offline controls to queue,
+replay and inject messages. The app keeps a compact snapshot in its
+private no-backup directory using AtomicFile. It skips writes when a
+previous snapshot cannot be read. Set `MESSAGE_SOCKET=ws://127.0.0.1:4646`
+at build time to enable the optional loopback WebSocket variant. Use
+the same port as the local fixture. Each port uses its own file. Only
+socket builds declare Internet access for this example.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

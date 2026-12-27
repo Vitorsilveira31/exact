@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **26 of 60 entry points**. A launch means compilation
+The current result is **27 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -36,7 +36,7 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/geofence-fixture](../apps/geofence-fixture/app.contract) | Android station toggle and arrivals, quota, unavailable on Web and Linux |
 | [apps/hello](../apps/hello/app.contract) | Shows “Hello world” |
 | [apps/interaction-gallery](../apps/interaction-gallery/app.contract) | Line 9 · `fn sheetFullOf(bay: Geometry, last: number): number = bay.unav…` |
-| [apps/large-live-list](../apps/large-live-list/app.contract) | Line 31 · `state conversation = "" persist` |
+| [apps/large-live-list](../apps/large-live-list/app.contract) | 100,000 seed messages, 200-row windows, persistent offline outbox and optional local WebSocket |
 | [apps/library-gate](../apps/library-gate/app.contract) | app.forma Line 9 · `icons` |
 | [apps/lights](../apps/lights/app.contract) | Line 4 · `use … from "@exact/local-network"` |
 | [apps/listen-fixture](../apps/listen-fixture/app.contract) | Echo, deferred replies and focus. The Unix socket requires Linux. Browser and Android show the unsupported state |

@@ -1,5 +1,97 @@
 import assert from 'node:assert/strict';
 
+export async function largeLiveList(page, id, capture, socket) {
+  const wait = (name, text) => id(name).filter({ hasText: text }).waitFor();
+  const total = n => wait('range', '200 loaded / ' + n + ' total');
+  await id('prepare-1000').waitFor();
+  await capture();
+  await id('prepare-1000').click();
+  await id('open').click();
+  await total(1000);
+  await wait('message-seed-1000', 'Message 1000');
+  if (socket) return liveSocket(page, id, wait, total, socket);
+  await capture();
+  const scroll = async (top, key) => {
+    await id('transcript').evaluate((el, up) => { el.scrollTop = up ? 0 : 1e8; }, top);
+    await id('message-seed-' + key).waitFor();
+    await page.waitForFunction(up => {
+      const el = document.querySelector('[data-testid="transcript"]');
+      const pin = el.querySelector('[data-testid="message-seed-' + (up ? 801 : 901) + '"]');
+      const side = up ? 'top' : 'bottom';
+      return pin && el.scrollTop > 0 && Math.abs(el.getBoundingClientRect()[side] -
+        pin.getBoundingClientRect()[side]) <= 1;
+    }, top);
+  };
+  await scroll(true, 801);
+  await capture();
+  await scroll(false, 901);
+  await capture();
+  await id('latest').click();
+  await id('message-seed-1000').waitFor();
+  await id('arrive').click();
+  await total(1001);
+  await wait('unread', '1 unread');
+  await wait('message-arrival-1001', 'Arrival 1001');
+  await capture();
+  await id('read').click();
+  await wait('unread', '0 unread');
+  await id('offline').click();
+  await id('draft').fill('Saved while offline');
+  await id('send').click();
+  await wait('queued', '1 queued');
+  assert.equal(await id('draft').inputValue(), '');
+  await page.reload();
+  await wait('queued', '1 queued');
+  await id('online').click();
+  await wait('queued', '0 queued');
+  await total(1002);
+  await page.getByText('Saved while offline', { exact: true }).waitFor();
+  await id('offline').click();
+  await id('online').click();
+  await total(1002);
+}
+
+// The app's own ephemeral loopback fixture exercises cursor recovery,
+// duplicate suppression and replay with the original client ID.
+async function liveSocket(page, id, wait, total, socket) {
+  async function control(action, args = {}) {
+    const res = await fetch(socket.url.replace(/^ws:/, 'http:') + '/control', {
+      method: 'POST', redirect: 'error', body: JSON.stringify({ action, ...args }),
+    });
+    assert(res.ok, action + ' ' + await res.text());
+  }
+  const body = 'Saved before any connection';
+  await control('reset');
+  await id('draft').fill(body);
+  await id('draft').press('Enter');
+  await wait('queued', '1 queued');
+  await control('expect-sends', { body, count: 0 });
+  await control('drop-ack');
+  await id('connect').click();
+  await wait('socket-status', 'close');
+  await control('expect-sends', { body, count: 1 });
+  await page.reload();
+  await wait('queued', '1 queued');
+  await id('connect').click();
+  await wait('queued', '0 queued');
+  await control('expect-sends', { body, count: 2 });
+  await total(1001);
+  await control('echo', { body });
+  await control('arrive', { id: 'first', body: 'First arrival' });
+  await control('arrive', { id: 'first', body: 'First arrival' });
+  await total(1002);
+  await wait('unread', '1 unread');
+  await control('burst', { count: 200 });
+  await total(1202);
+  await wait('unread', '201 unread');
+  await wait('message-burst-200', 'Burst 200');
+  await control('gap');
+  await total(1205);
+  await control('expect-resume', { count: 1203 });
+  await wait('message-withheld', 'Withheld from the live socket');
+  await id('disconnect').click();
+}
+
 export async function messagesStress(page, id, capture, variant) {
   const frame = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

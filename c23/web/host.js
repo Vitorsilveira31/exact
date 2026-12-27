@@ -11,18 +11,19 @@ const services = EXACT_SERVICES && (await import('./services.js')).services;
 const maps = EXACT_MAPS && await import('../../packages/maps/web/index.js');
 const overlay = EXACT_SURFACES && await import('./surfaces.js');
 const transcript = EXACT_TRANSCRIPT && await import('./transcript.js');
+const persistence = EXACT_LIVE && await import('./store.js');
 const flow = EXACT_FLOW && await import('./flow.js');
 try {
   const response = await fetch(EXACT_WASM_SRC);
   if (!response.ok) throw Error(response.statusText);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
-  mount(instance.exports);
+  await mount(instance.exports);
 } catch (error) {
   app.textContent = String(error);
   throw error;
 }
 
-function mount(ex) {
+async function mount(ex) {
   const memory = new Uint8Array(ex.memory.buffer);
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -30,6 +31,7 @@ function mount(ex) {
   const [column, row, text, button, input, toggle] = [0, 1, 2, 3, 4, 5];
   const items = [];
   ex.ex_init();
+  const session = EXACT_LIVE && await persistence.open(ex, memory, read, write, refresh);
   if (EXACT_FACES) EXACT_FACES.forEach((descriptors, j) => {
     const ptr = ex.ex_face_data(j);
     const data = memory.subarray(ptr, ptr + ex.ex_face_size(j));
@@ -459,6 +461,7 @@ function mount(ex) {
     if (EXACT_SCREENS) screens();
     if (EXACT_ROUTED && EXACT_ICONS && app.querySelector('img[data-symbol-path]:not([src])')) icons();
     if (EXACT_SURFACES) layers.effects();
+    if (EXACT_LIVE) session(items);
     if (EXACT_TABS) placeTabBar(app.firstElementChild, app.querySelector('[role="tablist"]'), wide.matches);
     if (EXACT_SOURCES) updateRequests();
     if (EXACT_STREAMS) updateStreams();

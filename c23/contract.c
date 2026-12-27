@@ -331,6 +331,17 @@ static Expr call(char *id) {
         need(")");
         return (Expr){NUMBER, format("nearest(%s)", n)};
     }
+    if(live_list && (eq(id,"failed") || eq(id,"current"))) {
+        char *saved=p;
+        char *target=name();
+        for(int j=0;j<provider_count;++j) if(eq(provider_names[j],target) && (j==live_feed || j==live_window)){
+            need(")");
+            bool ok=eq(id,"current");
+            return (Expr){BOOL,j==live_feed?(ok?"(channel.open && !channel.failed)":"channel.failed"):
+                              (ok?"(!live_page.failed)":"live_page.failed")};
+        }
+        p=saved;
+    }
     if(eq(id,"failed") || eq(id,"pending")) {
         char *saved=p;
         char *target=name();
@@ -502,6 +513,9 @@ static Expr atom(void) {
             char *sep=as(expression(0),STRING);
             need(")");
             x=(Expr){STRING,format("join_strings(%s,%s,%s)",buffer(),x.code,sep)};
+        } else if ((x.type & ARRAY) && take("at")) {
+            need("(");char *index=as(expression(0),NUMBER);need(")");
+            x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_at(%s,%s)",x.code,index)};
         } else if ((x.type & ARRAY) && take("filter")) {
             x=filter_records(x);
         } else if (x.type & ARRAY) {
@@ -634,6 +648,7 @@ static char *assign(char *lhs, Expr rhs) {
 }
 static bool targets;
 static void collect_video_literal(void);
+#include "compile-calls.h"
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
@@ -651,6 +666,11 @@ static void state_decl(void) {
                                             : ctype_name(e.type),
                            key, e.type == STRING ? "[CAP]" : "");
     char *target = format("model.%s", key);
+    if(take("persist")) {
+        int pos=eq(id,"conversation")?0:eq(id,"opened")?1:eq(id,"online")?2:-1;
+        if(pos<0 || e.type!=(pos==0?STRING:BOOL)) fail("unsupported persisted field");
+        live_fields[pos]=target;
+    }
     init[states++] = assign(target, e);
     bind(id, (Expr){e.type, e.type == LIST ? format("&%s", target) : target}, true);
     next();
@@ -675,6 +695,7 @@ static void body(int parent) {
             emit("}");
             continue;
         }
+        if(take("match")){match_statement(level);continue;}
         char *platform=platform_action();
         if(platform) emit(platform);
         else if (take("focus")) {
@@ -725,6 +746,10 @@ static void body(int parent) {
             bind(id, (Expr){e.type, temp}, false);
         } else {
             char *id = name();
+            if(take("(")) {
+                emit(forward(id,true));
+                next();continue;
+            }
             if (router && eq(id, router)) {
                 emit(nav_statement());
                 next();
@@ -815,6 +840,7 @@ static char *handler(int event) {
         Binding *callback=lookup(id);
         if(callback && callback->value.type==CALLBACK) a=&actions[atoi(callback->value.code)];
     }
+    if(!a && live_list && event==PRESS) return forward(id,take("("));
     if (!a) fail("unknown action '%s'", id);
     int n = 0;
     char *args = "";
@@ -1018,6 +1044,8 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if(history_site>=0) puts("#define EX_HISTORY 1");
+    if (!live_list && (live_fields[0] || live_fields[1] || live_fields[2])) fail("unsupported persistence");
+    live_config();
     puts("#ifndef EX_CONFIG");
     if (show_modal) presentation=true;
     if (presentation) puts("#define EX_PRESENTATION 1");
@@ -1061,6 +1089,7 @@ static void generate(void) {
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog;");
     if (effects_used) puts("EffectQueue effects;");
+    if(live_list) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
@@ -1085,8 +1114,10 @@ static void generate(void) {
     for (int i = 0; i < states; ++i)
         puts(init[i]);
     puts("}");
+    emit_calls();
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    emit_store_bindings();
     emit_media_events();
     emit_gestures();
     emit_tools();
@@ -1111,6 +1142,7 @@ static void generate(void) {
         if(i<derives) puts(derive[i]);
     }
     emit_timer_conditions();
+    if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
     if(template_count) {
         if (resource_count) fail("unsupported mixed projection with list templates");
         printf("render_rows(0,%d);\n}\nstatic void render_rows(int first,int last) {\n",count);

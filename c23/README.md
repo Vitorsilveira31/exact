@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **26 of 60 application entry
+C for the selected screen and its actions. **27 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -73,6 +73,15 @@ source files.
   and Android retain the eager records but recycle visible widgets for
   large inputs (over 1,000 rows on Android). The displayed Rust references
   belong to the original copy. The composer keeps one local echo.
+* [Large Live List](../apps/large-live-list/app.contract) pages by anchor,
+  replays offline sends and handles duplicate frames, acknowledgement
+  loss and sequence gaps. Build with `MESSAGE_SOCKET=ws://127.0.0.1:48732`
+  for the original loopback server. The default fixture is offline.
+  The C store represents seed rows by their numbers and saves a compact
+  snapshot to IndexedDB or a native private file. Its format is separate
+  from the original SQLite database. It holds up to 1,536 additional
+  messages across the three threads, with 100 queued per thread.
+  Each mode has its own store. The headless runner uses memory only.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -260,6 +269,9 @@ against values computed from the original model, 120 ticks, navigation
 between bounded windows, reply and the composer. Web static captures use
 the original renderer with motion disabled. Swipe and timers have separate
 interaction checks.
+Large Live List exercises both modes, window anchors, malformed snapshots,
+relaunch, queue overflow, burst delivery, deduplication and acknowledgements.
+Socket tests use loopback or an in-memory transport.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

@@ -92,7 +92,7 @@ static void emit_assets(void) {
 // Hosts schedule only active timers. Conditions are reevaluated by the
 // same render that commits state and resets one-shot tasks when unmounted.
 typedef struct {
-    char *name, *when, *call;
+    char *name, *when, *call,*key;
     int delay;
     bool once;
 } Task;
@@ -111,7 +111,17 @@ static void task_decl(int level) {
         need("when");
         t->when = as(expression(0), BOOL);
     }
+    if(take("key")){
+        if(!live_list) fail("unsupported keyed timer");
+        need("=");
+        Expr key=expression(0);
+        t->key=key.type==NUMBER?format("decimal(%s,%s)",buffer(),key.code):as(key,STRING);
+    }
     block(level);
+    if(take("change")) {
+        t->once=true;t->delay=1;
+        need("(");t->call=handler(PRESS);need(")");next();return;
+    }
     t->once = take("after");
     if (!t->once) need("every");
     need("(");
@@ -131,6 +141,8 @@ static void emit_timer_actions(void) {
 }
 static void emit_timer_conditions(void) {
     for (int j = 0; j < task_count; ++j) {
+        if(tasks[j].key)
+            printf("if (%s) task_key(&model.timers[%d],%s);\n",tasks[j].when,j,tasks[j].key);
         printf("if (%s) model.timers[%d].delay=model.timers[%d].done?-1:%d;\n", tasks[j].when, j, j,
                tasks[j].delay);
         printf("else model.timers[%d]=(Timer){.delay=-1};\n", j);

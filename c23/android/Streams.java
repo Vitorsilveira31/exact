@@ -69,7 +69,7 @@ final class Streams {
         main.removeCallbacksAndMessages(null);
     }
 
-    private static int read(InputStream in) throws IOException {
+    static int read(InputStream in) throws IOException {
         int value = in.read();
         if (value < 0) throw new EOFException();
         return value;
@@ -111,7 +111,7 @@ final class Streams {
         throw new IOException();
     }
 
-    private static String accept(String key) throws IOException {
+    static String accept(String key) throws IOException {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-1").digest((key + GUID).getBytes(StandardCharsets.US_ASCII));
             return Base64.getEncoder().encodeToString(hash);

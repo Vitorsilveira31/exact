@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve, sep } from 'node:path';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { messagesStress } from './test-transcript.mjs';
+import { largeLiveList, messagesStress } from './test-transcript.mjs';
 
 const reference = process.env.EXACT_REFERENCE;
 const samples = [
@@ -37,6 +37,7 @@ const samples = [
   ['map-demo', 'apps/map-demo/app.contract'],
   ['unsaid', 'apps/unsaid/app.contract'],
   ['messages-stress', 'apps/messages-stress/app.contract'],
+  ['large-live-list', 'apps/large-live-list/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -195,9 +196,10 @@ async function stormFixture(page) {
   return fixture;
 }
 
-async function exercise(dir, sample, width, scheme, variant) {
+async function exercise(dir, sample, width, scheme, variant, socket) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: scheme });
-  const origin = sample === 'completion-storm' ? 'http://127.0.0.1' : 'https://exact.test';
+  const origin = sample === 'completion-storm' || socket ? 'http://127.0.0.1' : 'https://exact.test';
+  if (socket) await page.context().grantPermissions(['local-network-access'], { origin });
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -1103,6 +1105,8 @@ async function exercise(dir, sample, width, scheme, variant) {
       await back();
     } else if (sample === 'messages-stress') {
       await messagesStress(page, id, capture, variant);
+    } else if (sample === 'large-live-list') {
+      await largeLiveList(page, id, capture, socket);
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -1217,12 +1221,12 @@ try {
         copyFileSync('../' + path, resolve(stage, 'app.contract'));
         if (sample === 'activity-fixture')
           copyFileSync('../apps/activity-fixture/activities.contract', resolve(stage, 'activities.contract'));
-        if (sample === 'map-demo') {
+        if (sample === 'map-demo' || sample === 'large-live-list') {
           copyFileSync('../package.json', resolve(stage, 'package.json'));
           if (!existsSync(resolve(stage, 'node_modules')))
             symlinkSync(resolve('../node_modules'), resolve(stage, 'node_modules'), 'dir');
         }
-        if (sample === 'listen-fixture' || sample === 'stream-fixture')
+        if (['listen-fixture', 'stream-fixture', 'large-live-list'].includes(sample))
           copyFileSync('../apps/' + sample + '/app.ts', resolve(stage, 'app.ts'));
         if (sample === 'motion-gallery' || sample === 'svg-gallery' || sample === 'video-player')
           cpSync('../apps/' + sample + '/assets', resolve(stage, 'assets'), { recursive: true });
@@ -1230,16 +1234,28 @@ try {
         if (existsSync(design)) copyFileSync(design, resolve(stage, 'app.forma'));
         // The real Forma Host roster includes an Apple-only module. The
         // original web build warns in development and refuses production.
-        const { modules, hatches, packages } = ['forma-host', 'map-demo'].includes(sample)
+        const { modules, hatches, packages, env } = ['forma-host', 'map-demo', 'large-live-list'].includes(sample)
           ? JSON.parse(readFileSync('../' + path.replace(/\.contract$/, '.json'), 'utf8')) : {};
         writeFileSync(resolve(stage, 'app.json'), JSON.stringify({
-          name: sample, app: { name: sample, id: 'com.exact.' + sample }, modules, hatches, packages,
+          name: sample, app: { name: sample, id: 'com.exact.' + sample }, modules, hatches, packages, env,
         }));
         execFileSync(process.execPath, ['host/web-js/build.mjs', stage, '--out',
           resolve(reference, sample), '--render', 'none', ...(modules ? [] : ['--production'])],
         { cwd: process.env.EXACT_REFERENCE_ROOT || '..', stdio: 'inherit' });
       }
-      execFileSync('make', ['web', 'APP=../' + path], { stdio: 'inherit' });
+      const build = (url = '') => execFileSync('make', ['web', 'APP=../' + path],
+        { stdio: 'inherit', env: { ...process.env, MESSAGE_SOCKET: url } });
+      if (sample === 'large-live-list') {
+        const { serveMessages } = await import('../../apps/large-live-list/socket.mjs');
+        const socket = serveMessages({ test: true });
+        try {
+          build(socket.url);
+          await exercise('build/web', sample, 760, 'light', 'socket', socket);
+        } finally {
+          socket.close();
+          build();
+        }
+      } else build();
       for (const [width, scheme] of [[390, 'light'], [1024, 'dark']]) {
         const actual = await exercise('build/web', sample, width, scheme, 'c23');
         if (reference && comparable) {

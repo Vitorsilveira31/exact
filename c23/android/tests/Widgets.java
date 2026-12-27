@@ -99,6 +99,8 @@ public final class Widgets {
         if (people != null) activity.get().store = people;
         MapFixture map = contract.equals("map-demo") ? new MapFixture() : null;
         if (map != null) activity.get().tiles = map;
+        LiveFixture live = contract.equals("large-live-list") ? new LiveFixture() : null;
+        if (live != null) activity.get().sockets = live;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -107,6 +109,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "large-live-list":
+                    live.exercise(activity.get(), root);
+                    break;
                 case "messages-stress":
                     HistoryFixture.exercise(root);
                     break;

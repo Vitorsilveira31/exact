@@ -18,6 +18,7 @@ int main(void) { return ex_tests() != 0; }
 #else
 int main(int argc, char **argv) {
     ex_init();
+    if(ex_store_buffer()) ex_store_client("00000000000000000000000000000001");
     if (!ex_ready()) {
         fprintf(stderr, "%s\n", ex_text(0));
         return 1;

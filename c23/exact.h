@@ -96,6 +96,19 @@ EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char
 // another row. Bind an outer row before a nested list, -1 to unbind.
 // The exclusive end is zero for ordinary nodes and non-templated lists.
 EX_API(ex_list_end) int ex_list_end(int i);
+// Optional local storage. Persist the current snapshot atomically whenever
+// the version changes, keeping fixture and loopback installations separate.
+EX_API(ex_store_version) int ex_store_version(void);
+EX_API(ex_store_size) int ex_store_size(void);
+EX_API(ex_store_data) const unsigned char *ex_store_data(void);
+EX_API(ex_store_buffer) unsigned char *ex_store_buffer(void);
+EX_API(ex_store_load) int ex_store_load(const unsigned char *bytes,int size);
+EX_API(ex_store_client) void ex_store_client(const char *id);
+EX_API(ex_socket_url) const char *ex_socket_url(void);
+EX_API(ex_socket_token) int ex_socket_token(void);
+EX_API(ex_socket_event) int ex_socket_event(int token,const char *type,const char *json);
+EX_API(ex_socket_frame) const char *ex_socket_frame(void);
+EX_API(ex_socket_pop) void ex_socket_pop(void);
 EX_API(ex_list_version) int ex_list_version(int i);
 EX_API(ex_list_key) const char *ex_list_key(int i,int row);
 EX_API(ex_scroll) int ex_scroll(int i,double x,double y);

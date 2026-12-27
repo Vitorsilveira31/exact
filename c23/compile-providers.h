@@ -37,6 +37,7 @@ static Type provider_result(void) {
 }
 static bool activities_used, clock_used, time_value;
 #include "compile-history.h"
+#include "compile-live-list.h"
 #include "compile-activities.h"
 #include "compile-mutations.h"
 static void provider_decl(char *binding, char *id) {
@@ -45,7 +46,16 @@ static void provider_decl(char *binding, char *id) {
     provider_names[i]=binding;
     Type result;
     need("(");
-    if(eq(id,"history")) {
+    if(eq(id,"loadWindow")) {
+        result=window_provider(i);
+    } else if(live_list && eq(id,"events")) {
+        result=feed_provider(i);
+    } else if(live_list && eq(id,"socketMode")) {
+        need(")");need("as");need("shape");need("string");need("else");need("empty");need("(");need(")");need("transient");
+        --provider_count;
+        bind(binding,(Expr){STRING,"(LIVE_URL[0]?\"socket\":\"fixture\")"},false);
+        next();return;
+    } else if(eq(id,"history")) {
         result=history_provider(i);
     } else if(service_type(id,false)!=NUMBER) {
         int slot=service_call(id,-1);

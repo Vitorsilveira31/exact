@@ -38,6 +38,9 @@ typedef struct {
 #ifdef EX_HISTORY
     if(w->period==-1){history_row(w,n);return;}
 #endif
+#ifdef EX_LIVE_LIST
+    if(w->period==-2){w->item=&live_page.rows[n];return;}
+#endif
     if(equal(w->list->key,"indices")) {
         w->record=(Json){.kind=J_NUMBER,.number=n};
         w->item=&w->record;

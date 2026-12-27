@@ -1,4 +1,4 @@
-#if defined(EX_LISTEN_HOST) && !defined(_GNU_SOURCE)
+#if (defined(EX_LISTEN_HOST) || defined(EX_LIVE_LIST_HOST)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
 #include "exact.h"
@@ -379,6 +379,9 @@ static void update_layers(void) {
 static GtkWidget *make_widget(int i);
 static GtkWidget *layout_widget(int i, GtkWidget *w);
 #include "gtk-history.h"
+#ifdef EX_LIVE_LIST_HOST
+#include "gtk-store.h"
+#endif
 #elif defined(EX_LIST_HOST)
 #include "gtk-lists.h"
 #endif
@@ -528,6 +531,9 @@ static void refresh(void) {
 #endif
     update_layers();
     rendering = FALSE;
+#ifdef EX_LIVE_LIST_HOST
+    update_store();
+#endif
 #ifdef EX_SURFACES_HOST
     perform_effects();
 #endif
@@ -1100,7 +1106,7 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST)
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         g_printerr("Could not initialize libcurl\n");
         return 1;
@@ -1108,6 +1114,13 @@ int main(int argc, char **argv) {
 #endif
     gtk_init(&argc, &argv);
     ex_init();
+#ifdef EX_LIVE_LIST_HOST
+    if (!start_store()) {
+        g_printerr("Cannot open the conversation store. Existing snapshots were left untouched.\n");
+        curl_global_cleanup();
+        return 1;
+    }
+#endif
     // Supply a local initial path to the Contract's navigate action.
     if (argc > 1 && g_str_has_prefix(argv[1], "--route=/")) {
         const char *path = argv[1] + strlen("--route=");
@@ -1248,6 +1261,9 @@ int main(int argc, char **argv) {
     // Network and media shutdown iterate the main context after the
     // window is destroyed. Stop model callbacks before draining workers.
     stop_timers();
+#ifdef EX_LIVE_LIST_HOST
+    stop_store();
+#endif
 #ifdef EX_HTTP_HOST
     closing = true;
     if (redraw_requests) g_source_remove(redraw_requests);
@@ -1263,7 +1279,7 @@ int main(int argc, char **argv) {
 #ifdef EX_STREAM_HOST
     shutdown_streams();
 #endif
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST)
     curl_global_cleanup();
 #endif
 #ifdef EX_LISTEN_HOST

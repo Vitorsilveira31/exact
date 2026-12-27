@@ -246,6 +246,68 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_mapConfig(JNIEnv *env, jc
     return utf8(env, ex_map_config());
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_usesStore(JNIEnv *, jclass) {
+    return ex_store_buffer() != NULL;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_storeVersion(JNIEnv *, jclass) {
+    return ex_store_version();
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_storeData(JNIEnv *env, jclass) {
+    int size = ex_store_size();
+    return size > 0 && size <= 4 * 1024 * 1024 ? copy_data(env, size, ex_store_data()) : NULL;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_storeLoad(JNIEnv *env, jclass, jbyteArray bytes) {
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n <= 0 || n > 4 * 1024 * 1024) return 0;
+    unsigned char *data = ex_store_buffer();
+    if (!data) return 0;
+    (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)data);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    return ex_store_load(data, n);
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_storeClient(JNIEnv *env, jclass, jstring id) {
+    const char *client = id ? (*env)->GetStringUTFChars(env, id, NULL) : NULL;
+    if (client) {
+        ex_store_client(client);
+        (*env)->ReleaseStringUTFChars(env, id, client);
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_socketUrl(JNIEnv *env, jclass) {
+    return utf8(env, ex_socket_url());
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_socketToken(JNIEnv *, jclass) {
+    return ex_socket_token();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_socketEvent(JNIEnv *env, jclass, jint token,
+                                                             jstring type, jbyteArray bytes) {
+    char data[16385];
+    int n = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (n >= (int)sizeof data) return 0;
+    if (n) (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)data);
+    if ((*env)->ExceptionCheck(env) || memchr(data, 0, n)) return 0;
+    data[n] = 0;
+    const char *event = type ? (*env)->GetStringUTFChars(env, type, NULL) : NULL;
+    if (!event) return 0;
+    int changed = ex_socket_event(token, event, data);
+    (*env)->ReleaseStringUTFChars(env, type, event);
+    return changed;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_socketFrame(JNIEnv *env, jclass) {
+    return utf8(env, ex_socket_frame());
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_socketPop(JNIEnv *, jclass) {
+    ex_socket_pop();
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listVersion(JNIEnv *, jclass, jint node) {
     return ex_list_version(node);
 }

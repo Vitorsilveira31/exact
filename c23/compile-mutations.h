@@ -6,6 +6,7 @@ typedef struct {
 } Mutation;
 static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
+static char *then_action[MAX_REQUESTS];
 typedef struct {
     char *version, *multiplier;
 } ProbeConfig;
@@ -69,9 +70,13 @@ static void mutation_decl(void) {
     char *key = name();
     need("as");
     need("shape");
-    Type t = record_type();
+    Type t = take("bool")?BOOL:record_type();
     int index = mutation_count++;
     mutations[index] = (Mutation){key, t};
+    if (live_list) {
+        take("queue");
+        if(take("then")) then_action[index]=name();
+    }
     bind(key, (Expr){(Type)(t | OPTIONAL), format("result_view(&model.replies[%d])", index)}, false);
     next();
 }
@@ -86,7 +91,10 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if(service_type(op,true)!=NUMBER) {
+    if(live_list) {
+        call=live_send(op,t,i);
+        if(then_action[i]) call=format("%s if(!pending.replies[%d].failed) pending.completed=%d;",call,i,i+1);
+    } else if(service_type(op,true)!=NUMBER) {
         if(service_type(op,true)!=t) fail("wrong service response type");
         int slot=service_call(op,i);
         call=format("service_start(&pending.calls[%d],%s);pending.replies[%d]=(Result){.pending=1};",

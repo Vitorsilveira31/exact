@@ -1109,6 +1109,8 @@ static void check_lab(void) {
 #include "gtk-lists-test.h"
 #elif defined(EX_HISTORY_HOST) && !defined(EX_LIVE_LIST_HOST)
 #include "gtk-history-test.h"
+#elif defined(EX_LIVE_LIST_HOST)
+#include "gtk-store-test.h"
 #endif
 #ifdef EX_SURFACES_HOST
 #include "gtk-surfaces-test.h"
@@ -1187,6 +1189,9 @@ static gboolean drive(gpointer data) {
 #elif defined(EX_HISTORY_HOST) && !defined(EX_LIVE_LIST_HOST)
     } else if (!strcmp(fixture, "messages-stress")) {
         check_history();
+#elif defined(EX_LIVE_LIST_HOST)
+    } else if (!strcmp(fixture, "large-live-list")) {
+        check_store();
 #endif
 #ifdef EX_SURFACES_HOST
     } else if (!strcmp(fixture, "unsaid") || !strcmp(fixture, "unsaid-dark")) {

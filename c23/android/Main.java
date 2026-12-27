@@ -62,6 +62,7 @@ public final class Main extends Activity {
     People.Store store;
     MapView.Tiles tiles;
     private People people;
+    private Store messages;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -80,6 +81,7 @@ public final class Main extends Activity {
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
                       : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(saved);
+        if (Native.usesStore()) messages = new Store(this, sockets, this::refresh);
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
         ScrollView page = new ScrollView(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -304,6 +306,7 @@ public final class Main extends Activity {
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
         if (people != null) people.destroy();
+        if (messages != null) messages.destroy();
         if (network != null) {
             network.shutdownNow();
             network = null;
@@ -630,7 +633,13 @@ public final class Main extends Activity {
         if (activities != null) activities.sync();
         if (people != null) people.sync();
         surfaces.sync();
+        if (messages != null) messages.sync();
     }
 
     void refreshRows() { refresh(); }
+
+    void scrollIntoView(String id, String key, boolean end) {
+        for (View view : views)
+            if (view instanceof History && id.equals(view.getTag())) ((History)view).scrollIntoView(key, end);
+    }
 }
